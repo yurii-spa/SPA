@@ -1,0 +1,134 @@
+{
+ "title": "ADR-1135 PRETRADE — цикл #1281: §50 критерий «Реализованы pre-trade checks» получает мерку-перенос вердикта прибора §27; у прибора заведена ЕДИНСТВЕННАЯ дверь вердикта",
+ "tests": [
+  "spa_core/tests/test_s50_pre_trade_checks_probe.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 незнакомый overall снова даёт УСПЕХ (fail-OPEN, инв. #17 наизнанку)",
+   "file": "spa_core/analytics/pre_trade_check_census.py",
+   "old": "return VERDICT_CODES.get(str(doc.get(\"overall\") or \"\"), 2)",
+   "new": "return VERDICT_CODES.get(str(doc.get(\"overall\") or \"\"), 0)"
+  },
+  {
+   "name": "M02 не-отчёт на входе двери читается как успех",
+   "file": "spa_core/analytics/pre_trade_check_census.py",
+   "old": "    if not isinstance(doc, dict):\n        return 2",
+   "new": "    if not isinstance(doc, dict):\n        return 0"
+  },
+  {
+   "name": "M03 WARNING переносится в УСПЕХ — «реализовано, но предупреждение»",
+   "file": "spa_core/analytics/pre_trade_check_census.py",
+   "old": "VERDICT_CODES: Dict[str, int] = {\"OK\": 0, \"WARNING\": 1, \"CRITICAL\": 1,",
+   "new": "VERDICT_CODES: Dict[str, int] = {\"OK\": 0, \"WARNING\": 0, \"CRITICAL\": 1,"
+  },
+  {
+   "name": "M04 UNCHECKED идёт за НАХОДКУ — «не измерено» выдано за вердикт",
+   "file": "spa_core/analytics/pre_trade_check_census.py",
+   "old": "                                 \"UNCHECKED\": 2}",
+   "new": "                                 \"UNCHECKED\": 1}"
+  },
+  {
+   "name": "M05 main держит СВОЮ копию шкалы — две копии одной мерки",
+   "file": "spa_core/analytics/pre_trade_check_census.py",
+   "old": "    return verdict_code(doc)",
+   "new": "    if doc[\"overall\"] in (\"CRITICAL\", \"WARNING\"):\n        return 1\n    if doc[\"overall\"] == \"UNCHECKED\":\n        return 2\n    return 0"
+  },
+  {
+   "name": "M06 сверка ПРЕДМЕТА снята — чужой раздел ТЗ отдаёт вердикт под этим критерием",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if section != PRE_TRADE_SECTION:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M07 проба ПИШЕТ отчёт — мерка стала производителем",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    kw: dict = {\"write\": False}",
+   "new": "    kw: dict = {\"write\": True}"
+  },
+  {
+   "name": "M08 проверка НАЛИЧИЯ дверей снята — отсутствие двери читается как падение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for door in (\"run\", \"verdict_code\"):\n        if not callable(getattr(census, door, None)):\n            return UNMEASURED, (f\"прибор §27 не несёт двери {door!r}: имя модуля есть, \"\n                                f\"вердикта взять неоткуда\")",
+   "new": "    for door in ():\n        if not callable(getattr(census, door, None)):\n            return UNMEASURED, (f\"прибор §27 не несёт двери {door!r}: имя модуля есть, \"\n                                f\"вердикта взять неоткуда\")"
+  },
+  {
+   "name": "M09 INFO-замечание прибора выдаётся за причину отказа критерия",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "                 if f.get(\"severity\") in (\"CRITICAL\", \"WARN\")]",
+   "new": "                 if f.get(\"severity\")]"
+  },
+  {
+   "name": "M10 причина отказа прибора ТЕРЯЕТСЯ — «не измерено» без причины",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        for u in (doc.get(\"unmeasured\") or []):\n            why.append(str(u))",
+   "new": "        for u in ():\n            why.append(str(u))"
+  },
+  {
+   "name": "M11 незнакомый код прибора читается как ВЫПОЛНЕНО",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return UNMEASURED, (f\"прибор §27 вернул код {code!r}, который не переносится в \"\n                        f\"вердикт критерия — молчать об этом нельзя\")",
+   "new": "    return SATISFIED, (f\"прибор §27 вернул код {code!r}, который не переносится в \"\n                        f\"вердикт критерия — молчать об этом нельзя\")"
+  },
+  {
+   "name": "M12 глушитель stdout снят — окно прибора течёт в столбцы сводки §50",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        with contextlib.redirect_stdout(sink):\n            doc = census.run(**kw)",
+   "new": "        if True:\n            doc = census.run(**kw)"
+  },
+  {
+   "name": "M13 stderr ТОЖЕ глотается — настоящий отказ risk-движка спрятан",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    sink = io.StringIO()\n    try:\n        with contextlib.redirect_stdout(sink):\n            doc = census.run(**kw)",
+   "new": "    sink = io.StringIO()\n    try:\n        with contextlib.redirect_stderr(sink), contextlib.redirect_stdout(sink):\n            doc = census.run(**kw)"
+  },
+  {
+   "name": "M14 объявленное дерево кода НЕ доходит — вердикт о дереве процесса",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if repo_root:\n        kw[\"root\"] = repo_root",
+   "new": "    if False:\n        kw[\"root\"] = repo_root"
+  },
+  {
+   "name": "M15 необъявленное дерево ВЫДУМЫВАЕТСЯ — вердикт о дереве, которого не называли",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if data_dir:\n        kw[\"data_dir\"] = data_dir",
+   "new": "    if True:\n        kw[\"data_dir\"] = data_dir or \"/tmp/c1281-invented\""
+  },
+  {
+   "name": "M16 не-отчёт принимается за отчёт — «list» читается как замер",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not isinstance(doc, dict):\n        return UNMEASURED, (f\"прибор §27 вернул {type(doc).__name__}, а не отчёт — \"",
+   "new": "    if False:\n        return UNMEASURED, (f\"прибор §27 вернул {type(doc).__name__}, а не отчёт — \""
+  },
+  {
+   "name": "M17 падение ДВЕРИ ВЕРДИКТА докладывается как падение прибора",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"дверь вердикта прибора §27 упала: \"\n                            f\"{type(exc).__name__}: {exc}\")",
+   "new": "        return UNMEASURED, (f\"прибор §27 упал: \"\n                            f\"{type(exc).__name__}: {exc}\")"
+  },
+  {
+   "name": "M18 объявление критерия §50 разошлось с карточкой на байт — объявление-сирота",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "_probe_pre_trade_checks_are_implemented.s50_criterion = \\\n    \"Реализованы pre-trade checks.\"",
+   "new": "_probe_pre_trade_checks_are_implemented.s50_criterion = \\\n    \"Реализованы pre-trade checks\""
+  },
+  {
+   "name": "M19 проба снята с РЕГИСТРАЦИИ — объявление живо, мерить нечем",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    \"pre_trade_checks_are_implemented\":\n        _probe_pre_trade_checks_are_implemented,",
+   "new": "    # проба СНЯТА мутацией: объявление §50 живо, мерить нечем\n"
+  },
+  {
+   "name": "M20 выполненный критерий докладывается как НЕ выполненный",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if code == 0:\n        return SATISFIED, (\n            f\"все девять проверок §27",
+   "new": "    if code == 0:\n        return NOT_SATISFIED, (\n            f\"все девять проверок §27"
+  },
+  {
+   "name": "M21 вердикт прибора НЕ СПРАШИВАЕТСЯ — проба отвечает из себя",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        code = census.verdict_code(doc)",
+   "new": "        code = 0"
+  }
+ ]
+}

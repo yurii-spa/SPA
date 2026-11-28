@@ -2500,6 +2500,182 @@ def _probe_persistence_and_anti_churn_gates_are_implemented(
                         f"вердикт критерия — молчать об этом нельзя")
 
 
+#: Прибор §27 ТЗ «Portfolio CIO» («Pre-trade check») в `sys.modules`. Модуль
+#: ПАКЕТНЫЙ, поэтому его подмена в `sys.modules` доходит до пробы — контроль этим и
+#: пользуется, чтобы увидеть: проба читает ПРИБОР, а не собственную копию его логики.
+PRE_TRADE_CENSUS_MODULE = "spa_core.analytics.pre_trade_check_census"
+
+#: Дословная строка, которой прибор §27 объявляет СВОЙ предмет (`doc["owner_section"]`).
+#: Проба сверяет её по той же причине, что и у §22: без сверки «мерка есть» держалось
+#: бы на ИМЕНИ модуля, а имя предмета не называет — прибор, переделанный под другой
+#: раздел ТЗ, молча отдал бы свой вердикт под этим критерием владельца.
+PRE_TRADE_SECTION = "27. Pre-trade check"
+
+
+def _pre_trade_census_module():
+    """Прибор §27. Импорт, а не загрузка по пути: модуль пакетный."""
+    import importlib
+    return importlib.import_module(PRE_TRADE_CENSUS_MODULE)
+
+
+def _probe_pre_trade_checks_are_implemented(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий §50 приказа CIO: «Реализованы pre-trade checks.»
+
+    ВТОРОЙ член класса ADR-1133, и найден он не вычиткой, а ВОПРОСОМ К ДЕРЕВУ
+    ---------------------------------------------------------------------------
+    Заказ G1106 п. 1 велит ПЕРЕД тем, как объявлять критерий §50 долгом РАБОТЫ,
+    спросить дерево, нет ли уже прибора его предмета. Спрошено: прибор §27
+    (`spa_core/analytics/pre_trade_check_census.py`, ADR-970 от 09.11, цикл #1088) жив, читает
+    ровно те девять проверок, которые владелец перечислил в §27, и отвечает НЕ «не
+    знаю», а находкой — `CRITICAL` на замере 28.11 (две `CRITICAL`, шесть `WARN`).
+    Он просто не был ЗАРЕГИСТРИРОВАН пробой, поэтому сводка §50
+    (`scripts/cio_dod_rollup.py`) честно печатала «машинной пробы, объявившей себя
+    мерой этого критерия, в реестре НЕТ», и это читалось как «мерить нечем».
+
+    Почему §27 И ЕСТЬ этот критерий, а не ближняя мерка
+    ---------------------------------------------------------------------------
+    Критерий §50 назван владельцем во множественном числе — «pre-trade checks», — и
+    сам список этих проверок он дал в §27 («Проверить: fresh APY · fresh gas · fresh
+    liquidity · fresh slippage · withdraw simulation · deposit simulation · position
+    impact · policy · expected economics»; исходы «CANCEL / DEFER»). Прибор §27 мерит
+    ровно этот список: у КАЖДОЙ из девяти спрошен наблюдатель на денежном пути, у
+    момента проверки — существование второго события, у исходов — есть ли дверь,
+    способная их произнести. Ширина мерки равна ширине критерия, поэтому объявление
+    здесь не ложное усиление (ADR-1070, таблица ближних промахов), а ровно оно.
+
+    Вердикт — ПЕРЕНОС вердикта прибора, а не второе правило
+    ---------------------------------------------------------------------------
+    `verdict_code` 0 → `satisfied` · 1 → `not_satisfied` · 2 → `unmeasured`;
+    незнакомый код — тоже `unmeasured`, потому что молчать о нём нельзя. Своего
+    порога у пробы нет НИ ОДНОГО: ни что считать «реализованным», ни сколько из
+    девяти проверок достаточно, ни каким должен быть наблюдатель — всё это уже решено
+    словом владельца (§27) и шкалой прибора. Дверь вердикта у прибора ЗАВЕДЕНА этим
+    же решением (ADR-1135): до него шкала жила внутри его `main()` и была достижима
+    только подпроцессом, то есть проба обязана была бы либо разбирать печатный вывод
+    (ответит одинаково и на верный замер, и на сломанный прибор —
+    `.claude/rules/acceptance.md` п. 3, ADR-333), либо завести ВТОРУЮ копию шкалы
+    (ADR-220).
+
+    **Вердикт читается КОДОМ, а не текстом отчёта**, и `stdout` прибора глотается,
+    чтобы его окно для человека не разъехалось со столбцами сводки §50. `stderr` НЕ
+    глотается — тем же выбором, что у §22: прибор §27 ввозит живые модули денежного
+    пути, и заткнуть их голос значило бы спрятать настоящий отказ ради опрятного
+    вывода.
+
+    **Отчёт берётся с `write=False`.** Проба только ЧИТАЕТ: прогон прибора по
+    умолчанию кладёт `data/pre_trade_check_census.json`, и проба, пишущая в состояние
+    при каждом замере сводки, была бы производителем, а не меркой.
+
+    Деревья — ОБА объявлены входом, и это не формальность
+    ---------------------------------------------------------------------------
+    В отличие от §22 (который читает свои предметы ВВЕЗЁННЫМИ), прибор §27 читает ДВА
+    разных мира по путям: код поверхности денежного пути — из `root`, живые журналы
+    ходов — из `data_dir`. Объяви проба только один из них — второй пришёл бы из
+    дерева процесса, и один вердикт собрался бы из двух деревьев: ровно «половина
+    инъекции», про которую написано в `.claude/rules/deployment.md` (§ «ЛИЧНОСТЬ
+    ПРОЦЕССА»). Что из объявленного ДОШЛО, печатает читатель
+    (:func:`probe_tree_inputs`), а не проба.
+
+    Чего проба НЕ докладывает (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Каким ДОЛЖЕН быть недостающий наблюдатель.** `not_satisfied` говорит «эту
+      величину путь не наблюдал ни разу / она входит константой / исход произнести
+      нечем», а не «вот где поставить симуляцию». Ставить её на денежный путь —
+      money-path и решение владельца (ADR-285, предмет №1); и прибор, и проба только
+      ЧИТАЮТ.
+    * **Стадию.** Реального (он-чейн) исполнения у системы нет по инв. #6, и прибор
+      сам называет это находкой о СТАДИИ, а не о пропущенной проверке. Проба его
+      оговорку переносит, а не переписывает.
+    * **Правоту самого прибора.** Сверяется ПРЕДМЕТ (`owner_section`) и читается
+      КОД; верен ли его разбор поверхности — вопрос его собственной батареи.
+    """
+    import contextlib
+    import io
+
+    try:
+        census = _pre_trade_census_module()
+    except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, (f"прибор §27 {PRE_TRADE_CENSUS_MODULE!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc} — измерять нечем")
+
+    for door in ("run", "verdict_code"):
+        if not callable(getattr(census, door, None)):
+            return UNMEASURED, (f"прибор §27 не несёт двери {door!r}: имя модуля есть, "
+                                f"вердикта взять неоткуда")
+
+    kw: dict = {"write": False}
+    if repo_root:
+        kw["root"] = repo_root
+    if data_dir:
+        kw["data_dir"] = data_dir
+    sink = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(sink):
+            doc = census.run(**kw)
+    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+        return UNMEASURED, f"прибор §27 упал: {type(exc).__name__}: {exc}"
+
+    if not isinstance(doc, dict):
+        return UNMEASURED, (f"прибор §27 вернул {type(doc).__name__}, а не отчёт — "
+                            f"вердикт брать неоткуда")
+
+    section = str(doc.get("owner_section") or "")
+    if section != PRE_TRADE_SECTION:
+        return UNMEASURED, (
+            f"прибор объявляет предметом {section[:80]!r}, а критерий §50 спрашивает "
+            f"про {PRE_TRADE_SECTION!r} — привязка не сходится, и считать его вердикт "
+            f"мерой этого критерия нельзя")
+
+    try:
+        code = census.verdict_code(doc)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"дверь вердикта прибора §27 упала: "
+                            f"{type(exc).__name__}: {exc}")
+
+    counts = doc.get("counts") or {}
+    declared = doc.get("declared") or {}
+    checks_n = declared.get("checks_n")
+    observers = (doc.get("axis_c_observers") or {}).get("checks") or {}
+    where = (f"проверок владельца {checks_n}, исходов "
+             f"{declared.get('outcomes_n')}; наблюдателей разобрано "
+             f"{len(observers)}; находок critical={counts.get('critical', 0)} "
+             f"warn={counts.get('warn', 0)}")
+    blind = ("проба не судит, КАКИМ должен быть недостающий наблюдатель и где его "
+             "ставить: это money-path и решение владельца — и прибор, и проба только "
+             "ЧИТАЮТ")
+
+    if code == 2:
+        why = []
+        for u in (doc.get("unmeasured") or []):
+            why.append(str(u))
+        if not (doc.get("parity") or {}).get("agrees"):
+            why.append(f"паритет с карточкой НЕ сошёлся: "
+                       f"{(doc.get('parity') or {}).get('mismatches')}")
+        return UNMEASURED, (f"прибор §27 отказался мерить: "
+                            f"{' · '.join(why) or 'причина не названа прибором'} "
+                            f"({where})")
+
+    if code == 1:
+        named = [f"{f.get('severity')} {f.get('code')}: {f.get('message')}"
+                 for f in (doc.get("findings") or [])
+                 if f.get("severity") in ("CRITICAL", "WARN")]
+        return NOT_SATISFIED, (
+            f"pre-trade checks §27 реализованы НЕ ПОЛНОСТЬЮ: "
+            f"{' · '.join(named) or 'прибор дал находку, не назвав её породу'} "
+            f"({where}; {blind})")
+
+    if code == 0:
+        return SATISFIED, (
+            f"все девять проверок §27 наблюдаются на денежном пути, второе "
+            f"наблюдение входов у исполнений есть, и оба исхода (CANCEL / DEFER) "
+            f"произносимы дверью решения ({where}; {blind})")
+
+    return UNMEASURED, (f"прибор §27 вернул код {code!r}, который не переносится в "
+                        f"вердикт критерия — молчать об этом нельзя")
+
+
 #: Имя переписи связывающих потолков в `sys.modules`. Модуль ПАКЕТНЫЙ, поэтому его
 #: подмена в `sys.modules` доходит до пробы — контроль этим и пользуется, чтобы
 #: увидеть: проба читает ПРИБОР, а не собственную копию его логики.
@@ -23893,6 +24069,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_book_does_not_oscillate_between_opportunities,
     "persistence_and_anti_churn_gates_are_implemented":
         _probe_persistence_and_anti_churn_gates_are_implemented,
+    "pre_trade_checks_are_implemented":
+        _probe_pre_trade_checks_are_implemented,
     "trade_is_rechecked_immediately_before_execution":
         _probe_trade_is_rechecked_immediately_before_execution,
     "earn_defi_own_realized_price_reconciles": _probe_earn_defi_own_realized_price,
@@ -24083,6 +24261,8 @@ _probe_owner_has_the_three_stop_organs.s50_criterion = \
     "Есть owner pause/kill switch."
 _probe_persistence_and_anti_churn_gates_are_implemented.s50_criterion = \
     "Реализованы persistence и anti-churn gates."
+_probe_pre_trade_checks_are_implemented.s50_criterion = \
+    "Реализованы pre-trade checks."
 
 
 def probes_by_s50_criterion() -> dict:

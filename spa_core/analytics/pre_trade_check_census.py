@@ -1038,6 +1038,38 @@ def _print(doc: Dict[str, Any]) -> None:
     print(f"   {doc['advisory']}")
 
 
+#: Перенос сводного исхода §27 в КОД вердикта — единственная дверь.
+#:
+#: Существует затем, чтобы читателей шкалы было ОДИН. До ADR-1135 перенос жил
+#: внутри :func:`main` и был недостижим ничем, кроме подпроцесса: проба критерия
+#: §50 обязана была бы либо разбирать печатный вывод (ответит одинаково и на
+#: верный замер, и на сломанный прибор — `.claude/rules/acceptance.md` п. 3),
+#: либо завести ВТОРУЮ копию шкалы (две копии одной мерки расходятся молча,
+#: ADR-220).
+#:
+#: ``WARNING`` и ``CRITICAL`` переносятся в ОДИН код намеренно: §27 спрашивает
+#: «реализована ли перепроверка», и у этого вопроса нет исхода «реализована, но
+#: предупреждение» — обе породы находки означают «нет».
+VERDICT_CODES: Dict[str, int] = {"OK": 0, "WARNING": 1, "CRITICAL": 1,
+                                 "UNCHECKED": 2}
+
+
+def verdict_code(doc: Dict[str, Any]) -> int:
+    """0 — §27 выполнен · 1 — находка · 2 — НЕ ИЗМЕРЕНО.
+
+    Незнакомый ``overall`` даёт **2**, а не 0. Это ОТЛИЧАЕТСЯ от прежнего
+    поведения :func:`main` (там «не CRITICAL, не WARNING, не UNCHECKED» означало
+    успех), и отличие намеренное: значение собирается внутри :func:`run` из
+    счётчиков и сегодня по построению одно из четырёх, но «по построению» мерой не
+    является — прибор, переделанный так, что сводный исход разошёлся со словарём,
+    обязан сказать «не измерено», а не «всё хорошо» (инв. #17, fail-CLOSED).
+    Отсутствующий и нечитаемый отчёт попадает в ту же ветку по той же причине.
+    """
+    if not isinstance(doc, dict):
+        return 2
+    return VERDICT_CODES.get(str(doc.get("overall") or ""), 2)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         description="§27 ТЗ «Portfolio CIO»: Pre-trade check — девять проверок "
@@ -1054,11 +1086,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     doc = run(root=ns.root, data_dir=ns.data_dir, card_path=ns.card,
               write=not ns.no_write)
     _print(doc)
-    if doc["overall"] in ("CRITICAL", "WARNING"):
-        return 1
-    if doc["overall"] == "UNCHECKED":
-        return 2
-    return 0
+    # Своей копии шкалы здесь НЕТ: код возврата и вердикт критерия §50 обязаны
+    # приходить из ОДНОЙ двери, иначе «тот же ответ» утверждалось бы про два
+    # разных правила (ADR-1135).
+    return verdict_code(doc)
 
 
 if __name__ == "__main__":  # pragma: no cover
