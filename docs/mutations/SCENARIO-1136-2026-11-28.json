@@ -1,0 +1,135 @@
+{
+ "title": "ADR-1136 SCENARIO — цикл #1283: критерий §50 «Все scenario tests проходят» получает мерку — ЖИВУЮ пробу §37; у пробы заведены сверка ПРЕДМЕТА, ввоз прибора ИМЕНЕМ, ловушка его падения и печать ПРИЧИНЫ неизмеренной сцены",
+ "tests": [
+  "spa_core/tests/test_s50_scenario_tests_probe.py",
+  "spa_core/tests/test_testing_scenario_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 объявление §50 снято — критерий снова без мерки (предмет ADR-1133)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "_probe_owner_scenes_pass_and_discriminate.s50_criterion = \\\n    \"Все scenario tests проходят.\"",
+   "new": "_probe_owner_scenes_pass_and_discriminate.s50_criterion = None"
+  },
+  {
+   "name": "M02 объявление указывает на СОСЕДНИЙ критерий §49 — ложное усиление (ADR-1070)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "_probe_owner_scenes_pass_and_discriminate.s50_criterion = \\\n    \"Все scenario tests проходят.\"",
+   "new": "_probe_owner_scenes_pass_and_discriminate.s50_criterion = \"No regression\""
+  },
+  {
+   "name": "M03 сверка ПРЕДМЕТА снята — чужой раздел ТЗ отдаёт вердикт под этим критерием",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if section != SCENARIO_SECTION:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M04 предмет пробы переписан на соседний § — объявление держится на имени модуля",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "SCENARIO_SECTION = \"37. Testing scenarios\"",
+   "new": "SCENARIO_SECTION = \"38. Historical replay\""
+  },
+  {
+   "name": "M05 ввоз прибора ФОРМОЙ from-import — подмена в sys.modules до пробы не доходит (ADR-1127)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        tsc = _scenario_census_module()",
+   "new": "        from spa_core.analytics import testing_scenario_census as tsc"
+  },
+  {
+   "name": "M06 перечень дверей прибора пуст — отсутствующая дверь даёт AttributeError, а не названную причину",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for door in (\"run\", \"CARD_REL\", \"OWNER_SCENES_DECLARED\"):",
+   "new": "    for door in ():"
+  },
+  {
+   "name": "M07 ловушка падения прибора снята — «сломан ПРИБОР» становится «упала ПРОБА»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    try:\n        doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=False)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, f\"прибор §37 упал: {type(exc).__name__}: {exc}\"",
+   "new": "    doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=False)"
+  },
+  {
+   "name": "M08 не-отчёт на входе принимается за отчёт",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not isinstance(doc, dict):\n        return UNMEASURED, (f\"прибор §37 вернул {type(doc).__name__}, а не отчёт — \"\n                            f\"вердикт брать неоткуда\")",
+   "new": "    doc = doc if isinstance(doc, dict) else {}"
+  },
+  {
+   "name": "M09 ПРИЧИНА неизмеренной сцены снова выбрасывается — печатаются КЛЮЧИ (дефект, найденный батареей)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        named = \"; \".join(f\"Test {n}: {unmeasured[n]}\" for n in sorted(unmeasured))",
+   "new": "        named = str(sorted(unmeasured))"
+  },
+  {
+   "name": "M10 `partial` дверь валит критерий — вердикт о ЧУЖОМ долге",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if r[\"door\"][\"kind\"] == \"absent\":\n            why.append(\"двери нет\")",
+   "new": "        if r[\"door\"][\"kind\"] != \"present\":\n            why.append(\"двери нет\")"
+  },
+  {
+   "name": "M11 ось различимости снята — зелёная при любом значении сцена идёт за пройденную",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if r[\"tear_kind\"] != \"discriminates\":\n            why.append(f\"порванная {r['tear_kind']}\")",
+   "new": "        if False:\n            why.append(f\"порванная {r['tear_kind']}\")"
+  },
+  {
+   "name": "M12 отсутствующая дверь сцены не валит критерий — fail-OPEN",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            why.append(\"двери нет\")",
+   "new": "            pass"
+  },
+  {
+   "name": "M13 отсутствующий тест сцены не валит критерий — «automated tests» становятся необязательными",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if r[\"tests\"][\"kind\"] != \"present\":\n            why.append(f\"тест {r['tests']['kind']}\")",
+   "new": "        if False:\n            why.append(f\"тест {r['tests']['kind']}\")"
+  },
+  {
+   "name": "M14 число сцен не сверяется — прибор, вернувший 14 из 15, выносит вердикт о пятнадцати",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if len(rows) != tsc.OWNER_SCENES_DECLARED:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M15 паритет с карточкой не спрашивается — сцены судятся против ненайденного раздела",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not doc.get(\"parity\", {}).get(\"parsed\", {}).get(\"measured\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "M16 сломанный контроль прибора не останавливает вердикт",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not doc.get(\"control\", {}).get(\"ok\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "M17 аргумент принимается — критерий, названный целиком, судится по одной сцене",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    try:\n        tsc = _scenario_census_module()",
+   "new": "    try:\n        tsc = _scenario_census_module()"
+  },
+  {
+   "name": "M18 проба становится ПИСАТЕЛЕМ — write=True при каждом замере сводки",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=False)",
+   "new": "        doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=True)"
+  },
+  {
+   "name": "M19 карточка берётся от ДРУГОГО дерева — один вердикт из двух деревьев («половина инъекции»)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "card_path=os.path.join(root, tsc.CARD_REL), write=False)",
+   "new": "card_path=os.path.join(REPO_ROOT, tsc.CARD_REL), write=False)"
+  },
+  {
+   "name": "M20 ввоз прибора ИМЕНЕМ подменён именем соседа — проба мерит ЧУЖОЙ предмет",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "SCENARIO_CENSUS_MODULE = \"spa_core.analytics.testing_scenario_census\"",
+   "new": "SCENARIO_CENSUS_MODULE = \"spa_core.analytics.historical_replay_census\""
+  },
+  {
+   "name": "M21 сцена `contrary` не валит критерий — расхождение с ожиданием владельца молчит",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if r[\"scene_kind\"] != \"as_expected\":\n            why.append(f\"сцена {r['scene_kind']}\")",
+   "new": "        if False:\n            why.append(f\"сцена {r['scene_kind']}\")"
+  }
+ ]
+}

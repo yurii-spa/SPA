@@ -20713,6 +20713,28 @@ def _probe_owner_main_screen_is_owner_first(
                        f"{outputs.get('reach_main_names')}")
 
 
+#: Прибор §37 ТЗ «Portfolio CIO» («Testing scenarios») в `sys.modules`. Модуль
+#: ПАКЕТНЫЙ, и ввозится он ИМЕНЕМ (`importlib.import_module`), а не формой
+#: `from spa_core.analytics import testing_scenario_census`: вторая читает АТРИБУТ
+#: пакета, выставленный при первом ввозе, поэтому подмена в `sys.modules` до пробы
+#: НЕ доходит — контроль «проба читает ПРИБОР, а не свою копию его логики» был бы
+#: зелен по построению (урок ADR-1127).
+SCENARIO_CENSUS_MODULE = "spa_core.analytics.testing_scenario_census"
+
+#: Дословная строка, которой прибор §37 объявляет СВОЙ предмет (`doc["owner_section"]`).
+#: Копия живёт ЗДЕСЬ, на стороне пробы, а не читается у прибора: сверять его константу
+#: с нею же самой тавтологично. Без сверки «мерка есть» держалось бы на ИМЕНИ модуля —
+#: прибор, переделанный под другой раздел ТЗ, молча отдал бы свой вердикт под этим
+#: критерием владельца (та же причина, что у §22 и §27).
+SCENARIO_SECTION = "37. Testing scenarios"
+
+
+def _scenario_census_module():
+    """Прибор §37. Импорт ИМЕНЕМ, а не загрузка по пути: модуль пакетный."""
+    import importlib
+    return importlib.import_module(SCENARIO_CENSUS_MODULE)
+
+
 def _probe_owner_scenes_pass_and_discriminate(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий §37 приказа владельца «Portfolio CIO» (ADR-983): у КАЖДОЙ из пятнадцати сцен
@@ -20735,16 +20757,74 @@ def _probe_owner_scenes_pass_and_discriminate(
     * хотя бы одна сцена `contrary`/`unreachable`, или `indiscriminate`, или дверь `absent`,
       или тест `absent`/`stale` ⇒ `not_satisfied` (сцены названы поимённо);
     * все пятнадцать: дверь есть · as_expected · discriminates · тест present ⇒ `satisfied`.
+
+    ЭТА ЖЕ проба объявлена мерой критерия §50 «Все scenario tests проходят.» (ADR-1136)
+    ---------------------------------------------------------------------------
+    ТРЕТИЙ член класса ADR-1133 («прибор предмета ЖИВ, мерки у критерия НЕТ»), и он
+    дешевле двух первых: у §22 (ADR-1133) и §27 (ADR-1135) пробу пришлось написать, а
+    здесь она существует с 11.11 вместе со своей батареей — не было РОВНО одной строки
+    объявления, поэтому сводка §50 (`scripts/cio_dod_rollup.py`) печатала «машинной
+    пробы, объявившей себя мерой этого критерия, в реестре НЕТ», и это читалось как
+    «мерить нечем». Всё это время проба отвечала НЕ «не знаю», а `not_satisfied`:
+    Test 1 и Test 2 `contrary`. Разрыв «проба жива ↔ критерий без мерки» — **17 дней**.
+
+    Почему §37 И ЕСТЬ этот критерий, а не ближняя мерка (ADR-1070)
+    ---------------------------------------------------------------------------
+    §37 ТЗ — «Testing scenarios», и сами сцены владелец перечислил в нём же (Test 1 …
+    Test 15). Критерий §50 «Все scenario tests проходят» говорит про ТЕ ЖЕ сцены: слово
+    «все» равно пятнадцати объявленным, ширина мерки равна ширине критерия. Соседний
+    критерий §49 `No regression` («Existing risk/security/architecture tests проходят»)
+    отделён ЯВНО — у него своя проба `no_regression_tests_pass`, — поэтому «scenario
+    tests» в §50 не может означать «весь набор» репозитория.
+
+    Ось, которую можно было бы счесть ШИРЕ критерия («проходит» против «проходит И
+    различает»), сегодняшнего вердикта НЕ производит, и это ИЗМЕРЕНО: порванные сцены
+    различают **15 из 15**, а `not_satisfied` дают два `contrary`. Требование
+    различимости здесь и не надбавка: зелёная при любом значении сцена мерой не
+    является (`.claude/rules/acceptance.md` п. 3), то есть «тест проходит» без неё —
+    утверждение ни о чём.
+
+    Чего эта мерка НЕ говорит (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Что делать с `contrary`.** Test 1 неперекладываем в колонке paper из-за полосы
+      решения, Test 2 исполняет пойманный всплеск за отсутствием входа «стойкость»; и
+      полоса, и вход — пороги денежного пути, то есть предмет №1 ADR-285. Прибор и
+      проба только ЧИТАЮТ.
+    * **Правоту самого прибора.** Сверяется ПРЕДМЕТ (`owner_section`) и читается его
+      ответ; верен ли его разбор сцен — вопрос его собственной батареи
+      (`spa_core/tests/test_testing_scenario_census.py`).
+    * **Полноту класса ADR-1133.** Замер 28.11 этим деревом: проб, называющих § ТЗ
+      приказа, 31; объявлены мерой §49 — 10, §50 — 8, НИ ТОГО НИ ДРУГОГО — 15. Это
+      ПОВЕРХНОСТЬ, а не население: §-ы ТЗ и критерии §50 — разные перечни, и совпадение
+      предмета у каждой пары надо спрашивать по одному (карточка
+      `inbox-izmerit-naselenie-klassa-pribor-prikaza`).
     """
     if arg:
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
                             "назван целиком")
     try:
-        from spa_core.analytics import testing_scenario_census as tsc
-    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
-        return UNMEASURED, f"прибор §37 не импортирован: {type(exc).__name__}: {exc}"
+        tsc = _scenario_census_module()
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, (f"прибор §37 {SCENARIO_CENSUS_MODULE!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc}")
+    for door in ("run", "CARD_REL", "OWNER_SCENES_DECLARED"):
+        if not hasattr(tsc, door):
+            return UNMEASURED, (f"прибор §37 не несёт двери {door!r}: имя модуля есть, "
+                                f"вердикта взять неоткуда")
     root = repo_root or REPO_ROOT
-    doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=False)
+    try:
+        doc = tsc.run(root=root, card_path=os.path.join(root, tsc.CARD_REL), write=False)
+    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+        return UNMEASURED, f"прибор §37 упал: {type(exc).__name__}: {exc}"
+    if not isinstance(doc, dict):
+        return UNMEASURED, (f"прибор §37 вернул {type(doc).__name__}, а не отчёт — "
+                            f"вердикт брать неоткуда")
+    section = str(doc.get("owner_section") or "")
+    if section != SCENARIO_SECTION:
+        return UNMEASURED, (
+            f"прибор объявляет предметом {section[:80]!r}, а критерий спрашивает про "
+            f"{SCENARIO_SECTION!r} — привязка не сходится, и считать его вердикт мерой "
+            f"этого критерия нельзя")
     if not doc.get("parity", {}).get("parsed", {}).get("measured"):
         return UNMEASURED, (f"паритет с карточкой не измерен: "
                             f"{doc.get('parity', {}).get('parsed', {}).get('reason')} — НЕ ИЗМЕРЕНО")
@@ -20757,7 +20837,14 @@ def _probe_owner_scenes_pass_and_discriminate(
     unmeasured = {n: r.get("reason") or r["tests"]["refs"] for n, r in rows.items()
                   if r.get("scene_kind") == UNMEASURED or r["tests"]["kind"] == UNMEASURED}
     if unmeasured:
-        return UNMEASURED, f"сцены или сверка тестов не измерены: {sorted(unmeasured)} — НЕ ИЗМЕРЕНО"
+        # ПРИЧИНА печатается, а не только НОМЕР сцены (ADR-1136). Прежняя строка
+        # собирала причины в `unmeasured` и печатала `sorted(unmeasured)` — то есть
+        # КЛЮЧИ, выбрасывая ровно то, ради чего словарь и строился: читатель сводки
+        # §50 видел «не измерены: ['11']» и не мог отличить одну дорогу к
+        # `unmeasured` от другой. Это тот же класс, что «число отсутствия
+        # публикуется и не читается никем» (ADR-851), только внутри одной функции.
+        named = "; ".join(f"Test {n}: {unmeasured[n]}" for n in sorted(unmeasured))
+        return UNMEASURED, f"сцены или сверка тестов не измерены: {named} — НЕ ИЗМЕРЕНО"
     bad: dict[str, list[str]] = {}
     for n, r in rows.items():
         why = []
@@ -24263,6 +24350,14 @@ _probe_persistence_and_anti_churn_gates_are_implemented.s50_criterion = \
     "Реализованы persistence и anti-churn gates."
 _probe_pre_trade_checks_are_implemented.s50_criterion = \
     "Реализованы pre-trade checks."
+#: ТРЕТИЙ член класса ADR-1133 (ADR-1136), и самый дешёвый из трёх: проба §37 жива с
+#: 11.11 ВМЕСТЕ со своей батареей — не хватало РОВНО этой строки. Одна и та же проба
+#: стои́т мерой §37 ТЗ и этого критерия §50 намеренно: §50 — сводка ТЗ, а не второй
+#: перечень требований, и заводить под неё вторую мерку значило бы развести две копии
+#: одного правила (ADR-220). Соседний §49 `No regression` отделён своей пробой, поэтому
+#: «scenario tests» здесь не означает «весь набор» репозитория.
+_probe_owner_scenes_pass_and_discriminate.s50_criterion = \
+    "Все scenario tests проходят."
 
 
 def probes_by_s50_criterion() -> dict:

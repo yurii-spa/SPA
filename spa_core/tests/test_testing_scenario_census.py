@@ -567,7 +567,16 @@ def test_probe_is_unmeasured_when_a_scene_raises(monkeypatch):
         raise RuntimeError("дверь упала")
     monkeypatch.setitem(T.SCENES, 3, _boom)
     status, why = CA.run_probe(PROBE, repo_root=_REPO)
-    assert status == CA.UNMEASURED and "'3'" in why
+    # УСИЛЕНО ADR-1136 (не ослаблено): прежде требовался только КЛЮЧ сцены
+    # (`"'3'" in why`), и этого было довольно, потому что проба печатала
+    # `sorted(unmeasured)` — то есть ключи, выбрасывая собранные причины. Теперь
+    # требуются ОБА: имя сцены И причина, иначе читатель сводки §50 не отличит
+    # одну дорогу к `unmeasured` от другой. Соседний тест того же файла уже
+    # требовал пару «Test 9 + причина» у `not_satisfied` — расхождение формы
+    # между двумя исходами одной пробы и было уликой.
+    assert status == CA.UNMEASURED
+    assert "Test 3" in why, why
+    assert "дверь упала" in why, why
 
 
 def test_probe_is_unmeasured_on_a_tree_without_the_card(tmp_path):
