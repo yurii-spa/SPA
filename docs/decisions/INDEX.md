@@ -266,6 +266,7 @@
 | ADR-1135 | ADR-1135 — Критерий §50 «Реализованы pre-trade checks» был БЕЗ МЕРКИ при живом приборе своего предмета (§27) | Accepted | [ADR-1135](ADR-1135-s50-pre-trade-checks-criterion-had-a-prober-but-no-probe.md) |
 | ADR-1136 | ADR-1136 — Критерий §50 «Все scenario tests проходят» был БЕЗ МЕРКИ при ЖИВОЙ, уже написанной пробе своего предмета (§37) | Accepted | [ADR-1136](ADR-1136-s50-scenario-tests-criterion-had-a-probe-but-no-declaration.md) |
 | ADR-1137 | ADR-1137 — Класс ADR-1133 исчерпан, насколько его видит калиброванная ось: остаток §50 есть РАБОТА, а не строка объявления | Accepted | [ADR-1137](ADR-1137-the-adr-1133-class-is-exhausted-as-far-as-a-calibrated-axis-sees.md) |
+| ADR-1138 | ADR-1138 — мера §50 «Сохранена совместимость с существующей Risk Policy» НАПИСАНА, а не найдена: класс дешёвых побед опровергнут со ВТОРОЙ стороны | Accepted | [ADR-1138](ADR-1138-s50-risk-policy-compatibility-measure-is-built-not-found.md) |
 
 ## Соглашения
 

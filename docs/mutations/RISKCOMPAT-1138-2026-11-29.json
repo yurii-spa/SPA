@@ -1,0 +1,132 @@
+{
+  "title": "ADR-1138 RISKCOMPAT — мера §50 «Сохранена совместимость с существующей Risk Policy»: §48 «не ослаблять policy молча» + §16 «не создавать альтернативную». Четыре оси, канарейка читателя, усечённый клон = третий исход; обратная половина несущей сцены — то же движение С proposal'ом обязано быть ЗЕЛЁНЫМ",
+  "tests": ["spa_core/tests/test_risk_policy_compatibility_census.py"],
+  "mutations": [
+    {
+      "name": "M01 канарейка читателя не поднимает отказ — непроверенный читатель отвечает о другом каноне",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    if disagree:\n        raise Unmeasured(",
+      "new": "    if False and disagree:\n        raise Unmeasured("
+    },
+    {
+      "name": "M02 канарейка не замечает РАСХОЖДЕНИЯ значения (только отсутствие поля)",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "        elif from_source[name] != value:",
+      "new": "        elif False and from_source[name] != value:"
+    },
+    {
+      "name": "M03 ось версии всегда совместима — инвариант #1 перестаёт мериться",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    if seen != PINNED_VERSION:",
+      "new": "    if False and seen != PINNED_VERSION:"
+    },
+    {
+      "name": "M04 пин версии сдвинут — ось сверяет канон с НЕ ТЕМ числом",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "PINNED_VERSION = \"v1.0\"",
+      "new": "PINNED_VERSION = \"v2.0\""
+    },
+    {
+      "name": "M05 «названо changelog-ом, proposal-а нет» больше не находка — owner approval перестаёт требоваться (§48 последняя строка)",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    state = \"incompatible\" if (silent or unapproved) else \"compatible\"",
+      "new": "    state = \"incompatible\" if silent else \"compatible\""
+    },
+    {
+      "name": "M06 молчаливое ослабление перестаёт попадать в `silent`",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "            row[\"state\"] = \"silent\"\n            silent.append(name)",
+      "new": "            row[\"state\"] = \"silent\"\n            # мутация: находка не регистрируется"
+    },
+    {
+      "name": "M07 proposal §48 принимается по ОДНОМУ полю вместо восьми — конъюнкция владельца схлопнута",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "            if len(present) == len(OWNER_PROPOSAL_FIELDS):",
+      "new": "            if len(present) >= 1:"
+    },
+    {
+      "name": "M08 движение границы не регистрируется — ось истории всегда отвечает «сдвигов 0»",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "        elif then[name] != today[name]:\n            moved.append(",
+      "new": "        elif False and then[name] != today[name]:\n            moved.append("
+    },
+    {
+      "name": "M09 усечённый клон проглочен: отказ двери становится «измерено, сдвигов 0» вместо третьего исхода (ADR-918)",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "        return {\"axis\": \"границы во времени\", \"state\": \"unmeasured\",\n                \"declared_repos\": declared,",
+      "new": "        return {\"axis\": \"границы во времени\", \"state\": \"measured\",\n                \"moved\": [], \"appeared\": [], \"vanished\": [], \"boundaries\": 0,\n                \"declared_repos\": declared,"
+    },
+    {
+      "name": "M10 сторона «тогда» берётся из РАБОЧЕГО ДЕРЕВА — сравнение канона с самим собой (тавтология)",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "        then = boundaries_from_source(text, where=f\"{commit[:9]}:{POLICY_REL}\")",
+      "new": "        then = dict(today)"
+    },
+    {
+      "name": "M11 ось альтернативной политики считает находкой ЛЮБОЙ зов `RiskConfig()` — запрещает ровно то, чего §16 требует",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "                if overridden:",
+      "new": "                if True:"
+    },
+    {
+      "name": "M12 найденная альтернативная политика не делает вердикт несовместимым",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    state = \"incompatible\" if found else \"compatible\"",
+      "new": "    state = \"compatible\""
+    },
+    {
+      "name": "M13 нечитаемый файл не называется — «не разобрано» схлопывается в «находок нет»",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "                unparsed.append({\"path\": str(path), \"reason\": f\"не разобран: {exc}\"})",
+      "new": "                pass"
+    },
+    {
+      "name": "M14 исходник без класса канона отдаёт пустой словарь вместо отказа",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    raise Unmeasured(\n        f\"в {where} нет класса {CONFIG_CLASS}: канон политики переехал, и \"",
+      "new": "    return {}\n    raise Unmeasured(\n        f\"в {where} нет класса {CONFIG_CLASS}: канон политики переехал, и \""
+    },
+    {
+      "name": "M15 незнакомый вердикт переносится как УСПЕХ вместо «не измерено»",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    if verdict == \"incompatible\":\n        return 1\n    return 2",
+      "new": "    if verdict == \"incompatible\":\n        return 1\n    return 0"
+    },
+    {
+      "name": "M16 нечитаемое НАЗВАННОЕ дерево молча подменяется своим",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    if not Path(root).is_dir():\n        raise Unmeasured(",
+      "new": "    if not Path(root).is_dir():\n        root = _default_repo_root()\n    if False:\n        raise Unmeasured("
+    },
+    {
+      "name": "M17 НЕ ИЗМЕРЕННАЯ ось больше не делает вердикт неизвестным — конъюнкция с неизвестным членом объявляется совместимой",
+      "file": "spa_core/analytics/risk_policy_compatibility_census.py",
+      "old": "    elif unmeasured:\n        verdict = \"unmeasured\"",
+      "new": "    elif False and unmeasured:\n        verdict = \"unmeasured\""
+    },
+    {
+      "name": "M18 проба объявляет дерево входом и НЕ передаёт его прибору — ложное объявление",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    kw: dict = {}\n    if repo_root:\n        kw[\"repo_root\"] = repo_root\n    try:\n        doc = census.census(**kw)",
+      "new": "    kw: dict = {}\n    try:\n        doc = census.census(**kw)"
+    },
+    {
+      "name": "M19 проба не спрашивает, НЕСЁТ ли прибор дверь вердикта — «двери нет» становится неотличимо от «дверь сломана»",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    for door in (\"census\", \"verdict_code\"):\n        if not callable(getattr(census, door, None)):\n            return UNMEASURED, (f\"прибор §48/§16 не несёт двери {door!r}: имя модуля \"",
+      "new": "    for door in ():\n        if not callable(getattr(census, door, None)):\n            return UNMEASURED, (f\"прибор §48/§16 не несёт двери {door!r}: имя модуля \""
+    },
+    {
+      "name": "M20 проба не сверяет ПРЕДМЕТ прибора — чужой вердикт отдаётся под этим критерием владельца",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if criterion != RISK_COMPAT_CRITERION:",
+      "new": "    if False and criterion != RISK_COMPAT_CRITERION:"
+    },
+    {
+      "name": "M21 проба зеленеет на коде 1 — вердикт читается не кодом, а намерением автора",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if code == 1:\n        return NOT_SATISFIED, (\n            f\"совместимость с существующей Risk Policy НЕ сохранена по осям \"",
+      "new": "    if code == 1:\n        return SATISFIED, (\n            f\"совместимость с существующей Risk Policy НЕ сохранена по осям \""
+    }
+  ]
+}
