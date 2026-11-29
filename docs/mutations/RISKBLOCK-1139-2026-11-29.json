@@ -1,0 +1,224 @@
+{
+ "title": "ADR-1139 RISKBLOCK — мера §50 «Разобраны 9 risk_policy_blocks»: пять осей (притязание приказа из слов владельца · популяция журнала · девять полей владельца на каждом событии · сам разбор · вердикт о Risk Policy). Популяция приказа УТРАЧЕНА кольцевым буфером, подстановка обязана быть НАПЕЧАТАНА; у несущей сцены есть ОБРАТНАЯ половина (день приказа есть ⇒ токен не требуется)",
+ "tests": [
+  "spa_core/tests/test_risk_block_breakdown_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 строка дня приказа не проверяется — прибор додумывает притязание",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not day:",
+   "new": "    if False and not day:"
+  },
+  {
+   "name": "M02 строка числа блокировок не проверяется",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not count:",
+   "new": "    if False and not count:"
+  },
+  {
+   "name": "M03 число блокировок зашито литералом прибора",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "\"count\": int(count.group(\"count\"))",
+   "new": "\"count\": 9"
+  },
+  {
+   "name": "M04 день приказа зашит литералом прибора",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "\"day\": day.group(\"day\")",
+   "new": "\"day\": \"2026-08-13\""
+  },
+  {
+   "name": "M05 популяция не фильтруется по дню приказа",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    on_day = [e for e in events if str(e.get(\"date\") or \"\")[:10] == day]",
+   "new": "    on_day = list(events)"
+  },
+  {
+   "name": "M06 день приказа ВСЕГДА объявляется утраченным",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if on_day:",
+   "new": "    if False and on_day:"
+  },
+  {
+   "name": "M07 пустой журнал не отличается от утраты дня",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not events:",
+   "new": "    if False and not events:"
+  },
+  {
+   "name": "M08 журнал не список принимается за популяцию",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not isinstance(artifact, list):",
+   "new": "    if False and not isinstance(artifact, list):"
+  },
+  {
+   "name": "M09 отсутствующий журнал читается как «блокировок не было» (первая редакция мутации ломала сборку — `_ = Unmeasured(...) from None` не выражение; дефект МОЕЙ мутации, перемерен в отдельном дереве)",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    except FileNotFoundError:\n        raise Unmeasured(\n            f\"журнала блокировок нет: {artifact_path} — предмета разбора нет, \"\n            f\"и это НЕ «блокировок не было»\") from None",
+   "new": "    except FileNotFoundError:\n        artifact = []"
+  },
+  {
+   "name": "M10 сторона-источник берётся по ПОЛОЖИТЕЛЬНОЙ дельте",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    source = sorted(p for p, v in delta.items() if v < -_MOVE_EPS)",
+   "new": "    source = sorted(p for p, v in delta.items() if v > _MOVE_EPS)"
+  },
+  {
+   "name": "M11 сумма хода считается по ВСЕМ дельтам, включая вывод",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    amount = round(sum(v for v in delta.values() if v > _MOVE_EPS), 2)",
+   "new": "    amount = round(sum(delta.values()), 2)"
+  },
+  {
+   "name": "M12 ветка «ход в записи не выражен» снята",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if source or destination:",
+   "new": "    if True:"
+  },
+  {
+   "name": "M13 неразобранное нарушение считается разобранным правилом",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        if parsed:",
+   "new": "        if True:"
+  },
+  {
+   "name": "M14 запись без нарушений не отличается от записи с нарушением",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not violations:",
+   "new": "    if False and not violations:"
+  },
+  {
+   "name": "M15 сравнение с пределом перестаёт быть СТРОГИМ",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        elif after > limit:",
+   "new": "        elif after >= limit:"
+  },
+  {
+   "name": "M16 названный предел с каноном не сверяется",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        canon_ok = abs(limit - float(canon_limit_pct)) < 1e-9",
+   "new": "        canon_ok = True"
+  },
+  {
+   "name": "M17 запись ниже предела объявляется верной блокировкой",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        else:\n            state = \"refuted\"\n            why = f\"{after}% МЕНЬШЕ предела {limit}%",
+   "new": "        else:\n            state = \"confirmed\"\n            why = f\"{after}% МЕНЬШЕ предела {limit}%"
+  },
+  {
+   "name": "M18 непрочитанный канон не мешает объявить блокировку верной",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "            if (canon or {}).get(\"state\") != \"measured\":",
+   "new": "            if False and (canon or {}).get(\"state\") != \"measured\":"
+  },
+  {
+   "name": "M19 канон читается из дерева ПРИБОРА, а не из названного (класс ADR-1127)",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    path = Path(root) / POLICY_REL",
+   "new": "    path = Path(_default_repo_root()) / POLICY_REL"
+  },
+  {
+   "name": "M20 ставка берётся за ЛЮБОЙ день серии — интерполяция под видом наблюдения",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "if isinstance(row, (list, tuple)) and len(row) >= 2 and str(row[0]) == day:",
+   "new": "if isinstance(row, (list, tuple)) and len(row) >= 2:"
+  },
+  {
+   "name": "M21 непронаблюдённая ставка не останавливает расчёт цены",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if missing:",
+   "new": "    if False and missing:"
+  },
+  {
+   "name": "M22 разбор, не назвавший событие, считается полным",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if missing_events:",
+   "new": "    if False and missing_events:"
+  },
+  {
+   "name": "M23 разбор, не назвавший поле владельца, считается полным",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if missing_fields:",
+   "new": "    if False and missing_fields:"
+  },
+  {
+   "name": "M24 молчаливая подстановка популяции разрешена",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if lost and not declares_substitution:",
+   "new": "    if False and not declares_substitution:"
+  },
+  {
+   "name": "M25 токен подстановки требуется ВСЕГДА — мерка судит токен, а не честность",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if lost and not declares_substitution:",
+   "new": "    if not declares_substitution:"
+  },
+  {
+   "name": "M26 отсутствие вердикта о Risk Policy не замечается",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not carries_verdict:",
+   "new": "    if False and not carries_verdict:"
+  },
+  {
+   "name": "M27 отсутствующий документ разбора объявляется полным",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        return {\"axis\": \"разбор\", \"state\": \"absent\", \"path\": str(path),",
+   "new": "        return {\"axis\": \"разбор\", \"state\": \"complete\", \"path\": str(path),"
+  },
+  {
+   "name": "M28 незнакомый вердикт прибора переносится как «разобрано»",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if verdict == \"not_broken_down\":\n        return 1\n    return 2",
+   "new": "    if verdict == \"not_broken_down\":\n        return 1\n    return 0"
+  },
+  {
+   "name": "M29 различные ходы считаются по СОБЫТИЯМ",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        distinct.add(move)",
+   "new": "        distinct.add((row[\"ts\"],))"
+  },
+  {
+   "name": "M30 улучшавший и ухудшавший ход не различаются",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "        if spread > 0:",
+   "new": "        if spread != 0:"
+  },
+  {
+   "name": "M31 названное дерево не проверяется на читаемость",
+   "file": "spa_core/analytics/risk_block_breakdown_census.py",
+   "old": "    if not root.is_dir():",
+   "new": "    if False and not root.is_dir():"
+  },
+  {
+   "name": "M32 проба не сверяет ПРЕДМЕТ прибора",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if criterion != RISK_BLOCK_CRITERION:",
+   "new": "    if False and criterion != RISK_BLOCK_CRITERION:"
+  },
+  {
+   "name": "M33 проба не спрашивает о дверях прибора",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for probe_door in (\"census\", \"verdict_code\"):\n        if not callable(getattr(census, probe_door, None)):",
+   "new": "    for probe_door in (\"census\", \"verdict_code\"):\n        if False and not callable(getattr(census, probe_door, None)):"
+  },
+  {
+   "name": "M34 проба принимает data_dir и НЕ передаёт его прибору",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        kw[\"data_dir\"] = data_dir\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, f\"прибор §5 упал",
+   "new": "        pass\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, f\"прибор §5 упал"
+  },
+  {
+   "name": "M35 проба принимает repo_root и НЕ передаёт его прибору",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    kw: dict = {}\n    if repo_root:\n        kw[\"repo_root\"] = repo_root\n    if data_dir:\n        kw[\"data_dir\"] = data_dir\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, f\"прибор §5 упал",
+   "new": "    kw: dict = {}\n    if repo_root:\n        pass\n    if data_dir:\n        kw[\"data_dir\"] = data_dir\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, f\"прибор §5 упал"
+  },
+  {
+   "name": "M36 незнакомый код прибора проба объявляет выполненным критерием",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return UNMEASURED, (f\"прибор §5 вернул код {code!r}, который не переносится в \"\n                        f\"вердикт критерия — молчать об этом нельзя\")",
+   "new": "    return SATISFIED, (f\"прибор §5 вернул код {code!r}, который не переносится в \"\n                        f\"вердикт критерия — молчать об этом нельзя\")"
+  }
+ ]
+}
