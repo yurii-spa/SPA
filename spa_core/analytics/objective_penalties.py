@@ -98,6 +98,18 @@ ENGINE = "objective_penalties_census"
 #: Слой советательный: ни одно число отсюда не гейтит исполнение (инв. #9).
 IS_ADVISORY = True
 
+#: Дословная строка, которой прибор объявляет СВОЙ предмет; она же едет в отчёт
+#: полем ``section``. Объявление нужно не для красоты: без него привязка «вердикт
+#: этого прибора есть мера критерия §50» держалась бы на ИМЕНИ МОДУЛЯ, а имя
+#: предмета не называет — прибор, переделанный под другой раздел ТЗ, молча отдал
+#: бы свой вердикт под чужим критерием владельца (ADR-1135, та же сверка у §22/§27).
+SECTION_HEAD = "§15 Portfolio optimization objective"
+
+#: Шкала сводного исхода. Живёт ЗДЕСЬ, а не внутри :func:`main`, потому что её
+#: обязаны читать ОБА потребителя — код возврата CLI и проба критерия §50; две
+#: копии одного правила расходятся молча (ADR-220, урок ADR-1135).
+VERDICT_CODES: Dict[str, int] = {"OK": 0, "FINDING": 1, "UNMEASURED": 2}
+
 # ---------------------------------------------------------------------------
 # ПАРИТЕТ со словарём родов §13 (ADR-956). Ввоз, а не копия.
 # ---------------------------------------------------------------------------
@@ -687,14 +699,24 @@ def probe_invariant_guard(repo_root: Optional[Path] = None) -> Dict[str, Any]:
 # Сборка отчёта.
 # ---------------------------------------------------------------------------
 
-def measure(data_dir: Optional[Path] = None) -> Dict[str, Any]:
+def measure(data_dir: Optional[Path] = None,
+            repo_root: Optional[Path] = None) -> Dict[str, Any]:
     """Отчёт переписи §15. `data_dir` принимается для единообразия секций.
 
     Живое `data/` этим прибором НЕ ЧИТАЕТСЯ: предмет — поведение целевой
     функции на ОБЪЯВЛЕННОЙ сцене, и подмешать туда снимок дня значило бы
     сделать ответ свойством дня, а не функции.
+
+    `repo_root` — дерево, у которого ось 3 спрашивает сторожа инв. #3. Это
+    ВХОД, а не константа: умолчание (дерево САМОГО модуля) печатается в отчёте
+    полем `invariant_guard.repo_root`, потому что молча ответить о чужом дереве
+    хуже ошибки (`.claude/rules/deployment.md`, § поправка #1031).
     """
+    # `section` ставится ЗДЕСЬ, до первой ветки отказа: предмет замера не
+    # зависит от того, удался он или нет, и отчёт без предмета читатель не
+    # смог бы привязать ни к одному критерию владельца.
     rep: Dict[str, Any] = {"status": "OK", "engine": ENGINE,
+                           "section": SECTION_HEAD,
                            "is_advisory": IS_ADVISORY}
     # Вход принят и НЕ ИСПОЛЬЗОВАН — это объявление, а не недосмотр: секции
     # отчёта зовутся с одной подписью, а предмет этого замера есть поведение
@@ -725,7 +747,7 @@ def measure(data_dir: Optional[Path] = None) -> Dict[str, Any]:
         rep["unmeasured"] = [why]
         rep["reason"] = why
         rep["headline"] = "НЕ ИЗМЕРЕНО: целевая функция не ввезена"
-        rep["invariant_guard"] = probe_invariant_guard()
+        rep["invariant_guard"] = probe_invariant_guard(repo_root)
         return rep
 
     terms, term_unmeasured = probe_penalties(tuner)
@@ -733,7 +755,7 @@ def measure(data_dir: Optional[Path] = None) -> Dict[str, Any]:
     rep["terms"] = terms
     rep["cap_boundary"] = probe_boundary_is_free(tuner)
     rep["cap_violation"] = probe_cap_violation(tuner)
-    rep["invariant_guard"] = probe_invariant_guard()
+    rep["invariant_guard"] = probe_invariant_guard(repo_root)
 
     by_kind: Dict[str, List[str]] = {}
     for t in terms:
@@ -793,6 +815,55 @@ def measure(data_dir: Optional[Path] = None) -> Dict[str, Any]:
     return rep
 
 
+def verdict_code(doc: Any) -> int:
+    """0 — §15 выполнен · 1 — находка · 2 — НЕ ИЗМЕРЕНО. ЕДИНСТВЕННАЯ дверь.
+
+    Три исхода различимы по инв. #17, и «не измерено» НИКОГДА не выдаётся за
+    успех. Порядок веток выбран fail-CLOSED:
+
+    * **любое `unmeasured`** — код **2**, даже если рядом лежат находки:
+      конъюнкция, у которой член неизвестен, НЕИЗВЕСТНА. Род `UNMEASURED` у
+      штрафа всегда приходит ПАРОЙ со строкой в этом списке (см.
+      :func:`probe_penalties`), поэтому отдельного обхода родов здесь нет —
+      вторая копия правила расходилась бы с первой молча;
+    * **`status` не `"OK"`** — код **2**. Сюда попадают и объявленный `SKIPPED`,
+      и любое незнакомое значение: «по построению одно из двух» мерой не
+      является (дословный урок ADR-1135);
+    * **разбор НЕПОЛОН** — код **2**: если строк родов меньше (или больше), чем
+      штрафов, объявленных §15, прибор не о шести штрафах отвечал, и считать
+      такой отчёт ответом о критерии нельзя;
+    * **находки** — код **1**;
+    * иначе — **0**.
+
+    ⚠️ **Это ОТЛИЧАЕТСЯ от прежнего поведения :func:`main`** (инв. #17,
+    изменение НАЗВАНО): там код возврата был `0 if status == "OK" else 2`, то
+    есть прибор выходил **УСПЕХОМ** при четырёх названных находках, и
+    «реализовано» было неотличимо от «своё слагаемое у одного штрафа из шести».
+    """
+    return VERDICT_CODES.get(verdict_name(doc), 2)
+
+
+def verdict_name(doc: Any) -> str:
+    """Имя сводного исхода. Читается ТОЛЬКО через :func:`verdict_code`.
+
+    Отделено от кода затем, чтобы шкала (`VERDICT_CODES`) осталась ДАННЫМИ, у
+    которых есть читатель: имя, которого в словаре нет, даёт **2**, а не
+    успех — то есть расхождение имени со шкалой само попадает в «не измерено».
+    """
+    if not isinstance(doc, dict):
+        return "UNMEASURED"
+    if doc.get("unmeasured"):
+        return "UNMEASURED"
+    if str(doc.get("status") or "") != "OK":
+        return "UNMEASURED"
+    terms = doc.get("terms")
+    if not isinstance(terms, list) or len(terms) != doc.get("penalties_declared"):
+        return "UNMEASURED"
+    if doc.get("findings"):
+        return "FINDING"
+    return "OK"
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     import argparse
 
@@ -800,13 +871,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         description="Перепись шести штрафов §15 целевой функции тюнера.")
     ap.add_argument("--data-dir", default=None,
                     help="принимается для единообразия; прибор живое data/ не читает")
+    ap.add_argument("--repo-root", default=None,
+                    help="дерево, у которого ось 3 спрашивает сторожа инв. #3 "
+                         "(умолчание — дерево самого модуля, оно ПЕЧАТАЕТСЯ)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
-    rep = measure(Path(args.data_dir) if args.data_dir else None)
+    rep = measure(Path(args.data_dir) if args.data_dir else None,
+                  Path(args.repo_root) if args.repo_root else None)
     if args.json:
         print(json.dumps(rep, ensure_ascii=False, indent=2))
-        return 0 if rep.get("status") == "OK" else 2
+        # Своей копии шкалы здесь НЕТ: код возврата CLI и вердикт критерия §50
+        # обязаны приходить из ОДНОЙ двери, иначе «тот же ответ» утверждалось бы
+        # про два разных правила (ADR-1135).
+        return verdict_code(rep)
 
     print(f"§15 Portfolio optimization objective — {rep.get('headline')}")
     for t in rep.get("terms", []):
@@ -828,7 +906,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"  НАХОДКА: {f}")
     for u in rep.get("unmeasured", []):
         print(f"  НЕ ИЗМЕРЕНО: {u}")
-    return 0 if rep.get("status") == "OK" else 2
+    return verdict_code(rep)
 
 
 if __name__ == "__main__":  # pragma: no cover

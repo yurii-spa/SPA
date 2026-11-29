@@ -268,6 +268,9 @@
 | ADR-1137 | ADR-1137 — Класс ADR-1133 исчерпан, насколько его видит калиброванная ось: остаток §50 есть РАБОТА, а не строка объявления | Accepted | [ADR-1137](ADR-1137-the-adr-1133-class-is-exhausted-as-far-as-a-calibrated-axis-sees.md) |
 | ADR-1138 | ADR-1138 — мера §50 «Сохранена совместимость с существующей Risk Policy» НАПИСАНА, а не найдена: класс дешёвых побед опровергнут со ВТОРОЙ стороны | Accepted | [ADR-1138](ADR-1138-s50-risk-policy-compatibility-measure-is-built-not-found.md) |
 | ADR-1139 | ADR-1139 — мера §50 «Разобраны 9 risk_policy_blocks» написана, а ПОПУЛЯЦИЯ ПРИКАЗА утрачена кольцевым буфером: это ИЗМЕРЕНО, а не предположено | Accepted | [ADR-1139](ADR-1139-s50-risk-block-breakdown-measure-and-the-lost-population.md) |
+| ADR-1140 | ADR-1140 — «ПРОВЕРЕНА формула Paper APY» ≠ «формула НАЗВАНА»: расчёт числа, которое владелец читает каждое утро, не сходится ни с его собственными входами, ни с показанной рядом аллокацией | Accepted | [ADR-1140](ADR-1140-cio-s50-paper-apy-formula-verified.md) |
+| ADR-1141 | ADR-1141 — §50 «Реализован deterministic portfolio optimization capability» был БЕЗ МЕРКИ при живом приборе своего предмета: ТРЕТИЙ член класса ADR-1133 | Accepted | [ADR-1141](ADR-1141-s50-deterministic-optimization-has-a-measure.md) |
+| ADR-1142 | ADR-1142 — Шаг 0a был ОБЯЗАТЕЛЬНЫМ в протоколе и НЕ НАЗВАН в промпте: в тот же день недоставленной лежала работа ДВУХ мёртвых сессий, и сторож называл обе | Accepted | [ADR-1142](ADR-1142-step-0a-verdict-did-not-reach-the-session.md) |
 
 ## Соглашения
 

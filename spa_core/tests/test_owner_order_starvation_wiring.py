@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from spa_core.tests import _step_0a_sandbox
+
 _REPO = Path(__file__).resolve().parents[2]
 _WRAPPER = _REPO / "scripts" / "agent_orchestrator.sh"
 _GUARD = _REPO / "scripts" / "check_owner_order_starvation.py"
@@ -58,6 +60,17 @@ def _sandbox(tmp_path: Path, guard_body: str | None) -> tuple[Path, Path]:
     # Claude, падают с `rc=2` и «can't open file … claude_run_with_timeout.py».
     shutil.copy2(_REPO / "scripts" / "claude_run_with_timeout.py",
                  root / "scripts" / "claude_run_with_timeout.py")
+
+    # ТРЕТЬЯ настоящая зависимость обёртки (ADR-1142, цикл #1288): с этого дня она зовёт
+    # шаг 0a и переводит его вердикт в префикс промпта. Довод тот же, что строкой выше:
+    # песочница обязана отражать зависимости обёртки, иначе она проверяет обёртку,
+    # которой нет. Обоснование правки теста (инв. #16): проверяемое поведение НЕ
+    # ослаблено — ни одно утверждение ниже не изменено, в путь добавлен реальный
+    # участник. Без этих строк обёртка уходит в ветку «скрипта нет» и печатает «ШАГ 0a
+    # НЕ ИЗМЕРЕН» ВСЕГДА, из-за чего `test_clean_verdict_does_not_pollute_the_prompt`
+    # и `test_finding_reaches_the_prompt` краснеют по причине, к голоданию не
+    # относящейся. Заглушка отвечает «всё доставлено» ⇒ префикс ПУСТ.
+    _step_0a_sandbox.install(root)
 
     fake_claude = tmp_path / "fake_claude.sh"
     fake_claude.write_text(

@@ -1,0 +1,36 @@
+{
+ "title": "ADR-1141 — §50 «Реализован deterministic portfolio optimization capability»: проба-перенос вердикта прибора §15 + ЕДИНСТВЕННАЯ дверь вердикта у прибора (цикл #1282)",
+ "measured_at": "2026-11-28",
+ "cycle": 1282,
+ "adr": "ADR-1141",
+ "tree": "/private/tmp/spa_c1282mut (ОТДЕЛЬНОЕ дерево, не дерево доставки)",
+ "run_1": {
+  "applied": 36,
+  "killed": 36,
+  "survived": 0,
+  "not_applied": 0,
+  "broke_build": 0,
+  "bytes": "до поправки адреса карточки слепоты"
+ },
+ "run_2_final_bytes": {
+  "applied": 36,
+  "killed": 36,
+  "survived": 0,
+  "not_applied": 0,
+  "broke_build": 0,
+  "why": "после прогона 1 файл card_acceptance.py тронут ОДНОЙ строкой докстринга (выдуманный до рождения адрес карточки); разница ИЗМЕРЕНА diff, а не памятью"
+ },
+ "anchor_uniqueness_checked_before_run": true,
+ "anchors_rejected_as_non_unique": {
+  "M07": 3,
+  "M15": 14
+ },
+ "baseline_failures": "контроль шума: код pytest 0, уже красных имён 0",
+ "window_after_run": "no_window (код 0) — прибор в дереве не держит ни одного файла",
+ "delivery_md5_after_run": {
+  "spa_core/analytics/objective_penalties.py": "8c57844edf0f987b8b2f40afbf85563b",
+  "spa_core/monitoring/card_acceptance.py": "a4798212c64da3403c685676b4f7d8ff",
+  "spa_core/tests/test_s50_deterministic_optimization_probe.py": "e5d005424873d6ff7dc133b2c24dc776"
+ },
+ "note": "ПЕРВЫЙ цикл за четырнадцать, где прогон 1 не оставил выжившей. Формы «проба требует ИСХОД, а не ПРИЧИНУ» и «глушитель на МОЛЧАЩЕЙ двери» стояли в заказе G1107 п. 3 ДО написания сцен — исполненный заказ, а не удача."
+}

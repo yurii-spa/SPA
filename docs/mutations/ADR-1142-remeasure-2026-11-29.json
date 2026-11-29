@@ -1,0 +1,30 @@
+{
+ "title": "ADR-1142 ПЕРЕМЕР выживших: M15 после починки тавтологичной сцены + M05 после перевода размера сцены на литерал + M04' (настоящая мутация вместо моего no-op)",
+ "tests": ["spa_core/tests/test_step_0a_reaches_the_prompt.py"],
+ "mutations": [
+  {
+   "name": "M15 команда полного отчёта исчезла из префикса (ПЕРЕМЕР после починки сцены)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "FULL_REPORT_CMD = \"python3 scripts/check_undelivered_work.py\"",
+   "new": "FULL_REPORT_CMD = \"\"  # МУТАЦИЯ: читать отчёт нечем"
+  },
+  {
+   "name": "M05 усечение списка перестало называться (ПЕРЕМЕР после перевода размера сцены на литерал)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        tail = (f\"; ещё {hidden} путь(ей) НЕ ПОКАЗАНО — полный отчёт: {FULL_REPORT_CMD}\"\n                if hidden else \"\")",
+   "new": "        tail = \"\"  # МУТАЦИЯ: молча обрезанный список"
+  },
+  {
+   "name": "M05б порог показа путей поднят — сцена, считающая размер ОТ него, не заметила бы",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "NAMED_PATHS = 8",
+   "new": "NAMED_PATHS = 64  # МУТАЦИЯ: порог поднят"
+  },
+  {
+   "name": "M04' нечитаемый отчёт даёт ПУСТОЙ префикс (настоящая мутация взамен моего no-op `\"\" or X`)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    if isinstance(doc_or_error, NotMeasured):\n        return (f\"ШАГ 0a НЕ ИЗМЕРЕН (код {rc}): {doc_or_error}.",
+   "new": "    if isinstance(doc_or_error, NotMeasured):\n        return \"\"\n    if False:\n        return (f\"ШАГ 0a НЕ ИЗМЕРЕН (код {rc}): {doc_or_error}."
+  }
+ ]
+}

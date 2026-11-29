@@ -1,0 +1,224 @@
+{
+ "title": "ADR-1141 — §50 «Реализован deterministic portfolio optimization capability»: проба-перенос вердикта прибора §15 + ЕДИНСТВЕННАЯ дверь вердикта у прибора (цикл #1282)",
+ "tests": [
+  "spa_core/tests/test_s50_deterministic_optimization_probe.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 перенос кода 0 читается как находка (satisfied ↔ not_satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if code == 0:\n        return SATISFIED, (\n            f\"все {declared} штрафов §15 входят в целевую функцию СВОИМ слагаемым, \"",
+   "new": "    if code == 0:\n        return NOT_SATISFIED, (\n            f\"все {declared} штрафов §15 входят в целевую функцию СВОИМ слагаемым, \""
+  },
+  {
+   "name": "M02 третий исход схлопнут в находку (код 2 → not_satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"прибор §15 отказался мерить: \"",
+   "new": "        return NOT_SATISFIED, (f\"прибор §15 отказался мерить: \""
+  },
+  {
+   "name": "M03 находка читается как выполнение (код 1 → satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return NOT_SATISFIED, (\n            f\"deterministic portfolio optimization §15 реализован НЕ ПОЛНОСТЬЮ: \"",
+   "new": "        return SATISFIED, (\n            f\"deterministic portfolio optimization §15 реализован НЕ ПОЛНОСТЬЮ: \""
+  },
+  {
+   "name": "M04 код вне словаря читается как успех (fail-OPEN)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return UNMEASURED, (f\"прибор §15 вернул код {code!r}, который не переносится в \"",
+   "new": "    return SATISFIED, (f\"прибор §15 вернул код {code!r}, который не переносится в \""
+  },
+  {
+   "name": "M05 сверка предмета снята — чужой раздел ТЗ отдаёт вердикт под этим критерием",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if section != OBJECTIVE_SECTION:",
+   "new": "    if False:  # МУТАЦИЯ: сверка предмета снята"
+  },
+  {
+   "name": "M06 сверка предмета тавтологична (сравнение само с собой)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    section = str(doc.get(\"section\") or \"\")\n    if section != OBJECTIVE_SECTION:",
+   "new": "    section = str(doc.get(\"section\") or \"\")\n    if section != section:  # МУТАЦИЯ: тавтология"
+  },
+  {
+   "name": "M07 расхождение предмета объявлено находкой, а не «не измерено»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            f\"про {OBJECTIVE_SECTION!r} — привязка не сходится, и считать его вердикт \"\n            f\"мерой этого критерия нельзя\")\n\n    if doc.get(\"data_dir_read\"):\n        return UNMEASURED, (",
+   "new": "            f\"про {OBJECTIVE_SECTION!r} — привязка не сходится, и считать его вердикт \"\n            f\"мерой этого критерия нельзя\")\n\n    if doc.get(\"data_dir_read\"):\n        return NOT_SATISFIED, (  # МУТАЦИЯ: чтение живого data/ — находка"
+  },
+  {
+   "name": "M08 отказ на «прибор прочитал живое data/» снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if doc.get(\"data_dir_read\"):",
+   "new": "    if False:  # МУТАЦИЯ: претензия о дереве данных не проверяется"
+  },
+  {
+   "name": "M09 расхождение предмета прочитано как находка (вердикт вместо «не измерено»)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if section != OBJECTIVE_SECTION:\n        return UNMEASURED, (",
+   "new": "    if section != OBJECTIVE_SECTION:\n        return NOT_SATISFIED, (  # МУТАЦИЯ"
+  },
+  {
+   "name": "M10 дверь verdict_code исключена из проверки наличия",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for door in (\"measure\", \"verdict_code\"):",
+   "new": "    for door in (\"measure\",):  # МУТАЦИЯ: дверь вердикта не спрашивается"
+  },
+  {
+   "name": "M11 дверь measure исключена из проверки наличия",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for door in (\"measure\", \"verdict_code\"):\n        if not callable(getattr(census, door, None)):",
+   "new": "    for door in (\"verdict_code\",):  # МУТАЦИЯ: дверь замера не спрашивается\n        if not callable(getattr(census, door, None)):"
+  },
+  {
+   "name": "M12 отсутствующая дверь объявлена находкой, а не «не измерено»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            return UNMEASURED, (f\"прибор §15 не несёт двери {door!r}: имя модуля есть, \"",
+   "new": "            return NOT_SATISFIED, (f\"прибор §15 не несёт двери {door!r}: имя модуля есть, \""
+  },
+  {
+   "name": "M13 невозможность ввоза объявлена находкой, а не «не измерено»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"прибор §15 {OBJECTIVE_PENALTIES_MODULE!r} не ввозится: \"",
+   "new": "        return NOT_SATISFIED, (f\"прибор §15 {OBJECTIVE_PENALTIES_MODULE!r} не ввозится: \""
+  },
+  {
+   "name": "M14 падение прибора объявлено находкой, а не «не измерено»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, f\"прибор §15 упал: {type(exc).__name__}: {exc}\"",
+   "new": "        return NOT_SATISFIED, f\"прибор §15 упал: {type(exc).__name__}: {exc}\""
+  },
+  {
+   "name": "M15 не-отчёт принят за отчёт (сообщение о типе недостижимо)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"прибор §15 вернул {type(doc).__name__}, а не отчёт — \"",
+   "new": "        return SATISFIED, (f\"прибор §15 вернул {type(doc).__name__}, а не отчёт — \""
+  },
+  {
+   "name": "M16 падение двери вердикта неотличимо от падения прибора",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"дверь вердикта прибора §15 упала: \"",
+   "new": "        return UNMEASURED, (f\"прибор §15 упал: \""
+  },
+  {
+   "name": "M17 глушитель stdout снят — окно прибора течёт в столбцы сводки",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        with contextlib.redirect_stdout(sink):\n            doc = census.measure(**({\"repo_root\": repo_root} if repo_root else {}))",
+   "new": "        with contextlib.nullcontext(sink):  # МУТАЦИЯ: глушитель снят\n            doc = census.measure(**({\"repo_root\": repo_root} if repo_root else {}))"
+  },
+  {
+   "name": "M18 глушитель накрыл и stderr — настоящий отказ спрятан",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        with contextlib.redirect_stdout(sink):\n            doc = census.measure(",
+   "new": "        with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):\n            doc = census.measure("
+  },
+  {
+   "name": "M19 названное дерево до прибора НЕ доходит",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            doc = census.measure(**({\"repo_root\": repo_root} if repo_root else {}))",
+   "new": "            doc = census.measure()  # МУТАЦИЯ: дерево не передаётся"
+  },
+  {
+   "name": "M20 названное дерево подставлено под чужим именем входа",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            doc = census.measure(**({\"repo_root\": repo_root} if repo_root else {}))",
+   "new": "            doc = census.measure(**({\"data_dir\": repo_root} if repo_root else {}))"
+  },
+  {
+   "name": "M21 «своё слагаемое» считается по чужому роду",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    own = _named(\"charged_named\")",
+   "new": "    own = _named(\"not_charged\")  # МУТАЦИЯ: чужой род"
+  },
+  {
+   "name": "M22 род «входа у двери нет вовсе» выпал из пояснения",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "                            (\"no_input_door\", \"сказать НЕЧЕМ (входа у двери нет вовсе)\"),",
+   "new": "                            # МУТАЦИЯ: род no_input_door не называется"
+  },
+  {
+   "name": "M23 слепой сторож инв. #3 в пояснении не называется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if guard.get(\"blind_to\"):",
+   "new": "        if False:  # МУТАЦИЯ: слепота сторожа не называется"
+  },
+  {
+   "name": "M24 «риск внутри потолка бесплатен» в пояснении не называется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if (doc.get(\"cap_boundary\") or {}).get(\"risk_inside_the_cap_is_free\"):",
+   "new": "        if False:  # МУТАЦИЯ: бесплатный риск не называется"
+  },
+  {
+   "name": "M25 неполный разбор как причина «не измерено» не называется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if len(terms) != declared:\n            why.append(f\"разбор НЕПОЛОН: строк родов {len(terms)} при объявленных \"",
+   "new": "        if False:  # МУТАЦИЯ: неполный разбор не называется\n            why.append(f\"разбор НЕПОЛОН: строк родов {len(terms)} при объявленных \""
+  },
+  {
+   "name": "M26 «не измерено» у прибора перебивается находкой (порядок веток сломан)",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    if doc.get(\"unmeasured\"):\n        return \"UNMEASURED\"",
+   "new": "    if False:  # МУТАЦИЯ: список «не измерено» не смотрится\n        return \"UNMEASURED\""
+  },
+  {
+   "name": "M27 незнакомый статус разбора читается как успех",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    if str(doc.get(\"status\") or \"\") != \"OK\":\n        return \"UNMEASURED\"",
+   "new": "    if False:  # МУТАЦИЯ: статус разбора не смотрится\n        return \"UNMEASURED\""
+  },
+  {
+   "name": "M28 неполный разбор родов читается как ответ о шести штрафах",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    if not isinstance(terms, list) or len(terms) != doc.get(\"penalties_declared\"):\n        return \"UNMEASURED\"",
+   "new": "    if False:  # МУТАЦИЯ: полнота разбора не смотрится\n        return \"UNMEASURED\""
+  },
+  {
+   "name": "M29 находка читается как выполнение критерия",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    if doc.get(\"findings\"):\n        return \"FINDING\"",
+   "new": "    if False:  # МУТАЦИЯ: находки не смотрятся\n        return \"FINDING\""
+  },
+  {
+   "name": "M30 имя вне шкалы читается как успех (умолчание словаря)",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    return VERDICT_CODES.get(verdict_name(doc), 2)",
+   "new": "    return VERDICT_CODES.get(verdict_name(doc), 0)  # МУТАЦИЯ: fail-OPEN"
+  },
+  {
+   "name": "M31 не-отчёт у двери вердикта читается как успех",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    if not isinstance(doc, dict):\n        return \"UNMEASURED\"",
+   "new": "    if not isinstance(doc, dict):\n        return \"OK\"  # МУТАЦИЯ: мусор читается успехом"
+  },
+  {
+   "name": "M32 main() вернул ВТОРУЮ копию шкалы (прежнее поведение до ADR-1141)",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    for u in rep.get(\"unmeasured\", []):\n        print(f\"  НЕ ИЗМЕРЕНО: {u}\")\n    return verdict_code(rep)",
+   "new": "    for u in rep.get(\"unmeasured\", []):\n        print(f\"  НЕ ИЗМЕРЕНО: {u}\")\n    return 0 if rep.get(\"status\") == \"OK\" else 2  # МУТАЦИЯ: вторая копия шкалы"
+  },
+  {
+   "name": "M33 режим --json держит свою копию шкалы",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "        return verdict_code(rep)\n\n    print(f\"§15 Portfolio optimization objective",
+   "new": "        return 0 if rep.get(\"status\") == \"OK\" else 2  # МУТАЦИЯ\n\n    print(f\"§15 Portfolio optimization objective"
+  },
+  {
+   "name": "M34 предмет в отчёт не кладётся — привязка держится на имени модуля",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    rep: Dict[str, Any] = {\"status\": \"OK\", \"engine\": ENGINE,\n                           \"section\": SECTION_HEAD,",
+   "new": "    rep: Dict[str, Any] = {\"status\": \"OK\", \"engine\": ENGINE,\n                           # МУТАЦИЯ: предмет не объявлен"
+  },
+  {
+   "name": "M35 предмет объявлен ЧУЖИМ разделом ТЗ",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "SECTION_HEAD = \"§15 Portfolio optimization objective\"",
+   "new": "SECTION_HEAD = \"§13 Transaction economics\"  # МУТАЦИЯ: чужой раздел"
+  },
+  {
+   "name": "M36 дерево сторожа инв. #3 снова константа, вход не доходит",
+   "file": "spa_core/analytics/objective_penalties.py",
+   "old": "    rep[\"invariant_guard\"] = probe_invariant_guard(repo_root)\n\n    by_kind",
+   "new": "    rep[\"invariant_guard\"] = probe_invariant_guard()  # МУТАЦИЯ: вход не доходит\n\n    by_kind"
+  }
+ ]
+}

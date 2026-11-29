@@ -241,6 +241,50 @@ else
 выбором задачи. Вывод сторожа: $STARVE_OUT. "
 fi
 
+# ── ШАГ 0a — «объявил → доставил?» ДОХОДИТ ДО СЕССИИ (ADR-1142, цикл #1288) ──
+# Та же форма, что у шага 0a-ГОЛОД выше, и тот же урок: сторож доставлен, покрыт тестами
+# и отвечает ВЕРНО, а вызывающего в ЕДИНСТВЕННОМ месте, которое сессия читает — в
+# ПРОМПТЕ, — у него не было. Мест объявления шага цикла ДВА (этот файл и
+# docs/ORCHESTRATOR_PROTOCOL.md), и по шагу 0a они РАСХОДИЛИСЬ: документ называл его
+# «ОБЯЗАТЕЛЬНО, до выбора задачи», промпт не называл вовсе.
+#
+# Цена замерена 29.11: НЕДОСТАВЛЕННОЙ лежала работа ДВУХ мёртвых сессий сразу —
+# cycle-26651 (#1287, мера §50 «Проверена формула Paper APY», 12 файлов) и cycle-43938
+# (#1282, мера §50 «deterministic portfolio optimization»). Шаг 0a называл обе поимённо
+# и выходил кодом 2. Спрашивать его было некому.
+#
+# Fail-CLOSED в обе стороны. Классификация вынесена в scripts/lib/undelivered_prefix.py,
+# потому что по КОДУ ВОЗВРАТА находку узнать нельзя: у шага 0a код 2 («что-то не
+# измерено») ПЕРЕБИВАЕТ код 1 («есть находки»), и 29.11 он вышел двойкой, НЕСЯ 17
+# находок. Классификатор, читающий только код, назвал бы это «НЕ ИЗМЕРЕНО» — то есть
+# подменил бы найденную потерянную работу третьим исходом. Поэтому читается --json.
+# Классификатор ВСЕГДА выходит нулём: ненулевой код обёртка прочла бы как свою поломку.
+# Нет скрипта либо нет классификатора (прод-дерево отстаёт от origin по построению) —
+# «НЕ ИЗМЕРЕНО» в промпт, а не тишина: тишина читается как «всё доставлено».
+# Цена шага замерена 29.11: ~82 с на 116 рабочих деревьях (0,6 % такта 14400 с).
+UNDELIVERED_PY="$REPO_ROOT/scripts/check_undelivered_work.py"
+UNDELIVERED_LIB="$REPO_ROOT/scripts/lib/undelivered_prefix.py"
+# Шаблон с XXXXXX и полным путём — одна форма для BSD (Mac) и GNU (Linux) mktemp; та же
+# ловушка, что у записи пульта выше: `mktemp -t spa_undelivered` без X'ов на GNU — отказ
+# «too few X's», путь выходит ПУСТЫМ, перенаправление молча падает, и префикс исчезает.
+UNDELIVERED_JSON="$(mktemp "${TMPDIR:-/tmp}/spa_undelivered.XXXXXX")"
+UNDELIVERED_PREFIX=""
+if [ -z "$UNDELIVERED_JSON" ] || [ ! -f "$UNDELIVERED_JSON" ]; then
+    UNDELIVERED_PREFIX="ШАГ 0a НЕ ИЗМЕРЕН: mktemp не дал файла под отчёт — спросить шаг 0a \
+было нечем. Это НЕ «вся работа прошлых циклов доставлена»: python3 scripts/check_undelivered_work.py. "
+elif [ ! -f "$UNDELIVERED_PY" ] || [ ! -f "$UNDELIVERED_LIB" ]; then
+    UNDELIVERED_PREFIX="ШАГ 0a НЕ ИЗМЕРЕН: нет $UNDELIVERED_PY либо $UNDELIVERED_LIB \
+(прод-дерево отстало от origin). Это НЕ «вся работа прошлых циклов доставлена» — спроси \
+дерево руками ДО выбора задачи. "
+else
+    "$PYTHON" "$UNDELIVERED_PY" --json > "$UNDELIVERED_JSON" 2>>"$LOG"
+    UNDELIVERED_RC=$?
+    UNDELIVERED_PREFIX="$("$PYTHON" "$UNDELIVERED_LIB" --rc "$UNDELIVERED_RC" \
+                            --report "$UNDELIVERED_JSON" 2>>"$LOG")"
+    echo "[$(ts)] undelivered(rc=$UNDELIVERED_RC): ${UNDELIVERED_PREFIX:-(находок нет, всё измерено)}" >> "$LOG"
+fi
+rm -f "$UNDELIVERED_JSON"
+
 # ── ARMED: run one headless GOVERNED-AUTONOMY cycle ─────────────────────────
 # ── РАЗБОР ВХОДЯЩИХ до сессии (ADR-154 §3, 27.10) ─────────────────────────────
 # Детерминированный отчёт без правки карточек: тип · готовность (объявлена проверка) · дубли.
@@ -250,7 +294,7 @@ TRIAGE_PREFIX="$( ( "$PYTHON" -m spa_core.owner_queue.triage \
                      --out "$REPO_ROOT/data/inbox_triage.json" ) 2>>"$LOG" )"
 echo "[$(ts)] triage: ${TRIAGE_PREFIX:-(нет вывода)}" >> "$LOG"
 
-PROMPT="${COCKPIT_PREFIX}${STARVE_PREFIX}${TRIAGE_PREFIX}Ты — оркестратор SPA под НОВЫМ протоколом «управляемая автономия» (owner-approved 2026-07-15). \
+PROMPT="${COCKPIT_PREFIX}${STARVE_PREFIX}${UNDELIVERED_PREFIX}${TRIAGE_PREFIX}Ты — оркестратор SPA под НОВЫМ протоколом «управляемая автономия» (owner-approved 2026-07-15). \
 Исполни ПОЛНОСТЬЮ docs/ORCHESTRATOR_PROTOCOL.md за один цикл, включая раздел «Автономный рабочий мандат»: \
 (1) прочитай docs/STATE.md + docs/decisions/INDEX.md + docs/SYSTEM_BRIEFING.md + свежие data/session_changes.jsonl, \
 затем ОБЯЗАТЕЛЬНО python3 scripts/consume_office_reports.py (ADR-066: офис+сторож архитектуры в контекст, \

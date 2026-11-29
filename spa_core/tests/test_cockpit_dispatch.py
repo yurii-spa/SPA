@@ -31,6 +31,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from spa_core.tests import _step_0a_sandbox
+
 import pytest
 
 from spa_core.monitoring import card_acceptance as ca
@@ -313,6 +315,11 @@ def _wrapper_sandbox(tmp_path: Path, dispatch_rc: int, gnu_mktemp: bool = False)
     (root / "scripts" / "lib").mkdir(parents=True)
     shutil.copy2(_REPO / "scripts" / "lib" / "starvation_verdict.sh", root / "scripts" / "lib")
     shutil.copy2(_REPO / "scripts" / "claude_run_with_timeout.py", root / "scripts")
+    # Шаг 0a — зависимость обёртки с ADR-1142; песочница обязана её отражать, иначе
+    # обёртка печатает «ШАГ 0a НЕ ИЗМЕРЕН» всегда и утверждение «промпт не тронут»
+    # краснеет по причине, к пульту не относящейся. Утверждения теста НЕ изменены
+    # (инв. #16): добавлен реальный участник пути.
+    _step_0a_sandbox.install(root)
     guard = root / "scripts" / "check_owner_order_starvation.py"
     guard.write_text("print('\\u2705 голодающих critical-приказов владельца (>24ч) не найдено')\n")
     pkg = root / "spa_core" / "owner_queue"

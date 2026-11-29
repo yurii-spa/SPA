@@ -1,0 +1,143 @@
+{
+ "title": "ADR-1142 — шаг 0a ДОХОДИТ ДО СЕССИИ: классификатор вердикта + проводка в промпт обёртки (цикл #1288)",
+ "tests": [
+  "spa_core/tests/test_step_0a_reaches_the_prompt.py",
+  "spa_core/tests/test_owner_order_starvation_wiring.py",
+  "spa_core/tests/test_starvation_verdict_classification.py",
+  "spa_core/tests/test_cockpit_dispatch.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 вердикт судится по КОДУ: при коде 2 находка исчезает (сердце ADR-1142)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    parts: List[str] = []\n    if rows:",
+   "new": "    parts: List[str] = []\n    if rows and code != 2:  # МУТАЦИЯ: судим по коду"
+  },
+  {
+   "name": "M02 отсутствие раздела находок читается как ноль находок",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        if not isinstance(doc.get(s), list):\n            out.append(s)",
+   "new": "        if False:  # МУТАЦИЯ: пропуск раздела перестал быть третьим исходом\n            out.append(s)"
+  },
+  {
+   "name": "M03 не-находка (`nowhere`) зачтена за недоставленную работу",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "FINDING_SECTIONS = (\"findings\", \"orphan_registrations\")",
+   "new": "FINDING_SECTIONS = (\"findings\", \"orphan_registrations\", \"nowhere\", \"dropped\", \"fresh\", \"deleted_on_origin\")"
+  },
+  {
+   "name": "M04 нечитаемый отчёт перестал быть третьим исходом (молчание = «всё доставлено»)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    if isinstance(doc_or_error, NotMeasured):\n        return (f\"ШАГ 0a НЕ ИЗМЕРЕН (код {rc}): {doc_or_error}.",
+   "new": "    if isinstance(doc_or_error, NotMeasured):\n        return \"\" or (f\"ШАГ 0a НЕ ИЗМЕРЕН (код {rc}): {doc_or_error}."
+  },
+  {
+   "name": "M04б нечитаемый отчёт даёт ПУСТОЙ префикс",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "                f\"{FULL_REPORT_CMD}. \")\n    doc = doc_or_error",
+   "new": "                f\"{FULL_REPORT_CMD}. \") and \"\"\n    doc = doc_or_error"
+  },
+  {
+   "name": "M05 усечение списка перестало называться",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        tail = (f\"; ещё {hidden} путь(ей) НЕ ПОКАЗАНО — полный отчёт: {FULL_REPORT_CMD}\"\n                if hidden else \"\")",
+   "new": "        tail = \"\"  # МУТАЦИЯ: молча обрезанный список"
+  },
+  {
+   "name": "M06 своё и чужое «не измерено» сложены в одно число",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    return len(rows), sibling, sample",
+   "new": "    return len(rows) + sibling, 0, sample  # МУТАЦИЯ: числа склеены"
+  },
+  {
+   "name": "M07 чистый вердикт засоряет промпт (находка перестаёт быть сигналом)",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        return \"\"\n    return \". \".join(parts) + \". \"",
+   "new": "        return \"ШАГ 0a: всё доставлено. \"  # МУТАЦИЯ\n    return \". \".join(parts) + \". \""
+  },
+  {
+   "name": "M08 классификатор выходит НЕнулевым — обёртка прочтёт это как свою поломку",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    sys.stdout.write(prefix(args.rc, doc))",
+   "new": "    sys.stdout.write(prefix(args.rc, doc))\n    if isinstance(doc, NotMeasured):\n        return 2  # МУТАЦИЯ"
+  },
+  {
+   "name": "M09 пустой отчёт объявлен чистым вердиктом",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    if not raw.strip():\n        raise NotMeasured(\"отчёт шага 0a ПУСТ",
+   "new": "    if not raw.strip():\n        raw = '{\"findings\":[],\"orphan_registrations\":[],\"unmeasured\":[],\"sibling_clones\":[]}'\n    if False:\n        raise NotMeasured(\"отчёт шага 0a ПУСТ"
+  },
+  {
+   "name": "M10 нечисловой код возврата больше не ловится",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    except (TypeError, ValueError):\n        return (f\"ШАГ 0a НЕ ИЗМЕРЕН: код возврата {rc!r} не число",
+   "new": "    except (TypeError,):\n        return (f\"ШАГ 0a НЕ ИЗМЕРЕН: код возврата {rc!r} не число"
+  },
+  {
+   "name": "M11 нечитаемый отчёт не называет СВОЙ путь",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "            raise NotMeasured(f\"отчёт {report_path} не прочитан: {exc}\") from exc",
+   "new": "            raise NotMeasured(\"отчёт не прочитан\") from exc  # МУТАЦИЯ: путь не назван"
+  },
+  {
+   "name": "M12 находка не называет сессию-владельца работы",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        listed = \" · \".join(f\"{p} [{st}, {s}]\" for s, p, st in named)",
+   "new": "        listed = \" · \".join(f\"{p} [{st}]\" for s, p, st in named)  # МУТАЦИЯ"
+  },
+  {
+   "name": "M13 чужой клон, не измеренный ЦЕЛИКОМ, перестал считаться",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "        if str(s.get(\"state\") or \"\") != \"measured\":\n            sibling += 1",
+   "new": "        if False:  # МУТАЦИЯ: нечитаемый клон молча зачтён за измеренный\n            sibling += 1"
+  },
+  {
+   "name": "M14 отчёт-не-объект больше не отказ",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "    if not isinstance(doc, dict):\n        raise NotMeasured(f\"отчёт шага 0a не объект",
+   "new": "    if False:\n        raise NotMeasured(f\"отчёт шага 0a не объект"
+  },
+  {
+   "name": "M15 команда полного отчёта исчезла из префикса",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "FULL_REPORT_CMD = \"python3 scripts/check_undelivered_work.py\"",
+   "new": "FULL_REPORT_CMD = \"\"  # МУТАЦИЯ: читать отчёт нечем"
+  },
+  {
+   "name": "M16 причина «не измерено» не доезжает до промпта",
+   "file": "scripts/lib/undelivered_prefix.py",
+   "old": "            + (f\" (образец: {un_sample})\" if un_sample else \"\")",
+   "new": "            + \"\"  # МУТАЦИЯ: причина потеряна"
+  },
+  {
+   "name": "M17 префикс шага 0a снят из промпта — вердикт до сессии не доходит",
+   "file": "scripts/agent_orchestrator.sh",
+   "old": "PROMPT=\"${COCKPIT_PREFIX}${STARVE_PREFIX}${UNDELIVERED_PREFIX}${TRIAGE_PREFIX}",
+   "new": "PROMPT=\"${COCKPIT_PREFIX}${STARVE_PREFIX}${TRIAGE_PREFIX}"
+  },
+  {
+   "name": "M18 шаблон mktemp без XXX — на GNU coreutils отказ, путь пуст, префикс исчезает",
+   "file": "scripts/agent_orchestrator.sh",
+   "old": "UNDELIVERED_JSON=\"$(mktemp \"${TMPDIR:-/tmp}/spa_undelivered.XXXXXX\")\"",
+   "new": "UNDELIVERED_JSON=\"$(mktemp -t spa_undelivered)\""
+  },
+  {
+   "name": "M19 отсутствие сторожа молчит вместо «НЕ ИЗМЕРЕНО»",
+   "file": "scripts/agent_orchestrator.sh",
+   "old": "    UNDELIVERED_PREFIX=\"ШАГ 0a НЕ ИЗМЕРЕН: нет $UNDELIVERED_PY либо $UNDELIVERED_LIB \\\n(прод-дерево отстало от origin). Это НЕ «вся работа прошлых циклов доставлена» — спроси \\\nдерево руками ДО выбора задачи. \"",
+   "new": "    UNDELIVERED_PREFIX=\"\"  # МУТАЦИЯ: молчание читается как «всё доставлено»"
+  },
+  {
+   "name": "M20 порядок префиксов: шаг 0a встал ПЕРЕД голоданием",
+   "file": "scripts/agent_orchestrator.sh",
+   "old": "${STARVE_PREFIX}${UNDELIVERED_PREFIX}${TRIAGE_PREFIX}",
+   "new": "${UNDELIVERED_PREFIX}${STARVE_PREFIX}${TRIAGE_PREFIX}"
+  },
+  {
+   "name": "M21 песочница подменяет КЛАССИФИКАТОР — сцены стали бы свойством заглушки",
+   "file": "spa_core/tests/_step_0a_sandbox.py",
+   "old": "    shutil.copy2(_REPO / \"scripts\" / \"lib\" / \"undelivered_prefix.py\",\n                 root / \"scripts\" / \"lib\" / \"undelivered_prefix.py\")",
+   "new": "    (root / \"scripts\" / \"lib\" / \"undelivered_prefix.py\").write_text(\n        \"import sys\\nsys.exit(0)\\n\", encoding=\"utf-8\")  # МУТАЦИЯ"
+  }
+ ]
+}
