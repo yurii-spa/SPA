@@ -3375,6 +3375,257 @@ def _probe_deterministic_portfolio_optimization_is_implemented(
                         f"вердикт критерия — молчать об этом нельзя")
 
 
+#: Приборы «экономики перекладки» в `sys.modules`. Оба ПАКЕТНЫЕ, поэтому их подмена
+#: в `sys.modules` доходит до пробы — контроль этим и пользуется, чтобы увидеть:
+#: проба читает ПРИБОРЫ, а не свою копию их логики.
+#:
+#: Их ДВА, и это ширина КРИТЕРИЯ, а не щедрость: «rebalance economics layer» у
+#: владельца разложен на два §-а подряд — §13 считает полную цену одного хода, §14
+#: требует считать КРУГ, а не вход. Объявить мерой один §13 значило бы объявить
+#: мерой половину (ADR-1070 отвергает ближнюю мерку именно этой причиной), а
+#: завести третий прибор поверх двух живых — развести две копии одного правила
+#: (ADR-220).
+ECONOMICS_PROBERS: tuple = (
+    {"module": "spa_core.analytics.transaction_economics",
+     "section": "§13",
+     "owner_words": "Transaction economics",
+     "question_prefix": "§13:"},
+    {"module": "spa_core.analytics.round_trip_economics",
+     "section": "§14",
+     "owner_words": "Учитывать round trip",
+     "question_prefix": "§14:"},
+)
+
+#: Дверь вердикта обоих приборов — поле `verdict` их отчёта, и у него РОВНО три
+#: состояния. Перенос, а не вторая шкала: «что считать реализованным» решено словом
+#: владельца (§13 просит ПОЛНУЮ цену, §14 — круг), а «сошлось или нет» уже сказано
+#: прибором. Токен, которого здесь нет, есть «не измерено», а не «сошлось»: молчать
+#: о незнакомом вердикте нельзя (инв. #17).
+ECONOMICS_VERDICT_CODES: dict = {"OK": 0, "FINDINGS": 1, "UNMEASURED": 2}
+
+
+def _economics_prober(module: str):
+    """Прибор экономики перекладки. Импорт, а не загрузка по пути: модуль пакетный."""
+    import importlib
+    return importlib.import_module(module)
+
+
+def _probe_rebalance_economics_layer_is_implemented(
+        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий §50 приказа CIO: «Реализован rebalance economics layer.»
+
+    ЧЕТВЁРТЫЙ член класса ADR-1133, и калиброванная ось его НЕ ВИДИТ
+    ---------------------------------------------------------------------------
+    ADR-1137 объявил класс «критерий §50 без мерки ПРИ живом приборе предмета»
+    исчерпанным — «кандидатов 0 · вилка 0…0», — и объявил ВЕРНО о себе: его ось
+    вербальная (общие стемы ЗАГОЛОВКА §), а у этой пары общих стемов РОВНО НОЛЬ.
+    «Реализован rebalance economics layer» и «13. Transaction economics» не делят
+    ни одного слова, хотя это одна и та же вещь; ровно та природа промаха, которую
+    ADR-1137 назвал вслух на своей калибровке («§6 — связь смысловая, и вербальная
+    ось не увидит её ни при каком пороге»). То есть вилка `0…0` была ответом о
+    ПОВЕРХНОСТИ оси, а не о классе, и этот член — ИЗМЕРЕННОЕ опровержение её
+    верхней границы, а не вычитка.
+
+    Нашёл его вопрос к ДЕРЕВУ в той форме, которую велит заказ G1110 п. 8: не «как
+    называется §», а «кто сегодня считает величины, названные владельцем
+    дословно». `withdraw gas · deposit gas · claim gas · swap fee · protocol fee ·
+    slippage · market impact · bridge cost · future exit cost` — по этим именам
+    дерево отвечает двумя ЖИВЫМИ приборами, и оба отвечают НЕ «не знаю», а
+    находкой.
+
+    Почему мера — ДВА прибора, и почему это не ближняя мерка
+    ---------------------------------------------------------------------------
+    §13 («для каждого rebalance рассчитать ПОЛНУЮ стоимость»: девять слагаемых и
+    четыре величины) и §14 («A → B не должна оцениваться только по стоимости входа
+    в B») стоят в ТЗ подряд и вместе составляют то, что владелец в §50 называет
+    «rebalance economics layer». Прибор §13 —
+    :mod:`spa_core.analytics.transaction_economics` (ADR-243/ADR-956), прибор §14 —
+    :mod:`spa_core.analytics.round_trip_economics`; второй ввозит у первого словарь
+    родов, загрузчик двери и сцену, то есть они не две копии одной мерки, а две её
+    половины. Взять одну половину значило бы объявить мерку УЖЕ критерия и
+    напечатать «мера есть» там, где измерена половина (ADR-1070).
+
+    Вердикт — ПЕРЕНОС двери приборов, а не второе правило
+    ---------------------------------------------------------------------------
+    У каждого прибора есть СВОЯ дверь вердикта — поле `verdict` отчёта с тремя
+    состояниями (`OK` · `FINDINGS` · `UNMEASURED`), и шкалу этих состояний решил
+    он сам: находка есть ⇒ `FINDINGS`. Проба их только СКЛАДЫВАЕТ
+    (:data:`ECONOMICS_VERDICT_CODES`), и сложение — конъюнкция:
+
+    * любой член `UNMEASURED` ⇒ `unmeasured` — **конъюнкция, у которой член
+      неизвестен, НЕИЗВЕСТНА** (тот же порядок, что у пробы audit trail);
+    * иначе любой член `FINDINGS` ⇒ `not_satisfied`, и находки называются
+      ПОИМЁННО, обеими половинами;
+    * оба `OK` ⇒ `satisfied`.
+
+    **Печатный вывод приборов проба НЕ разбирает** (`.claude/rules/acceptance.md`
+    п. 3, ADR-333: разбор печати ответит одинаково и на верный замер, и на
+    сломанный прибор) — `stdout` глотается, чтобы окно сводки §50 не разъехалось;
+    `stderr` НЕ глотается тем же выбором, что у §15/§22/§27: приборы ввозят живую
+    дверь цены, и заткнуть её голос значило бы спрятать настоящий отказ ради
+    опрятного вывода.
+
+    **Предмет каждого прибора СВЕРЯЕТСЯ** по его собственному объявлению
+    (`doc["question"]` обязан начинаться с `§13:` / `§14:`): без сверки «мерка
+    есть» держалось бы на ИМЕНИ модуля, а имя предмета не называет (урок §22, §27
+    и §15).
+
+    Дерево объявлено ОДНО — `data_dir`, и это ЗАМЕР, а не экономия
+    ---------------------------------------------------------------------------
+    Объявление дерева у пробы есть её ПОДПИСЬ (:func:`probe_tree_inputs` читает
+    именно её), поэтому принять вход и не передать его прибору было бы ЛОЖНЫМ
+    объявлением. `measure(data_dir)` у обоих приборов есть, и он ДОХОДИТ; выбор
+    каталога ПЕЧАТАЕТСЯ в пояснении.
+
+    `repo_root` НЕ объявлен НАМЕРЕННО, и это названная слепота, а не недосмотр:
+    живую дверь цены (`spa_core.allocator.rebalance_economics`) оба прибора
+    добывают `import`-ом, то есть читают дерево ПРОЦЕССА, а не названное. Это
+    ровно класс ADR-1127 («прибор принимает дерево, а значение добывает ввозом»),
+    и объявить здесь `repo_root` значило бы обещать читателю сводки зависимость,
+    которой приборы не исполняют. **Население этого класса внутри ДВУХ приборов НЕ
+    ИЗМЕРЕНО**, и нулём это не считается.
+
+    Чего проба НЕ докладывает (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Каким ДОЛЖНО быть недостающее слагаемое и чья цена верна.**
+      `not_satisfied` говорит «у этого слагаемого нет своего сумманда / входа у
+      двери нет вовсе / величина не вычисляется», а не «вот что туда вписать».
+      Вписать — значит вложить в цену, решающую о движении денег, величину,
+      которой никто не наблюдал: money-path и решение владельца (ADR-285, предмет
+      №1). И приборы, и проба только ЧИТАЮТ.
+    * **Правоту самого разбора приборов.** Сверяется ПРЕДМЕТ и читается ДВЕРЬ
+      вердикта; верен ли дифференциальный разбор девяти слагаемых — вопрос
+      собственных батарей приборов, а не этой пробы.
+    * **Что цена заряжена ВЕРНЫМ числом.** §13 сам печатает, что газ заряжен
+      литералом выше наблюдённого (замер 29.11 — до ×600 по четырём цепям), и это
+      входит в его находки; но «во сколько раз литерал неверен» проба не
+      перемеряет и своего порога на это не имеет ни одного.
+    """
+    import contextlib
+    import io
+
+    where_data = str(data_dir or "data")
+    asked: list = []
+    codes: dict = {}
+    details: dict = {}
+    refusals: list = []
+
+    for spec in ECONOMICS_PROBERS:
+        section = str(spec["section"])
+        module = str(spec["module"])
+        asked.append(section)
+        try:
+            census = _economics_prober(module)
+        except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+            refusals.append(f"прибор {section} {module!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc}")
+            codes[section] = 2
+            continue
+
+        if not callable(getattr(census, "measure", None)):
+            refusals.append(f"прибор {section} не несёт двери 'measure': имя модуля "
+                            f"есть, вердикта взять неоткуда")
+            codes[section] = 2
+            continue
+
+        sink = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(sink):
+                doc = census.measure(_pathlib.Path(where_data))
+        except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+            refusals.append(f"прибор {section} упал: {type(exc).__name__}: {exc}")
+            codes[section] = 2
+            continue
+
+        if not isinstance(doc, dict):
+            refusals.append(f"прибор {section} вернул {type(doc).__name__}, а не "
+                            f"отчёт — вердикт брать неоткуда")
+            codes[section] = 2
+            continue
+
+        question = str(doc.get("question") or "")
+        if not question.startswith(str(spec["question_prefix"])):
+            refusals.append(
+                f"прибор объявляет предметом {question[:70]!r}, а критерий §50 "
+                f"спрашивает про {section} «{spec['owner_words']}» — привязка не "
+                f"сходится, и считать его вердикт мерой этого критерия нельзя")
+            codes[section] = 2
+            continue
+
+        token = str(doc.get("verdict") or "")
+        if token not in ECONOMICS_VERDICT_CODES:
+            refusals.append(f"прибор {section} объявил вердикт {token!r}, которого нет "
+                            f"в его же словаре {sorted(ECONOMICS_VERDICT_CODES)} — "
+                            f"переносить нечего")
+            codes[section] = 2
+            continue
+
+        codes[section] = ECONOMICS_VERDICT_CODES[token]
+        details[section] = doc
+        if codes[section] == 2:
+            for u in (doc.get("unmeasured") or []):
+                refusals.append(f"{section}: {u}")
+            if not (doc.get("unmeasured") or []):
+                refusals.append(f"{section}: прибор объявил UNMEASURED, причины не "
+                                f"назвав ({doc.get('reason') or 'reason пуст'})")
+
+    counted = []
+    for spec in ECONOMICS_PROBERS:
+        section = str(spec["section"])
+        doc = details.get(section) or {}
+        counts = doc.get("counts") or {}
+        if counts:
+            counted.append(f"{section}: " + ", ".join(
+                f"{k}={counts[k]}" for k in sorted(counts)))
+        else:
+            # Счётчиков у прибора может не быть вовсе (§14 печатает оси, а не свод):
+            # тогда называется его ОБЪЯВЛЕНИЕ, а не пустая строка — пустая строка
+            # слилась бы с соседней и превратила «прибор счёта не ведёт» в «нечего
+            # считать» (инв. #17).
+            decl = doc.get("declared") or {}
+            counted.append(f"{section}: свода счётчиков прибор не ведёт, объявлено "
+                           + (", ".join(f"{k}={decl[k]}" for k in sorted(decl)
+                                        if isinstance(decl[k], int))
+                              or "ни одного числа"))
+    where = (f"приборов {len(ECONOMICS_PROBERS)} ({' + '.join(asked)}), данные "
+             f"{where_data}; " + (" · ".join(counted) or "счётчиков приборы не дали"))
+    blind = ("проба не судит, КАКИМ должно быть недостающее слагаемое и чья цена верна: "
+             "это money-path и решение владельца — и приборы, и проба только ЧИТАЮТ; "
+             "дерево КОДА приборы берут ввозом (класс ADR-1127), поэтому `repo_root` "
+             "проба не объявляет и вердикт этой осью не подписывает")
+
+    if any(code == 2 for code in codes.values()):
+        blank = [s for s, c in codes.items() if c == 2]
+        return UNMEASURED, (
+            f"экономика перекладки НЕ ИЗМЕРЕНА по {', '.join(blank)}: "
+            f"{' · '.join(refusals) or 'причина не названа приборами'} — конъюнкция, "
+            f"у которой член неизвестен, НЕИЗВЕСТНА ({where})")
+
+    if any(code == 1 for code in codes.values()):
+        named = []
+        for spec in ECONOMICS_PROBERS:
+            section = str(spec["section"])
+            if codes.get(section) != 1:
+                continue
+            fs = [str(f) for f in (details.get(section, {}).get("findings") or [])]
+            named.append(f"{section} «{spec['owner_words']}»: "
+                         + (" · ".join(fs) or "прибор дал находку, не назвав её породу"))
+        return NOT_SATISFIED, (
+            f"rebalance economics layer реализован НЕ ПОЛНОСТЬЮ: {' || '.join(named)} "
+            f"({where}; {blind})")
+
+    if all(code == 0 for code in codes.values()) and len(codes) == len(ECONOMICS_PROBERS):
+        return SATISFIED, (
+            f"экономика перекладки сошлась у ОБЕИХ половин: §13 заряжает все девять "
+            f"слагаемых владельца и вычисляет все четыре величины, §14 считает круг "
+            f"(A exit + B entry + eventual B exit) и умеет сказать о вероятности "
+            f"скорой новой перекладки ({where}; {blind})")
+
+    return UNMEASURED, (
+        f"своды вердиктов приборов не сложились: {codes!r} при опрошенных "
+        f"{asked!r} — молчать об этом нельзя ({where})")
+
+
 #: Имя переписи связывающих потолков в `sys.modules`. Модуль ПАКЕТНЫЙ, поэтому его
 #: подмена в `sys.modules` доходит до пробы — контроль этим и пользуется, чтобы
 #: увидеть: проба читает ПРИБОР, а не собственную копию его логики.
@@ -24865,6 +25116,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_paper_apy_formula_is_verified,
     "deterministic_portfolio_optimization_is_implemented":
         _probe_deterministic_portfolio_optimization_is_implemented,
+    "rebalance_economics_layer_is_implemented":
+        _probe_rebalance_economics_layer_is_implemented,
     "trade_is_rechecked_immediately_before_execution":
         _probe_trade_is_rechecked_immediately_before_execution,
     "earn_defi_own_realized_price_reconciles": _probe_earn_defi_own_realized_price,
@@ -25092,6 +25345,16 @@ _probe_owner_scenes_pass_and_discriminate.s50_criterion = \
 
 _probe_deterministic_portfolio_optimization_is_implemented.s50_criterion = \
     "Реализован deterministic portfolio optimization capability."
+#: ЧЕТВЁРТЫЙ член класса ADR-1133, и он ОПРОВЕРГАЕТ верхнюю границу ADR-1137: та
+#: вилка (`0…0`) снята ВЕРБАЛЬНОЙ осью, а у этой пары общих стемов РОВНО НОЛЬ —
+#: «rebalance economics layer» и «13. Transaction economics» не делят ни одного
+#: слова, будучи одной вещью. Нашёл его вопрос к дереву по ИМЕНАМ ВЕЛИЧИН
+#: владельца (заказ G1110 п. 8), а не по названию §. Мерой объявлены ДВА живых
+#: прибора (§13 + §14): один §13 был бы меркой УЖЕ критерия, то есть ложным
+#: усилением (ADR-1070), а третий прибор поверх двух — второй копией правила
+#: (ADR-220).
+_probe_rebalance_economics_layer_is_implemented.s50_criterion = \
+    "Реализован rebalance economics layer."
 def probes_by_s50_criterion() -> dict:
     """Какие зарегистрированные пробы объявляют себя мерой критерия §50.
 

@@ -271,6 +271,7 @@
 | ADR-1140 | ADR-1140 — «ПРОВЕРЕНА формула Paper APY» ≠ «формула НАЗВАНА»: расчёт числа, которое владелец читает каждое утро, не сходится ни с его собственными входами, ни с показанной рядом аллокацией | Accepted | [ADR-1140](ADR-1140-cio-s50-paper-apy-formula-verified.md) |
 | ADR-1141 | ADR-1141 — §50 «Реализован deterministic portfolio optimization capability» был БЕЗ МЕРКИ при живом приборе своего предмета: ТРЕТИЙ член класса ADR-1133 | Accepted | [ADR-1141](ADR-1141-s50-deterministic-optimization-has-a-measure.md) |
 | ADR-1142 | ADR-1142 — Шаг 0a был ОБЯЗАТЕЛЬНЫМ в протоколе и НЕ НАЗВАН в промпте: в тот же день недоставленной лежала работа ДВУХ мёртвых сессий, и сторож называл обе | Accepted | [ADR-1142](ADR-1142-step-0a-verdict-did-not-reach-the-session.md) |
+| ADR-1143 | ADR-1143 — §50 «Реализован rebalance economics layer» был БЕЗ МЕРКИ при ДВУХ живых приборах своего предмета, и калиброванная ось ADR-1137 его НЕ ВИДИТ по построению | Accepted | [ADR-1143](ADR-1143-s50-rebalance-economics-layer-has-a-measure.md) |
 
 ## Соглашения
 

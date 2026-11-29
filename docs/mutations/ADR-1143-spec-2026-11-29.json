@@ -1,0 +1,140 @@
+{
+ "title": "ADR-1143 — §50 «Реализован rebalance economics layer»: проба-КОНЪЮНКЦИЯ вердиктов двух живых приборов (§13 + §14), цикл #1289",
+ "tests": [
+  "spa_core/tests/test_s50_rebalance_economics_probe.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 оба OK читаются как находка (satisfied → not_satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return SATISFIED, (\n            f\"экономика перекладки сошлась у ОБЕИХ половин:",
+   "new": "        return NOT_SATISFIED, (\n            f\"экономика перекладки сошлась у ОБЕИХ половин:"
+  },
+  {
+   "name": "M02 третий исход схлопнут в находку (конъюнкция с неизвестным членом → not_satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (\n            f\"экономика перекладки НЕ ИЗМЕРЕНА по",
+   "new": "        return NOT_SATISFIED, (\n            f\"экономика перекладки НЕ ИЗМЕРЕНА по"
+  },
+  {
+   "name": "M03 находка читается как выполнение (not_satisfied → satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return NOT_SATISFIED, (\n            f\"rebalance economics layer реализован НЕ ПОЛНОСТЬЮ:",
+   "new": "        return SATISFIED, (\n            f\"rebalance economics layer реализован НЕ ПОЛНОСТЬЮ:"
+  },
+  {
+   "name": "M04 несложившийся свод кодов читается как успех (fail-OPEN хвоста)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return UNMEASURED, (\n        f\"своды вердиктов приборов не сложились:",
+   "new": "    return SATISFIED, (\n        f\"своды вердиктов приборов не сложились:"
+  },
+  {
+   "name": "M05 «не измерено» перестаёт перебивать находку (any → all)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if any(code == 2 for code in codes.values()):",
+   "new": "    if all(code == 2 for code in codes.values()):"
+  },
+  {
+   "name": "M06 сверка предмета прибора снята (привязка не спрашивается)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if not question.startswith(str(spec[\"question_prefix\"])):",
+   "new": "        if not question.startswith(\"§\"):"
+  },
+  {
+   "name": "M07 словарь вердиктов перестаёт быть замкнутым (любой токен проходит)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if token not in ECONOMICS_VERDICT_CODES:",
+   "new": "        if token not in list(ECONOMICS_VERDICT_CODES) + [token]:"
+  },
+  {
+   "name": "M08 отсутствующее поле вердикта подставляется успехом",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        token = str(doc.get(\"verdict\") or \"\")",
+   "new": "        token = str(doc.get(\"verdict\") or \"OK\")"
+  },
+  {
+   "name": "M09 дверь `measure` не спрашивается ВОВСЕ (падение вместо названной причины) — ПЕРЕДЕЛАНА: первая редакция подставляла другое НЕвызываемое умолчание (`getattr(..., 1)`) и была ЭКВИВАЛЕНТНОЙ, то есть «выжил» сказать было не о чем (урок G1110 п. 5)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if not callable(getattr(census, \"measure\", None)):",
+   "new": "        if callable(getattr(census, \"measure\", None)) and False:"
+  },
+  {
+   "name": "M10 отчётом признаётся не только словарь",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if not isinstance(doc, dict):\n            refusals.append(f\"прибор {section} вернул {type(doc).__name__}, а не \"",
+   "new": "        if not isinstance(doc, (dict, list)):\n            refusals.append(f\"прибор {section} вернул {type(doc).__name__}, а не \""
+  },
+  {
+   "name": "M11 НАЗВАННЫЙ каталог данных до приборов не доходит (половина инъекции)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "                doc = census.measure(_pathlib.Path(where_data))",
+   "new": "                doc = census.measure(_pathlib.Path(\"data\"))"
+  },
+  {
+   "name": "M12 спрашивается только ПЕРВАЯ половина (мерка уже критерия, ADR-1070)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for spec in ECONOMICS_PROBERS:\n        section = str(spec[\"section\"])\n        module = str(spec[\"module\"])",
+   "new": "    for spec in ECONOMICS_PROBERS[:1]:\n        section = str(spec[\"section\"])\n        module = str(spec[\"module\"])"
+  },
+  {
+   "name": "M13 умолчание каталога данных не печатается",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    where_data = str(data_dir or \"data\")",
+   "new": "    where_data = str(data_dir or \"\")"
+  },
+  {
+   "name": "M14 «UNMEASURED без причины» замолкает",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            if not (doc.get(\"unmeasured\") or []):\n                refusals.append(f\"{section}: прибор объявил UNMEASURED, причины не \"\n                                f\"назвав ({doc.get('reason') or 'reason пуст'})\")",
+   "new": "            if not (doc.get(\"unmeasured\") or []):\n                pass"
+  },
+  {
+   "name": "M15 находки половин не называются поимённо",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            fs = [str(f) for f in (details.get(section, {}).get(\"findings\") or [])]",
+   "new": "            fs = []"
+  },
+  {
+   "name": "M16 глушитель stdout снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        sink = io.StringIO()\n        try:\n            with contextlib.redirect_stdout(sink):",
+   "new": "        sink = io.StringIO()\n        try:\n            if True:"
+  },
+  {
+   "name": "M17 stderr приборов тоже глохнет (настоящий отказ спрятан)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            with contextlib.redirect_stdout(sink):\n                doc = census.measure(_pathlib.Path(where_data))",
+   "new": "            with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):\n                doc = census.measure(_pathlib.Path(where_data))"
+  },
+  {
+   "name": "M18 §-ы половин перепутаны в объявлении",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    {\"module\": \"spa_core.analytics.round_trip_economics\",\n     \"section\": \"§14\",",
+   "new": "    {\"module\": \"spa_core.analytics.round_trip_economics\",\n     \"section\": \"§13\","
+  },
+  {
+   "name": "M19 словарь вердиктов получает четвёртое состояние",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "ECONOMICS_VERDICT_CODES: dict = {\"OK\": 0, \"FINDINGS\": 1, \"UNMEASURED\": 2}",
+   "new": "ECONOMICS_VERDICT_CODES: dict = {\"OK\": 0, \"FINDINGS\": 1, \"UNMEASURED\": 2, \"ПОЧТИ\": 0}"
+  },
+  {
+   "name": "M20 объявление критерия §50 сдвинуто на слово",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "_probe_rebalance_economics_layer_is_implemented.s50_criterion = \\\n    \"Реализован rebalance economics layer.\"",
+   "new": "_probe_rebalance_economics_layer_is_implemented.s50_criterion = \\\n    \"Реализован rebalance economics layer\""
+  },
+  {
+   "name": "M21 подпись пробы обещает дерево КОДА, которого приборы не исполняют",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "def _probe_rebalance_economics_layer_is_implemented(\n        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:",
+   "new": "def _probe_rebalance_economics_layer_is_implemented(\n        arg: str | None, *, data_dir: str | None = None,\n        repo_root: str | None = None) -> tuple[str, str]:"
+  },
+  {
+   "name": "M22 подмена приборов в sys.modules не возвращается (вред СОСЕДУ по процессу)",
+   "file": "spa_core/tests/test_s50_rebalance_economics_probe.py",
+   "old": "        for name, (had, prev) in saved.items():\n            if had:\n                sys.modules[name] = prev\n            else:\n                sys.modules.pop(name, None)",
+   "new": "        pass"
+  }
+ ]
+}
