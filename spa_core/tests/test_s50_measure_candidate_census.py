@@ -448,6 +448,69 @@ class ExitCodesAreThree(_Scene):
         self.assertIn("ИТОГ:", buf.getvalue())
 
 
+class TheThresholdIsLoadBearingOnASyntheticPopulation(_Scene):
+    """ТОЧНОСТЬ оси на НАСЕЛЕНИИ, обеспеченном фикстурой (#1294).
+
+    Прежде это свойство держал дифференциал на живом дереве, и он перестал
+    различать в тот день, когда у всех 20 критериев §50 появилась мера:
+    население кандидатов пусто ПО ПОСТРОЕНИЮ. Свойство принадлежит ОСИ, а не
+    сегодняшнему состоянию приказа, поэтому здесь оно и мерится — сцена несёт
+    §, делящий с критерием РОВНО ОДИН стем, и свободную пробу, которая его
+    называет.
+    """
+
+    CARD_ONE_STEM = "\n".join([
+        "1. Pre-trade check",
+        "тело первого раздела",
+        "2. Anti-churn hysteresis",
+        "тело второго раздела",
+        "3. Root map",
+        "тело третьего раздела",
+        "4. Definition of Done",
+        "Не считать задачу завершенной после:",
+        "code implemented",
+        "Definition of Done:",
+        "Реализованы pre-trade checks.",
+        "Реализованы anti-churn gates.",
+        "Зафиксирован root cause.",
+    ])
+
+    def _probes(self):
+        return {
+            "pre_trade_probe": _probe("Критерий §1 приказа: pre-trade."),
+            "anti_churn_probe": _probe("Критерий §2 приказа: anti-churn."),
+            # свободная проба, называющая §3 «Root map»: с критерием
+            # «Зафиксирован root cause.» он делит РОВНО ОДИН стем (`root`)
+            "root_map_probe": _probe("Критерий §3 приказа: карта корня."),
+        }
+
+    def _census(self, **kw):
+        return self.run_census(self.tmpdir, card=self.CARD_ONE_STEM,
+                               probes=self._probes(), **kw)
+
+    def test_one_shared_stem_is_not_a_link_at_the_declared_threshold(self):
+        report = self._census()
+        self.assertEqual(report["candidates"], ["Реализованы anti-churn gates."],
+                         "один общий стем связью не является при пороге 2")
+        row = next(r for r in report["rows"]
+                   if r["criterion"] == "Зафиксирован root cause.")
+        self.assertEqual(row["outcome"], "unmeasured")
+
+    def test_loosening_the_threshold_names_more_candidates(self):
+        """Обратная половина: при пороге 1 тот же § становится связью."""
+        declared = self._census()["candidates"]
+        loosened = MOD.census(self.tmpdir,
+                              doors=doors(card=self.CARD_ONE_STEM,
+                                          probes=self._probes())[:3],
+                              min_shared=1)["candidates"]
+        self.assertLess(len(declared), len(loosened),
+                        "ослабленная ось обязана называть кандидатов БОЛЬШЕ: "
+                        "иначе объявленный порог ничего не отсеивает")
+        self.assertIn("Зафиксирован root cause.", loosened)
+        self.assertTrue(set(declared) <= set(loosened),
+                        "ослабление обязано РАСШИРЯТЬ набор, а не менять его")
+
+
 class TheLiveProberAnswersOnThisTree(unittest.TestCase):
     """Один тест гоняет ЖИВОЙ прибор: сцена на заглушках не отвечает на вопрос
     «а он вообще работает на настоящей карточке и настоящем реестре проб»."""
@@ -460,9 +523,33 @@ class TheLiveProberAnswersOnThisTree(unittest.TestCase):
         а кандидатов называет вчетверо больше — ровно тот дефект первой
         редакции, где «кандидатами» вышли 7 из 10. Сцена сравнивает ОБЪЯВЛЕННЫЙ
         порог с ослабленным на ОДНОМ дереве и требует, чтобы он различал.
+
+        **Предпосылка МЕРИТСЯ, и её отсутствие — не «порог не держит» (#1294).**
+        Дифференциал на ЖИВОМ дереве различает только пока на нём есть хотя бы
+        один критерий §50 БЕЗ объявленной меры: это и есть население, из
+        которого ось выбирает кандидатов. С доставкой ADR-1148 мера объявлена у
+        20 из 20, население пусто ПО ПОСТРОЕНИЮ, и `0 < 0` стало красным на
+        ВЕРНОМ состоянии — то есть сцена судила бы о пороге, не имея предмета
+        (`.claude/rules/deployment.md`: тест, не обеспечивший предпосылку,
+        обязан СКАЗАТЬ это, а не судить). Точность оси с #1294 держит
+        ДЕТЕРМИНИРОВАННАЯ сцена
+        `TheThresholdIsLoadBearingOnASyntheticPopulation`, которой население
+        обеспечено фикстурой; здесь остаётся живой прогон и проверка, что
+        пустота пришла ИМЕННО от полноты объявлений, а не от сломанной оси.
         """
-        declared = MOD.census(REPO_ROOT)["candidates"]
+        report = MOD.census(REPO_ROOT)
+        declared = report["candidates"]
         loosened = MOD.census(REPO_ROOT, min_shared=1)["candidates"]
+        if not report["rows"]:
+            self.assertEqual(report["criteria_without_measure"], 0,
+                             "строк нет только когда у КАЖДОГО критерия §50 "
+                             "объявлена мера; иначе ось потеряла население")
+            self.assertEqual(report["criteria_with_measure"],
+                             report["criteria_total"])
+            self.assertEqual((declared, loosened), ([], []),
+                             "при пустом населении кандидатов нет ни при каком "
+                             "пороге — и это ответ о НАСЕЛЕНИИ, не о пороге")
+            return
         self.assertLess(len(declared), len(loosened),
                         "ослабленная ось обязана называть кандидатов БОЛЬШЕ: иначе "
                         "объявленный порог ничего не отсеивает и точность оси "

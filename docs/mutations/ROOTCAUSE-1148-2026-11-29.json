@@ -1,0 +1,194 @@
+{
+  "title": "ADR-1148 ROOTCAUSE — дельта цикла #1294: §50 «Зафиксирован root cause» получает МЕРУ (последний критерий §50 без мерки). Прибор: дверь разбора ИЗ НАЗВАННОГО дерева по ПУТИ (класс ADR-1127) и её валидация, сверка критерия и раздела с карточкой владельца, разбор адресов с квалификаторами ТОЛЬКО из обратных кавычек, разрешимость адреса (файл · ключ в ЖИВОМ артефакте на любой глубине · символ по AST · флаг прибора), половина РОДА ЗАПИСИ (механизм против сегодняшнего состояния), половина ЦЕЛОСТНОСТИ, три исхода (инв. #17) и ИЗМЕРЕННОЕ отсутствие, отличимое от «мерить нечем», второй вопрос ПОЛНОТЫ вне вердикта, шкала вердикта. Проба: привязка предмета, вердикт КОДОМ а не текстом, двери прибора, проводка ДВУХ входов",
+  "tests": [
+    "spa_core/tests/test_root_cause_record_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01 дверь разбора не требуется в НАЗВАННОМ дереве (ввоз откуда угодно)",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if not target.is_file():\n        raise Unmeasured(\n            f\"двери разбора носителя в НАЗВАННОМ дереве нет: {target} — \"",
+      "new": "    if False:\n        raise Unmeasured(\n            f\"двери разбора носителя в НАЗВАННОМ дереве нет: {target} — \""
+    },
+    {
+      "name": "M02 валидация двери снята — имя модуля выдаётся за дверь",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    missing = [name for name in (\"section_blocks\", \"ANCHOR_RE\", \"PATH_RE\")\n               if getattr(door, name, None) is None]",
+      "new": "    missing = []\n    _ = [name for name in (\"section_blocks\", \"ANCHOR_RE\", \"PATH_RE\")]"
+    },
+    {
+      "name": "M03 перечень требуемых имён двери УКОРОЧЕН — форма пути не спрашивается",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    missing = [name for name in (\"section_blocks\", \"ANCHOR_RE\", \"PATH_RE\")",
+      "new": "    missing = [name for name in (\"section_blocks\",)"
+    },
+    {
+      "name": "M04 критерий §50 не сверяется с карточкой — шкала может переехать молча",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if OWNER_CRITERION not in (card_text or \"\"):\n        raise Unmeasured(",
+      "new": "    if False:\n        raise Unmeasured("
+    },
+    {
+      "name": "M05 раздел владельца не сверяется с §6 — судится переименованный раздел",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if OWNER_SECTION_TITLE not in body:\n        raise Unmeasured(",
+      "new": "    if False:\n        raise Unmeasured("
+    },
+    {
+      "name": "M06 носитель не требуется — прибор судит документ, которого владелец не просит",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if not names:\n        raise Unmeasured(\n            f\"§{OWNER_SECTION_NUMBER} ТЗ не называет ни одного документа \"",
+      "new": "    if names is None:\n        raise Unmeasured(\n            f\"§{OWNER_SECTION_NUMBER} ТЗ не называет ни одного документа \""
+    },
+    {
+      "name": "M07 каталог данных не требуется — адреса data/ судятся замороженным каноном",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if not data.is_dir():\n        raise Unmeasured(",
+      "new": "    if False:\n        raise Unmeasured("
+    },
+    {
+      "name": "M08 НАЗВАННЫЙ каталог данных игнорируется («половина инъекции»)",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    data = Path(data_dir).resolve() if data_dir else (root / \"data\")",
+      "new": "    data = (root / \"data\")"
+    },
+    {
+      "name": "M09 носитель без заголовков проглатывается — неизвестно, что здесь раздел",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if not _HEADING_RX.search(text):\n        raise Unmeasured(",
+      "new": "    if False:\n        raise Unmeasured("
+    },
+    {
+      "name": "M10 отсутствие раздела объявляется «мерить нечем» вместо измеренного отсутствия",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "            {\"axis\": \"РОД ЗАПИСИ\", \"state\": \"incomplete\",\n             \"reason\": (f\"в носителе нет раздела",
+      "new": "            {\"axis\": \"РОД ЗАПИСИ\", \"state\": \"unmeasured\",\n             \"reason\": (f\"в носителе нет раздела"
+    },
+    {
+      "name": "M11 пустой набор адресов снова объявляется «мерить нечем»",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "        axis[\"state\"] = \"incomplete\"\n        axis[\"reason\"] = (\"раздел не называет ни одного адреса: адреса \"",
+      "new": "        axis[\"state\"] = \"unmeasured\"\n        axis[\"reason\"] = (\"раздел не называет ни одного адреса: адреса \""
+    },
+    {
+      "name": "M12 мёртвый ключ артефакта зачитывается живым",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "        dead = [key for key in address[\"keys\"] if not _key_present(doc, key)]\n        if dead:",
+      "new": "        dead = [key for key in address[\"keys\"] if not _key_present(doc, key)]\n        if False:"
+    },
+    {
+      "name": "M13 ключ ищется ТОЛЬКО точечным путём — поле записи объявляется мёртвым",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    name = key.split(\".\")[-1]\n    return _name_anywhere(doc, name) or _name_anywhere(doc, key)",
+      "new": "    return False"
+    },
+    {
+      "name": "M14 мёртвый символ модуля зачитывается живым",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if address[\"symbol\"] and address[\"symbol\"] not in names:",
+      "new": "    if False:"
+    },
+    {
+      "name": "M15 отсутствующий файл не отказывает — адрес судится дальше",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if not target.is_file():\n        out[\"state\"] = \"dead\"",
+      "new": "    if False:\n        out[\"state\"] = \"dead\""
+    },
+    {
+      "name": "M16 необъявленный флаг прибора зачитывается объявленным",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "        if not declared:\n            out[\"state\"] = \"dead\"\n            out[\"reason\"] = f\"прибор есть, а флага {flag!r} он не объявляет\"",
+      "new": "        if False:\n            out[\"state\"] = \"dead\"\n            out[\"reason\"] = f\"прибор есть, а флага {flag!r} он не объявляет\""
+    },
+    {
+      "name": "M17 нечитаемый артефакт объявляется МЁРТВЫМ, а не «не измерено»",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "            out[\"state\"] = \"unmeasured\"\n            out[\"reason\"] = f\"артефакт не разобран: {type(exc).__name__}: {exc}\"",
+      "new": "            out[\"state\"] = \"dead\"\n            out[\"reason\"] = f\"артефакт не разобран: {type(exc).__name__}: {exc}\""
+    },
+    {
+      "name": "M18 неразобранный модуль объявляется МЁРТВЫМ, а не «не измерено»",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "        out[\"state\"] = \"unmeasured\"\n        out[\"reason\"] = f\"модуль не разобран интерпретатором: {target}\"",
+      "new": "        out[\"state\"] = \"dead\"\n        out[\"reason\"] = f\"модуль не разобран интерпретатором: {target}\""
+    },
+    {
+      "name": "M19 сегодняшний артефакт объявляется МЕХАНИЗМОМ — симптом читается как корень",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if path.startswith(\"data/\"):\n        return \"state\"",
+      "new": "    if path.startswith(\"data/\"):\n        return \"code\""
+    },
+    {
+      "name": "M20 значение после ключа входит в имя ключа",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "            token = span.split(\"=\")[0].strip().strip(\",;\")",
+      "new": "            token = span.strip()"
+    },
+    {
+      "name": "M21 неразобранный спан проглатывается молча (третий исход исчезает)",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "            else:\n                unclassified.append(span)\n    return {\"addresses\": addresses, \"unclassified\": unclassified}",
+      "new": "            else:\n                pass\n    return {\"addresses\": addresses, \"unclassified\": unclassified}"
+    },
+    {
+      "name": "M22 предел вопроса владельца — не его пунктуация (захват чужого раздела)",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "        taken.append(line)\n        if line.endswith(\".\"):\n            break",
+      "new": "        taken.append(line)\n        if False:\n            break"
+    },
+    {
+      "name": "M23 конъюнкция половин разрешается в пользу ВЫПОЛНЕНИЯ",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    elif all(half[\"state\"] == \"complete\" for half in halves):",
+      "new": "    elif any(half[\"state\"] == \"complete\" for half in halves):"
+    },
+    {
+      "name": "M24 незнакомый вердикт объявляется ВЫПОЛНЕННЫМ",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if verdict == \"root_cause_is_not_recorded_remeasurably\":\n        return 1\n    return 2",
+      "new": "    if verdict == \"root_cause_is_not_recorded_remeasurably\":\n        return 1\n    return 0"
+    },
+    {
+      "name": "M25 «не измерено» у половины разрешается в пользу ВЫПОЛНЕНИЯ",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    if unmeasured:\n        # Конъюнкция, у которой член НЕИЗВЕСТЕН, НЕИЗВЕСТНА (инв. #17).\n        verdict = \"unmeasured\"",
+      "new": "    if False:\n        verdict = \"unmeasured\""
+    },
+    {
+      "name": "M26 второй вопрос ПОЛНОТЫ ВХОДИТ в вердикт (шкала автора становится меркой)",
+      "file": "spa_core/analytics/root_cause_record_census.py",
+      "old": "    elif all(half[\"state\"] == \"complete\" for half in halves):\n        verdict = \"root_cause_is_recorded_remeasurably\"",
+      "new": "    elif all(half[\"state\"] == \"complete\" for half in halves) and not (\n            second.get(\"unnamed\") or {}):\n        verdict = \"root_cause_is_recorded_remeasurably\""
+    },
+    {
+      "name": "M27 проба не передаёт прибору НАЗВАННЫЙ каталог данных",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    kw: dict = {}\n    if repo_root:\n        kw[\"repo_root\"] = repo_root\n    if data_dir:\n        kw[\"data_dir\"] = data_dir\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, (f\"прибор «Зафиксирован root cause» упал: \"",
+      "new": "    kw: dict = {}\n    if repo_root:\n        kw[\"repo_root\"] = repo_root\n    try:\n        doc = census.census(**kw)\n    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»\n        return UNMEASURED, (f\"прибор «Зафиксирован root cause» упал: \""
+    },
+    {
+      "name": "M28 проба не сверяет ПРЕДМЕТ прибора — чужой вердикт сойдёт за меру",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if criterion != ROOT_CAUSE_CRITERION:",
+      "new": "    if False:"
+    },
+    {
+      "name": "M29 проба читает ТЕКСТ вердикта вместо КОДА (ADR-333)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if code == 0:\n        return SATISFIED, (f\"корень ЗАФИКСИРОВАН перемеряемо: \"",
+      "new": "    if doc.get(\"verdict\") == \"root_cause_is_recorded_remeasurably\":\n        return SATISFIED, (f\"корень ЗАФИКСИРОВАН перемеряемо: \""
+    },
+    {
+      "name": "M30 проба не спрашивает двери прибора — вердикта взять неоткуда, а она молчит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    for probe_door in (\"census\", \"verdict_code\"):\n        if not callable(getattr(census, probe_door, None)):\n            return UNMEASURED, (f\"прибор «Зафиксирован root cause» не несёт \"",
+      "new": "    for probe_door in ():\n        if not callable(getattr(census, probe_door, None)):\n            return UNMEASURED, (f\"прибор «Зафиксирован root cause» не несёт \""
+    },
+    {
+      "name": "M31 проба объявляет ВЫПОЛНЕННЫМ критерий при невывезенном приборе",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, (f\"прибор «Зафиксирован root cause» \"\n                            f\"{ROOT_CAUSE_CENSUS_MODULE!r} не ввозится: \"",
+      "new": "        return SATISFIED, (f\"прибор «Зафиксирован root cause» \"\n                            f\"{ROOT_CAUSE_CENSUS_MODULE!r} не ввозится: \""
+    }
+  ]
+}
