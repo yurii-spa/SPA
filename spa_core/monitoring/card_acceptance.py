@@ -25355,6 +25355,181 @@ def _target_arch_census_module():
     return importlib.import_module(TARGET_ARCH_CENSUS_MODULE)
 
 
+#: Прибор §50 «Реальная работа … на нескольких market conditions». Модуль
+#: ПАКЕТНЫЙ, поэтому подмена доходит до пробы — контроль этим и пользуется,
+#: чтобы увидеть: проба читает ПРИБОР, а не свою копию его логики. Закрывать
+#: надо ОБЕ двери (`sys.modules` И атрибут пакета): `from pkg import sub` берёт
+#: АТРИБУТ и подмену в `sys.modules` не читает (урок ADR-1144).
+MARKET_CONDITIONS_CENSUS_MODULE = "spa_core.analytics.cio_market_conditions_census"
+
+#: Дословная строка, которой прибор объявляет СВОЙ предмет (`doc["criterion"]`).
+#: Сверяется по той же причине, что у §6: без сверки «мерка есть» держалось бы
+#: на ИМЕНИ модуля, а имя предмета не называет.
+MARKET_CONDITIONS_CRITERION = (
+    "Реальная работа Portfolio CIO доказана на нескольких market conditions."
+)
+
+
+def _market_conditions_census_module():
+    """Прибор «несколько market conditions». Импорт, а не загрузка по пути."""
+    import importlib
+    return importlib.import_module(MARKET_CONDITIONS_CENSUS_MODULE)
+
+
+def _probe_cio_work_is_proven_across_market_conditions(
+        arg: str | None = None, *, repo_root: str | None = None,
+        data_dir: str | None = None
+) -> tuple[str, str]:
+    """Критерий §50 приказа CIO: «Реальная работа Portfolio CIO доказана на нескольких market conditions.»
+
+    Дешёвая дорога спрошена ПЕРВОЙ и ответила «пусто» — это ЗАМЕР
+    ---------------------------------------------------------------------------
+    Класс ADR-1133 («критерий без мерки ПРИ живой пробе своего предмета») по
+    этому критерию ИСЧЕРПАН: калиброванная ось ADR-1137
+    (`scripts/s50_measure_candidate_census.py`, замер цикла #1293 на вершине
+    2877c7b71) дала **кандидатов 0**, и у ЭТОГО критерия она не связала ни
+    одного § ТЗ — общих стемов с заголовками меньше двух. Мерку пришлось
+    ПИСАТЬ, а не находить. Нулём это не считается: связь могла быть смысловой
+    (класс промаха §6 в калибровке самой оси).
+
+    Критерий — конъюнкция, и половины отвечают на РАЗНЫЕ вопросы
+    ---------------------------------------------------------------------------
+    * **РЕАЛЬНАЯ работа** — живой paper-путь вынес решение и ЗАПИСАЛ его. Род
+      записи читается её собственным полем `mode`, а не угадывается: бэктест
+      никогда не носит метку наблюдения (ADR-580 C2).
+    * **НЕСКОЛЬКО market conditions** — у ТЕХ ЖЕ дней записано рыночное
+      условие, и РАЗНЫХ условий не меньше двух.
+
+    Одна половина была бы меркой УЖЕ критерия (ADR-1070): 116 дней записанных
+    решений есть «CIO работал», а не «работа доказана на нескольких условиях».
+
+    Почему число условий — ВИЛКА, и почему это не осторожность
+    ---------------------------------------------------------------------------
+    Словарей ярлыка в дереве ДВА и они ПЕРЕСЕКАЮТСЯ: словарь РЕЖИМА
+    (`spa_core/analysis/market_regime.py`, `REGIME_*`) и шкала ПОСТУРЫ
+    (`spa_core/investment_os/agents/chief_investment.py`, `_RANK`). `STABLE`
+    лежит в ОБОИХ, и ровно поэтому столкновение шкал невидимо читателю: он
+    видит слово из словаря режима и читает его как режим. Поэтому ярлык делится
+    на три рода (только режим · ОБОЮДНЫЙ · только постура), нижняя граница —
+    однозначные, верхняя — однозначные плюс обоюдные. Вилка, ПЕРЕСЕКАЮЩАЯ
+    порог, есть `unmeasured`, а не находка и не разрешение: ответ зависел бы от
+    шкалы, которой у обоюдного ярлыка по построению нет (инв. #17).
+
+    Вердикт — ПЕРЕНОС вердикта прибора, а не второе правило
+    ---------------------------------------------------------------------------
+    `verdict_code` 0 → `satisfied` · 1 → `not_satisfied` · 2 → `unmeasured`;
+    незнакомый код — тоже `unmeasured`. **Вердикт читается КОДОМ, а не текстом
+    отчёта** (ADR-333: печатный вывод отвечает одинаково и на верный замер, и
+    на сломанный прибор). Своего порога у пробы нет ни одного.
+
+    Деревьев ДВА, и оба объявлены входом — потому что дверей к состоянию две
+    ---------------------------------------------------------------------------
+    `repo_root` ведёт к ДВУМ словарям ярлыка (они читаются РАЗБОРОМ исходника
+    названного дерева, а не ввозом — класс ADR-1127), `data_dir` — к ЖИВЫМ
+    журналам решений, которых в worktree нет по построению (та же причина, по
+    которой `--data-dir` обязателен у шагов 1д/1е). Принять вход и не передать
+    прибору значило бы ЛОЖНО объявить дерево названным — «половина инъекции»
+    (`.claude/rules/deployment.md`).
+
+    Чего проба НЕ докладывает (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Верно ли решение CIO** в каждом условии: это money-path и предмет №1
+      ADR-285 — и прибор, и проба только ЧИТАЮТ.
+    * **РАЗНОСТЬ поведения** (сколько РАЗНЫХ вердиктов несут записи) в вердикт
+      не входит ни одним исходом: верный `HOLD` в спокойном рынке есть реальная
+      работа, а не её отсутствие. Печатается ВТОРЫМ вопросом.
+    * **Прав ли сам производитель словаря режимов** и полон ли его словарь.
+    """
+    try:
+        census = _market_conditions_census_module()
+    except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, (f"прибор «несколько market conditions» "
+                            f"{MARKET_CONDITIONS_CENSUS_MODULE!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc} — измерять нечем")
+
+    for probe_door in ("census", "verdict_code"):
+        if not callable(getattr(census, probe_door, None)):
+            return UNMEASURED, (f"прибор «несколько market conditions» не несёт "
+                                f"двери {probe_door!r}: имя модуля есть, вердикта "
+                                f"взять неоткуда")
+
+    kw: dict = {}
+    if repo_root:
+        kw["repo_root"] = repo_root
+    if data_dir:
+        kw["data_dir"] = data_dir
+    try:
+        doc = census.census(**kw)
+    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+        return UNMEASURED, (f"прибор «несколько market conditions» упал: "
+                            f"{type(exc).__name__}: {exc}")
+
+    if not isinstance(doc, dict):
+        return UNMEASURED, (f"прибор «несколько market conditions» вернул "
+                            f"{type(doc).__name__}, а не отчёт — вердикт брать "
+                            f"неоткуда")
+
+    criterion = str(doc.get("criterion") or "")
+    if criterion != MARKET_CONDITIONS_CRITERION:
+        return UNMEASURED, (
+            f"прибор объявляет предметом {criterion[:80]!r}, а критерий §50 "
+            f"спрашивает про {MARKET_CONDITIONS_CRITERION!r} — привязка не "
+            f"сходится, и считать его вердикт мерой этого критерия нельзя")
+
+    try:
+        code = census.verdict_code(doc)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"дверь вердикта прибора «несколько market "
+                            f"conditions» упала: {type(exc).__name__}: {exc}")
+
+    halves = {str(h.get("axis")): h for h in (doc.get("halves") or [])
+              if isinstance(h, dict)}
+    work = halves.get("РЕАЛЬНАЯ РАБОТА", {})
+    cond = halves.get("НЕСКОЛЬКО MARKET CONDITIONS", {})
+    second = doc.get("second_question") or {}
+    witness = second.get("trigger_surface") or {}
+    # Оба дерева ПЕЧАТАЮТСЯ, названные они или взятые умолчанием: без этого
+    # «условий нет» было бы утверждением ни об одном существующем журнале.
+    where = (f"дней реальной работы {work.get('days', '—')} "
+             f"(строк {work.get('rows', '—')}, род записи отсутствует у "
+             f"{work.get('mode_absent_rows', '—')}, бэктестных "
+             f"{work.get('not_real_rows', '—')}); РАЗНЫХ условий ВИЛКА "
+             f"{cond.get('lower', '—')}…{cond.get('upper', '—')} при требуемых "
+             f"{doc.get('conditions_required', '—')}; дней с ярлыком "
+             f"{cond.get('days_joined', '—')}, без ярлыка "
+             f"{cond.get('days_unlabelled', '—')}; отказано ярлыкам чужой шкалы "
+             f"{cond.get('refused') or '—'}; словарь режима "
+             f"{doc.get('vocabularies', {}).get('regime', {}).get('labels') or '—'}; "
+             f"дерево {doc.get('repo_root')}"
+             f"{'' if repo_root else ' (УМОЛЧАНИЕ прибора)'}; данные "
+             f"{doc.get('data_dir')}"
+             f"{'' if data_dir else ' (УМОЛЧАНИЕ прибора)'}")
+    aside = (f"второй вопрос, ВНЕ вердикта: вердиктов записей "
+             f"{second.get('verdicts') or '—'} — РАЗНЫХ "
+             f"{second.get('distinct_verdicts', '—')}; слово самой поверхности "
+             f"решения (RT-02): measured={witness.get('measured')} · "
+             f"{witness.get('unmeasured_reason') or witness.get('reason')}")
+    blind = ("проба не судит, ВЕРНО ли решение CIO в каждом условии и каким "
+             "должен быть недостающий носитель условия: это money-path и предмет "
+             "№1 ADR-285 — и прибор, и проба только ЧИТАЮТ; разность поведения "
+             "в вердикт не входит ни одним исходом")
+
+    if code == 0:
+        return SATISFIED, (f"реальная работа CIO доказана на нескольких market "
+                           f"conditions: {cond.get('reason')} ({where}; {aside}; "
+                           f"{blind})")
+    if code == 1:
+        parts = [str(half.get("reason")) for half in (work, cond)
+                 if str(half.get("state")) != "complete"]
+        return NOT_SATISFIED, ("реальная работа CIO на нескольких market "
+                               "conditions НЕ доказана: " + " || ".join(parts)
+                               + f" ({where}; {aside}; {blind})")
+    unmeasured = doc.get("unmeasured") or []
+    return UNMEASURED, ("НЕ ИЗМЕРЕНО: " + (" || ".join(str(u) for u in unmeasured)
+                                           or "прибор не назвал причины")
+                        + f" ({where}; {aside})")
+
+
 def _probe_target_architecture_is_recorded_and_approved(
         arg: str | None = None, *, repo_root: str | None = None,
         tracker_dir: str | None = None
@@ -25678,6 +25853,10 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     #: Мера критерия §50 «Target architecture утверждена и записана» (ADR-1146).
     "target_architecture_is_recorded_and_approved":
         _probe_target_architecture_is_recorded_and_approved,
+    #: Мера критерия §50 «Реальная работа Portfolio CIO доказана на нескольких
+    #: market conditions» (ADR-1147).
+    "cio_work_is_proven_across_market_conditions":
+        _probe_cio_work_is_proven_across_market_conditions,
     "paper_apy_formula_is_verified":
         _probe_paper_apy_formula_is_verified,
     "deterministic_portfolio_optimization_is_implemented":
@@ -25954,6 +26133,20 @@ _probe_day65_state_and_share_cause_are_explained.s50_criterion = \
 #: (урок ADR-1080) — поэтому он печатается ВТОРЫМ вопросом.
 _probe_target_architecture_is_recorded_and_approved.s50_criterion = \
     "Target architecture утверждена и записана."
+#: ВОСЬМОЙ критерий §50, получивший меру, и ТРЕТИЙ, у которого класс ADR-1133
+#: ИСЧЕРПАН: калиброванная ось ADR-1137 дала кандидатов НОЛЬ. Мера — КОНЪЮНКЦИЯ
+#: двух половин: «РЕАЛЬНАЯ работа» (живой paper-путь записал решение, род записи
+#: читается её собственным полем `mode`) и «НЕСКОЛЬКО market conditions» (у ТЕХ
+#: ЖЕ дней записано условие, и РАЗНЫХ условий не меньше двух). Одна половина
+#: была бы меркой УЖЕ критерия (ADR-1070): 116 дней решений есть «работал», а не
+#: «доказан на нескольких условиях». Число условий — ВИЛКА, а не одно число:
+#: словарей ярлыка в дереве ДВА (режим и постура) и они ПЕРЕСЕКАЮТСЯ на `STABLE`,
+#: поэтому обоюдный ярлык даёт нижнюю и верхнюю границу, и выдать одно число
+#: значило бы приписать ему шкалу, которой у него нет (инв. #17). РАЗНОСТЬ
+#: поведения в вердикт НЕ входит ни одним исходом: верный `HOLD` в спокойном
+#: рынке есть реальная работа, а не её отсутствие.
+_probe_cio_work_is_proven_across_market_conditions.s50_criterion = \
+    "Реальная работа Portfolio CIO доказана на нескольких market conditions."
 def probes_by_s50_criterion() -> dict:
     """Какие зарегистрированные пробы объявляют себя мерой критерия §50.
 
