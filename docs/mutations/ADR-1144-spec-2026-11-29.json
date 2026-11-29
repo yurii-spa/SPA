@@ -1,0 +1,164 @@
+{
+ "title": "ADR-1144 — §50 «Новый CIO показывает понятный Yield Gap»: проба-КОНЪЮНКЦИЯ двух половин над живыми приборами §49 и §33, цикл #1290",
+ "tests": [
+  "spa_core/tests/test_s50_yield_gap_probe.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 обе половины чисты читаются как находка (satisfied → not_satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return SATISFIED, (\n        f\"обе половины чисты:",
+   "new": "    return NOT_SATISFIED, (\n        f\"обе половины чисты:"
+  },
+  {
+   "name": "M02 находка читается как выполнение (not_satisfied → satisfied)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return NOT_SATISFIED, (f\"Yield Gap показан НЕ ПОНЯТНО",
+   "new": "        return SATISFIED, (f\"Yield Gap показан НЕ ПОНЯТНО"
+  },
+  {
+   "name": "M03 прибор §49 не ввезён читается как выполнение (fail-OPEN)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §49 не ввезён",
+   "new": "return SATISFIED, (f\"прибор §49 не ввезён"
+  },
+  {
+   "name": "M04 привязка §49 не сверяется (!= → ==)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "if declared.get(YIELD_GAP_SUBJECT_KEY) != YIELD_GAP_OWNER_WORDS:",
+   "new": "if declared.get(YIELD_GAP_SUBJECT_KEY) == YIELD_GAP_OWNER_WORDS:"
+  },
+  {
+   "name": "M05 падение прибора §49 читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §49 упал",
+   "new": "return SATISFIED, (f\"прибор §49 упал"
+  },
+  {
+   "name": "M06 прибор §49 вернул не отчёт — читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §49 вернул",
+   "new": "return SATISFIED, (f\"прибор §49 вернул"
+  },
+  {
+   "name": "M07 «перепись §49 не измерена» выдаётся за НАХОДКУ (инв. #17 наизнанку)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"перепись §49 НЕ ИЗМЕРЕНА:",
+   "new": "return NOT_SATISFIED, (f\"перепись §49 НЕ ИЗМЕРЕНА:"
+  },
+  {
+   "name": "M08 ни одной книги — читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"перепись §49 не назвала ни одной книги",
+   "new": "return SATISFIED, (f\"перепись §49 не назвала ни одной книги"
+  },
+  {
+   "name": "M09 ось поверхностей (#710) не спрашивается вовсе",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not surface_fields.get(\"measured\"):",
+   "new": "    if False and not surface_fields.get(\"measured\"):"
+  },
+  {
+   "name": "M10 строки предмета нет в книге — читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (\n            f\"в книгах {missing_books}",
+   "new": "return SATISFIED, (\n            f\"в книгах {missing_books}"
+  },
+  {
+   "name": "M11 «доставка не измерена» выдаётся за находку",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"доставка предмета НЕ ИЗМЕРЕНА",
+   "new": "return NOT_SATISFIED, (f\"доставка предмета НЕ ИЗМЕРЕНА"
+  },
+  {
+   "name": "M12 прибор §33 не ввезён читается как выполнение (fail-OPEN)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §33 не ввезён",
+   "new": "return SATISFIED, (f\"прибор §33 не ввезён"
+  },
+  {
+   "name": "M13 выделение §33 не сверяется (!= → ==)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "if str(getattr(pkc, \"OWNER_EMPHASIS\", \"\")) != YIELD_GAP_OWNER_WORDS:",
+   "new": "if str(getattr(pkc, \"OWNER_EMPHASIS\", \"\")) == YIELD_GAP_OWNER_WORDS:"
+  },
+  {
+   "name": "M14 падение прибора §33 читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §33 упал",
+   "new": "return SATISFIED, (f\"прибор §33 упал"
+  },
+  {
+   "name": "M15 прибор §33 вернул не отчёт — читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §33 вернул",
+   "new": "return SATISFIED, (f\"прибор §33 вернул"
+  },
+  {
+   "name": "M16 строки KPI нет — читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (\n            f\"прибор §33 строки KPI",
+   "new": "return SATISFIED, (\n            f\"прибор §33 строки KPI"
+  },
+  {
+   "name": "M17 «род не измерен» выдаётся за находку",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"род числа владельца НЕ ИЗМЕРЕН",
+   "new": "return NOT_SATISFIED, (f\"род числа владельца НЕ ИЗМЕРЕН"
+  },
+  {
+   "name": "M18 пустой словарь годных родов читается как выполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "return UNMEASURED, (f\"прибор §33 не объявил ни одного годного рода",
+   "new": "return SATISFIED, (f\"прибор §33 не объявил ни одного годного рода"
+  },
+  {
+   "name": "M19 половина «ПОКАЗЫВАЕТ» снята: потеря поля не считается",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if lost:\n        findings.append(f\"половина «ПОКАЗЫВАЕТ»: число не доходит",
+   "new": "    if False and lost:\n        findings.append(f\"половина «ПОКАЗЫВАЕТ»: число не доходит"
+  },
+  {
+   "name": "M20 ось «поле доехало, но никто не читает» снята из конъюнкции",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if unread:\n",
+   "new": "    if False and unread:\n"
+  },
+  {
+   "name": "M21 половина «ПОНЯТНЫЙ» снята: род числа не судится",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if kind not in produced:\n",
+   "new": "    if False and kind not in produced:\n"
+  },
+  {
+   "name": "M22 объявленный repo_root НЕ доходит до прибора §49 (ложное объявление)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        shown = ovc.run_census(_pathlib.Path(base), now=moment,\n                               repo_root=_pathlib.Path(root))",
+   "new": "        shown = ovc.run_census(_pathlib.Path(base), now=moment,\n                               repo_root=None)"
+  },
+  {
+   "name": "M23 объявленный repo_root НЕ доходит до прибора §33 (ложное объявление)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        carriers = pkc.load_carriers(base, root)\n        kpis = pkc.measure_kpis(",
+   "new": "        carriers = pkc.load_carriers(base, REPO_ROOT)\n        kpis = pkc.measure_kpis("
+  },
+  {
+   "name": "M24 якорь времени у половин РАЗЪЕХАЛСЯ (ADR-897)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "kpis = pkc.measure_kpis(carriers, ecc.load_slo(root), moment)",
+   "new": "kpis = pkc.measure_kpis(carriers, ecc.load_slo(root), datetime.now(timezone.utc))"
+  },
+  {
+   "name": "M25 объявленный data_dir игнорируется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    base = data_dir or os.path.join(REPO_ROOT, \"data\")\n    root = repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)",
+   "new": "    base = os.path.join(REPO_ROOT, \"data\")\n    root = repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)"
+  },
+  {
+   "name": "M26 аргумент перестаёт отвергаться (критерий назван целиком)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    moment = now or datetime.now(timezone.utc)",
+   "new": "    if False and arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    moment = now or datetime.now(timezone.utc)"
+  }
+ ]
+}

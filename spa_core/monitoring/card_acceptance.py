@@ -3626,6 +3626,221 @@ def _probe_rebalance_economics_layer_is_implemented(
         f"{asked!r} — молчать об этом нельзя ({where})")
 
 
+#: Ключ предмета владельца в переписи §49 и его слова — ими половина
+#: «ПОКАЗЫВАЕТ» сужается до ОДНОГО числа критерия. Перечень предметов
+#: принадлежит прибору (`owner_visibility_census.SUBJECTS`), и эти две строки
+#: суть ПРЕТЕНЗИЯ на то, что он его несёт. Проба её СВЕРЯЕТ, а не
+#: предполагает: не сошлась ⇒ `unmeasured`, потому что сузить до предмета,
+#: которого у прибора нет, значило бы судить чужое число под именем владельца.
+YIELD_GAP_SUBJECT_KEY = "yield_gap"
+YIELD_GAP_OWNER_WORDS = "Yield Gap"
+
+
+def _probe_cio_yield_gap_is_shown_and_intelligible(
+        arg: str | None, *, now: "datetime | None" = None,
+        data_dir: str | None = None,
+        repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий §50 приказа CIO: «Новый CIO показывает понятный Yield Gap.»
+
+    ПЯТЫЙ член класса ADR-1133, и вербальная ось его тоже не видит
+    ---------------------------------------------------------------------------
+    Критерий стои́т «мерки нет» со дня приказа, а приборы его предмета живы оба.
+    Калиброванная ось ADR-1137 связывает критерий по общим стемам ЗАГОЛОВКА §, и
+    у этой пары стемов снова НОЛЬ: «Новый CIO показывает понятный Yield Gap» и
+    «33. Portfolio KPIs» не делят ни одного слова, будучи об одном числе. Нашёл
+    его тот же вопрос к дереву, что и ADR-1143: не «как называется §», а «кто
+    сегодня считает величину, названную владельцем дословно» — по имени
+    `Yield Gap` дерево отвечает ДВУМЯ живыми приборами.
+
+    Почему половин ДВЕ, и почему ни одна не годится одна
+    ---------------------------------------------------------------------------
+    В словах владельца две разные претензии, и обе проверяемые:
+
+    * **ПОКАЗЫВАЕТ** — число ДОХОДИТ до владельца. Прибор — перепись §49
+      (:mod:`spa_core.monitoring.owner_visibility_census`, ADR-488): она гоняет
+      настоящий сборщик выдачи и сверяет ЗНАЧЕНИЕ предмета с записью журнала, а
+      третьей осью (#710) спрашивает, читает ли доставленное поле хоть одна
+      поверхность владельца. Проба сужает её до ОДНОГО предмета — `Yield Gap`;
+      брать все четыре предмета §49 значило бы объявить мерку ШИРЕ критерия, то
+      есть напечатать «мера есть» о числе, которого замер не выделял (ADR-1070).
+    * **ПОНЯТНЫЙ** — число ЗНАЧИТ то, что владелец написал формулой
+      (`Yield Gap = Optimal Policy-Compliant Expected APY − Current Expected
+      APY`). Прибор — перепись §33
+      (:mod:`spa_core.analytics.portfolio_kpi_census`, ADR-979): у выделенного
+      владельцем KPI она объявляет РОД числа, и род `lower_bound_of_declared`
+      означает ровно непонятность — уменьшаемое не оптимум, а лучший ДОПУСТИМЫЙ
+      кандидат ограниченного перебора (`trim_optimum` сам объявляет свой ответ
+      нижней границей, ADR-859), поэтому число читается как «сколько теряет
+      аллокация», а говорит «теряет НЕ МЕНЬШЕ», и носитель об этом молчит.
+
+    Половина «показывает» без половины «понятный» зелена на числе, которое
+    доехало и врёт; половина «понятный» без «показывает» зелена на числе,
+    которое верно и владельцу не видно. Ни одна из двух не есть мерка этого
+    критерия, и обе вместе — не третья копия правила, а его две половины
+    (ADR-220).
+
+    Вердикт — ПЕРЕНОС дверей приборов, а не второе правило
+    ---------------------------------------------------------------------------
+    Проба не считает ни разрыва, ни доставки: она читает у §49 род доставки
+    предмета (`field` · `prose_only` · `absent` · `unmeasured`) и перечень
+    непрочитанных поверхностью полей, а у §33 — род выделенного KPI и его
+    собственный словарь годных родов (`PRODUCED_KINDS`). Сложение — конъюнкция:
+
+    * любой член НЕ ИЗМЕРЕН ⇒ `unmeasured` — **конъюнкция, у которой член
+      неизвестен, НЕИЗВЕСТНА** (инв. #17, тот же порядок, что у §13+§14);
+    * иначе любая половина с находкой ⇒ `not_satisfied`, и находка называется
+      ПОИМЁННО: книгами у первой половины, родом и причиной прибора у второй;
+    * обе половины чисты ⇒ `satisfied`.
+
+    **Привязка СВЕРЯЕТСЯ у обоих приборов.** У §49 предмет обязан стоять в его
+    `SUBJECTS` ровно под словами владельца, у §33 выделенным KPI обязан быть
+    `Yield Gap` (`OWNER_EMPHASIS`). Без сверки «мерка есть» держалось бы на
+    ИМЕНИ модуля, а имя предмета не называет.
+
+    ДЕРЕВО — ВХОД, и оба входа доходят до ОБЕИХ половин
+    ---------------------------------------------------------------------------
+    `repo_root` объявлен не для вида: половина «показывает» ищет поверхности
+    владельца в дереве КОДА (`landing/src`, `spa_core/telegram`, `scripts`), а
+    `landing/` в прод-дерево не синхронизируется (ADR-152) — спроси прод-дерево,
+    и перепись честно ответит «поверхностей нет вовсе», то есть `unmeasured` о
+    верном состоянии. Половина «понятный» тем же `repo_root` берёт корень для
+    носителей (витрина, снимок трека, модуль поиска). Каталог данных —
+    `data_dir`: из worktree живого `data/` нет по построению. Принять вход и не
+    передать его прибору значило бы ЛОЖНОЕ объявление (`probe_tree_inputs`
+    печатает ПРИНЯТОЕ, а не использованное), поэтому оба входа идут в оба
+    прибора, а `now` — ОДИН на обе половины: разъехавшись, они судили бы о
+    свежести по двум разным «сейчас» (ADR-897).
+
+    Чего проба НЕ судит
+    ---------------------------------------------------------------------------
+    Ни какой формула быть ДОЛЖНА, ни кто из писателей прав, ни каким должен быть
+    оптимум: это money-path и решение владельца (предмет №1 ADR-285) — приборы и
+    проба только ЧИТАЮТ. Печатный вывод приборов не разбирается (ADR-333):
+    разбор печати ответил бы одинаково и на верный замер, и на сломанный прибор.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    moment = now or datetime.now(timezone.utc)
+    base = data_dir or os.path.join(REPO_ROOT, "data")
+    root = repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)
+    where = (f"предмет «{YIELD_GAP_OWNER_WORDS}»; приборов 2 (§49 доставка + §33 род "
+             f"числа); дерево кода {root}, данные {base}")
+    blind = ("проба не судит, КАКОЙ формула быть должна и каким должен быть оптимум: "
+             "это money-path и решение владельца — и приборы, и проба только ЧИТАЮТ; "
+             "свежесть производителя и правдивость самих приборов этой мерой не "
+             "спрашиваются вовсе")
+
+    # ─────────── половина «ПОКАЗЫВАЕТ»: перепись §49, сужённая до предмета ───────────
+    try:
+        from spa_core.monitoring import owner_visibility_census as ovc
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, (f"прибор §49 не ввезён: {type(exc).__name__}: {exc} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    declared = {str(row[0]): str(row[2]) for row in getattr(ovc, "SUBJECTS", ())}
+    if declared.get(YIELD_GAP_SUBJECT_KEY) != YIELD_GAP_OWNER_WORDS:
+        return UNMEASURED, (
+            f"прибор §49 не объявляет предметом {YIELD_GAP_SUBJECT_KEY!r} под словами "
+            f"владельца «{YIELD_GAP_OWNER_WORDS}» (объявлено: {declared!r}) — привязка "
+            f"не сходится, и сужать его вердикт до этого числа нельзя ({where})")
+    try:
+        shown = ovc.run_census(_pathlib.Path(base), now=moment,
+                               repo_root=_pathlib.Path(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"прибор §49 упал: {type(exc).__name__}: {exc} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    if not isinstance(shown, dict):
+        return UNMEASURED, (f"прибор §49 вернул {type(shown).__name__}, а не отчёт — "
+                            f"вердикт брать неоткуда ({where})")
+    if not shown.get("measured"):
+        return UNMEASURED, (f"перепись §49 НЕ ИЗМЕРЕНА: {shown.get('reason')} ({where})")
+    books = shown.get("books") or {}
+    if not books:
+        return UNMEASURED, (f"перепись §49 не назвала ни одной книги — доставку предмета "
+                            f"мерить не на чем ({where})")
+    surface_fields = shown.get("surface_fields") or {}
+    if not surface_fields.get("measured"):
+        return UNMEASURED, (
+            f"ось поверхностей владельца НЕ ИЗМЕРЕНА: {surface_fields.get('reason')} — "
+            f"«поле доехало» без неё неотличимо от «поле доехало и его никто не "
+            f"читает» ({where})")
+    not_read = {str(name) for name in (surface_fields.get("not_read") or [])}
+    rows: dict[str, dict] = {}
+    for book, body in sorted(books.items()):
+        for row in (body.get("subjects") or []):
+            if str(row.get("subject")) == YIELD_GAP_SUBJECT_KEY:
+                rows[str(book)] = row
+    missing_books = sorted(set(books) - set(rows))
+    if missing_books:
+        return UNMEASURED, (
+            f"в книгах {missing_books} перепись §49 строки предмета "
+            f"{YIELD_GAP_SUBJECT_KEY!r} не дала вовсе — НЕ ИЗМЕРЕНО ({where})")
+    blank = {b: (r.get("reason") or "причина не названа")
+             for b, r in rows.items() if r.get("delivery") == ovc.DELIVERY_UNMEASURED}
+    if blank:
+        return UNMEASURED, (f"доставка предмета НЕ ИЗМЕРЕНА по книгам {blank} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    lost = {b: str(r.get("delivery")) for b, r in rows.items()
+            if r.get("delivery") != ovc.DELIVERY_FIELD}
+    unread = {b: str(r.get("delivered_as")) for b, r in rows.items()
+              if r.get("delivery") == ovc.DELIVERY_FIELD
+              and str(r.get("delivered_as")) in not_read}
+
+    # ─────────── половина «ПОНЯТНЫЙ»: род выделенного KPI, перепись §33 ───────────
+    try:
+        from spa_core.analytics import error_class_census as ecc
+        from spa_core.analytics import portfolio_kpi_census as pkc
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"прибор §33 не ввезён: {type(exc).__name__}: {exc} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    if str(getattr(pkc, "OWNER_EMPHASIS", "")) != YIELD_GAP_OWNER_WORDS:
+        return UNMEASURED, (
+            f"прибор §33 выделяет не «{YIELD_GAP_OWNER_WORDS}», а "
+            f"{getattr(pkc, 'OWNER_EMPHASIS', None)!r} — привязка не сходится, и брать "
+            f"его род за род числа владельца нельзя ({where})")
+    try:
+        carriers = pkc.load_carriers(base, root)
+        kpis = pkc.measure_kpis(carriers, ecc.load_slo(root), moment)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"прибор §33 упал: {type(exc).__name__}: {exc} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    if not isinstance(kpis, dict):
+        return UNMEASURED, (f"прибор §33 вернул {type(kpis).__name__}, а не отчёт — "
+                            f"вердикт брать неоткуда ({where})")
+    row = (kpis.get("kpis") or {}).get(YIELD_GAP_OWNER_WORDS)
+    if not isinstance(row, dict):
+        return UNMEASURED, (
+            f"прибор §33 строки KPI «{YIELD_GAP_OWNER_WORDS}» не дал вовсе — род числа "
+            f"брать неоткуда ({where})")
+    kind = str(row.get("kind") or "")
+    if not kind or kind == UNMEASURED:
+        return UNMEASURED, (f"род числа владельца НЕ ИЗМЕРЕН: {row.get('reason')} — "
+                            f"НЕ ИЗМЕРЕНО ({where})")
+    produced = tuple(getattr(pkc, "PRODUCED_KINDS", ()))
+    if not produced:
+        return UNMEASURED, (f"прибор §33 не объявил ни одного годного рода "
+                            f"(`PRODUCED_KINDS` пуст) — переносить нечего ({where})")
+
+    # ─────────────────────────── конъюнкция двух половин ───────────────────────────
+    findings = []
+    if lost:
+        findings.append(f"половина «ПОКАЗЫВАЕТ»: число не доходит до владельца ПОЛЕМ "
+                        f"в книгах {lost}")
+    if unread:
+        findings.append(f"половина «ПОКАЗЫВАЕТ»: поле доехало, но ни одна поверхность "
+                        f"владельца его не читает: {unread}")
+    if kind not in produced:
+        findings.append(f"половина «ПОНЯТНЫЙ»: род числа владельца `{kind}` вне годных "
+                        f"{sorted(produced)} — {row.get('reason')}")
+    if findings:
+        return NOT_SATISFIED, (f"Yield Gap показан НЕ ПОНЯТНО либо не показан: "
+                               f"{' || '.join(findings)} ({where}; {blind})")
+    return SATISFIED, (
+        f"обе половины чисты: число доходит до владельца ПОЛЕМ во всех "
+        f"{len(rows)} книг(е/ах) и читается поверхностью, род числа `{kind}` "
+        f"({where}; {blind})")
+
+
 #: Имя переписи связывающих потолков в `sys.modules`. Модуль ПАКЕТНЫЙ, поэтому его
 #: подмена в `sys.modules` доходит до пробы — контроль этим и пользуется, чтобы
 #: увидеть: проба читает ПРИБОР, а не собственную копию его логики.
@@ -24979,6 +25194,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_every_declared_error_class_has_a_measurer,
     "every_declared_portfolio_kpi_has_a_producer":
         _probe_every_declared_portfolio_kpi_has_a_producer,
+    "cio_yield_gap_is_shown_and_intelligible":
+        _probe_cio_yield_gap_is_shown_and_intelligible,
     "daily_report_carries_every_cio_item":
         _probe_daily_report_carries_every_cio_item,
     "paper_apy_quantities_defined_and_distinct":
@@ -25355,6 +25572,18 @@ _probe_deterministic_portfolio_optimization_is_implemented.s50_criterion = \
 #: (ADR-220).
 _probe_rebalance_economics_layer_is_implemented.s50_criterion = \
     "Реализован rebalance economics layer."
+#: ПЯТЫЙ член класса ADR-1133 (ADR-1144), и он ПОВТОРЯЕТ опровержение ADR-1143 с
+#: другой стороны: вилка `0…0` калиброванной оси ADR-1137 снята вербально, а у
+#: этой пары общих стемов тоже РОВНО НОЛЬ — «Новый CIO показывает понятный Yield
+#: Gap» и «33. Portfolio KPIs» не делят ни одного слова, будучи об одном числе.
+#: Мерой объявлены ДВА живых прибора: §49 (доставка предмета до владельца,
+#: ADR-488) и §33 (род выделенного владельцем KPI, ADR-979). Одна половина была
+#: бы меркой УЖЕ критерия: «доехало» зелено на числе, которое врёт, а «род верен»
+#: — на числе, которого владелец не видит (ADR-1070). Ни один из двух приборов
+#: объявления НЕ получает САМ: §49 судит ЧЕТЫРЕ предмета, §33 — ДВЕНАДЦАТЬ KPI,
+#: то есть каждый ШИРЕ критерия, и «мерка шире критерия» ≠ «мерка есть».
+_probe_cio_yield_gap_is_shown_and_intelligible.s50_criterion = \
+    "Новый CIO показывает понятный Yield Gap."
 def probes_by_s50_criterion() -> dict:
     """Какие зарегистрированные пробы объявляют себя мерой критерия §50.
 

@@ -9,12 +9,12 @@ priority: critical
 status_trail:
   - "2026-08-26T22:31:36.748790+00:00 new -> in-progress · queue.set_status · cycle-96657"
 acceptance_probe: apy_name_carries_one_kind
-claimed_by: cycle-69187
-claimed_at: 2026-11-29T11:19:45Z
-claimed_run_id: orchestrator-69187-6ED0CB0F47304E64805A1FD26C007187
-claimed_pid: 69187
-claimed_pid_start: Sun Nov 29 12:09:31 2026
-claim_takeover_reason: стоячий приказ владельца; шаг 0a прогнан в прод-дереве (код 2), единственная настоящая находка (card_acceptance.py, #1285) перемерена — ADR-1138 и его проба на origin/main есть; все прежние захваты сняты объявлениями card_state: done
+claimed_by: cycle-27899
+claimed_at: 2026-11-29T13:00:09Z
+claimed_run_id: orchestrator-27899-AD2F3E1B943F43F0964416DD4799D747
+claimed_pid: 27899
+claimed_pid_start: Sun Nov 29 13:48:07 2026
+claim_takeover_reason: "прежний держатель cycle-69187 МЁРТВ (вердикт занятости stale); шаг 0a прогнан — обе находки «НЕ ДОСТАВЛЕНО» (card_acceptance.py от #1285 и #1287) ПЕРЕМЕРЕНЫ и УЖЕ на origin/main: реестр проб origin несёт 178 проб против 176 в дереве #1287, то есть origin — надмножество; работа цикла #1290 — ADR-1144, мера §50 «Новый CIO показывает понятный Yield Gap»"
 ---
 
 ## УКАЗАНИЕ ВЛАДЕЛЬЦА 2026-08-22 (cloud-сессия): ЗАПУСТИТЬ СЛЕДУЮЩИМ ЦИКЛОМ
