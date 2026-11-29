@@ -1,0 +1,146 @@
+{
+ "title": "ADR-1146 TARCH — дельта цикла #1292: §50 «Target architecture утверждена и записана» получает МЕРУ. Прибор: шкала из карточки (критерий, носитель, заголовок+пояснение, цепь §-ов, валидация двери), половина ЗАПИСАНА (раздел, цитата требования, нечитаемый носитель), половина УТВЕРЖДЕНА (терминальный статус, ingested≠утверждено, не спрошено vs ждёт, род карточки, пустая очередь, возраст), конъюнкция (неизвестный член, второй вопрос вне вердикта, проводка трекера), шкала вердикта. Проба: привязка предмета, вердикт КОДОМ а не текстом, неизвестный код, двери прибора, проводка двух входов, печать умолчания",
+ "tests": [
+  "spa_core/tests/test_target_architecture_record_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 шкала не сверяется с карточкой: критерий мог переехать",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if OWNER_CRITERION not in (card_text or \"\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "M02 притязание о заголовке и пояснении не сверяется с §6",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    missing = [claim for claim in (OWNER_SECTION_TITLE, OWNER_SECTION_GLOSS)\n               if claim not in body]",
+   "new": "    missing = []"
+  },
+  {
+   "name": "M03 §6 без документа не отказывает — носитель выдумывается",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if not names:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M04 отсутствие §6 в цепи не отказывает",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if body is None:\n        raise Unmeasured(",
+   "new": "    if False:\n        raise Unmeasured("
+  },
+  {
+   "name": "M05 дверь разбора принимается БЕЗ своей функции",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if not hasattr(door, \"section_population\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "M06 раздел, переставший цитировать требование владельца, сходит за записанный",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if requirement[\"section_gloss\"] not in body:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M07 отсутствие раздела читается как записанная архитектура",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "        axis[\"state\"] = \"incomplete\"\n        axis[\"reason\"] = (\n            f\"в носителе нет раздела",
+   "new": "        axis[\"state\"] = \"complete\"\n        axis[\"reason\"] = (\n            f\"в носителе нет раздела"
+  },
+  {
+   "name": "M08 нечитаемый носитель объявляется находкой вместо «не измерено»",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "        axis[\"reason\"] = (\n            \"носитель, названный владельцем, не прочитан: \"",
+   "new": "        axis[\"state\"] = \"incomplete\"\n        axis[\"reason\"] = (\n            \"носитель, названный владельцем, не прочитан: \""
+  },
+  {
+   "name": "M09 `ingested` зачтён за акт владельца (инв. #14 наизнанку)",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "OWNER_TERMINAL = (\"owner-done\", \"owner-accepted\")",
+   "new": "OWNER_TERMINAL = (\"owner-done\", \"owner-accepted\", \"ingested\")"
+  },
+  {
+   "name": "M10 «не спрошено» слито с «ждёт владельца» — держатель назван неверно",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "        axis[\"state\"] = \"not_asked\"\n        axis[\"blocking_party\"] = \"агент\"",
+   "new": "        axis[\"state\"] = \"pending_owner\"\n        axis[\"blocking_party\"] = \"владелец\""
+  },
+  {
+   "name": "M11 карточка НЕ очереди владельца зачтена в население",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "OWNER_CARD_PREFIXES = (\"own-\", \"owner-decision-\")",
+   "new": "OWNER_CARD_PREFIXES = (\"own-\", \"owner-decision-\", \"inbox-\")"
+  },
+  {
+   "name": "M12 пустая очередь владельца не отказывает — ноль выдан за ответ",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if not parsed:\n        raise Unmeasured(",
+   "new": "    if False:\n        raise Unmeasured("
+  },
+  {
+   "name": "M13 неразобранная дата рождения даёт НОЛЬ вместо «не измерено»",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    except ValueError:\n        return None",
+   "new": "    except ValueError:\n        return 0.0"
+  },
+  {
+   "name": "M14 конъюнкция с НЕИЗВЕСТНЫМ членом разрешается в пользу вердикта",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if unmeasured:\n        # Конъюнкция",
+   "new": "    if False:\n        # Конъюнкция"
+  },
+  {
+   "name": "M15 второй вопрос (ADR) входит в вердикт — производитель отвечает о себе",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    halves = [recorded, approved]",
+   "new": "    halves = [recorded, approved, declared]"
+  },
+  {
+   "name": "M16 названный трекер до двери НЕ доезжает (половина инъекции)",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    tracker = Path(tracker_dir).resolve() if tracker_dir else (\n        root / \"nimbalyst-local\" / \"tracker\")",
+   "new": "    tracker = root / \"nimbalyst-local\" / \"tracker\""
+  },
+  {
+   "name": "M17 незнакомый вердикт прибора читается как выполненный критерий",
+   "file": "spa_core/analytics/target_architecture_record_census.py",
+   "old": "    if verdict == \"not_recorded_or_not_approved\":\n        return 1\n    return 2",
+   "new": "    if verdict == \"not_recorded_or_not_approved\":\n        return 1\n    return 0"
+  },
+  {
+   "name": "M18 проба не сверяет предмет прибора с критерием §50",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if criterion != TARGET_ARCH_CRITERION:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M19 проба читает вердикт ТЕКСТОМ отчёта, а не кодом (ADR-333)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if code == 0:\n        return SATISFIED, (f\"target architecture ЗАПИСАНА и УТВЕРЖДЕНА: \"",
+   "new": "    if \"утверждена\" in str(doc):\n        return SATISFIED, (f\"target architecture ЗАПИСАНА и УТВЕРЖДЕНА: \""
+  },
+  {
+   "name": "M20 незнакомый код прибора читается пробой как выполнено",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    return UNMEASURED, (\n        \"конъюнкция, у которой член неизвестен, НЕИЗВЕСТНА: \"",
+   "new": "    return SATISFIED, (\n        \"конъюнкция, у которой член неизвестен, НЕИЗВЕСТНА: \""
+  },
+  {
+   "name": "M21 проба принимает прибор БЕЗ двери вердикта",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for probe_door in (\"census\", \"verdict_code\"):\n        if not callable(getattr(census, probe_door, None)):\n            return UNMEASURED, (f\"прибор §6 «Recommended architecture» не несёт \"",
+   "new": "    for probe_door in (\"census\", \"verdict_code\"):\n        if False:\n            return UNMEASURED, (f\"прибор §6 «Recommended architecture» не несёт \""
+  },
+  {
+   "name": "M22 объявленный вход `tracker_dir` до прибора НЕ доезжает",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if tracker_dir:\n        kw[\"tracker_dir\"] = tracker_dir",
+   "new": "    if False:\n        kw[\"tracker_dir\"] = tracker_dir"
+  },
+  {
+   "name": "M23 умолчание трекера не печатается — читатель не узнает, о чьей очереди вердикт",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "             f\"{'' if tracker_dir else ' (УМОЛЧАНИЕ прибора)'}\")",
+   "new": "             f\"\")"
+  }
+ ]
+}

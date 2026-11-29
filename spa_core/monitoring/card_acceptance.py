@@ -25334,6 +25334,180 @@ def _probe_snapshot_view_exclusions_are_measured(
                        f"{len(got['unmeasured'])}")
 
 
+
+#: Прибор §50 «Target architecture утверждена и записана» в `sys.modules`.
+#: Модуль ПАКЕТНЫЙ, поэтому его подмена доходит до пробы — контроль этим и
+#: пользуется, чтобы увидеть: проба читает ПРИБОР, а не свою копию его логики.
+#: Закрывать надо ОБЕ двери (`sys.modules` И атрибут пакета): `from pkg import
+#: sub` берёт АТРИБУТ и подмену в `sys.modules` не читает (урок ADR-1144).
+TARGET_ARCH_CENSUS_MODULE = "spa_core.analytics.target_architecture_record_census"
+
+#: Дословная строка, которой прибор объявляет СВОЙ предмет (`doc["criterion"]`).
+#: Сверяется по той же причине, что у §5 «Risk blocks», §22, §27, §48 и Day 65:
+#: без сверки «мерка есть» держалось бы на ИМЕНИ модуля, а имя предмета не
+#: называет.
+TARGET_ARCH_CRITERION = "Target architecture утверждена и записана."
+
+
+def _target_arch_census_module():
+    """Прибор §6 «Recommended architecture». Импорт, а не загрузка по пути."""
+    import importlib
+    return importlib.import_module(TARGET_ARCH_CENSUS_MODULE)
+
+
+def _probe_target_architecture_is_recorded_and_approved(
+        arg: str | None = None, *, repo_root: str | None = None,
+        tracker_dir: str | None = None
+) -> tuple[str, str]:
+    """Критерий §50 приказа CIO: «Target architecture утверждена и записана.»
+
+    Дешёвая дорога спрошена ПЕРВОЙ и ответила «пусто» — это ЗАМЕР
+    ---------------------------------------------------------------------------
+    Класс ADR-1133 («критерий без мерки ПРИ живой пробе своего предмета») по
+    этому критерию ИСЧЕРПАН: калиброванная ось ADR-1137
+    (`scripts/s50_measure_candidate_census.py`, замер цикла #1292) дала
+    **кандидатов 0**, и у ЭТОГО критерия она не связала ни одного § ТЗ — общих
+    стемов с заголовками меньше двух. Мерку пришлось ПИСАТЬ, а не находить.
+    Нулём это не считается: связь могла быть смысловой (класс промаха §6 в
+    калибровке самой оси).
+
+    Союз «и» в слове владельца — несущий, и половины принадлежат РАЗНЫМ субъектам
+    ---------------------------------------------------------------------------
+    «утверждена **и** записана» — конъюнкция ДВУХ наблюдений:
+
+    * **ЗАПИСАНА** — работа АГЕНТА: носитель и раздел названы владельцем в §6
+      ТЗ («PORTFOLIO_CIO_AS_IS.md», «Recommended architecture / Минимально
+      необходимое архитектурное изменение.»);
+    * **УТВЕРЖДЕНА** — акт ВЛАДЕЛЬЦА, и агент его совершить не может по
+      построению (инв. #14, предмет №1 границы ADR-285).
+
+    Одна половина была бы меркой УЖЕ критерия (ADR-1070): «документ написан»
+    зелено на архитектуре, которой владелец не видел, а «владелец ответил» —
+    на документе, которого нет. Это ровно класс ADR-1103: «ответ ПОЛУЧЕН» ≠
+    «действие СОСТОЯЛОСЬ».
+
+    Почему сосед НЕ подошёл, хотя стои́т на том же носителе
+    ---------------------------------------------------------------------------
+    `cio_as_is_deliverable_is_whole` (мера критерия «Выполнена диагностика
+    текущей системы») судит ЦЕЛОСТНОСТЬ §6: шесть разделов названы заголовком,
+    якорей замера 35, ни один путь не выдуман. «Документ цел» ШИРЕ, и акта
+    владельца он не спрашивает ВОВСЕ — то есть на главную половину этого
+    критерия не отвечает ни одним исходом. Поэтому ось «у раздела есть якорь
+    замера с существующим путём» здесь НЕ ПОВТОРЯЕТСЯ: она выводима из его
+    ответа, а выводимую ось объявлять своей значило бы ложное усиление.
+
+    Вердикт — ПЕРЕНОС вердикта прибора, а не второе правило
+    ---------------------------------------------------------------------------
+    `verdict_code` 0 → `satisfied` · 1 → `not_satisfied` · 2 → `unmeasured`;
+    незнакомый код — тоже `unmeasured`. **Вердикт читается КОДОМ, а не текстом
+    отчёта** (ADR-333: печатный вывод отвечает одинаково и на верный замер, и
+    на сломанный прибор). Своего порога у пробы нет ни одного.
+
+    Деревьев ДВА, и оба объявлены входом — потому что дверей к состоянию две
+    ---------------------------------------------------------------------------
+    `repo_root` ведёт к носителю и к реестру решений, `tracker_dir` — к
+    ЖИВЫМ статусам карточек, которые пишутся в прод-дерево и которых в worktree
+    нет по построению (та же причина, по которой `--tracker-dir` обязателен у
+    шага 1з, ADR-1103). Принять вход и не передать прибору значило бы ЛОЖНО
+    объявить дерево названным, а вердикт собрать из дерева процесса — «половина
+    инъекции» (`.claude/rules/deployment.md`).
+
+    Чего проба НЕ докладывает (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Верна ли сама архитектура** и каким ДОЛЖНО быть недостающее решение:
+      это money-path и предмет №1 ADR-285 — и прибор, и проба только ЧИТАЮТ.
+    * **Правдива ли карточка владельца.** Читается её СТАТУС, а не проза.
+    * **Покрытие компонентного графа §46.** Отброшено как мерка ЗАМЕРОМ, а не
+      вкусом: носитель называет адресатов путями кода, §46 — ролями, и
+      вербальная ось по ТЕЛУ раздела врёт в сторону находки (у соседней оси тот
+      же замер дал 7 ложных из 10).
+    * **Наличие ADR** в вердикт не входит ни одним исходом: ADR пишет АГЕНТ, и
+      спрашивать у него, утвердил ли владелец, значило бы дать производителю
+      отвечать о себе (урок ADR-1080). Он печатается ВТОРЫМ вопросом.
+    """
+    try:
+        census = _target_arch_census_module()
+    except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, (f"прибор §6 «Recommended architecture» "
+                            f"{TARGET_ARCH_CENSUS_MODULE!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc} — измерять нечем")
+
+    for probe_door in ("census", "verdict_code"):
+        if not callable(getattr(census, probe_door, None)):
+            return UNMEASURED, (f"прибор §6 «Recommended architecture» не несёт "
+                                f"двери {probe_door!r}: имя модуля есть, вердикта "
+                                f"взять неоткуда")
+
+    kw: dict = {}
+    if repo_root:
+        kw["repo_root"] = repo_root
+    if tracker_dir:
+        kw["tracker_dir"] = tracker_dir
+    try:
+        doc = census.census(**kw)
+    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+        return UNMEASURED, (f"прибор §6 «Recommended architecture» упал: "
+                            f"{type(exc).__name__}: {exc}")
+
+    if not isinstance(doc, dict):
+        return UNMEASURED, (f"прибор §6 «Recommended architecture» вернул "
+                            f"{type(doc).__name__}, а не отчёт — вердикт брать "
+                            f"неоткуда")
+
+    criterion = str(doc.get("criterion") or "")
+    if criterion != TARGET_ARCH_CRITERION:
+        return UNMEASURED, (
+            f"прибор объявляет предметом {criterion[:80]!r}, а критерий §50 "
+            f"спрашивает про {TARGET_ARCH_CRITERION!r} — привязка не сходится, и "
+            f"считать его вердикт мерой этого критерия нельзя")
+
+    try:
+        code = census.verdict_code(doc)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"дверь вердикта прибора §6 «Recommended "
+                            f"architecture» упала: {type(exc).__name__}: {exc}")
+
+    halves = {str(h.get("axis")): h for h in (doc.get("halves") or [])
+              if isinstance(h, dict)}
+    recorded = halves.get("ЗАПИСАНА", {})
+    approved = halves.get("УТВЕРЖДЕНА", {})
+    second = doc.get("second_question") or {}
+    # Каталог трекера ПЕЧАТАЕТСЯ всегда, названный он или взятый умолчанием: без
+    # этого «ждёт владельца» было бы утверждением ни об одной существующей очереди.
+    where = (f"носитель {doc.get('requirement', {}).get('deliverable')} · раздел "
+             f"«{doc.get('requirement', {}).get('section_title')}» (§"
+             f"{doc.get('requirement', {}).get('tz_section')} ТЗ, слова владельца); "
+             f"ЗАПИСАНА={recorded.get('state')}, УТВЕРЖДЕНА={approved.get('state')}"
+             f", держит {doc.get('blocking_party') or '—'}; карточек очереди "
+             f"владельца просмотрено {approved.get('owner_cards_scanned', '—')}, "
+             f"называют носитель {len(approved.get('cards') or [])}; решений, "
+             f"называющих носитель, {len(second.get('adrs') or [])} (второй "
+             f"вопрос, вне вердикта); дерево {doc.get('repo_root')}"
+             f"{'' if repo_root else ' (УМОЛЧАНИЕ прибора)'}; трекер "
+             f"{doc.get('tracker_dir')}"
+             f"{'' if tracker_dir else ' (УМОЛЧАНИЕ прибора)'}")
+    blind = ("проба не судит, ВЕРНА ли архитектура и каким должно быть "
+             "недостающее решение: это money-path и предмет №1 ADR-285 — и "
+             "прибор, и проба только ЧИТАЮТ; наличие ADR в вердикт не входит "
+             "(ADR пишет агент)")
+
+    if code == 0:
+        return SATISFIED, (f"target architecture ЗАПИСАНА и УТВЕРЖДЕНА: "
+                           f"{approved.get('reason')} ({where}; {blind})")
+    if code == 1:
+        parts = [str(half.get("reason")) for half in (recorded, approved)
+                 if str(half.get("state")) not in ("complete", "approved")]
+        return NOT_SATISFIED, ("target architecture НЕ записана либо НЕ "
+                               "утверждена: " + " || ".join(parts)
+                               + f" ({where}; {blind})")
+    return UNMEASURED, (
+        "конъюнкция, у которой член неизвестен, НЕИЗВЕСТНА: "
+        + " || ".join(f"половина «{half.get('axis')}» — {half.get('reason')}"
+                      for half in (recorded, approved)
+                      if str(half.get("state")) == "unmeasured")
+        + f" ({where}; {blind})")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "snapshot_view_exclusions_are_measured":
         _probe_snapshot_view_exclusions_are_measured,
@@ -25501,6 +25675,9 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_day65_risk_blocks_are_broken_down,
     "day65_state_and_share_cause_are_explained":
         _probe_day65_state_and_share_cause_are_explained,
+    #: Мера критерия §50 «Target architecture утверждена и записана» (ADR-1146).
+    "target_architecture_is_recorded_and_approved":
+        _probe_target_architecture_is_recorded_and_approved,
     "paper_apy_formula_is_verified":
         _probe_paper_apy_formula_is_verified,
     "deterministic_portfolio_optimization_is_implemented":
@@ -25765,6 +25942,18 @@ _probe_cio_yield_gap_is_shown_and_intelligible.s50_criterion = \
 #: ШИРЕ критерия, а «мерка шире критерия» ≠ «мерка есть» (ADR-1070).
 _probe_day65_state_and_share_cause_are_explained.s50_criterion = \
     "Объяснено текущее состояние Day 65 и причины Aave 39.7%."
+#: СЕДЬМОЙ критерий §50, получивший меру, и ВТОРОЙ, у которого класс ADR-1133
+#: ИСЧЕРПАН: калиброванная ось ADR-1137 дала кандидатов НОЛЬ. Мера — КОНЪЮНКЦИЯ
+#: двух половин, и они принадлежат РАЗНЫМ субъектам: «записана» делает агент,
+#: «утверждена» — ВЛАДЕЛЕЦ, и агент этого сделать не может по построению
+#: (инв. #14). Одна половина была бы меркой УЖЕ критерия (ADR-1070). Сосед
+#: `cio_as_is_deliverable_is_whole` объявления НЕ получает: он судит ЦЕЛОСТНОСТЬ
+#: §6, то есть ШИРЕ критерия, и акта владельца не спрашивает ВОВСЕ. Наличие ADR
+#: в вердикт не входит ни одним исходом: ADR пишет агент, и спрашивать у него,
+#: утвердил ли владелец, значило бы дать производителю отвечать о себе
+#: (урок ADR-1080) — поэтому он печатается ВТОРЫМ вопросом.
+_probe_target_architecture_is_recorded_and_approved.s50_criterion = \
+    "Target architecture утверждена и записана."
 def probes_by_s50_criterion() -> dict:
     """Какие зарегистрированные пробы объявляют себя мерой критерия §50.
 

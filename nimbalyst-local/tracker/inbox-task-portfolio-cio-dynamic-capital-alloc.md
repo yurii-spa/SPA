@@ -9,12 +9,12 @@ priority: critical
 status_trail:
   - "2026-08-26T22:31:36.748790+00:00 new -> in-progress · queue.set_status · cycle-96657"
 acceptance_probe: apy_name_carries_one_kind
-claimed_by: cycle-27899
-claimed_at: 2026-11-29T13:00:09Z
-claimed_run_id: orchestrator-27899-AD2F3E1B943F43F0964416DD4799D747
-claimed_pid: 27899
-claimed_pid_start: Sun Nov 29 13:48:07 2026
-claim_takeover_reason: "прежний держатель cycle-69187 МЁРТВ (вердикт занятости stale); шаг 0a прогнан — обе находки «НЕ ДОСТАВЛЕНО» (card_acceptance.py от #1285 и #1287) ПЕРЕМЕРЕНЫ и УЖЕ на origin/main: реестр проб origin несёт 178 проб против 176 в дереве #1287, то есть origin — надмножество; работа цикла #1290 — ADR-1144, мера §50 «Новый CIO показывает понятный Yield Gap»"
+claimed_by: cycle-60381
+claimed_at: 2026-11-29T17:12:38Z
+claimed_run_id: orchestrator-60381-2889DAEB356B47728BFB36E54A601878
+claimed_pid: 60381
+claimed_pid_start: Sun Nov 29 18:00:11 2026
+claim_takeover_reason: "прежний держатель cycle-27899 МЁРТВ (вердикт занятости stale, тот же код, что у шагов 0a/0b). Шаг 0a прогнан: находка «НЕ ДОСТАВЛЕНО» о card_acceptance.py от #1287 ПЕРЕМЕРЕНА и ОПРОВЕРГНУТА — дерево /private/tmp/spa_c1287 несёт 25 833 строки против 26 716 на origin/main, добавлений к origin НОЛЬ, то есть отдельное дерево держит СТАРЫЕ байты, а работа #1287 (ADR-1140) доставлена спасением #1288. Работа цикла #1292 — ADR-1146, мера §50 «Target architecture утверждена и записана»"
 ---
 
 ## УКАЗАНИЕ ВЛАДЕЛЬЦА 2026-08-22 (cloud-сессия): ЗАПУСТИТЬ СЛЕДУЮЩИМ ЦИКЛОМ

@@ -274,6 +274,7 @@
 | ADR-1143 | ADR-1143 — §50 «Реализован rebalance economics layer» был БЕЗ МЕРКИ при ДВУХ живых приборах своего предмета, и калиброванная ось ADR-1137 его НЕ ВИДИТ по построению | Accepted | [ADR-1143](ADR-1143-s50-rebalance-economics-layer-has-a-measure.md) |
 | ADR-1144 | ADR-1144 — §50 «Новый CIO показывает понятный Yield Gap» получил МЕРУ: число доходит до владельца ПОЛЕМ, а его род — нижняя граница оптимума, и носитель об этом молчит | Accepted | [ADR-1144](ADR-1144-s50-yield-gap-criterion-has-a-measure.md) |
 | ADR-1145 | ADR-1145 — §50 «Объяснено текущее состояние Day 65 и причины Aave 39.7%» получил МЕРУ: класс ADR-1133 исчерпан, а состояние дня приказа ОСПОРЕНО двумя артефактами | Accepted | [ADR-1145](ADR-1145-s50-day65-state-explanation-has-a-measure.md) |
+| ADR-1146 | ADR-1146 — §50 «Target architecture утверждена и записана» получил МЕРУ: ЗАПИСАНА агентом, НЕ УТВЕРЖДЕНА владельцем — критерий держит владелец, а не цикл | Accepted | [ADR-1146](ADR-1146-s50-target-architecture-recorded-not-approved.md) |
 
 ## Соглашения
 

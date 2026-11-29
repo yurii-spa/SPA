@@ -7,6 +7,7 @@ source: nimbalyst
 created: 2026-11-29
 priority: high
 twin_key: "sha256:b7b88ab7ce1239358784e3f04466883cd4cde6bfe6b47d32d2f9cb5248e0ab17"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно
