@@ -2,16 +2,17 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-29T13:24:13Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-29T15:38:19Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (d1cf37749).
+> Сверено с `origin/main` (a452cf56a).
 >
-> Всего карточек: **1721** · ждёт владельца: **18** · занято сессиями: **14**.
+> Всего карточек: **1723** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
 - **Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров** · _critical_  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md`
 - **Деньги стоят под низкой ставкой не по ошибке, а из-за наших потолков — нужен твой выбор из трёх**  ·  `owner-decision-dengi-stoyat-pod-nizkoi-stavkoi-ne-po-os.md`
+- **Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое**  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md`
 - **Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет**  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md`
 - **Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)**  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md`
 - **Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов**  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md`
@@ -48,11 +49,12 @@
 - **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-27899` · с 2026-11-29T13:00:09Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (401)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (402)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
 - Деньги стоят под низкой ставкой не по ошибке, а из-за наших потолков — нужен твой выбор из трёх  ·  `owner-decision-dengi-stoyat-pod-nizkoi-stavkoi-ne-po-os.md` · 2026-11-19
+- Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md` · 2026-11-29
 - Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md` · 2026-11-09
 - Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md` · 2026-11-09
 - Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md` · 2026-11-26
@@ -456,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1011)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1012)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1217,6 +1219,7 @@
 - Неудавшийся принудительный запуск цикла из реактора угроз неотличим от удавшегося  ·  `inbox-neudavshiisya-prinuditelnyi-zapusk-tsikl.md` · 2026-11-19
 - Nimbalyst не видит 13 карточек — заголовок с двоеточием без кавычек ломает разбор frontmatter  ·  `inbox-nimbalyst-ne-vidit-13-kartochek-zagolovo.md` · 2026-09-17
 - Нога py3.11 суточного прогона умирает на 776 случаях из 113 тысяч — вердикт о 0,7 % набора  ·  `inbox-noga-py3-11-sutochnogo-progona-umiraet-n.md` · 2026-11-02
+- Носитель PORTFOLIO_CIO_AS_IS.md не отвечает на вопросы §5 про Day 65 словарём владельца  ·  `inbox-nositel-portfolio-cio-as-is-md-ne-otvech.md` · 2026-11-29
 - Новый тест бэктеста покраснил храповик литеральных дат на main — починка это пометка с причиной, а не правка фикстуры  ·  `inbox-novyi-test-bektesta-pokrasnil-hrapovik-l.md` · 2026-10-30
 - Обещанная перепроверка DNS checkup осталась без исполнителя: карточку закрыли, критерий не выполнен  ·  `inbox-obeschannaya-pereproverka-dns-checkup-os.md` · 2026-08-22
 - Общий читатель сроков годности видит один дом из двух — 65 файлов без срока, включая живой трек  ·  `inbox-obschii-chitatel-srokov-godnosti-vidit-o.md` · 2026-09-29
