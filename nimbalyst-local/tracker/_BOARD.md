@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T02:57:17Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-30T04:20:42Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (1c3545e81) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (1ba353e68).
 >
-> Всего карточек: **1726** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1727** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1015)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1016)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1171,6 +1171,7 @@
 - Измерить население класса «обязательный шаг, чей вердикт до сессии не доходит»  ·  `inbox-izmerit-naselenie-klassa-obyazatelnyi-sh.md` · 2026-11-29
 - Измерить население класса «печать называет меньше, чем замер содержит»  ·  `inbox-izmerit-naselenie-klassa-pechat-nazyvaet.md` · 2026-11-15
 - Измерить население класса «прибор приказа CIO есть, а переносящей пробы нет»  ·  `inbox-izmerit-naselenie-klassa-pribor-prikaza.md` · 2026-11-28
+- Измерить население класса: проба отдаёт НЕ ИЗМЕРЕНО при уже известном ложном члене конъюнкции  ·  `inbox-izmerit-naselenie-klassa-proba-otdaet-ne.md` · 2026-11-30
 - Измерить население класса «умолчание связывает изменяемый объявленный дом»  ·  `inbox-izmerit-naselenie-klassa-umolchanie-svya.md` · 2026-11-15
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18

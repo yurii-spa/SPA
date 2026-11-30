@@ -561,10 +561,50 @@ def test_probe_satisfied_only_when_every_item_is_produced_and_reaches(tmp_path, 
     assert verdict == CA.SATISFIED, why
 
 
-def test_probe_unmeasured_reach_is_unmeasured_not_a_verdict(tmp_path):
+def test_probe_measured_failure_outranks_an_unmeasured_item(tmp_path):
+    """Положительный контроль дефекта #1297: конъюнкция с ИЗМЕРЕННЫМ ложным членом ЛОЖНА.
+
+    Сцена `gain_pp=0.43`: доходимость «Yield gap» не измерима по построению (рендера с ≥3
+    значащими цифрами у этого числа нет ни при одном числе знаков), а ОСТАЛЬНЫЕ двенадцать
+    пунктов измерены и ложны — 3 `absent`, 2 `components_only`, 7 `produced` без рендера в
+    отчёте. Прежняя редакция пробы ставила ворота «доходимость не измерена» ПЕРЕД проверкой
+    измеренных отказов и отдавала здесь `unmeasured`, то есть прятала НЕ ВЫПОЛНЕННЫЙ
+    критерий приказа владельца за «нечем судить» (живой замер #1297: §34 числился в «НЕ
+    ИЗМЕРЕНО 3» сводки §50 при трёх отсутствующих производителях).
+
+    Заменяет прежний `test_probe_unmeasured_reach_is_unmeasured_not_a_verdict`: его
+    притязание верно только для ОБРАТНОГО случая (все известные члены истинны, один
+    неизвестен), и этот случай проверяет следующий тест. Замена намеренная и объяснена
+    здесь и в `docs/journal/2026-W49.md` (инв. #16).
+    """
     root = _scene_dir(tmp_path, records=_records(2, gain_pp=0.43))
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
-    assert verdict == UNMEASURED and "Yield gap" in why
+    assert verdict == CA.NOT_SATISFIED, why
+    assert "Confidence" in why, why                 # измеренный ложный член НАЗВАН
+    assert "Yield gap" in why and "НЕ ИЗМЕРЕНА" in why, why   # неизвестный член не потерян
+
+
+def test_probe_unmeasured_reach_is_unmeasured_when_every_other_item_holds(tmp_path, monkeypatch):
+    """Обратная половина пары: все ИЗМЕРЕННЫЕ члены истинны, один неизвестен ⇒ НЕ ИЗМЕРЕНО.
+
+    Неизвестный член не даёт сказать «исполнено» — ровно тот случай, для которого прежнее
+    притязание было верно, и он остаётся закреплённым.
+    """
+    root = _scene_dir(tmp_path)
+    real = DR.measure_items
+
+    def all_reach_but_one(carriers, text, brief):
+        doc = real(carriers, text, brief)
+        for r in doc["items"].values():
+            r["kind"] = "produced"
+            r["report_reach"] = True
+        doc["items"]["Yield gap"]["report_reach"] = None
+        return doc
+
+    monkeypatch.setattr(DR, "measure_items", all_reach_but_one)
+    verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
+    assert verdict == UNMEASURED, why
+    assert "Yield gap" in why and "ИЗМЕРЕННОГО отказа нет" in why, why
 
 
 def test_probe_without_records_or_report_is_unmeasured(tmp_path, monkeypatch):

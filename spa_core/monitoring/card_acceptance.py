@@ -21886,11 +21886,14 @@ def _probe_daily_report_carries_every_cio_item(
     отдельный вопрос, пробой не судится. Исполнителем критерия будет CIO-секция в отчёте и
     производители недостающих пунктов, а не прибор.
 
-    Три исхода:
-    * прибор не ввезён / лента решений не прочитана / отчёт не собран / род пункта или его
-      доходимость `unmeasured` ⇒ `unmeasured`;
-    * хотя бы один пункт не `produced` или не доходит до отчёта ⇒ `not_satisfied` (пункты
-      и роды названы);
+    Три исхода (критерий есть КОНЪЮНКЦИЯ по тринадцати пунктам, и порядок ворот — её
+    трёхзначная логика, а не удобство):
+    * прибор не ввезён / лента решений не прочитана / отчёт не собран / род пункта
+      `unmeasured`, ЛИБО все известные члены истинны, а доходимость хотя бы одного не
+      измерена (рендера с ≥`MIN_SIGNIFICANT_DIGITS` значащими цифрами нет) ⇒ `unmeasured`;
+    * хотя бы один пункт ИЗМЕРЕННО не `produced` или ИЗМЕРЕННО не доходит до отчёта ⇒
+      `not_satisfied` (пункты и роды названы, а неизмеренная доходимость названа РЯДОМ —
+      unknown ∧ false = false, и неизвестный член ложную конъюнкцию не спасает);
     * все объявленные пункты `produced` и доходят ⇒ `satisfied`.
     """
     if arg:
@@ -21919,17 +21922,30 @@ def _probe_daily_report_carries_every_cio_item(
         return UNMEASURED, f"род пункта не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
     unreached = {n: r.get("value") for n, r in rows.items()
                  if r.get("kind") in drc.PRODUCED_KINDS and r.get("report_reach") is None}
-    if unreached:
-        return UNMEASURED, (f"доходимость не измерена (нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} "
-                            f"значащими цифрами): {unreached} — НЕ ИЗМЕРЕНО")
+    # ИЗМЕРЕННЫЙ отказ: рода нет среди производимых ЛИБО рендер искали и НЕ нашли. Пункт, чья
+    # доходимость НЕ ИЗМЕРЕНА (`report_reach is None`), сюда НЕ попадает — иначе «не доходит»
+    # было бы сказано о том, чего мера не видела (инв. #17).
     missing = {n: (r["kind"] if r.get("kind") not in drc.PRODUCED_KINDS else "не доходит до отчёта")
                for n, r in rows.items()
-               if r.get("kind") not in drc.PRODUCED_KINDS or r.get("report_reach") is not True}
+               if r.get("kind") not in drc.PRODUCED_KINDS or r.get("report_reach") is False}
     if missing:
+        # Критерий есть КОНЪЮНКЦИЯ по тринадцати пунктам, и конъюнкция с ИЗМЕРЕННЫМ ложным
+        # членом ЛОЖНА: неизвестный член её не спасает (Kleene: unknown ∧ false = false).
+        # Прежняя редакция ставила ворота `unreached` ПЕРЕД этой проверкой и отдавала
+        # `unmeasured`, то есть прятала НЕ ВЫПОЛНЕННЫЙ критерий приказа владельца за «нечем
+        # судить» — ошибка в сторону «не измерено» там, где измерено было. Обратный случай
+        # (все известные члены ИСТИННЫ, один неизвестен) по-прежнему НЕ ИЗМЕРЕНО — ниже.
+        unknown = (f"; доходимость НЕ ИЗМЕРЕНА (нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} "
+                   f"значащими цифрами) у {sorted(unreached)}" if unreached else "")
         return NOT_SATISFIED, (f"из {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производится "
                                f"{items.get('produced')}, до утреннего отчёта доходит "
                                f"{items.get('reach_report')}; секция «{drc.OWNER_SECTION_TITLE}» "
-                               f"в отчёте: {items.get('section_title_in_report')}; не исполнено: {missing}")
+                               f"в отчёте: {items.get('section_title_in_report')}; "
+                               f"не исполнено: {missing}{unknown}")
+    if unreached:
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а доходимость не измерена "
+                            f"(нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} значащими цифрами): "
+                            f"{unreached} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производятся и доходят до "
                        f"утреннего отчёта владельцу: {items.get('reach_report_names')}")
 
