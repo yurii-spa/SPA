@@ -181,6 +181,10 @@ def build_digest_message(
     if oversight:
         message += "\n" + oversight
 
+    cio = _build_cio_section(ddir)
+    if cio:
+        message += "\n\n" + cio  # §34: CIO-секция ниже надзора, существующие части СОХРАНЕНЫ
+
     # Самопроверка стандарта живёт в data (её читают тесты и сторожа), а в ТЕКСТ
     # больше не идёт: строка «📋 Стандарт отчёта: не хватает — 3 трека» была
     # вечной ложной тревогой (аудит 08.09) — маркер «3 трека» не производил
@@ -202,6 +206,141 @@ def build_digest_messages(
     details, data = build_digest_message(date_str, data_dir=ddir, now=now, drain=drain)
     headline = build_headline_message(data, ddir)
     return headline, details, data
+
+
+# ── §34 приказа владельца «Portfolio CIO»: CIO-секция отчёта ─────────────────
+#: Лента решений CIO — ЕДИНСТВЕННЫЙ носитель пунктов секции, и отчёт их только
+#: РЕНДЕРИТ. Посчитай он здесь хоть одно число — отчёт стал бы ТРЕТЬИМ местом
+#: для чисел (`.claude/rules/site-numbers.md`), то есть ровно тем дефектом,
+#: против которого правило и написано. Поэтому доли в процентах и строка «Cash»
+#: примера владельца ниже НЕ печатаются числом: их не складывает никто, и
+#: сказать это вслух честнее, чем сложить их тут (инв. #17 — «нет
+#: производителя» есть ОТДЕЛЬНОЕ значение, а не ноль и не пропуск строки).
+_CIO_RECORD_FILENAME = "allocation_rationale_history.jsonl"
+_CIO_NO_PRODUCER = "нет производителя"
+
+
+def _cio_last_record(ddir: Path) -> "dict | None":
+    """Последняя запись ленты решений CIO. ``None`` — лента НЕ ПРОЧИТАНА.
+
+    Отличать «ленты нет» от «лента пуста» вызывающему не нужно: оба ответа
+    означают, что секцию рендерить нечем, и оба обязаны стать строкой-сигналом,
+    а не молчанием. Never raises.
+    """
+    try:
+        raw = (ddir / _CIO_RECORD_FILENAME).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in reversed([ln for ln in raw.splitlines() if ln.strip()]):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            return rec
+    return None
+
+
+def _cio_num(value: Any, decimals: int, unit: str = "") -> str:
+    """Русский рендер числа ленты: тысячи пробелом, дробь запятой.
+
+    Числа НЕ ИЗ ленты здесь не появляются — функция только печатает. Не число
+    (``None``, строка, пусто) есть `_CIO_NO_PRODUCER`, а не ноль: ноль тут был
+    бы утверждением о мире, которого запись не делала.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return _CIO_NO_PRODUCER
+    ru = f"{float(value):,.{decimals}f}".replace(",", " ").replace(".", ",")
+    return f"{ru}{unit}"
+
+
+def _build_cio_section(ddir: Path) -> str:
+    """Секция «🧠 Portfolio CIO» в утренний отчёт — §34 приказа владельца.
+
+    Замер #1299 (`spa_core.analytics.daily_report_census`, живой каталог
+    данных): из тринадцати пунктов секции производится **8**, до владельца
+    доходил **0**, самой секции в отчёте не было вовсе. Числа лежали в ленте
+    решений и доходили до дашборда (`/api/live/books/brief`), то есть ровно
+    форма ADR-808: «объяснение доходит до дашборда, но не до отчёта».
+
+    Что секция делает и чего НЕ делает:
+
+    * печатает ТРИНАДЦАТЬ пунктов в порядке примера владельца — включая те,
+      у которых производителя нет. Пропустить такую строку значило бы выдать
+      «никто не считает» за «нечего сказать»;
+    * ни одного числа не вычисляет. Пункты `Target allocation` (доли в % и
+      «Cash») и `Expected incremental return` (доллары по 7d/30d/90d) в записи
+      есть СЛАГАЕМЫМИ, а числа владельца не складывает никто — и так и
+      написано;
+    * `Decision` печатается ДОСЛОВНО из ленты (`HOLD`), а не переводится в
+      словарь примера (`REBALANCE`/`KEEP`): перевод был бы утверждением о
+      смысле чужого вердикта, которого замер не делал. Расхождение словарей
+      названо строкой рядом.
+
+    Never raises: недоступная лента — честная строка-сигнал, не молчание.
+    """
+    rec = _cio_last_record(ddir)
+    if rec is None:
+        return ("<b>🧠 Portfolio CIO</b>: ленты решений нет — это сигнал "
+                f"(не прочитан data/{_CIO_RECORD_FILENAME})")
+
+    book = _esc(rec.get("book_id") or "?")
+    # Заголовок владельца («🧠 Portfolio CIO») стои́т ОДНОЙ подстрокой внутри
+    # жирного, а не разрезан тегом: `🧠 <b>Portfolio CIO</b>` читается человеком
+    # так же, но для читателя БАЙТОВ заголовка в отчёте нет — и прибор §34
+    # честно отвечал «секции нет» при полностью напечатанной секции.
+    head = (f"<b>🧠 Portfolio CIO</b> — книга {book}, замер "
+            f"{_esc(_fmt_ts(rec.get('generated_at')))}")
+    lines: list[str] = [head]
+
+    lines.append(f"• Current expected net APY: <b>{_esc(_cio_num(rec.get('book_apy_pp'), 3, ' пп'))}</b>"
+                 " — род ставки (gross/net) запись не объявляет")
+    lines.append(f"• Optimal policy-compliant APY: <b>{_esc(_cio_num(rec.get('target_apy_pp'), 3, ' пп'))}</b>"
+                 " — НИЖНЯЯ граница оптимума (поиск перебирает подмножества)")
+    lines.append(f"• Yield gap: <b>{_esc(_cio_num(rec.get('gain_pp'), 3, ' пп'))}</b>"
+                 f" при пороге {_esc(_cio_num(rec.get('required_gain_pp'), 3, ' пп'))}")
+
+    target = rec.get("target_positions")
+    if isinstance(target, dict) and target:
+        parts = " · ".join(f"{_esc(k)} {_esc(_cio_num(v, 2, ' $'))}"
+                           for k, v in sorted(target.items()))
+        lines.append(f"• Target allocation: {parts} — доли в % и строка «Cash»: "
+                     f"{_CIO_NO_PRODUCER}")
+    else:
+        lines.append(f"• Target allocation: {_CIO_NO_PRODUCER}")
+
+    verdict = rec.get("verdict")
+    # Слова словаря примера владельца здесь НЕ печатаются ни одним: напечатай их
+    # пояснением — и читатель доходимости найдёт вердикт в МОЕЙ ПРОЗЕ, а не в
+    # рендере значения, то есть ответит «дошло» про то, чего лента не говорила.
+    # Нашёл это обратный контроль `test_absent_values_do_not_reach_by_the_same_door`.
+    lines.append(f"• Decision: <b>{_esc(verdict) if verdict else _CIO_NO_PRODUCER}</b>"
+                 " — словарь примера владельца лентой не произносится")
+
+    legs = rec.get("legs")
+    if isinstance(legs, list) and legs:
+        moves = " · ".join(
+            f"{_esc(lg.get('protocol'))} {'+' if float(lg.get('delta_usd') or 0) >= 0 else '−'}"
+            f"{_esc(_cio_num(abs(float(lg.get('delta_usd'))), 2, ' $'))}"
+            for lg in legs
+            if isinstance(lg, dict) and isinstance(lg.get("delta_usd"), (int, float)))
+        lines.append(f"• Recommended: {moves or _CIO_NO_PRODUCER}")
+    else:
+        lines.append(f"• Recommended: {_CIO_NO_PRODUCER}")
+
+    lines.append(f"• Expected incremental return (7d · 30d · 90d): {_CIO_NO_PRODUCER} "
+                 "(в записи только слагаемые)")
+    lines.append(f"• Switching cost: <b>{_esc(_cio_num(rec.get('cost_usd'), 2, ' $'))}</b>")
+    lines.append(f"• Break-even: <b>{_esc(_cio_num(rec.get('payback_days'), 2, ' дн'))}</b>")
+    lines.append(f"• Expected persistence: {_CIO_NO_PRODUCER}")
+    lines.append(f"• Risk (до · после): {_CIO_NO_PRODUCER} — ближайшее есть вердикт "
+                 "RiskPolicy по урезанному предложению, а не число")
+    lines.append(f"• Confidence: {_CIO_NO_PRODUCER}")
+
+    reasons = [str(r) for r in (rec.get("reasons") or []) if str(r).strip()]
+    lines.append("• Reason: " + (" · ".join(_esc(r) for r in reasons)
+                                 if reasons else _CIO_NO_PRODUCER))
+    return "\n".join(lines)
 
 
 def _build_factory_section(ddir: Path, repo_root: "Path | None" = None) -> str:

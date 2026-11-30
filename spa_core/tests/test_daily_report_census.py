@@ -381,7 +381,18 @@ def test_live_reader_is_the_default_and_builds_the_real_digest_without_writing(t
     guard_before = (tmp_path / "root" / "data" / DR.DIGEST_GUARD_REL).read_text(encoding="utf-8")
     doc = DR.run(root=root, card_path=_card(tmp_path, _GOOD_CARD), write=False, now=_NOW)
     assert doc["report"]["built"] is True and doc["report"]["details_chars"]
-    assert doc["items"]["section_title_in_report"] is False and doc["items"]["reach_report"] == 0
+    # ⚠️ ИЗМЕНЕНО циклом #1299 (ADR-1153) С ОБОСНОВАНИЕМ, инв. #16 (а).
+    # Здесь стояло `section_title_in_report is False and reach_report == 0` —
+    # ЧИСЛО СТАТУС-КВО, а не предмет этого теста. Предмет назван его именем:
+    # «читатель по умолчанию ЖИВОЙ и собирает настоящий дайджест, ничего не
+    # записывая». Доходимость пунктов §34 обязана РАСТИ — её роста и требует
+    # приказ владельца, — поэтому закреплённый ноль краснел бы от самой работы,
+    # которую приказ заказывает, и учил бы её не делать.
+    # Что проверяется вместо: заголовок владельца печатает ЖИВОЙ сборщик, и
+    # заглушка его не печатает, — то есть его присутствие ЕСТЬ доказательство
+    # живого читателя, а не снимок состояния мира. Это УСИЛЕНИЕ предмета.
+    assert doc["items"]["section_title_in_report"] is True
+    assert doc["items"]["reach_report"] >= 1
     assert sorted(os.listdir(data)) == before
     assert (tmp_path / "root" / "data" / DR.DIGEST_GUARD_REL).read_text(encoding="utf-8") == guard_before
 
@@ -540,7 +551,20 @@ def test_probe_on_the_scene_is_not_satisfied_and_names_the_items(tmp_path):
     root = _scene_dir(tmp_path)
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
     assert verdict == CA.NOT_SATISFIED
-    assert "производится 8" in why and "доходит 0" in why and "Confidence" in why and "Yield gap" in why
+    # ⚠️ ИЗМЕНЕНО циклом #1299 (ADR-1153) С ОБОСНОВАНИЕМ, инв. #16 (а).
+    # `"доходит 0"` было ЧИСЛОМ СТАТУС-КВО; предмет теста назван его именем —
+    # проба НЕ УДОВЛЕТВОРЕНА и НАЗЫВАЕТ пункты. Сама форма «доходит N»
+    # проверяется, число — нет: оно обязано расти по приказу владельца.
+    assert "производится 8" in why and "доходит " in why
+    # Какие ИМЕННО пункты не исполнены — свойство СЦЕНЫ, не этого теста: литерал
+    # «Yield gap» здесь краснел от того, что в сцене разрыв стал доходить.
+    # Ожидание выводится из ПРИБОРА, и тавтологию сторожит `assert absent`:
+    # сцена без ни одного пункта без производителя проверку бы обнулила.
+    doc = DR.run(root=root, card_path=_card(tmp_path, _GOOD_CARD), write=False, now=_NOW)
+    absent = [n for n, r in doc["items"]["items"].items() if r["kind"] == "absent"]
+    assert absent, "сцена не несёт ни одного пункта без производителя — проверка тавтологична"
+    for name in absent:
+        assert name in why, f"проба не НАЗЫВАЕТ пункт без производителя: {name}"
 
 
 def test_probe_satisfied_only_when_every_item_is_produced_and_reaches(tmp_path, monkeypatch):
