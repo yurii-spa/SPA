@@ -584,6 +584,58 @@ def test_probe_measured_failure_outranks_an_unmeasured_item(tmp_path):
     assert "Yield gap" in why and "НЕ ИЗМЕРЕНА" in why, why   # неизвестный член не потерян
 
 
+def test_probe_measured_failure_outranks_an_unmeasured_kind(tmp_path, monkeypatch):
+    """Положительный контроль ADR-1152: ВТОРОЙ сайт того же класса в ЭТОЙ же пробе.
+
+    ADR-1151 переставил ворота `unreached` (доходимость), но ворота `unmeasured` (РОД
+    пункта) остались ПЕРЕД измеренным отказом — половина починки, оставившая второй сайт.
+    Нашла его перепись `scripts/unmeasured_gate_order_census.py` вместе с тремя соседями.
+
+    Сцена: у одного пункта род НЕ ИЗМЕРЕН, у другого отказ ИЗМЕРЕН (`absent`), остальные
+    производятся и доходят ⇒ `not_satisfied`, и неизмеренный РОД назван РЯДОМ.
+    """
+    root = _scene_dir(tmp_path)
+    real = DR.measure_items
+
+    def mixed(carriers, text, brief):
+        doc = real(carriers, text, brief)
+        names = sorted(doc["items"])
+        for r in doc["items"].values():
+            r["kind"] = "produced"
+            r["report_reach"] = True
+        doc["items"][names[0]]["kind"] = CA.UNMEASURED
+        doc["items"][names[0]]["reason"] = "род не измерен по построению сцены"
+        doc["items"][names[1]]["kind"] = "absent"
+        return doc
+
+    monkeypatch.setattr(DR, "measure_items", mixed)
+    verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
+    assert verdict == CA.NOT_SATISFIED, why
+    assert "absent" in why, why                           # измеренный ложный член НАЗВАН
+    assert "род пункта НЕ ИЗМЕРЕН" in why, why            # неизвестный член не потерян
+
+
+def test_probe_unmeasured_kind_is_unmeasured_when_every_other_item_holds(tmp_path, monkeypatch):
+    """Обратная половина пары для оси РОДА: один род неизвестен, остальное истинно."""
+    root = _scene_dir(tmp_path)
+    real = DR.measure_items
+
+    def all_hold_but_one_kind(carriers, text, brief):
+        doc = real(carriers, text, brief)
+        for r in doc["items"].values():
+            r["kind"] = "produced"
+            r["report_reach"] = True
+        first = sorted(doc["items"])[0]
+        doc["items"][first]["kind"] = CA.UNMEASURED
+        doc["items"][first]["reason"] = "род не измерен по построению сцены"
+        return doc
+
+    monkeypatch.setattr(DR, "measure_items", all_hold_but_one_kind)
+    verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
+    assert verdict == UNMEASURED, why
+    assert "род пункта не измерен" in why and "ИЗМЕРЕННОГО отказа нет" in why, why
+
+
 def test_probe_unmeasured_reach_is_unmeasured_when_every_other_item_holds(tmp_path, monkeypatch):
     """Обратная половина пары: все ИЗМЕРЕННЫЕ члены истинны, один неизвестен ⇒ НЕ ИЗМЕРЕНО.
 

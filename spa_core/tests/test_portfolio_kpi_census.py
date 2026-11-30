@@ -725,11 +725,44 @@ def test_probe_satisfied_only_when_every_kpi_is_produced(tmp_path, monkeypatch):
     assert verdict == CA.SATISFIED, why
 
 
-def test_probe_unmeasured_kpi_is_unmeasured_not_a_verdict(tmp_path):
+def test_probe_measured_failure_outranks_an_unmeasured_kpi(tmp_path):
+    """Положительный контроль ADR-1152: конъюнкция с ИЗМЕРЕННЫМ ложным членом ЛОЖНА.
+
+    Сцена `optimum_module=None`: род «Yield Gap» и «Optimal Policy-Compliant APY» НЕ
+    ИЗМЕРЕН, а три KPI ИЗМЕРЕННО не производятся (`components_not_composed`). Прежняя
+    редакция ставила ворота «род KPI не измерен» ПЕРЕД проверкой измеренных отказов и
+    прятала НЕ ВЫПОЛНЕННЫЙ критерий §33 приказа владельца за «нечем судить»
+    (Kleene: unknown ∧ false = false).
+
+    Заменяет прежний `test_probe_unmeasured_kpi_is_unmeasured_not_a_verdict`: его
+    притязание верно только для ОБРАТНОГО случая, который проверяет следующий тест. Замена
+    намеренная и объяснена здесь и в `docs/journal/2026-W49.md` (инв. #16).
+    """
     root = _scene_dir(tmp_path, optimum_module=None)
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
-    assert verdict == UNMEASURED
-    assert "Yield Gap" in why
+    assert verdict == CA.NOT_SATISFIED, why
+    assert "components_not_composed" in why, why          # измеренный ложный член НАЗВАН
+    assert "Yield Gap" in why and "род НЕ ИЗМЕРЕН" in why, why   # неизвестный не потерян
+
+
+def test_probe_unmeasured_kpi_is_unmeasured_when_every_other_kpi_holds(tmp_path, monkeypatch):
+    """Обратная половина пары: все ИЗМЕРЕННЫЕ члены истинны, один неизвестен ⇒ НЕ ИЗМЕРЕНО."""
+    root = _scene_dir(tmp_path)
+    real = PK.measure_kpis
+
+    def all_produced_but_one(carriers, slo, now):
+        doc = real(carriers, slo, now)
+        for row in doc["kpis"].values():
+            row["kind"] = "produced"
+        first = sorted(doc["kpis"])[0]
+        doc["kpis"][first]["kind"] = UNMEASURED
+        doc["kpis"][first]["reason"] = "род не измерен по построению сцены"
+        return doc
+
+    monkeypatch.setattr(PK, "measure_kpis", all_produced_but_one)
+    verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
+    assert verdict == UNMEASURED, why
+    assert "ИЗМЕРЕННОГО отказа нет" in why, why
 
 
 def test_probe_without_any_carrier_is_unmeasured(tmp_path):

@@ -2,10 +2,13 @@
 trackerStatus:
   type: inbox
 title: "Измерить население класса: проба отдаёт НЕ ИЗМЕРЕНО при уже известном ложном члене конъюнкции"
-status: new
+status: in-progress
 source: nimbalyst
 created: 2026-11-30
 twin_key: "sha256:3b4c3d08cff1c2b75234bc0af79718f67ab4e6a8b312cf0dd9edda8a64502d64"
+acceptance_probe: unmeasured_gate_order_population_measured
+status_trail:
+  - "2026-11-30T06:05:45.859529+00:00 new -> in-progress · queue.set_status · cycle-63621"
 ---
 
 ## Что измерено (цикл #1297, ADR-1151)

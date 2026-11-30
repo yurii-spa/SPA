@@ -529,11 +529,49 @@ def test_probe_satisfied_only_when_every_class_is_measured(tmp_path, monkeypatch
     assert verdict == CA.SATISFIED, why
 
 
-def test_probe_unmeasured_class_is_unmeasured_not_a_verdict(tmp_path):
+def test_probe_measured_failure_outranks_an_unmeasured_class(tmp_path):
+    """Положительный контроль ADR-1152: конъюнкция с ИЗМЕРЕННЫМ ложным членом ЛОЖНА.
+
+    Сцена `trigger=None`: род «Late Rebalance» НЕ ИЗМЕРЕН, а «Excessive Turnover» и
+    «Break-even Forecast Error» ИЗМЕРЕННО без измерителя. Прежняя редакция пробы ставила
+    ворота «род класса не измерен» ПЕРЕД проверкой измеренных отказов и отдавала здесь
+    `unmeasured`, то есть прятала НЕ ВЫПОЛНЕННЫЙ критерий §32 приказа владельца за «нечем
+    судить» (Kleene: unknown ∧ false = false).
+
+    Заменяет прежний `test_probe_unmeasured_class_is_unmeasured_not_a_verdict`: его
+    притязание верно только для ОБРАТНОГО случая (все известные члены истинны, один
+    неизвестен), и этот случай проверяет следующий тест. Замена намеренная и объяснена
+    здесь и в `docs/journal/2026-W49.md` (инв. #16).
+    """
     root = _scene_dir(tmp_path, trigger=None)
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
-    assert verdict == UNMEASURED
-    assert "Late Rebalance" in why
+    assert verdict == CA.NOT_SATISFIED, why
+    assert "Excessive Turnover" in why, why              # измеренный ложный член НАЗВАН
+    assert "Late Rebalance" in why and "род НЕ ИЗМЕРЕН" in why, why   # неизвестный не потерян
+
+
+def test_probe_unmeasured_class_is_unmeasured_when_every_other_class_holds(tmp_path, monkeypatch):
+    """Обратная половина пары: все ИЗМЕРЕННЫЕ члены истинны, один неизвестен ⇒ НЕ ИЗМЕРЕНО.
+
+    Неизвестный член не даёт сказать «исполнено» — ровно тот случай, для которого прежнее
+    притязание было верно, и он остаётся закреплённым.
+    """
+    root = _scene_dir(tmp_path)
+    real = EC.measure_classes
+
+    def all_measured_but_one(carriers, slo, now):
+        doc = real(carriers, slo, now)
+        for row in doc["classes"].values():
+            row["kind"] = "measured"
+        first = sorted(doc["classes"])[0]
+        doc["classes"][first]["kind"] = UNMEASURED
+        doc["classes"][first]["reason"] = "род не измерен по построению сцены"
+        return doc
+
+    monkeypatch.setattr(EC, "measure_classes", all_measured_but_one)
+    verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
+    assert verdict == UNMEASURED, why
+    assert "ИЗМЕРЕННОГО отказа нет" in why, why
 
 
 def test_probe_without_any_carrier_is_unmeasured(tmp_path):
@@ -550,9 +588,19 @@ def test_probe_refuses_an_argument():
 
 
 def test_probe_is_not_a_substring_check(tmp_path):
-    """Файл с нужными словами, но без структуры носителя — не измеритель."""
+    """Файл с нужными словами, но без структуры носителя — не измеритель.
+
+    Притязание теста НЕ менялось: слова носителем не делают, и проба обязана сказать, что
+    измеряется НОЛЬ классов из семи. Менялся только вердикт, которым она это говорит: с
+    ADR-1152 у трёх классов отказ ИЗМЕРЕН (`signal_at_t0_only`, `forecast_without_fact`),
+    поэтому конъюнкция ЛОЖНА, а не неизвестна, и четыре неизмеренных рода названы РЯДОМ.
+    Прежнее `verdict == UNMEASURED` было вторым сайтом той же половины правила (инв. #16:
+    усиление, не ослабление — «измеряется 0» теперь требуется явно).
+    """
     root = _scene_dir(tmp_path, replay={"generated_at": _iso(1.0),
                                         "note": "false_rebalances missed_opportunities measured"},
                       judge=None, forecast=None, limits=None, blocks=None)
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
-    assert verdict == UNMEASURED
+    assert verdict == CA.NOT_SATISFIED, why
+    assert "измеряется 0" in why, why
+    assert "род НЕ ИЗМЕРЕН" in why, why

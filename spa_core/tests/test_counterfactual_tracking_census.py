@@ -517,10 +517,61 @@ def test_probe_satisfied_only_when_every_horizon_is_tracked(tmp_path, monkeypatc
 
 
 def test_probe_unmeasured_horizon_is_unmeasured_not_a_verdict(tmp_path):
+    """ВСЕ горизонты неизмеримы ⇒ НЕ ИЗМЕРЕНО. Ни одного ИЗМЕРЕННОГО отказа здесь нет,
+    поэтому вердикт верен и после ADR-1152 — тест сохранён без правки намеренно."""
     recs = [_rec(_D[0])]
     d = _scene_dir(tmp_path, records=recs, days=[_day(_D[0])])
     status, why = CA.PROBES[PROBE](None, data_dir=d)
     assert status == CA.UNMEASURED and "достижимость не измерена" in why
+
+
+def test_probe_measured_failure_outranks_an_unmeasured_horizon(tmp_path, monkeypatch):
+    """Положительный контроль ADR-1152: конъюнкция с ИЗМЕРЕННЫМ ложным членом ЛОЖНА.
+
+    Сцена смешанная по построению: у одного горизонта род НЕ ИЗМЕРЕН, у другого отказ
+    ИЗМЕРЕН (род есть, и он не `tracked`), остальные считаются. Прежняя редакция пробы
+    ставила ворота «род горизонта не измерен» ПЕРЕД проверкой измеренных отказов и
+    отдавала здесь `unmeasured`, пряча НЕ ВЫПОЛНЕННЫЙ критерий приказа владельца за «нечем
+    судить» (Kleene: unknown ∧ false = false).
+    """
+    d = _plain(tmp_path)
+    real = CT.measure_horizons
+
+    def mixed(carriers):
+        doc = real(carriers)
+        names = sorted(doc["horizons"])
+        for row in doc["horizons"].values():
+            row["kind"] = "tracked"
+        doc["horizons"][names[0]]["kind"] = CA.UNMEASURED
+        doc["horizons"][names[0]]["reason"] = "род не измерен по построению сцены"
+        doc["horizons"][names[1]]["kind"] = "declared_not_computed"
+        return doc
+
+    monkeypatch.setattr(CT, "measure_horizons", mixed)
+    status, why = CA.PROBES[PROBE](None, data_dir=d)
+    assert status == CA.NOT_SATISFIED, why
+    assert "declared_not_computed" in why, why            # измеренный ложный член НАЗВАН
+    assert "род НЕ ИЗМЕРЕН" in why, why                   # неизвестный член не потерян
+
+
+def test_probe_unmeasured_horizon_is_unmeasured_when_every_other_holds(tmp_path, monkeypatch):
+    """Обратная половина пары: все ИЗМЕРЕННЫЕ члены истинны, один неизвестен ⇒ НЕ ИЗМЕРЕНО."""
+    d = _plain(tmp_path)
+    real = CT.measure_horizons
+
+    def all_tracked_but_one(carriers):
+        doc = real(carriers)
+        for row in doc["horizons"].values():
+            row["kind"] = "tracked"
+        first = sorted(doc["horizons"])[0]
+        doc["horizons"][first]["kind"] = CA.UNMEASURED
+        doc["horizons"][first]["reason"] = "род не измерен по построению сцены"
+        return doc
+
+    monkeypatch.setattr(CT, "measure_horizons", all_tracked_but_one)
+    status, why = CA.PROBES[PROBE](None, data_dir=d)
+    assert status == CA.UNMEASURED, why
+    assert "ИЗМЕРЕННОГО отказа нет" in why, why
 
 
 def test_probe_without_judge_and_replay_is_unmeasured(tmp_path):

@@ -21754,13 +21754,20 @@ def _probe_counterfactual_tracks_every_declared_horizon(
         return UNMEASURED, (f"прибор вернул {len(rows)} горизонт(ов) из "
                             f"{ctc.OWNER_HORIZONS_DECLARED} объявленных — НЕ ИЗМЕРЕНО")
     unmeasured = {h: r.get("reason") for h, r in rows.items() if r.get("kind") == UNMEASURED}
-    if unmeasured:
-        return UNMEASURED, f"род горизонта не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
-    untracked = {h: r["kind"] for h, r in rows.items() if r.get("kind") != "tracked"}
+    # ИЗМЕРЕННЫЙ отказ судится ПЕРВЫМ (ADR-1151, Kleene: unknown ∧ false = false). Горизонт
+    # с НЕИЗМЕРЕННЫМ родом в `untracked` НЕ попадает — иначе «не считается» было бы сказано
+    # о том, чего мера не видела (инв. #17).
+    untracked = {h: r["kind"] for h, r in rows.items()
+                 if r.get("kind") != "tracked" and r.get("kind") != UNMEASURED}
     if untracked:
+        unknown = (f"; род НЕ ИЗМЕРЕН у {sorted(unmeasured)}" if unmeasured else "")
         return NOT_SATISFIED, (f"из {ctc.OWNER_HORIZONS_DECLARED} горизонтов считается "
-                               f"{ctc.OWNER_HORIZONS_DECLARED - len(untracked)}; не считаются: "
-                               f"{untracked} (шаг наблюдения входов {hz.get('cadence_hours')} ч)")
+                               f"{ctc.OWNER_HORIZONS_DECLARED - len(untracked) - len(unmeasured)}; "
+                               f"не считаются: {untracked} (шаг наблюдения входов "
+                               f"{hz.get('cadence_hours')} ч){unknown}")
+    if unmeasured:
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а род горизонта не измерен: "
+                            f"{unmeasured} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {ctc.OWNER_HORIZONS_DECLARED} горизонтов считаются носителями "
                        f"{ {h: r.get('carriers') for h, r in rows.items()} }")
 
@@ -21804,12 +21811,19 @@ def _probe_every_declared_error_class_has_a_measurer(
         return UNMEASURED, (f"прибор вернул {len(rows)} класс(ов) из "
                             f"{ecc.OWNER_CLASSES_DECLARED} объявленных — НЕ ИЗМЕРЕНО")
     unmeasured = {n: r.get("reason") for n, r in rows.items() if r.get("kind") == UNMEASURED}
-    if unmeasured:
-        return UNMEASURED, f"род класса не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
-    missing = {n: r["kind"] for n, r in rows.items() if r.get("kind") not in ecc.MEASURED_KINDS}
+    # ИЗМЕРЕННЫЙ отказ судится ПЕРВЫМ (ADR-1151, Kleene: unknown ∧ false = false). Класс с
+    # НЕИЗМЕРЕННЫМ родом в `missing` НЕ попадает — иначе «без измерителя» было бы сказано о
+    # том, чего мера не видела (инв. #17).
+    missing = {n: r["kind"] for n, r in rows.items()
+               if r.get("kind") not in ecc.MEASURED_KINDS and r.get("kind") != UNMEASURED}
     if missing:
+        unknown = (f"; род НЕ ИЗМЕРЕН у {sorted(unmeasured)}" if unmeasured else "")
         return NOT_SATISFIED, (f"из {ecc.OWNER_CLASSES_DECLARED} классов измеряется "
-                               f"{ecc.OWNER_CLASSES_DECLARED - len(missing)}; без измерителя: {missing}")
+                               f"{ecc.OWNER_CLASSES_DECLARED - len(missing) - len(unmeasured)}; "
+                               f"без измерителя: {missing}{unknown}")
+    if unmeasured:
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а род класса не измерен: "
+                            f"{unmeasured} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {ecc.OWNER_CLASSES_DECLARED} классов измеряются носителями "
                        f"{ {n: [c.get('carrier') for c in r.get('carriers') or []] for n, r in rows.items()} }")
 
@@ -21858,13 +21872,20 @@ def _probe_every_declared_portfolio_kpi_has_a_producer(
         return UNMEASURED, (f"прибор вернул {len(rows)} KPI из "
                             f"{pkc.OWNER_KPIS_DECLARED} объявленных — НЕ ИЗМЕРЕНО")
     unmeasured = {n: r.get("reason") for n, r in rows.items() if r.get("kind") == UNMEASURED}
-    if unmeasured:
-        return UNMEASURED, f"род KPI не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
-    missing = {n: r["kind"] for n, r in rows.items() if r.get("kind") not in pkc.PRODUCED_KINDS}
+    # ИЗМЕРЕННЫЙ отказ судится ПЕРВЫМ (ADR-1151, Kleene: unknown ∧ false = false). KPI с
+    # НЕИЗМЕРЕННЫМ родом в `missing` НЕ попадает — иначе «без производителя» было бы сказано
+    # о том, чего мера не видела (инв. #17).
+    missing = {n: r["kind"] for n, r in rows.items()
+               if r.get("kind") not in pkc.PRODUCED_KINDS and r.get("kind") != UNMEASURED}
     if missing:
+        unknown = (f"; род НЕ ИЗМЕРЕН у {sorted(unmeasured)}" if unmeasured else "")
         return NOT_SATISFIED, (f"из {pkc.OWNER_KPIS_DECLARED} KPI производится "
-                               f"{pkc.OWNER_KPIS_DECLARED - len(missing)}; без производителя: {missing}; "
-                               f"выделенный владельцем «{pkc.OWNER_EMPHASIS}» → {kpis.get('emphasis_kind')}")
+                               f"{pkc.OWNER_KPIS_DECLARED - len(missing) - len(unmeasured)}; "
+                               f"без производителя: {missing}; выделенный владельцем "
+                               f"«{pkc.OWNER_EMPHASIS}» → {kpis.get('emphasis_kind')}{unknown}")
+    if unmeasured:
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а род KPI не измерен: "
+                            f"{unmeasured} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {pkc.OWNER_KPIS_DECLARED} KPI производятся носителями "
                        f"{ {n: [c.get('carrier') for c in r.get('carriers') or []] for n, r in rows.items()} }")
 
@@ -21918,16 +21939,19 @@ def _probe_daily_report_carries_every_cio_item(
         return UNMEASURED, (f"прибор вернул {len(rows)} пунктов из "
                             f"{drc.OWNER_ITEMS_DECLARED} объявленных — НЕ ИЗМЕРЕНО")
     unmeasured = {n: r.get("reason") for n, r in rows.items() if r.get("kind") == UNMEASURED}
-    if unmeasured:
-        return UNMEASURED, f"род пункта не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
     unreached = {n: r.get("value") for n, r in rows.items()
                  if r.get("kind") in drc.PRODUCED_KINDS and r.get("report_reach") is None}
     # ИЗМЕРЕННЫЙ отказ: рода нет среди производимых ЛИБО рендер искали и НЕ нашли. Пункт, чья
     # доходимость НЕ ИЗМЕРЕНА (`report_reach is None`), сюда НЕ попадает — иначе «не доходит»
-    # было бы сказано о том, чего мера не видела (инв. #17).
+    # было бы сказано о том, чего мера не видела (инв. #17). По той же причине не попадает и
+    # пункт с НЕИЗМЕРЕННЫМ РОДОМ: его `kind` не среди производимых только потому, что рода не
+    # знает никто. Ворота этого рода стояли ПЕРЕД измеренным отказом и остались ВТОРЫМ сайтом
+    # того же класса после ADR-1151 — перепись `scripts/unmeasured_gate_order_census.py`
+    # нашла их вместе с тремя соседями (ADR-1152).
     missing = {n: (r["kind"] if r.get("kind") not in drc.PRODUCED_KINDS else "не доходит до отчёта")
                for n, r in rows.items()
-               if r.get("kind") not in drc.PRODUCED_KINDS or r.get("report_reach") is False}
+               if r.get("kind") != UNMEASURED
+               and (r.get("kind") not in drc.PRODUCED_KINDS or r.get("report_reach") is False)}
     if missing:
         # Критерий есть КОНЪЮНКЦИЯ по тринадцати пунктам, и конъюнкция с ИЗМЕРЕННЫМ ложным
         # членом ЛОЖНА: неизвестный член её не спасает (Kleene: unknown ∧ false = false).
@@ -21937,17 +21961,172 @@ def _probe_daily_report_carries_every_cio_item(
         # (все известные члены ИСТИННЫ, один неизвестен) по-прежнему НЕ ИЗМЕРЕНО — ниже.
         unknown = (f"; доходимость НЕ ИЗМЕРЕНА (нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} "
                    f"значащими цифрами) у {sorted(unreached)}" if unreached else "")
+        unknown += (f"; род пункта НЕ ИЗМЕРЕН у {sorted(unmeasured)}" if unmeasured else "")
         return NOT_SATISFIED, (f"из {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производится "
                                f"{items.get('produced')}, до утреннего отчёта доходит "
                                f"{items.get('reach_report')}; секция «{drc.OWNER_SECTION_TITLE}» "
                                f"в отчёте: {items.get('section_title_in_report')}; "
                                f"не исполнено: {missing}{unknown}")
+    if unmeasured:
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а род пункта не измерен: "
+                            f"{unmeasured} — НЕ ИЗМЕРЕНО")
     if unreached:
         return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а доходимость не измерена "
                             f"(нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} значащими цифрами): "
                             f"{unreached} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производятся и доходят до "
                        f"утреннего отчёта владельцу: {items.get('reach_report_names')}")
+
+
+def _probe_unmeasured_gate_order_population_measured(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Население класса «проба отдаёт НЕ ИЗМЕРЕНО при уже известном ЛОЖНОМ члене» ИЗМЕРЕНО.
+
+    Предмет — карточка `inbox-izmerit-naselenie-klassa-proba-otdaet-ne`, заказ ADR-1151
+    (цикл #1297). Прибор — `scripts/unmeasured_gate_order_census.py`, решение — ADR-1152.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в приборе ни слова: она зовёт его
+    дверь `classify` и спрашивает ВЕРДИКТ ЗНАЧЕНИЕМ на пяти одноразовых слепках кода.
+    Подстрокой она не проходит (ADR-333): слепок, где нужные слова лежат в комментарии,
+    предметом не объявляется.
+
+    Контроль в обе стороны — внутри самой проверки, и положительная сцена воспроизводит
+    НАСТОЯЩУЮ находку цикла #1298:
+
+    * **предметная сцена** (ворота над ПОДМНОЖЕСТВОМ населения перед отказом над ТЕМ ЖЕ
+      населением) обязана дать `subject` — это редакция §34 до ADR-1151;
+    * **переставленная сцена** (отказ первым) обязана дать НЕ `subject` — иначе мера
+      звала бы предметом сам порядок слов и покрасила бы 174 пробы из 178;
+    * **сцена-предпосылка** (ворота читают ВХОД прибора, а не население) — НЕ `subject`;
+    * **сцена без фильтра** (комприхеншен выбирает население ЦЕЛИКОМ, то есть говорит
+      «измерять нечего вовсе») — НЕ `subject`;
+    * **сцена двух РАЗНЫХ населений** — НЕ `subject`: общего населения нет, и ворота друг
+      о друге ничего не утверждают.
+
+    Затем спрашивается ЖИВОЙ замер дерева: анкеры-слепки прибора классифицированы верно
+    (иначе число предмета есть ответ о поверхности, которой мера не видела — память #1131)
+    и предмет ПУСТ. Непустой предмет ⇒ `not_satisfied` с именами, НЕ РАЗОБРАННЫЕ ⇒ вилка
+    названа (инв. #17).
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни `data/`, ни часов, ни pid, ни
+    сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса, пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "unmeasured_gate_order_census.py"
+    if not census_path.is_file():
+        return NOT_SATISFIED, (f"переписи населения нет: {census_path} отсутствует — "
+                               "население класса НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("spa_ugo_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_ugo_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"перепись не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("classify", "census", "ANCHORS", "filtered_comprehension_bindings",
+                 "verdict_gates"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у переписи нет двери `{door}` — спрашивать вердикт "
+                                "значением нечем")
+
+    # ── сцены: ответ спрашивается ЗНАЧЕНИЕМ у двери `classify` ────────────────
+    _SUBJECT_SCENE = (
+        "def p(arg):\n"
+        "    unknown = {n: r for n, r in rows.items() if r.get('kind') == UNMEASURED}\n"
+        "    if unknown:\n"
+        "        return UNMEASURED, 'род не измерен'\n"
+        "    bad = {n: r for n, r in rows.items() if r.get('kind') != 'ok'}\n"
+        "    if bad:\n"
+        "        return NOT_SATISFIED, 'не исполнено'\n"
+        "    return SATISFIED, 'всё на месте'\n")
+    _REORDERED_SCENE = (
+        "def p(arg):\n"
+        "    unknown = {n: r for n, r in rows.items() if r.get('kind') == UNMEASURED}\n"
+        "    bad = {n: r for n, r in rows.items() if r.get('kind') != 'ok'}\n"
+        "    if bad:\n"
+        "        return NOT_SATISFIED, 'не исполнено'\n"
+        "    if unknown:\n"
+        "        return UNMEASURED, 'род не измерен'\n"
+        "    return SATISFIED, 'всё на месте'\n")
+    _PREMISE_SCENE = (
+        "def p(arg, *, data_dir=None):\n"
+        "    # ворота над ПОДМНОЖЕСТВОМ населения тут только в комментарии: подстрокой\n"
+        "    # эта сцена предметом не является\n"
+        "    if not carriers_read:\n"
+        "        return UNMEASURED, 'носитель не прочитан'\n"
+        "    bad = {n: r for n, r in rows.items() if r.get('kind') != 'ok'}\n"
+        "    if bad:\n"
+        "        return NOT_SATISFIED, 'не исполнено'\n"
+        "    return SATISFIED, 'всё на месте'\n")
+    _NO_FILTER_SCENE = (
+        "def p(arg):\n"
+        "    everyone = {n: r for n, r in rows.items()}\n"
+        "    if everyone:\n"
+        "        return UNMEASURED, 'измерять нечего вовсе'\n"
+        "    bad = {n: r for n, r in rows.items() if r.get('kind') != 'ok'}\n"
+        "    if bad:\n"
+        "        return NOT_SATISFIED, 'не исполнено'\n"
+        "    return SATISFIED, 'всё на месте'\n")
+    _OTHER_POPULATION_SCENE = (
+        "def p(arg):\n"
+        "    unknown = {n: r for n, r in others.items() if r.get('kind') == UNMEASURED}\n"
+        "    if unknown:\n"
+        "        return UNMEASURED, 'род не измерен'\n"
+        "    bad = {n: r for n, r in rows.items() if r.get('kind') != 'ok'}\n"
+        "    if bad:\n"
+        "        return NOT_SATISFIED, 'не исполнено'\n"
+        "    return SATISFIED, 'всё на месте'\n")
+    SCENES = (("subject_gate_before_refusal", _SUBJECT_SCENE, True),
+              ("refusal_first", _REORDERED_SCENE, False),
+              ("premise_gate_reads_an_input", _PREMISE_SCENE, False),
+              ("comprehension_without_a_filter", _NO_FILTER_SCENE, False),
+              ("two_different_populations", _OTHER_POPULATION_SCENE, False))
+    for label, source, expect in SCENES:
+        try:
+            tree = _ast.parse(source)
+            fn = next(n for n in _ast.walk(tree)
+                      if isinstance(n, (_ast.FunctionDef, _ast.AsyncFunctionDef)))
+            got = mod.classify(fn).get("verdict") == "subject"
+        except BaseException as exc:  # noqa: BLE001 — сцена не разобрана ≠ «мера верна»
+            return UNMEASURED, (f"сцена {label} не разобрана: {type(exc).__name__}: {exc} "
+                                "— НЕ ИЗМЕРЕНО")
+        if got != expect:
+            return NOT_SATISFIED, (f"мера переписи неверна на сцене {label}: ожидали "
+                                   f"subject={expect}, прибор сказал subject={got} — число "
+                                   "предмета было бы ответом о другом вопросе")
+
+    # ── живой замер дерева ────────────────────────────────────────────────────
+    try:
+        doc = mod.census()
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"перепись не отработала: {type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО"
+    if doc.get("anchor_broken"):
+        return NOT_SATISFIED, (f"слепок-анкер прибора классифицирован неверно: "
+                               f"{doc['anchor_broken']} — число предмета было бы ответом о "
+                               "поверхности, которой мера не видела")
+    surface, unparsed = doc.get("surface") or 0, doc.get("unmeasured") or []
+    if not surface:
+        return UNMEASURED, "реестр проб пуст — поверхности нет, НЕ ИЗМЕРЕНО"
+    subject = doc.get("subject") or []
+    fork = f"ВИЛКА {len(subject)} … {len(subject) + len(unparsed)}"
+    if subject:
+        named = ", ".join(f"{r['probe']} (`{r['unmeasured_gate']}` перед "
+                          f"`{r['refusal_gate']}`, население {r['population']})"
+                          for r in subject)
+        return NOT_SATISFIED, (f"поверхность {surface} проб(ы), население предмета {fork}: "
+                               f"{named}; НЕ РАЗОБРАНО {len(unparsed)}")
+    return SATISFIED, (f"население класса ИЗМЕРЕНО: поверхность {surface} проб(ы) реестра, "
+                       f"предмет {fork} (ПУСТ), НЕ РАЗОБРАНО {len(unparsed)}; анкеры-слепки "
+                       f"прибора ({len(mod.ANCHORS)}) классифицированы верно")
 
 
 def _probe_paper_apy_quantities_defined_and_distinct(
@@ -26016,6 +26195,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_cio_yield_gap_is_shown_and_intelligible,
     "daily_report_carries_every_cio_item":
         _probe_daily_report_carries_every_cio_item,
+    "unmeasured_gate_order_population_measured":
+        _probe_unmeasured_gate_order_population_measured,
     "paper_apy_quantities_defined_and_distinct":
         _probe_paper_apy_quantities_defined_and_distinct,
     "owner_main_screen_is_owner_first":
