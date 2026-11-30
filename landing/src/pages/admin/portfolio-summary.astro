@@ -96,6 +96,14 @@ import Layout from '../../layouts/Layout.astro';
                   '<div class="ps-row"><span class="l">Ставка оптимума</span><span>'+fmtPp(br.optimal_apy_pp)+'</span></div>'+
                   '<div class="ps-row"><span class="l">Yield Gap</span><span class="'+pctTone(br.yield_gap_pp)+'">'+fmtGap(br.yield_gap_pp)+'</span></div>'+
                   '<div class="ps-row"><span class="l">Рекомендация</span><span class="rec">'+esc(br.verdict||'данные недоступны')+'</span></div>'+
+                  /* ADR-1156: род двух ставок выше объявляет САМ носитель (cio_brief.OWNER_OPTIMUM_BOUND
+                     → ключ выдачи optimum_bound). Страница его ПЕЧАТАЕТ и своей прозы о роде не набирает:
+                     вторая копия объявления разошлась бы молча, а «Yield Gap» без неё читается как
+                     «вот сколько теряем», тогда как число говорит «теряем НЕ МЕНЬШЕ». Нет ключа ⇒
+                     честная строка-сигнал, а не тишина и не выдуманное пояснение. */
+                  (br.optimum_bound
+                    ? '<div class="ps-bound">'+esc(br.optimum_bound)+'</div>'
+                    : '<div class="ps-bound mut">род этих ставок выдача не объявляет — НЕ ИЗМЕРЕН</div>')+
                   '<div class="ps-note">Годовые, из журнала решений. Это ставка РАСКЛАДКИ, а не заработанное книгой и не обещание; просадки в этой выдаче нет — не выдумываем.'+
                     (br.numbers_evidenced===false&&(br.numbers_missing||[]).length
                       ? ' Запись не несёт: '+esc((br.numbers_missing||[]).join(', '))+'.'
@@ -169,6 +177,7 @@ import Layout from '../../layouts/Layout.astro';
   .ps-alloc-h{font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted,#8a8f98);margin-bottom:6px}
   .ps-alloc .rec{font-weight:600}
   .ps-note{font-size:.72rem;color:var(--text-faint,#6a6f78);margin-top:6px;line-height:1.4}
+  .ps-bound{font-size:.72rem;color:var(--text-muted,#8a8f98);margin-top:6px;line-height:1.4}
   .ps-why{font-size:.78rem;color:var(--text-muted,#8a8f98);margin-top:8px;padding-top:8px;border-top:1px solid var(--border,#26282e);line-height:1.4}
   .ps-why.mut{color:var(--text-faint,#6a6f78)}
   .mut{color:var(--text-faint,#6a6f78)}
