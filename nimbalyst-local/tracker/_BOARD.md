@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T00:53:18Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-30T02:28:45Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (036d7f57b) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (7d2e98bea) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1726** · ждёт владельца: **19** · занято сессиями: **14**.
 
@@ -487,6 +487,7 @@
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
+- Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -1450,7 +1451,6 @@
 - У журналов агентов в /tmp нет предела размера — один снова вырос до 2,3 ГБ  ·  `inbox-u-zhurnalov-agentov-v-tmp-net-predela-ra.md` · 2026-10-08
 - Убитый прогон переписи оставляет МУТАНТ чужого модуля в рабочем дереве: форсированный исходник пишется сквозь символическую ссылку  ·  `inbox-ubityi-progon-perepisi-ostavlyaet-mutant.md` · 2026-10-09
 - Убрать два пустых артефакта из корня прод-дерева после починки контракта переписей  ·  `inbox-ubrat-dva-pustyh-artefakta-iz-kornya-pro.md` · 2026-09-11
-- Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
 - Утренняя сводка читает журнал из дерева, куда журнал не доезжает — 12 дней из 14 пустой первый источник  ·  `inbox-utrennyaya-svodka-chitaet-zhurnal-iz-der.md` · 2026-11-26
 - Вердикт деска по sUSDS стоит на СНЯТОЙ причине — а книга этот актив держит  ·  `inbox-verdikt-deska-po-susds-stoit-na-snyatoi.md` · 2026-08-25

@@ -1,0 +1,144 @@
+{
+  "title": "ADR-1150 — перепись класса «умолчание входа-дерева пробы выводится из другого входа» + проба приёмки probe_tree_input_derivation_is_measured, цикл #1296",
+  "tests": [
+    "spa_core/tests/test_probe_input_derivation_census.py"
+  ],
+  "note": "Каждая мутация ломает РОВНО одно утверждение прибора или пробы. Якорь каждой проверен на уникальность (src.count(old) == 1): «не применена» это НЕ «убита».",
+  "mutations": [
+    {
+      "name": "M01 провенанс перестаёт доходить до неподвижной точки (один проход вместо цикла)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "    changed = True\n    while changed:\n        changed = False\n        for tgts, value in assigns:",
+      "new": "    changed = True\n    for _once in range(0):\n        changed = False\n        for tgts, value in assigns:"
+    },
+    {
+      "name": "M02 голова развилки перестаёт обязана быть объявленным входом",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "        if not (isinstance(head, ast.Name) and head.id in declared):",
+      "new": "        if not isinstance(head, ast.Name):"
+    },
+    {
+      "name": "M03 отсев СВОЕГО входа снят (нормализация своего входа читается находкой)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "                origins |= {d for d in prov.get(nm, set()) if d != fallen_back}",
+      "new": "                origins |= {d for d in prov.get(nm, set())}"
+    },
+    {
+      "name": "M04 род всегда inside_named_tree (foreign_tree становится недостижим)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "    if INPUT_KIND.get(fallen_back) == \"tree\" and any(\n            INPUT_KIND.get(o) == \"dir\" for o in origins):\n        return KIND_FOREIGN",
+      "new": "    if False and INPUT_KIND.get(fallen_back) == \"tree\" and any(\n            INPUT_KIND.get(o) == \"dir\" for o in origins):\n        return KIND_FOREIGN"
+    },
+    {
+      "name": "M05 род всегда foreign_tree (два рода схлопнуты в один)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "        return KIND_FOREIGN\n    return KIND_INSIDE",
+      "new": "        return KIND_FOREIGN\n    return KIND_FOREIGN"
+    },
+    {
+      "name": "M06 контроль формы принимает ЛЮБУЮ находку (сверка полей снята)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "        if (hit[\"input\"] == want[\"input\"]\n                and hit[\"derived_from\"] == want[\"derived_from\"]\n                and hit[\"kind\"] == want[\"kind\"]):",
+      "new": "        if hit is not None:"
+    },
+    {
+      "name": "M07 провал контроля формы перестаёт быть «не измерено» (fail-OPEN)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "    if not form_ok:\n        report[\"outcome\"] = \"unmeasured\"",
+      "new": "    if False and not form_ok:\n        report[\"outcome\"] = \"unmeasured\""
+    },
+    {
+      "name": "M08 подлинность ввезённого модуля не спрашивается (класс ADR-1127 открыт)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "    if got != want:\n        return None, (f\"ввезён модуль ЧУЖОГО дерева:",
+      "new": "    if False and got != want:\n        return None, (f\"ввезён модуль ЧУЖОГО дерева:"
+    },
+    {
+      "name": "M09 непонятая проба молча выпадает из поверхности вместо того, чтобы быть НАЗВАННОЙ",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "            unmeasured.append(f\"{name}: тела функции {fname!r} нет в AST модуля \"",
+      "new": "            [].append(f\"{name}: тела функции {fname!r} нет в AST модуля \""
+    },
+    {
+      "name": "M10 «не измерено» получает код успеха (третий исход схлопнут в нулевой)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "EXIT_EMPTY, EXIT_FOUND, EXIT_UNMEASURED = 0, 1, 2",
+      "new": "EXIT_EMPTY, EXIT_FOUND, EXIT_UNMEASURED = 0, 1, 0"
+    },
+    {
+      "name": "M11 отсутствие переписи в дереве читается как успех пробы",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, (f\"переписи класса нет в дереве: {census_path} \"",
+      "new": "        return SATISFIED, (f\"переписи класса нет в дереве: {census_path} \""
+    },
+    {
+      "name": "M12 непустой род foreign_tree читается как выполнение (проба становится слепой)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if foreign:\n        return NOT_SATISFIED, (\n            f\"род `foreign_tree` НЕ ПУСТ",
+      "new": "    if foreign:\n        return SATISFIED, (\n            f\"род `foreign_tree` НЕ ПУСТ"
+    },
+    {
+      "name": "M13 третий исход переписи доезжает до пробы НАХОДКОЙ, а не «не измерено»",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, (\"НЕ ИЗМЕРЕНО: \"\n                            + (why or \"перепись не назвала причины\")",
+      "new": "        return NOT_SATISFIED, (\"НЕ ИЗМЕРЕНО: \"\n                            + (why or \"перепись не назвала причины\")"
+    },
+    {
+      "name": "M14 зелёный вердикт пробы перестаёт называть род, который она НЕ судит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "             f\"{len(report.get('subjects') or [])}; род `inside_named_tree` \"\n             f\"{len(inside)} — НЕ СУДИТСЯ этой мерой и назван вслух\")",
+      "new": "             f\"{len(report.get('subjects') or [])}\")"
+    },
+    {
+      "name": "M15 ADR-1150 откатан у yield_gap: дерево КОДА снова выводится из каталога ДАННЫХ",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    root = repo_root or REPO_ROOT\n    root_from = \"НАЗВАНО входом\" if repo_root else \"умолчание пробы (REPO_ROOT)\"\n    where = (f\"предмет «{YIELD_GAP_OWNER_WORDS}»;",
+      "new": "    root = repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)\n    root_from = \"НАЗВАНО входом\" if repo_root else \"умолчание пробы (REPO_ROOT)\"\n    where = (f\"предмет «{YIELD_GAP_OWNER_WORDS}»;"
+    },
+    {
+      "name": "M16 ADR-1150 откатан у no_single_criterion: дерево КОДА снова выводится из каталога КАРТОЧЕК",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    root_from = \"НАЗВАНО входом\" if repo_root else \"умолчание пробы (REPO_ROOT)\"\n    root = repo_root or REPO_ROOT\n    whence = (f\"каталог карточек {tracker_dir} ({tracker_from}); дерево кода \"",
+      "new": "    root_from = \"НАЗВАНО входом\" if repo_root else \"умолчание пробы (REPO_ROOT)\"\n    root = repo_root or _repo_root_for(tracker_dir)\n    whence = (f\"каталог карточек {tracker_dir} ({tracker_from}); дерево кода \""
+    },
+    {
+      "name": "M17 происхождение входа у no_single_criterion перестаёт печататься в вердикте",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    return SATISFIED, (f\"{name}: ни одна из {len(copies)} копи(и/й) пробы не объявляет \"\n                       f\"— вердикта приёмки у приказа не будет ({whence})\")",
+      "new": "    return SATISFIED, (f\"{name}: ни одна из {len(copies)} копи(и/й) пробы не объявляет \"\n                       f\"— вердикта приёмки у приказа не будет\")"
+    },
+    {
+      "name": "M18 аргумент пробы перестаёт отвергаться (предмет назван целиком — ключа быть не может)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): \"\n                            f\"предмет назван целиком\")",
+      "new": "    if False and arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): \"\n                            f\"предмет назван целиком\")"
+    },
+    {
+      "name": "M19 НЕ РАЗОБРАННАЯ часть поверхности перестаёт быть третьим исходом (число предмета выдаётся за население)",
+      "file": "scripts/probe_input_derivation_census.py",
+      "old": "    if unmeasured:\n        # Непонятая проба делает число предмета НИЖНЕЙ границей, а не населением.",
+      "new": "    if False and unmeasured:\n        # Непонятая проба делает число предмета НИЖНЕЙ границей, а не населением."
+    }
+  ],
+  "verdict": {
+    "run": "цикл #1296, дерево /private/tmp/spa_c1296mut (клон cp -Rc ФИНАЛЬНЫХ байтов, md5 сверен ПЕРЕД прогоном)",
+    "applied": 19,
+    "killed": 19,
+    "survived": 0,
+    "not_applied": 0,
+    "base_green_before": "54 passed",
+    "base_green_after_restore": "54 passed",
+    "first_run": {
+      "applied": 18,
+      "killed": 14,
+      "survived": 4,
+      "survivors": [
+        "M06 — сцена ослепляла мерку ПОЛНОСТЬЮ: находок ноль, тело сверки полей не исполнялось. ДЕФЕКТ СЦЕНЫ",
+        "M07 — провал контроля формы ни одной сценой до ВЕРДИКТА не доводился. ДЫРА ПОКРЫТИЯ",
+        "M10 — сцена ТАВТОЛОГИЧНА: ожидаемый код возврата брался из той же константы, которую мутация и меняла. ДЕФЕКТ СЦЕНЫ",
+        "M17 — ветка SATISFIED пробы `no_single_criterion` ни одной сценой не исполнялась (живая карточка приказа пробу объявляет ⇒ вердикт красный). ДЫРА ПОКРЫТИЯ"
+      ],
+      "note": "Дефектом КОДА не был ни один из четырёх — седьмой цикл подряд этого урока (#1202…#1296). Сцены переписаны (47 → 52 passed), ни одна не снята (инв. #16)."
+    }
+  }
+}

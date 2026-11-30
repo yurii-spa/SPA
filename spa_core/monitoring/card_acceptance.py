@@ -3892,10 +3892,20 @@ def _probe_cio_yield_gap_is_shown_and_intelligible(
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
                             "назван целиком")
     moment = now or datetime.now(timezone.utc)
+    # ADR-1150: дерево КОДА больше НЕ выводится из каталога ДАННЫХ. Прежде стояло
+    # `repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)`, и
+    # читатель, назвавший только `data_dir`, получал вердикт о дереве, которого не
+    # называл (замер #1296: без `repo_root` проба отвечала `unmeasured` там, где с
+    # ним отвечает `not_satisfied` — то есть выведенное дерево МЕНЯЛО вердикт).
+    # Умолчание теперь СВОЁ, и происхождение КАЖДОГО входа ПЕЧАТАЕТСЯ: «вход не
+    # дошёл» обязано быть отличимо от «вход дошёл» (инв. #17), а падать нельзя —
+    # честное умолчание у пробы есть.
     base = data_dir or os.path.join(REPO_ROOT, "data")
-    root = repo_root or (os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT)
+    base_from = "НАЗВАН входом" if data_dir else "умолчание пробы (REPO_ROOT/data)"
+    root = repo_root or REPO_ROOT
+    root_from = "НАЗВАНО входом" if repo_root else "умолчание пробы (REPO_ROOT)"
     where = (f"предмет «{YIELD_GAP_OWNER_WORDS}»; приборов 2 (§49 доставка + §33 род "
-             f"числа); дерево кода {root}, данные {base}")
+             f"числа); дерево кода {root} ({root_from}), данные {base} ({base_from})")
     blind = ("проба не судит, КАКОЙ формула быть должна и каким должен быть оптимум: "
              "это money-path и решение владельца — и приборы, и проба только ЧИТАЮТ; "
              "свежесть производителя и правдивость самих приборов этой мерой не "
@@ -8258,8 +8268,18 @@ def _probe_no_single_criterion_probe_on_a_multi_criterion_order(
         return UNMEASURED, "проба требует ключ карточки аргументом"
     name = key if key.endswith(".md") else key + ".md"
 
+    # ADR-1150: дерево КОДА больше НЕ выводится из каталога КАРТОЧЕК. Прежде стояло
+    # `repo_root or _repo_root_for(tracker_dir)`, то есть `dirname(dirname(...))` —
+    # не измерение, а догадка о том, что каталог карточек лежит ровно двумя
+    # уровнями ниже корня. Умолчание теперь СВОЁ, происхождение обоих входов
+    # ПЕЧАТАЕТСЯ (инв. #17: «вход не дошёл» ≠ «вход дошёл»).
+    tracker_from = ("НАЗВАН входом" if tracker_dir
+                    else f"умолчание пробы (REPO_ROOT/{TRACKER_REL})")
     tracker_dir = tracker_dir or os.path.join(REPO_ROOT, TRACKER_REL)
-    root = repo_root or _repo_root_for(tracker_dir)
+    root_from = "НАЗВАНО входом" if repo_root else "умолчание пробы (REPO_ROOT)"
+    root = repo_root or REPO_ROOT
+    whence = (f"каталог карточек {tracker_dir} ({tracker_from}); дерево кода "
+              f"{root} ({root_from})")
 
     copies: list[tuple[str, str]] = []
     local = os.path.join(tracker_dir, name)
@@ -8280,7 +8300,8 @@ def _probe_no_single_criterion_probe_on_a_multi_criterion_order(
 
     if not copies:
         return UNMEASURED, (f"карточка {name} не найдена ни локально, ни на `{ref}`"
-                            + (f"; {ref_unmeasured}" if ref_unmeasured else ""))
+                            + (f"; {ref_unmeasured}" if ref_unmeasured else "")
+                            + f" ({whence})")
 
     carrying = [where for where, text in copies
                 if (parse_frontmatter(text).get("acceptance_probe") or "").strip()]
@@ -8288,12 +8309,14 @@ def _probe_no_single_criterion_probe_on_a_multi_criterion_order(
         return NOT_SATISFIED, (
             f"{name}: проба одного критерия объявлена у многокритериального приказа "
             f"в копи(и/ях) " + ", ".join(carrying)
-            + " — офис напечатает вердикт одного критерия как вердикт приказа")
+            + " — офис напечатает вердикт одного критерия как вердикт приказа"
+            + f" ({whence})")
     if ref_unmeasured:
         return UNMEASURED, (f"{name}: прочитанные копии чисты, но {ref_unmeasured} — "
-                            f"«чисто» и «не измерено» смешивать запрещено")
+                            f"«чисто» и «не измерено» смешивать запрещено "
+                            f"({whence})")
     return SATISFIED, (f"{name}: ни одна из {len(copies)} копи(и/й) пробы не объявляет "
-                       f"— вердикта приёмки у приказа не будет")
+                       f"— вердикта приёмки у приказа не будет ({whence})")
 
 
 #: Предел возраста артефакта переписи «две сессии на одном предмете».
@@ -25855,7 +25878,95 @@ def _probe_target_architecture_is_recorded_and_approved(
         + f" ({where}; {blind})")
 
 
+def _probe_probe_tree_input_derivation_is_measured(
+        arg: str | None = None, *, repo_root: str | None = None
+) -> tuple[str, str]:
+    """Карточка `inbox-umolchanie-proby-vyvodit-derevo-koda-iz` (ADR-1150).
+
+    Что проба спрашивает, и чего НЕ спрашивает
+    ---------------------------------------------------------------------------
+    Предмет карточки — проба, у которой умолчание одного объявленного входа-дерева
+    ВЫВОДИТСЯ из другого входа. Перепись
+    :mod:`scripts.probe_input_derivation_census` делит предмет на ДВА рода, и
+    эта проба судит РОВНО ОДИН из них:
+
+    * **`foreign_tree`** — дерево КОДА выводится из каталога ДАННЫХ или КАРТОЧЕК.
+      Полученный путь лежит ВНЕ всего, что читатель называл. **Судится.**
+    * **`inside_named_tree`** — каталог выводится из НАЗВАННОГО дерева кода. Путь
+      лежит внутри дерева, которое читатель назвал. **НЕ судится**, и это сказано
+      вслух: мерка УЖЕ полного текста карточки, число рода ПЕЧАТАЕТСЯ, лечится
+      он по одному (заказ G1059 п. 2), а объявить его «заодно» значило бы
+      закрыть карточку вердиктом, которого никто не мерил.
+
+    Проба НЕ судит и правдивость самих проб реестра: «умолчание не выводит чужое
+    дерево» и «проба отвечает верно» — разные наблюдения.
+
+    Три исхода (инв. #17)
+    ---------------------------------------------------------------------------
+    `satisfied` — род `foreign_tree` ПУСТ и разобрано всё; `not_satisfied` — род
+    непуст, члены названы поимённо; `unmeasured` — перепись не ввезена, дерево не
+    названо, в поверхности непонятые пробы либо **известный член класса потерян
+    мерой** (тогда число предмета есть ответ о поверхности, которой мерка не
+    видела, — населением класса оно не является).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): "
+                            f"предмет назван целиком")
+    root = repo_root or REPO_ROOT
+    root_from = "НАЗВАНО входом" if repo_root else "умолчание пробы (REPO_ROOT)"
+    census_path = os.path.join(root, "scripts", "probe_input_derivation_census.py")
+    if not os.path.isfile(census_path):
+        return UNMEASURED, (f"переписи класса нет в дереве: {census_path} "
+                            f"(дерево {root}, {root_from})")
+    try:
+        import importlib.util as _ilu
+        spec = _ilu.spec_from_file_location(
+            "_spa_probe_input_derivation_census", census_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("spec_from_file_location вернул пустую спецификацию")
+        census_mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(census_mod)
+    except Exception as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, (f"перепись не ввезена: {type(exc).__name__}: {exc} "
+                            f"(дерево {root}, {root_from})")
+    try:
+        report = census_mod.census(root)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"перепись упала: {type(exc).__name__}: {exc} "
+                            f"(дерево {root}, {root_from})")
+
+    kinds = report.get("kinds") or {}
+    foreign = list(kinds.get(census_mod.KIND_FOREIGN) or [])
+    inside = list(kinds.get(census_mod.KIND_INSIDE) or [])
+    where = (f"дерево {root} ({root_from}); перепись {census_path}; проб "
+             f"{report.get('probes_total', '—')}, поверхность "
+             f"{len(report.get('surface') or {})}, предмет "
+             f"{len(report.get('subjects') or [])}; род `inside_named_tree` "
+             f"{len(inside)} — НЕ СУДИТСЯ этой мерой и назван вслух")
+    if report.get("outcome") == "unmeasured":
+        why = " || ".join(str(u) for u in (report.get("unmeasured") or []))
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: "
+                            + (why or "перепись не назвала причины")
+                            + f" ({where})")
+    if report.get("unmeasured"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: в поверхности есть непонятые пробы: "
+                            + " || ".join(str(u) for u in report["unmeasured"])
+                            + f" ({where})")
+    if foreign:
+        return NOT_SATISFIED, (
+            f"род `foreign_tree` НЕ ПУСТ ({len(foreign)}): "
+            + ", ".join(foreign)
+            + " — умолчание выводит дерево КОДА из каталога, который деревом не "
+              "является, и читателю об этом не говорит никто"
+            + f" ({where})")
+    return SATISFIED, (f"род `foreign_tree` ПУСТ: ни одна проба реестра не "
+                       f"выводит дерево КОДА из каталога данных или карточек "
+                       f"({where})")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "probe_tree_input_derivation_is_measured":
+        _probe_probe_tree_input_derivation_is_measured,
     "snapshot_view_exclusions_are_measured":
         _probe_snapshot_view_exclusions_are_measured,
     "known_member_list_completeness_is_asked":
