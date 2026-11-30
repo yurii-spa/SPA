@@ -1,0 +1,124 @@
+{
+ "title": "ADR-1154 OWNERITEMS — §34 приказа «Portfolio CIO»: два пункта владельца СЛОЖЕНЫ у писателя ленты решений (доли в % + строка Cash; нетто-прирост по 7d/30d/90d на знаменателе гейта); три исхода различимы у прибора §34 и у отчёта",
+ "tests": [
+  "spa_core/tests/test_cio_owner_items_composed.py",
+  "spa_core/tests/test_daily_report_census.py",
+  "spa_core/tests/test_daily_report_cio_section.py"
+ ],
+ "mutations": [
+  {
+   "name": "строка «Cash» не кладётся в раскладку — доля кэша снова становится остатком, о котором запись молчит",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    rows[OWNER_ALLOCATION_CASH_ROW] = round(100.0 * (cap - placed) / cap, 3)\n    return rows",
+   "new": "    return rows"
+  },
+  {
+   "name": "доля кэша обрезается нулём — перебор капитала исчезает молча",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    rows[OWNER_ALLOCATION_CASH_ROW] = round(100.0 * (cap - placed) / cap, 3)",
+   "new": "    rows[OWNER_ALLOCATION_CASH_ROW] = max(0.0, round(100.0 * (cap - placed) / cap, 3))"
+  },
+  {
+   "name": "капитал не проверяется на положительность — ноль перестаёт быть третьим исходом",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    if not _is_finite(capital_usd) or float(capital_usd) <= 0.0:\n        return None\n    cap = float(capital_usd)",
+   "new": "    cap = float(capital_usd or 0.0)"
+  },
+  {
+   "name": "«сложить не из чего» отдаёт пустой словарь вместо None — третий исход сливается со значением",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    if not rows:\n        return None",
+   "new": "    if not rows:\n        return {}"
+  },
+  {
+   "name": "доля печатается долларами, а не процентами капитала",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "        rows[str(name)] = round(100.0 * float(usd) / cap, 3)",
+   "new": "        rows[str(name)] = round(float(usd), 3)"
+  },
+  {
+   "name": "позиция без числа не пропускается — сложение падает вместо того, чтобы назвать остаток",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "        if not _is_finite(usd):\n            continue\n        placed += float(usd)",
+   "new": "        placed += float(usd)"
+  },
+  {
+   "name": "приведение к году своё (360), а не знаменатель гейта — окупаемость и прирост расходятся молча",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    gross = {h: round(per_year * days / GATE_DAYS_YEAR, 2)\n             for h, days in OWNER_RETURN_HORIZONS.items()}",
+   "new": "    gross = {h: round(per_year * days / 360.0, 2)\n             for h, days in OWNER_RETURN_HORIZONS.items()}"
+  },
+  {
+   "name": "стоимость переключения не вычитается — нетто становится брутто под именем нетто",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    net = {h: round(v - float(cost_usd), 2) for h, v in gross.items()}",
+   "new": "    net = {h: round(v, 2) for h, v in gross.items()}"
+  },
+  {
+   "name": "нет стоимости ⇒ подставляется ноль: ход становится бесплатным молча",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    if not _is_finite(cost_usd):\n        return {\"net\": None, \"gross\": gross}",
+   "new": "    if not _is_finite(cost_usd):\n        cost_usd = 0.0"
+  },
+  {
+   "name": "нет разрыва ставки ⇒ нули вместо None: «не сложили» читается как «прирост нулевой»",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "    if not _is_finite(gain_pp) or not _is_finite(capital_usd) or float(capital_usd) <= 0.0:\n        return {\"net\": None, \"gross\": None}",
+   "new": "    if not _is_finite(gain_pp) or not _is_finite(capital_usd) or float(capital_usd) <= 0.0:\n        z = {h: 0.0 for h in OWNER_RETURN_HORIZONS}\n        return {\"net\": z, \"gross\": z}"
+  },
+  {
+   "name": "метод приведения к году не назван — «годовая» без метода есть намерение, а не число",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "ANNUALISATION = f\"простая, {GATE_DAYS_YEAR:.0f} дней в году — тот же знаменатель, что у payback_days\"",
+   "new": "ANNUALISATION = \"годовая\""
+  },
+  {
+   "name": "основание молчит о причине, когда сложить было не из чего",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "            \"НЕ СЛОЖЕНО: нет положительного capital_usd либо ни одна позиция цели \"\n            \"не несёт числа\"),",
+   "new": "            \"\"),"
+  },
+  {
+   "name": "писатель не кладёт сложенные пункты в durable-запись — числа владельца снова нигде",
+   "file": "spa_core/paper_trading/allocation_rationale.py",
+   "old": "        **compose_owner_items(dec, target_positions=target_positions,\n                              capital_usd=capital_usd),",
+   "new": "        \"_owner_items_removed_by_mutation\": None,"
+  },
+  {
+   "name": "прибор §34: слагаемые без поля объявляются absent — доставка производителя читается как регрессия",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            if produced:\n                kind = \"produced\"\n            elif have:\n                kind = \"components_only\"\n            else:\n                kind = \"absent\"",
+   "new": "            kind = \"produced\" if produced else \"absent\""
+  },
+  {
+   "name": "прибор §34: слагаемых достаточно для «произведено» — лента объявляется несущей то, чего в ней нет",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            produced = bool(present or shape[\"with_value\"])",
+   "new": "            produced = bool(present or shape[\"with_value\"] or [c for c in (spec.get(\"components\") or ()) if last.get(c) is not None])"
+  },
+  {
+   "name": "прибор §34: род прироста снова «money» — словарь по горизонтам перестаёт иметь рендер вовсе",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        \"field\": \"expected_incremental_return_usd\",\n        \"components\": (\"gain_pp\", \"capital_usd\", \"cost_usd\"), \"brief_key\": None,\n        \"number_kind\": NUMBER_EXPECTATION, \"value_kind\": \"allocation\",",
+   "new": "        \"field\": \"expected_incremental_return_usd\",\n        \"components\": (\"gain_pp\", \"capital_usd\", \"cost_usd\"), \"brief_key\": None,\n        \"number_kind\": NUMBER_EXPECTATION, \"value_kind\": \"money\","
+  },
+  {
+   "name": "отчёт печатает доли и тогда, когда писатель их не складывал — «нет производителя» исчезает",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "    if isinstance(shares, dict) and shares:\n        parts = \" · \".join(f\"{_esc(k)} {_esc(_cio_num(v, 3, ' %'))}\"\n                           for k, v in sorted(shares.items()))\n        lines.append(f\"• Target allocation: {parts}\")\n    elif isinstance(target, dict) and target:",
+   "new": "    if isinstance(target, dict) and target:\n        parts = \" · \".join(f\"{_esc(k)} {_esc(_cio_num(v, 3, ' %'))}\"\n                           for k, v in sorted(target.items()))\n        lines.append(f\"• Target allocation: {parts}\")\n    elif isinstance(target, dict) and target:"
+  },
+  {
+   "name": "отчёт не называет прирост нетто — читатель вычтет стоимость переключения дважды",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        lines.append(f\"• Expected incremental return (нетто, за вычетом стоимости \"\n                     f\"переключения): {shown}\")",
+   "new": "        lines.append(f\"• Expected incremental return: {shown}\")"
+  },
+  {
+   "name": "порядок горизонтов отчёт объявляет сам — второе объявление одного и того же",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "    try:\n        from spa_core.paper_trading.allocation_rationale import OWNER_RETURN_HORIZONS\n    except Exception:  # noqa: BLE001 — отчёт не вправе падать от чужого ввоза\n        return ()\n    return tuple(OWNER_RETURN_HORIZONS)",
+   "new": "    return (\"7d\", \"30d\")"
+  }
+ ]
+}

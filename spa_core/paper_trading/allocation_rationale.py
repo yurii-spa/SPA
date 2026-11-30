@@ -34,6 +34,15 @@ from spa_core.allocator.rebalance_economics import (
     below_median_cap_violations,
     evaluate,
 )
+# Приведение к году берётся У ГЕЙТА, а не объявляется здесь второй константой:
+# `payback_days` гейта есть `365 × cost_pp / gain_pp`, и долларовый прирост по
+# горизонту обязан стоять на ТОМ ЖЕ знаменателе. Своя `365.0` рядом означала бы
+# два ответа на один вопрос — ровно класс ADR-1140 («одно имя `apy_today` пишут
+# ТРИ двери ТРЕМЯ формулами»): разойдись они, «окупаемость 1613 дней» и «прирост
+# за 90 дней» перестали бы быть про один и тот же ход, и об этом никто не сказал
+# бы вслух. Имя приватное у соседа намеренно — публичной двери у константы нет,
+# и завести её значило бы предложить ТРЕТЬЕ место.
+from spa_core.allocator.rebalance_economics import _DAYS_YEAR as GATE_DAYS_YEAR
 from spa_core.utils.atomic import atomic_save, atomic_save_text
 
 log = logging.getLogger("spa.paper_trading.allocation_rationale")
@@ -126,6 +135,127 @@ def _rationale_filename(book_id: Optional[str]) -> str:
     if bid == DEFAULT_BOOK_ID:
         return RATIONALE_FILENAME
     return f"allocation_rationale_{bid}.json"
+
+
+# ── §34 ТЗ «Portfolio CIO»: два пункта владельца, которых не складывал никто ──
+#
+# Замер #1299 (`spa_core.analytics.daily_report_census`, живой каталог данных):
+# из тринадцати пунктов CIO-секции утреннего отчёта `Target allocation` и
+# `Expected incremental return` числились `components_only` — слагаемые в записи
+# БЫЛИ с самого начала (доллары по протоколам, капитал, разрыв ставки, стоимость
+# переключения), а числа ВЛАДЕЛЬЦА (доли в %, строка «Cash», доллары по
+# горизонтам 7d/30d/90d) не складывал никто.
+#
+# Складывает ПИСАТЕЛЬ, и это не вкус: посчитай их отчёт — и отчёт станет ТРЕТЬИМ
+# местом для чисел (`.claude/rules/site-numbers.md`), а читателей у записи уже
+# три (утренний отчёт, слой дашборда `cio_brief`, прибор §34), то есть три
+# независимых ответа на один вопрос владельца. Здесь они складываются ОДИН раз;
+# читатели только печатают.
+
+#: Горизонты пункта «Expected incremental return» ДОСЛОВНО из примера владельца.
+OWNER_RETURN_HORIZONS: Dict[str, int] = {"7d": 7, "30d": 30, "90d": 90}
+
+#: Строка кэша в целевой раскладке владельца. Доля кэша есть ПУНКТ раскладки, а
+#: не «всё остальное»: именно её отсутствие прибор §34 назвал несложенным.
+OWNER_ALLOCATION_CASH_ROW = "Cash"
+
+#: Метод приведения к году НАЗВАН в самой записи. «Годовая» без метода — это
+#: намерение, а не число (`.claude/rules/site-numbers.md`).
+ANNUALISATION = f"простая, {GATE_DAYS_YEAR:.0f} дней в году — тот же знаменатель, что у payback_days"
+
+
+def compose_target_allocation(target_positions: Optional[Dict[str, float]],
+                              capital_usd: object) -> Optional[Dict[str, float]]:
+    """Доли целевой раскладки в % плюс строка «Cash» (капитал − Σ позиций).
+
+    ``None`` — сложить НЕ ИЗ ЧЕГО (капитала нет, он не конечен или не
+    положителен; либо ни одна позиция цели не несёт числа). Это ТРЕТИЙ исход, а
+    не нулевые доли: ноль прочитался бы как утверждение о раскладке, которого
+    запись не делала (инв. #17).
+
+    Кэш снизу НЕ обрезается. Σ позиций больше капитала ⇒ доля кэша
+    отрицательна, и это НАБЛЮДЕНИЕ о раскладке, а не ошибка печати: обрежь её
+    нулём — и перебор капитала исчез бы молча.
+    """
+    if not _is_finite(capital_usd) or float(capital_usd) <= 0.0:
+        return None
+    cap = float(capital_usd)
+    rows: Dict[str, float] = {}
+    placed = 0.0
+    for name, usd in (target_positions or {}).items():
+        if not _is_finite(usd):
+            continue
+        placed += float(usd)
+        rows[str(name)] = round(100.0 * float(usd) / cap, 3)
+    if not rows:
+        return None
+    rows[OWNER_ALLOCATION_CASH_ROW] = round(100.0 * (cap - placed) / cap, 3)
+    return rows
+
+
+def compose_expected_incremental_return(gain_pp: object, capital_usd: object,
+                                        cost_usd: object) -> Dict[str, object]:
+    """Долларовый прирост хода по горизонтам владельца — НЕТТО и БРУТТО.
+
+    ``брутто(H) = capital_usd × gain_pp/100 × H / GATE_DAYS_YEAR`` — ровно то
+    приведение к году, на котором стои́т окупаемость гейта, поэтому
+    ``cost_usd / (брутто(365)/365)`` воспроизводит ``payback_days`` запись в
+    запись, и расхождение двух чисел об одном ходе невозможно по построению.
+
+    ``нетто(H) = брутто(H) − cost_usd``: стоимость переключения платится ОДИН
+    раз. Оба числа остаются в записи, потому что `Switching cost` — ОТДЕЛЬНЫЙ
+    пункт владельца: спрячь стоимость внутрь одного значения — и читатель,
+    увидев её же строкой рядом, вычтет её дважды.
+
+    Возврат — ``{"net": {...}, "gross": {...}}``; ``None`` вместо словаря
+    означает «сложить не из чего» (разрыва ставки или капитала нет), а не
+    «прирост нулевой». Стоимости нет ⇒ НЕТТО не считается вовсе (``None``), а
+    брутто считается: это разные вопросы, и подставлять нулевую стоимость
+    значило бы выдать неизвестное за бесплатное.
+    """
+    if not _is_finite(gain_pp) or not _is_finite(capital_usd) or float(capital_usd) <= 0.0:
+        return {"net": None, "gross": None}
+    per_year = float(capital_usd) * float(gain_pp) / 100.0
+    gross = {h: round(per_year * days / GATE_DAYS_YEAR, 2)
+             for h, days in OWNER_RETURN_HORIZONS.items()}
+    if not _is_finite(cost_usd):
+        return {"net": None, "gross": gross}
+    net = {h: round(v - float(cost_usd), 2) for h, v in gross.items()}
+    return {"net": net, "gross": gross}
+
+
+def compose_owner_items(dec: dict, *, target_positions: Optional[Dict[str, float]],
+                        capital_usd: object) -> Dict[str, object]:
+    """Оба пункта §34 плюс ОСНОВАНИЕ, по которому их можно перемерить.
+
+    Основание (`owner_items_basis`) — не украшение: читателю записи нужно
+    уметь спросить «из чего это сложено» не читая этот модуль, а ставка без
+    названного метода приведения к году есть намерение, а не число. Когда
+    значение ``None``, основание несёт ПРИЧИНУ — чтобы «не сложили» не читалось
+    как «нечего складывать».
+    """
+    alloc = compose_target_allocation(target_positions, capital_usd)
+    ret = compose_expected_incremental_return(dec.get("gain_pp"), capital_usd,
+                                              dec.get("cost_usd"))
+    basis: Dict[str, object] = {
+        "annualisation": ANNUALISATION,
+        "horizons": list(OWNER_RETURN_HORIZONS),
+        "capital_usd": capital_usd if _is_finite(capital_usd) else None,
+        "target_allocation": (
+            f"доля = 100 × позиция / capital_usd; «{OWNER_ALLOCATION_CASH_ROW}» = "
+            "capital_usd − Σ позиций, снизу не обрезается"
+            if alloc is not None else
+            "НЕ СЛОЖЕНО: нет положительного capital_usd либо ни одна позиция цели "
+            "не несёт числа"),
+        "expected_incremental_return_usd": (
+            "нетто(H) = capital_usd × gain_pp/100 × H/" f"{GATE_DAYS_YEAR:.0f} − cost_usd"
+            if ret["net"] is not None else
+            "НЕ СЛОЖЕНО: нет gain_pp, нет положительного capital_usd либо нет cost_usd"),
+        "expected_incremental_return_gross_usd": ret["gross"],
+    }
+    return {"target_allocation": alloc,
+            "expected_incremental_return_usd": ret["net"],
+            "owner_items_basis": basis}
 
 
 def build_history_record(
@@ -240,6 +370,13 @@ def build_history_record(
         # перепись `shadow_trigger_eval.live_trim_census` считает такие строки
         # отдельным числом и ноль за ответ не выдаёт.
         "admissible_trim": doc.get("admissible_trim"),
+        # §34 ТЗ «Portfolio CIO» (ADR-1154), АДДИТИВНО и ВПЕРЁД — тот же приём, что
+        # у `apy_as_of`/ADR-312 и `admissible_trim`/ADR-850: ключа нет ⇒ строку писал
+        # писатель ДО этого ADR, и это ТРЕТИЙ исход, а не «числа владельца никто не
+        # складывает». Прибор §34 различает три состояния: поле несёт значение ·
+        # поля нет, а слагаемые есть · нет ни того, ни другого.
+        **compose_owner_items(dec, target_positions=target_positions,
+                              capital_usd=capital_usd),
     }
 
 

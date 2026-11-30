@@ -142,12 +142,20 @@ ITEM_SPEC: Dict[str, Dict[str, Any]] = {
         "value_kind": "rate",
         "qualifier": "нижняя граница разрыва — наследует род уменьшаемого (ADR-979)"},
     "Target allocation": {
-        # слой дашборда (`where`) печатает ДЕРЖИМОЕ и ноги хода, не целевую раскладку
+        # ADR-1154: доли в % и строка «Cash» складывает ПИСАТЕЛЬ ленты
+        # (`allocation_rationale.compose_target_allocation`). `components` остаются
+        # РЯДОМ с `field`, и это не рудимент: строки, написанные ДО того писателя,
+        # поля не несут вовсе, и объявить их `absent` значило бы сказать «числа
+        # владельца никто не складывает» про состояние, где производитель уже есть,
+        # а лента его ещё не видела (инв. #17 — третий исход отличим от обоих).
+        # Слой дашборда (`where`) печатает ДЕРЖИМОЕ и ноги хода, не целевую раскладку.
+        "field": "target_allocation",
         "components": ("target_positions", "capital_usd"), "brief_key": None,
         "number_kind": NUMBER_EXPECTATION, "value_kind": "allocation",
         "not_composed": ("в записи — доллары по протоколам; доли в % и строка "
-                         f"«{OWNER_ALLOCATION_CASH_ROW}» (капитал − Σ позиций) не "
-                         "складывает никто")},
+                         f"«{OWNER_ALLOCATION_CASH_ROW}» (капитал − Σ позиций) "
+                         "складывает писатель с ADR-1154, и ЭТА строка ленты "
+                         "написана до него — поля в ней нет")},
     "Decision": {
         "field": "verdict", "brief_key": "verdict", "number_kind": "вердикт", "value_kind": "word",
         "vocabulary": OWNER_DECISION_WORDS},
@@ -155,9 +163,14 @@ ITEM_SPEC: Dict[str, Dict[str, Any]] = {
         "field": "legs", "brief_key": "where", "number_kind": NUMBER_EXPECTATION,
         "value_kind": "legs"},
     "Expected incremental return": {
+        # ADR-1154: нетто-прирост по 7d/30d/90d складывает ПИСАТЕЛЬ ленты
+        # (`allocation_rationale.compose_expected_incremental_return`) на ТОМ ЖЕ
+        # знаменателе, что у `payback_days` гейта. `components` — см. выше.
+        "field": "expected_incremental_return_usd",
         "components": ("gain_pp", "capital_usd", "cost_usd"), "brief_key": None,
-        "number_kind": NUMBER_EXPECTATION, "value_kind": "money",
-        "not_composed": ("долларовый прирост по горизонтам 7d/30d/90d не складывает никто; "
+        "number_kind": NUMBER_EXPECTATION, "value_kind": "allocation",
+        "not_composed": ("долларовый прирост по горизонтам 7d/30d/90d складывает писатель "
+                         "с ADR-1154, и ЭТА строка ленты написана до него — поля в ней нет; "
                          "контрфакт считается на одном горизонте из пяти (ADR-977)")},
     "Switching cost": {
         "field": "cost_usd", "brief_key": None, "number_kind": NUMBER_MODEL, "value_kind": "money"},
@@ -475,11 +488,30 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
             shape = _ledger_shape(recs, key)
             value = last.get(key)
             present = key in last and value is not None and value != [] and value != {}
-            r.update({"kind": "produced" if present or shape["with_value"] else "absent",
+            produced = bool(present or shape["with_value"])
+            # ТРЕТИЙ исход у пункта, у которого ЕСТЬ и поле, и слагаемые (инв. #17):
+            # поля нет ни в одной строке, а слагаемые на месте ⇒ производитель написан,
+            # но лента этой версии ещё не писала — это НЕ «числа владельца никто не
+            # складывает» и НЕ «произведено». Склей два состояния в `absent` — и
+            # доставка производителя читалась бы как регрессия (пункт «потерял»
+            # слагаемые), а склей в `produced` — как исполнение того, чего в ленте нет.
+            comps = {c: last.get(c) for c in (spec.get("components") or ())}
+            have = [c for c, v in comps.items() if v is not None and v != {} and v != []]
+            if produced:
+                kind = "produced"
+            elif have:
+                kind = "components_only"
+            else:
+                kind = "absent"
+            r.update({"kind": kind,
                       "carrier": f"{RECORD_REL}: {key}", "value": value if present else None,
                       "value_present_in_last": present, "ledger": shape,
                       "third_outcome": shape["third_outcome"]})
-            if not present and shape["with_value"] == 0:
+            if kind == "components_only":
+                r.update({"components_present": have,
+                          "carrier": f"{RECORD_REL}: {', '.join(spec['components'])}",
+                          "reason": spec["not_composed"]})
+            elif not present and shape["with_value"] == 0:
                 r["reason"] = f"поле {key} ни в одной из {shape['rows']} записей не несёт значения"
             if spec.get("vocabulary") is not None:
                 seen = sorted({str(x.get(key)) for x in recs if x.get(key) is not None})
@@ -488,15 +520,6 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
             r["report_reach"] = (value_reaches(value, spec["value_kind"], report_text)
                                  if (present and report_text is not None) else None)
             r["brief_reach"] = _brief_reach(spec, value, brief) if present else None
-        elif "components" in spec:
-            comps = {c: last.get(c) for c in spec["components"]}
-            have = [c for c, v in comps.items() if v is not None and v != {} and v != []]
-            r.update({"kind": "components_only" if have else "absent",
-                      "carrier": f"{RECORD_REL}: {', '.join(spec['components'])}",
-                      "components_present": have, "reason": spec["not_composed"],
-                      "third_outcome": "не применимо — числа владельца никто не производит"})
-            r["report_reach"] = None
-            r["brief_reach"] = _brief_reach(spec, comps.get("target_positions"), brief) if have else None
         else:
             r.update({"kind": "absent", "carrier": None, "reason": spec["nearest"],
                       "third_outcome": "не применимо — производителя нет",

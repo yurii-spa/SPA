@@ -220,6 +220,21 @@ _CIO_RECORD_FILENAME = "allocation_rationale_history.jsonl"
 _CIO_NO_PRODUCER = "нет производителя"
 
 
+def _cio_return_horizons() -> "tuple[str, ...]":
+    """Порядок горизонтов пункта «Expected incremental return» — У ПИСАТЕЛЯ ленты.
+
+    Свой список здесь был бы ВТОРЫМ объявлением одного и того же: разойдись он с
+    писателем — отчёт молча перестал бы печатать горизонт, который в записи есть.
+    Ввоз не удался ⇒ пустой кортеж, и рендер печатает ключи записи как они лежат:
+    «порядок не из писателя» лучше, чем выдуманный порядок.
+    """
+    try:
+        from spa_core.paper_trading.allocation_rationale import OWNER_RETURN_HORIZONS
+    except Exception:  # noqa: BLE001 — отчёт не вправе падать от чужого ввоза
+        return ()
+    return tuple(OWNER_RETURN_HORIZONS)
+
+
 def _cio_last_record(ddir: Path) -> "dict | None":
     """Последняя запись ленты решений CIO. ``None`` — лента НЕ ПРОЧИТАНА.
 
@@ -300,8 +315,18 @@ def _build_cio_section(ddir: Path) -> str:
     lines.append(f"• Yield gap: <b>{_esc(_cio_num(rec.get('gain_pp'), 3, ' пп'))}</b>"
                  f" при пороге {_esc(_cio_num(rec.get('required_gain_pp'), 3, ' пп'))}")
 
+    # ADR-1154: доли в % и строку «Cash» складывает ПИСАТЕЛЬ ленты, отчёт их только
+    # ПЕЧАТАЕТ. Посчитай он их здесь — и отчёт стал бы ТРЕТЬИМ местом для чисел
+    # (`.claude/rules/site-numbers.md`) рядом с лентой и слоем дашборда. Поля нет ⇒
+    # печатается прежняя честная строка: это запись ДО того писателя, а не «нечего
+    # сказать».
+    shares = rec.get("target_allocation")
     target = rec.get("target_positions")
-    if isinstance(target, dict) and target:
+    if isinstance(shares, dict) and shares:
+        parts = " · ".join(f"{_esc(k)} {_esc(_cio_num(v, 3, ' %'))}"
+                           for k, v in sorted(shares.items()))
+        lines.append(f"• Target allocation: {parts}")
+    elif isinstance(target, dict) and target:
         parts = " · ".join(f"{_esc(k)} {_esc(_cio_num(v, 2, ' $'))}"
                            for k, v in sorted(target.items()))
         lines.append(f"• Target allocation: {parts} — доли в % и строка «Cash»: "
@@ -320,7 +345,13 @@ def _build_cio_section(ddir: Path) -> str:
     legs = rec.get("legs")
     if isinstance(legs, list) and legs:
         moves = " · ".join(
-            f"{_esc(lg.get('protocol'))} {'+' if float(lg.get('delta_usd') or 0) >= 0 else '−'}"
+            # `or 0` здесь был НОВЫМ местом класса инв. #17 (храповик
+            # `test_absent_observation_ratchet` краснел на ЧИСТОМ `origin/main` после
+            # доставки ADR-1153) и при этом ИЗБЫТОЧЕН по построению: условие
+            # генератора ниже уже требует от `delta_usd` быть числом, поэтому
+            # подставлять нечему. Правка поведения не меняет ни на один рендер и
+            # снимает место класса у ПИСАТЕЛЯ, а не дописывает базу (инв. #16).
+            f"{_esc(lg.get('protocol'))} {'+' if float(lg['delta_usd']) >= 0 else '−'}"
             f"{_esc(_cio_num(abs(float(lg.get('delta_usd'))), 2, ' $'))}"
             for lg in legs
             if isinstance(lg, dict) and isinstance(lg.get("delta_usd"), (int, float)))
@@ -328,8 +359,19 @@ def _build_cio_section(ddir: Path) -> str:
     else:
         lines.append(f"• Recommended: {_CIO_NO_PRODUCER}")
 
-    lines.append(f"• Expected incremental return (7d · 30d · 90d): {_CIO_NO_PRODUCER} "
-                 "(в записи только слагаемые)")
+    # ADR-1154: нетто-прирост по горизонтам владельца. Складывает писатель, отчёт
+    # печатает; порядок горизонтов берётся У ПИСАТЕЛЯ, а не выдумывается здесь —
+    # свой список стал бы вторым объявлением одного и того же.
+    inc = rec.get("expected_incremental_return_usd")
+    if isinstance(inc, dict) and inc:
+        order = [h for h in _cio_return_horizons() if h in inc]
+        order += [h for h in inc if h not in order]
+        shown = " · ".join(f"{_esc(h)} {_esc(_cio_num(inc.get(h), 2, ' $'))}" for h in order)
+        lines.append(f"• Expected incremental return (нетто, за вычетом стоимости "
+                     f"переключения): {shown}")
+    else:
+        lines.append(f"• Expected incremental return (7d · 30d · 90d): {_CIO_NO_PRODUCER} "
+                     "(в записи только слагаемые)")
     lines.append(f"• Switching cost: <b>{_esc(_cio_num(rec.get('cost_usd'), 2, ' $'))}</b>")
     lines.append(f"• Break-even: <b>{_esc(_cio_num(rec.get('payback_days'), 2, ' дн'))}</b>")
     lines.append(f"• Expected persistence: {_CIO_NO_PRODUCER}")
