@@ -32,7 +32,10 @@ KPI **ДВЕНАДЦАТЬ**, слово владельца «Минимум:» 
   именем владельца и не объявляет род (gross/net, ожидание/замер): читатель, ищущий KPI по
   имени владельца, его не найдёт (урок ADR-488: материал лежал в одном поле от читателя);
 * ``lower_bound_of_declared`` — число под именем владельца ЕСТЬ, но по построению это НИЖНЯЯ
-  ГРАНИЦА объявленного, и носитель этого не говорит. Так устроен «оптимум»: поиск
+  ГРАНИЦА объявленного. **Говорит ли об этом сам носитель — ОТДЕЛЬНАЯ ось с тремя исходами**
+  (``carrier_bound_disclosure``, ADR-1155), а не часть определения рода: род — свойство
+  ЧИСЛА, слово носителя — свойство НОСИТЕЛЯ, и до 30.11 второе стояло в причине обоих KPI
+  литералом «носитель об этом не говорит», не спрошенное ни у кого. Так устроен «оптимум»: поиск
   ``trim_optimum`` перебирает ПОДМНОЖЕСТВА ног предложения (ADR-859, докстринг модуля:
   «НИЖНЯЯ ГРАНИЦА, а не оптимум»), значит ``target_apy_pp`` ≤ оптимума и
   ``gain_pp = target − book`` ≤ Yield Gap владельца. Число, которое читается как «сколько
@@ -66,6 +69,7 @@ KPI — advisory-слой, работа агента. Контрапункты �
 from __future__ import annotations
 
 import argparse
+import ast
 import datetime as dt
 import os
 from pathlib import Path
@@ -145,6 +149,21 @@ SHELF_REL = "landing/src/data/site_numbers.json"
 #: Модуль поиска «оптимума» и слова, которыми он САМ объявляет род своего ответа (ADR-859).
 OPTIMUM_SEARCH_REL = "spa_core/paper_trading/trim_optimum.py"
 OPTIMUM_LOWER_BOUND_WORDS = "НИЖНЯЯ ГРАНИЦА"
+#: НОСИТЕЛЬ, печатающий числа §33 под именами владельца (``cio_brief.OWNER_NUMBER_FIELDS``),
+#: и ФОРМА, которой он объявляет род «нижняя граница»: модульная константа, ПОПАДАЮЩАЯ в
+#: выдачу печатника — ровно так носитель уже объявляет единицу (``numbers_unit`` ←
+#: ``OWNER_NUMBER_UNIT``). Спрашивается ТЕКСТ модуля ИЗ НАЗВАННОГО ДЕРЕВА, а не ввоз по
+#: имени: ввоз мерил бы дерево ЗАПУЩЕННОГО процесса, а не то, о котором задан вопрос
+#: (класс ADR-1127), и сцена на одноразовом дереве стала бы тавтологией.
+CARRIER_MODULE_REL = "spa_core/paper_trading/cio_brief.py"
+CARRIER_BOUND_CONST = "OWNER_OPTIMUM_BOUND"
+CARRIER_BOUND_OUT_KEY = "optimum_bound"
+CARRIER_BOUND_EMITTER = "_owner_numbers"
+#: Исходы вопроса «говорит ли носитель, что число — НИЖНЯЯ ГРАНИЦА» — ТРИ, и третий назван
+#: причиной (инв. #17). До ADR-1155 ответа не было вовсе: строка «носитель об этом не
+#: говорит» стояла ЛИТЕРАЛОМ в причине обоих KPI, а у носителя её не спрашивал никто.
+BOUND_SAID = "said"
+BOUND_SILENT = "silent"
 #: Рука реплея, отвечающая за ТЕКУЩУЮ аллокацию, и рука CIO-«оптимума».
 REPLAY_CURRENT_ARM = "current"
 REPLAY_OPT_ARM = "cio_opt"
@@ -260,6 +279,8 @@ def load_carriers(data_dir: str, root: str = REPO_ROOT) -> Dict[str, Any]:
         out[f"{key}_reason"] = why if doc is None else (None if ok else f"{rel} не словарь")
     text, why = smc._read_text(os.path.join(root, OPTIMUM_SEARCH_REL))
     out["optimum_search_text"], out["optimum_search_reason"] = text, why
+    text, why = smc._read_text(os.path.join(root, CARRIER_MODULE_REL))
+    out["carrier_module_text"], out["carrier_module_reason"] = text, why
     return out
 
 
@@ -463,15 +484,167 @@ def optimum_search_kind(carriers: Dict[str, Any]) -> Dict[str, Any]:
                        f"не измерено; перемерить, а не считать оптимумом")}
 
 
+def _module_str_const(tree: ast.Module, name: str) -> Dict[str, Any]:
+    """Модульная строковая константа ``name``: есть · есть и НЕ литерал · нет.
+
+    «Нет» и «есть, но значение собирается в рантайме» — РАЗНЫЕ исходы: в первом носитель
+    молчит, во втором прочитать его слово нечем, и выдать второе за первое значило бы
+    назвать молчанием то, чего мы не читали.
+    """
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets: Sequence[ast.expr] = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            continue
+        val = node.value
+        if isinstance(val, ast.Constant) and isinstance(val.value, str):
+            return {"present": True, "value": val.value, "reason": None}
+        return {"present": True, "value": None,
+                "reason": (f"константа {name} объявлена, но её значение не строковый литерал "
+                           f"({type(val).__name__ if val is not None else 'без значения'}) — "
+                           f"прочитать слово носителя нечем")}
+    return {"present": False, "value": None, "reason": None}
+
+
+def _emits_const_under_key(tree: ast.Module, emitter: str, key: str, const: str) -> Dict[str, Any]:
+    """Печатник ``emitter`` кладёт константу ``const`` в выдачу под ключом ``key``?
+
+    Признаётся ровно ДВА способа, и в обоих значением обязано быть ИМЯ константы, а не
+    вторая копия строки: литерал в словаре (``{"k": CONST}``) и присваивание в элемент
+    (``out["k"] = CONST``). Строка, набранная у печатника заново, объявлением НЕ считается —
+    две копии разошлись бы, и сверка слова носителя стала бы сверкой опечаток.
+    """
+    fn = next((n for n in ast.walk(tree)
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == emitter),
+              None)
+    if fn is None:
+        return {"emitter_found": False, "emitted": False, "where": None}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Dict):
+            for k, v in zip(node.keys, node.values):
+                if (isinstance(k, ast.Constant) and k.value == key
+                        and isinstance(v, ast.Name) and v.id == const):
+                    return {"emitter_found": True, "emitted": True,
+                            "where": f"{CARRIER_MODULE_REL}::{emitter} — словарь выдачи, "
+                                     f"ключ {key!r} ← {const}"}
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if (isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant)
+                        and t.slice.value == key and isinstance(node.value, ast.Name)
+                        and node.value.id == const):
+                    return {"emitter_found": True, "emitted": True,
+                            "where": f"{CARRIER_MODULE_REL}::{emitter} — {key!r} ← {const}"}
+    return {"emitter_found": True, "emitted": False, "where": None}
+
+
+def carrier_bound_disclosure(carriers: Dict[str, Any]) -> Dict[str, Any]:
+    """ГОВОРИТ ли носитель, что его «оптимум» и «разрыв» — НИЖНЯЯ ГРАНИЦА (ADR-1155).
+
+    Вопрос, которого до 30.11 не задавал никто. Род ``lower_bound_of_declared`` описан
+    словами «…и носитель этого не говорит», и обе причины KPI печатали этот хвост
+    ЛИТЕРАЛОМ, а у ``measure_optimal_apy`` он стоял ещё и полем носителя
+    ``lower_bound_declared_in_carrier=False`` — имя обещало замер, значение было набрано
+    руками. Начни носитель говорить — перепись сказала бы «не говорит» с кодом 0, и ни
+    один сторож бы не возразил. Это тот же класс, что «претензия несёт число и не называет
+    прогона» (ADR-1124), только внутри одной функции.
+
+    Спрашивается ФОРМА, которой носитель УЖЕ объявляет род числа: модульная константа,
+    попадающая в выдачу печатника (``numbers_unit`` ← ``OWNER_NUMBER_UNIT``). Поэтому
+    «объявлено, но в выдачу не попадает» — отдельная названная причина молчания, а не
+    «сказано»: объявление, которого читатель не получает, словом носителя не является.
+
+    Три исхода (инв. #17):
+
+    * ``said`` — константа есть, непуста и доезжает до выдачи; ПЕЧАТАЕТСЯ адрес и слово;
+    * ``silent`` — носитель прочитан и МОЛЧИТ; под-причина названа (``constant_absent`` ·
+      ``declared_but_not_emitted`` · ``value_empty``);
+    * ``unmeasured`` — носитель не прочитан · не разбирается · печатника в нём нет ·
+      значение константы не литерал. Это НЕ «молчит».
+
+    Чего эта дверь НЕ говорит: доезжает ли слово носителя до ГЛАЗ владельца (выдача
+    ``brief_from_history`` уходит в ``/api/live/books/brief`` и дальше на страницу — это
+    вопрос доходимости, у него своя дверь) и ВЕРНО ли само слово. И она не судит, каким
+    оптимум быть должен: это money-path и предмет №1 ADR-285 — дверь только ЧИТАЕТ.
+    """
+    text = carriers.get("carrier_module_text")
+    if text is None:
+        return {"outcome": UNMEASURED, "cause": None, "where": None, "word": None,
+                "carrier": CARRIER_MODULE_REL,
+                "reason": (f"носитель {CARRIER_MODULE_REL} не прочитан: "
+                           f"{carriers.get('carrier_module_reason')} — говорит он или молчит, "
+                           f"НЕ ИЗМЕРЕНО")}
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return {"outcome": UNMEASURED, "cause": None, "where": None, "word": None,
+                "carrier": CARRIER_MODULE_REL,
+                "reason": (f"носитель {CARRIER_MODULE_REL} не разбирается: {exc} — "
+                           f"говорит он или молчит, НЕ ИЗМЕРЕНО")}
+    const = _module_str_const(tree, CARRIER_BOUND_CONST)
+    emit = _emits_const_under_key(tree, CARRIER_BOUND_EMITTER, CARRIER_BOUND_OUT_KEY,
+                                  CARRIER_BOUND_CONST)
+    base = {"carrier": CARRIER_MODULE_REL, "const": CARRIER_BOUND_CONST,
+            "out_key": CARRIER_BOUND_OUT_KEY, "emitter": CARRIER_BOUND_EMITTER}
+    if not emit["emitter_found"]:
+        return {**base, "outcome": UNMEASURED, "cause": None, "where": None, "word": None,
+                "reason": (f"у носителя нет печатника {CARRIER_BOUND_EMITTER!r} — форма "
+                           f"носителя изменилась, и спрашивать его слово этой дверью нечем: "
+                           f"перемерить, а не считать молчанием")}
+    if const["present"] and const["value"] is None:
+        return {**base, "outcome": UNMEASURED, "cause": None, "where": None, "word": None,
+                "reason": const["reason"]}
+    if not const["present"]:
+        return {**base, "outcome": BOUND_SILENT, "cause": "constant_absent", "where": None,
+                "word": None,
+                "reason": (f"носитель не объявляет {CARRIER_BOUND_CONST} вовсе — род своего "
+                           f"числа он не называет")}
+    if not const["value"].strip():
+        return {**base, "outcome": BOUND_SILENT, "cause": "value_empty", "where": None,
+                "word": None,
+                "reason": f"{CARRIER_BOUND_CONST} объявлена пустой строкой — сказано ничего"}
+    if not emit["emitted"]:
+        return {**base, "outcome": BOUND_SILENT, "cause": "declared_but_not_emitted",
+                "where": None, "word": const["value"],
+                "reason": (f"{CARRIER_BOUND_CONST} объявлена, но печатник "
+                           f"{CARRIER_BOUND_EMITTER} не кладёт её в выдачу под ключом "
+                           f"{CARRIER_BOUND_OUT_KEY!r} — объявление без читателя словом "
+                           f"носителя не является")}
+    return {**base, "outcome": BOUND_SAID, "cause": None, "where": emit["where"],
+            "word": const["value"], "reason": None}
+
+
+def _bound_reason_tail(disc: Dict[str, Any]) -> str:
+    """Хвост причины KPI — ИЗ ЗАМЕРА двери, а не литералом (ADR-1155)."""
+    if disc["outcome"] == BOUND_SAID:
+        return f"; носитель об этом ГОВОРИТ ({disc['where']})"
+    if disc["outcome"] == BOUND_SILENT:
+        return f"; носитель об этом не говорит ({disc['cause']}: {disc['reason']})"
+    return f"; говорит ли носитель об этом — НЕ ИЗМЕРЕНО: {disc['reason']}"
+
+
+def _bound_declared_in_carrier(disc: Dict[str, Any]) -> Optional[bool]:
+    """``True``/``False``/``None`` — и ``None`` означает «не измерено», а не «не говорит»."""
+    if disc["outcome"] == BOUND_SAID:
+        return True
+    if disc["outcome"] == BOUND_SILENT:
+        return False
+    return None
+
+
 def measure_optimal_apy(carriers: Dict[str, Any]) -> Dict[str, Any]:
     cs: List[Dict[str, Any]] = []
     rows, n = _record_rows(carriers, "target_apy_pp")
     search = optimum_search_kind(carriers)
+    disc = carrier_bound_disclosure(carriers)
     if rows:
         cs.append(_carrier(f"{RECORD_REL}:target_apy_pp", "named_via_cio_brief",
                            population=len(rows), rows_with_value=n, number_kind=NUMBER_EXPECTED_T0,
                            owner_facing_key="optimal_apy_pp", search_kind=search["kind"],
-                           lower_bound_declared_in_carrier=False))
+                           lower_bound_declared_in_carrier=_bound_declared_in_carrier(disc)))
     arm, _ = _replay_arm_rates(carriers, "gross_apy_pct", REPLAY_OPT_ARM)
     if arm is not None:
         cs.append(_carrier(f"{REPLAY_REL}:comparison.*.gross_apy_pct.{REPLAY_OPT_ARM}", "named",
@@ -479,16 +652,16 @@ def measure_optimal_apy(carriers: Dict[str, Any]) -> Dict[str, Any]:
     if not cs:
         return {"kind": UNMEASURED, "reason": f"запись: {carriers.get('records_reason')}; "
                                               f"реплей: {carriers.get('replay_reason')}",
-                "carriers": [], "search": search}
+                "carriers": [], "search": search, "bound_disclosure": disc}
     if search["kind"] == UNMEASURED:
         return {"kind": UNMEASURED, "reason": search["reason"], "carriers": cs, "search": search,
-                "population": cs[0].get("population")}
+                "bound_disclosure": disc, "population": cs[0].get("population")}
     return {"kind": "lower_bound_of_declared",
             "reason": ("«Optimal Policy-Compliant APY» печатается из target_apy_pp (owner-facing "
                        "optimal_apy_pp), а цель — лучший ДОПУСТИМЫЙ кандидат ограниченного перебора: "
-                       + search["reason"] + "; носитель об этом не говорит"),
-            "carriers": cs, "search": search, "population": cs[0].get("population"),
-            "number_kind": NUMBER_EXPECTED_T0}
+                       + search["reason"] + _bound_reason_tail(disc)),
+            "carriers": cs, "search": search, "bound_disclosure": disc,
+            "population": cs[0].get("population"), "number_kind": NUMBER_EXPECTED_T0}
 
 
 def _self_compared(rows: List[dict]) -> Dict[str, Any]:
@@ -547,20 +720,22 @@ def measure_yield_gap(carriers: Dict[str, Any]) -> Dict[str, Any]:
                                number_kind=NUMBER_COUNTERFACTUAL,
                                third_outcome_present=arm["third_outcome_present"]))
     search = optimum_search_kind(carriers)
+    disc = carrier_bound_disclosure(carriers)
     if not cs:
         return {"kind": UNMEASURED, "reason": f"записи книг: {carriers.get('books_reason')}; "
                                               f"реплей: {carriers.get('replay_reason')}",
-                "carriers": [], "per_book": per_book, "search": search}
+                "carriers": [], "per_book": per_book, "search": search,
+                "bound_disclosure": disc}
     if search["kind"] == UNMEASURED:
         return {"kind": UNMEASURED, "reason": search["reason"], "carriers": cs,
-                "per_book": per_book, "search": search}
+                "per_book": per_book, "search": search, "bound_disclosure": disc}
     cons = per_book.get("conservative") or {}
     return {"kind": "lower_bound_of_declared",
             "reason": ("Yield Gap = target_apy_pp − book_apy_pp сходится с формулой владельца "
                        "арифметически, но уменьшаемое — нижняя граница оптимума (" + search["reason"]
                        + "); число читается как «сколько теряет аллокация», а говорит «теряет НЕ "
-                       "МЕНЬШЕ»; носитель об этом не говорит"),
-            "carriers": cs, "per_book": per_book, "search": search,
+                       "МЕНЬШЕ»" + _bound_reason_tail(disc)),
+            "carriers": cs, "per_book": per_book, "search": search, "bound_disclosure": disc,
             "population": cons.get("population"), "number_kind": NUMBER_EXPECTED_T0}
 
 
@@ -885,12 +1060,19 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
                      "emphasis": OWNER_EMPHASIS, "formula_terms": list(OWNER_FORMULA_TERMS),
                      "order_g966_named": dict(ORDER_G966_NAMED),
                      "kpi_kinds": list(KPI_KINDS), "produced_kinds": list(PRODUCED_KINDS),
-                     "slo_source": MANIFEST_REL, "optimum_search": OPTIMUM_SEARCH_REL},
+                     "slo_source": MANIFEST_REL, "optimum_search": OPTIMUM_SEARCH_REL,
+                     "bound_disclosure_carrier": CARRIER_MODULE_REL,
+                     "bound_disclosure_form": {"const": CARRIER_BOUND_CONST,
+                                               "emitter": CARRIER_BOUND_EMITTER,
+                                               "out_key": CARRIER_BOUND_OUT_KEY},
+                     "bound_disclosure_outcomes": [BOUND_SAID, BOUND_SILENT, UNMEASURED]},
+        "bound_disclosure": carrier_bound_disclosure(carriers),
         "parity": parity_r,
         "kpis": kpis,
         "carriers_read": {k: (carriers.get(k) is not None)
                           for k in ("records", "daily", "eval", "replay", "forecast", "limits",
-                                    "blocks", "snapshot", "shelf", "optimum_search_text")},
+                                    "blocks", "snapshot", "shelf", "optimum_search_text",
+                                    "carrier_module_text")},
         "findings": findings,
         "unmeasured": unmeasured,
     }

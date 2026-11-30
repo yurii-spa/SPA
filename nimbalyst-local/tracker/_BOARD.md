@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T13:33:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-30T15:41:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (9de696d3a) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (32f6d44c9) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1730** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1732** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1019)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1021)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1175,6 +1175,7 @@
 - Измерить население класса «прибор приказа CIO есть, а переносящей пробы нет»  ·  `inbox-izmerit-naselenie-klassa-pribor-prikaza.md` · 2026-11-28
 - Измерить население класса «умолчание связывает изменяемый объявленный дом»  ·  `inbox-izmerit-naselenie-klassa-umolchanie-svya.md` · 2026-11-15
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
+- Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18
@@ -1265,6 +1266,7 @@
 - Ответ владельца о качелях не исполнен: двери сравнивают ход, а он просил состояние книги  ·  `inbox-otvet-vladeltsa-o-kachelyah-ne-ispolnen.md` · 2026-11-09
 - Paper-модули #39 CDR и #36 dwell обязаны логировать концентрацию и duty — иначе форвард будет неатрибутируем  ·  `inbox-paper-moduli-39-cdr-i-36-dwell-obyazany.md` · 2026-08-08
 - Печать ступени переписей убивает третий исход прибора: 78 жёстких индексов по counts  ·  `inbox-pechat-stupeni-perepisei-ubivaet-tretii.md` · 2026-09-11
+- Перечень красных на чистом origin/main ведётся прозой заказа, а не замером: названо два, измерено не меньше пяти  ·  `inbox-perechen-krasnyh-na-chistom-origin-main.md` · 2026-11-30
 - Перечень видов ленты research_factory не имеет читателя и расходится с самой лентой в обе стороны  ·  `inbox-perechen-vidov-lenty-research-factory-ne.md` · 2026-10-24
 - Перечни, которые можно опустошить молча: область замера закрыта на один пакет из сорока одного  ·  `inbox-perechni-kotorye-mozhno-opustoshit-molch.md` · 2026-11-07
 - Перемерить записи #35–#76 после починки курса (вторая половина варианта 1, ADR-139)  ·  `inbox-peremerit-zapisi-35-76-posle-pochinki-ku.md` · 2026-08-26

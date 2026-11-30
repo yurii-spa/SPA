@@ -283,6 +283,7 @@
 | ADR-1152 | ADR-1152 — Население класса «НЕ ИЗМЕРЕНО при уже известном ложном члене» измерено: четыре члена, один из них — второй сайт в починенной пробе | Accepted | [ADR-1152](ADR-1152-unmeasured-gate-order-population-measured.md) |
 | ADR-1153 | ADR-1153 — CIO-секция утреннего отчёта: из 13 пунктов приказа до владельца доходило НОЛЬ | Accepted | [ADR-1153](ADR-1153-cio-section-reaches-the-owner.md) |
 | ADR-1154 | ADR-1154 — §34 приказа «Portfolio CIO»: два пункта владельца складывает ПИСАТЕЛЬ ленты решений | Accepted | [ADR-1154](ADR-1154-owner-items-are-composed-by-the-ledger-writer.md) |
+| ADR-1155 | ADR-1155 — «носитель об этом не говорит» было ЛИТЕРАЛОМ, а не замером; теперь замер, и носитель говорит | Accepted | [ADR-1155](ADR-1155-carrier-silence-was-a-literal-not-a-measurement.md) |
 
 ## Соглашения
 

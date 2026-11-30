@@ -1,0 +1,131 @@
+{
+ "title": "ADR-1155 BOUND — дельта цикла #1301: «носитель об этом не говорит» перестаёт быть ЛИТЕРАЛОМ и становится ЗАМЕРОМ с тремя исходами; носитель начинает говорить (cio_brief объявляет НИЖНЮЮ ГРАНИЦУ оптимума в своей выдаче)",
+ "tests": [
+  "spa_core/tests/test_kpi_carrier_bound_disclosure.py",
+  "spa_core/tests/test_portfolio_kpi_census.py",
+  "spa_core/tests/test_cio_brief.py",
+  "spa_core/tests/test_s50_yield_gap_probe.py"
+ ],
+ "mutations": [
+  {
+   "name": "носитель вообще не читается — дверь навсегда отвечает «не измерено»",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    text, why = smc._read_text(os.path.join(root, CARRIER_MODULE_REL))\n    out[\"carrier_module_text\"], out[\"carrier_module_reason\"] = text, why\n",
+   "new": "    out[\"carrier_module_text\"], out[\"carrier_module_reason\"] = None, \"снято мутацией\"\n"
+  },
+  {
+   "name": "непрочитанный носитель объявлен МОЛЧАЩИМ (подмена «не измерено» вердиктом)",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    text = carriers.get(\"carrier_module_text\")\n    if text is None:\n        return {\"outcome\": UNMEASURED,",
+   "new": "    text = carriers.get(\"carrier_module_text\")\n    if text is None:\n        return {\"outcome\": BOUND_SILENT,"
+  },
+  {
+   "name": "неразбираемый носитель объявлен МОЛЧАЩИМ",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    except SyntaxError as exc:\n        return {\"outcome\": UNMEASURED,",
+   "new": "    except SyntaxError as exc:\n        return {\"outcome\": BOUND_SILENT,"
+  },
+  {
+   "name": "пропавший печатник объявлен МОЛЧАНИЕМ, а не сменой формы носителя",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if not emit[\"emitter_found\"]:\n        return {**base, \"outcome\": UNMEASURED,",
+   "new": "    if not emit[\"emitter_found\"]:\n        return {**base, \"outcome\": BOUND_SILENT,"
+  },
+  {
+   "name": "нелитеральное значение константы объявлено МОЛЧАНИЕМ",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if const[\"present\"] and const[\"value\"] is None:\n        return {**base, \"outcome\": UNMEASURED,",
+   "new": "    if const[\"present\"] and const[\"value\"] is None:\n        return {**base, \"outcome\": BOUND_SILENT,"
+  },
+  {
+   "name": "пустая строка зачтена за слово носителя",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if not const[\"value\"].strip():",
+   "new": "    if False:"
+  },
+  {
+   "name": "«объявлено и не доезжает до выдачи» зачтено за СКАЗАННОЕ",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if not emit[\"emitted\"]:\n        return {**base, \"outcome\": BOUND_SILENT, \"cause\": \"declared_but_not_emitted\",",
+   "new": "    if False:\n        return {**base, \"outcome\": BOUND_SILENT, \"cause\": \"declared_but_not_emitted\","
+  },
+  {
+   "name": "печатнику зачтено ЛЮБОЕ значение под ключом — вторая копия строки сойдёт за объявление",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                if (isinstance(k, ast.Constant) and k.value == key\n                        and isinstance(v, ast.Name) and v.id == const):",
+   "new": "                if isinstance(k, ast.Constant) and k.value == key:"
+  },
+  {
+   "name": "ключ выдачи не сверяется — слово под ЧУЖИМ ключом сойдёт за объявленное",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                if (isinstance(k, ast.Constant) and k.value == key\n",
+   "new": "                if (isinstance(k, ast.Constant) and k.value is not None\n"
+  },
+  {
+   "name": "константа ищется по ВСЕМУ дереву — локальная переменная сойдёт за модульное объявление",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    for node in tree.body:\n        if isinstance(node, ast.Assign):\n            targets: Sequence[ast.expr] = node.targets",
+   "new": "    for node in ast.walk(tree):\n        if isinstance(node, ast.Assign):\n            targets: Sequence[ast.expr] = node.targets"
+  },
+  {
+   "name": "аннотированное объявление не читается — носитель, сказавший с типом, объявлен молчащим",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "        elif isinstance(node, ast.AnnAssign):\n            targets = [node.target]",
+   "new": "        elif False:\n            targets = [node.target]"
+  },
+  {
+   "name": "хвост причины ОДИН на все три исхода — «говорит», «не говорит» и «не измерено» слиты",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if disc[\"outcome\"] == BOUND_SAID:\n        return f\"; носитель об этом ГОВОРИТ ({disc['where']})\"",
+   "new": "    if True:\n        return \"; носитель об этом не говорит\""
+  },
+  {
+   "name": "поле носителя: «не измерено» снова выдаётся за «не говорит» (исходный дефект)",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if disc[\"outcome\"] == BOUND_SILENT:\n        return False\n    return None",
+   "new": "    if disc[\"outcome\"] == BOUND_SILENT:\n        return False\n    return False"
+  },
+  {
+   "name": "поле носителя: молчание выдаётся за сказанное",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if disc[\"outcome\"] == BOUND_SAID:\n        return True\n    if disc[\"outcome\"] == BOUND_SILENT:",
+   "new": "    if disc[\"outcome\"] == BOUND_SAID:\n        return True\n    if False:"
+  },
+  {
+   "name": "поле носителя снова набрано ЛИТЕРАЛОМ (состояние main до ADR-1155)",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "lower_bound_declared_in_carrier=_bound_declared_in_carrier(disc)",
+   "new": "lower_bound_declared_in_carrier=False"
+  },
+  {
+   "name": "ЛОЖНОЕ УСИЛЕНИЕ: нижняя граница, названная нижней границей, зачтена за производимый KPI",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "PRODUCED_KINDS: Tuple[str, ...] = (\"produced\",)",
+   "new": "PRODUCED_KINDS: Tuple[str, ...] = (\"produced\", \"lower_bound_of_declared\")"
+  },
+  {
+   "name": "адрес слова носителя не печатается — «говорит» без указания, ГДЕ",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    return {**base, \"outcome\": BOUND_SAID, \"cause\": None, \"where\": emit[\"where\"],",
+   "new": "    return {**base, \"outcome\": BOUND_SAID, \"cause\": None, \"where\": None,"
+  },
+  {
+   "name": "замер не публикуется в блоке Yield Gap — читатель отчёта ответа не получает",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "            \"carriers\": cs, \"per_book\": per_book, \"search\": search, \"bound_disclosure\": disc,\n            \"population\": cons.get(\"population\")",
+   "new": "            \"carriers\": cs, \"per_book\": per_book, \"search\": search,\n            \"population\": cons.get(\"population\")"
+  },
+  {
+   "name": "носитель ПЕРЕСТАЁТ говорить: константа есть, в выдачу не попадает",
+   "file": "spa_core/paper_trading/cio_brief.py",
+   "old": "    out: dict = {\"numbers_unit\": OWNER_NUMBER_UNIT, \"optimum_bound\": OWNER_OPTIMUM_BOUND}",
+   "new": "    out: dict = {\"numbers_unit\": OWNER_NUMBER_UNIT}"
+  },
+  {
+   "name": "носитель ПЕРЕСТАЁТ говорить: слово заменено ПУСТОЙ строкой (первая редакция мутации била по ОДНОМУ фрагменту из трёх и неявная склейка оставляла константу непустой — дефект СПЕЦИФИКАЦИИ, не покрытия)",
+   "file": "spa_core/paper_trading/cio_brief.py",
+   "old": "OWNER_OPTIMUM_BOUND = (\n    \"«optimal_apy_pp» — НИЖНЯЯ ГРАНИЦА оптимума, а не оптимум: перебираются подмножества \"\n    \"ног предложения, раскладка внутри фиксирована спредом (ADR-859). Поэтому \"\n    \"«yield_gap_pp» читается как «теряем НЕ МЕНЬШЕ столького», а не «теряем ровно столько».\"\n)",
+   "new": "OWNER_OPTIMUM_BOUND = \"\""
+  }
+ ]
+}
