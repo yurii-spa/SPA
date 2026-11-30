@@ -1,0 +1,156 @@
+{
+  "title": "ADR-1156 REACH — дельта цикла #1302: доходимость слова носителя о НИЖНЕЙ ГРАНИЦЕ до ГЛАЗ владельца становится ЗАМЕРОМ с тремя исходами у каждой поверхности; 0 из 2 → 2 из 2, и ВТОРАЯ КОПИЯ объявления снята у отчёта",
+  "tests": [
+    "spa_core/tests/test_carrier_word_reaches_owner.py",
+    "spa_core/tests/test_kpi_carrier_bound_disclosure.py",
+    "spa_core/tests/test_portfolio_kpi_census.py",
+    "spa_core/tests/test_daily_report_cio_section.py",
+    "spa_core/tests/test_daily_report_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "проводка поверхности всегда «берёт» — unwired становится wired_but_absent",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        if isinstance(node, ast.ImportFrom) and any(a.name == const for a in node.names):\n            return True\n",
+      "new": "        if isinstance(node, ast.AST):\n            return True\n"
+    },
+    {
+      "name": "проводка поверхности всегда «не берёт» — wired_but_absent становится unwired",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        if isinstance(node, ast.Name) and node.id == const:\n            return True\n        if isinstance(node, ast.Attribute) and node.attr == const:\n            return True\n    return False\n",
+      "new": "    return False\n"
+    },
+    {
+      "name": "неразбираемая поверхность объявляется «не берёт» вместо НЕ ИЗМЕРЕНО",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    except SyntaxError:\n        return None\n    for node in ast.walk(tree):\n        if isinstance(node, ast.ImportFrom)",
+      "new": "    except SyntaxError:\n        return False\n    for node in ast.walk(tree):\n        if isinstance(node, ast.ImportFrom)"
+    },
+    {
+      "name": "форма «атрибут модуля» проводкой не считается",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        if isinstance(node, ast.Attribute) and node.attr == const:\n            return True\n",
+      "new": "        if False:\n            return True\n"
+    },
+    {
+      "name": "доходимость мерится СЛОВОМ, а не значением — вторая копия сойдёт за объяснение",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "                reach = drc.value_reaches(word, \"word\", report_text)",
+      "new": "                reach = drc.value_reaches(\"НИЖНЯЯ\", \"word\", report_text)"
+    },
+    {
+      "name": "своя копия двери доходимости вместо чужой — подстрока вместо значения",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "                from spa_core.analytics import daily_report_census as drc\n                reach = drc.value_reaches(word, \"word\", report_text)",
+      "new": "                reach = True"
+    },
+    {
+      "name": "слова у носителя нет, а дверь всё равно судит поверхности",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    if disc.get(\"outcome\") != BOUND_SAID or not (isinstance(word, str) and word.strip()):",
+      "new": "    if False:"
+    },
+    {
+      "name": "пустое слово принимается за слово",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "or not (isinstance(word, str) and word.strip()):",
+      "new": "or not isinstance(word, str):"
+    },
+    {
+      "name": "непрочитанная поверхность объявляется молчащей",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "            rec.update({\"outcome\": UNMEASURED, \"cause\": \"surface_not_read\",",
+      "new": "            rec.update({\"outcome\": REACH_SILENT, \"cause\": \"surface_not_read\","
+    },
+    {
+      "name": "несобранный отчёт объявляется «слово не доходит»",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "                rec.update({\"outcome\": UNMEASURED, \"cause\": \"report_not_built\",",
+      "new": "                rec.update({\"outcome\": REACH_SILENT, \"cause\": \"report_not_built\","
+    },
+    {
+      "name": "неразобранная поверхность без слова объявляется unwired",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "            elif rec[\"takes_carrier_name\"] is None:\n                rec.update({\"outcome\": UNMEASURED, \"cause\": \"surface_not_parsed\",",
+      "new": "            elif False:\n                rec.update({\"outcome\": UNMEASURED, \"cause\": \"surface_not_parsed\","
+    },
+    {
+      "name": "у шаблона спрашивается ЗНАЧЕНИЕ — исправная страница объявляется молчащей",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        reads_key = CARRIER_BOUND_OUT_KEY in _template_code_only(text)\n",
+      "new": "        reads_key = word in _template_code_only(text)\n"
+    },
+    {
+      "name": "шаблон спрашивает готовый текст — вердикт о странице зависит от чужого отчёта",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    if any(s[\"kind\"] == EYE_RENDERED_TEXT for s in declared):",
+      "new": "    if True:"
+    },
+    {
+      "name": "перечень поверхностей перестаёт быть входом — сцена мерит живые поверхности",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    declared: Sequence[Dict[str, str]] = (OWNER_EYE_SURFACES if surfaces_declared is None\n                                          else tuple(surfaces_declared))",
+      "new": "    declared: Sequence[Dict[str, str]] = OWNER_EYE_SURFACES"
+    },
+    {
+      "name": "читатель готового текста перестаёт быть входом",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    fn = reader or drc.live_report_reader",
+      "new": "    fn = drc.live_report_reader"
+    },
+    {
+      "name": "дерево поверхности перестаёт быть входом — читается дерево процесса",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        text, why = smc._read_text(os.path.join(root, s[\"rel\"]))",
+      "new": "        text, why = smc._read_text(os.path.join(REPO_ROOT, s[\"rel\"]))"
+    },
+    {
+      "name": "находка о молчании не заводится вовсе",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    if reach[\"silent\"]:\n        mute = sorted(",
+      "new": "    if False:\n        mute = sorted("
+    },
+    {
+      "name": "непрочитанные поверхности молча исчезают из вердикта",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    for key, r in sorted(reach[\"surfaces\"].items()):\n        if r[\"outcome\"] == UNMEASURED:\n            unmeasured.append(",
+      "new": "    for key, r in sorted(reach[\"surfaces\"].items()):\n        if False:\n            unmeasured.append("
+    },
+    {
+      "name": "замер доходимости не уезжает в документ прибора",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        \"bound_word_reach\": reach,\n",
+      "new": "        \"bound_word_reach_removed_by_mutation\": None,\n"
+    },
+    {
+      "name": "отчёт перестаёт брать слово носителя (возврат второй копии)",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "        from spa_core.paper_trading.cio_brief import OWNER_OPTIMUM_BOUND",
+      "new": "        OWNER_OPTIMUM_BOUND = \"НИЖНЯЯ граница оптимума (поиск перебирает подмножества)\""
+    },
+    {
+      "name": "отчёт слово получает, но не печатает",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "        lines.append(f\"• {_esc(OWNER_OPTIMUM_BOUND)}\")",
+      "new": "        pass"
+    },
+    {
+      "name": "страница владельца перестаёт читать ключ выдачи (снят ВЕСЬ рендер, а не только условие)",
+      "file": "landing/src/pages/admin/portfolio-summary.astro",
+      "old": "                  (br.optimum_bound\n                    ? '<div class=\"ps-bound\">'+esc(br.optimum_bound)+'</div>'\n                    : '<div class=\"ps-bound mut\">род этих ставок выдача не объявляет — НЕ ИЗМЕРЕН</div>')+\n",
+      "new": "                  '<div class=\"ps-bound mut\">род этих ставок выдача не объявляет</div>'+\n"
+    },
+    {
+      "name": "проза шаблона снова сходит за чтение ключа (снятие двери комментариев)",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "        reads_key = CARRIER_BOUND_OUT_KEY in _template_code_only(text)",
+      "new": "        reads_key = CARRIER_BOUND_OUT_KEY in text"
+    },
+    {
+      "name": "снимаются только блочные комментарии — строчный и HTML снова сходят за чтение",
+      "file": "spa_core/analytics/portfolio_kpi_census.py",
+      "old": "    out = re.sub(r\"<!--.*?-->\", \" \", out, flags=re.S)\n    return re.sub(r\"(?m)^\\s*//.*$\", \" \", out)",
+      "new": "    return out"
+    }
+  ]
+}

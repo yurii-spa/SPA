@@ -72,6 +72,7 @@ import argparse
 import ast
 import datetime as dt
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -164,6 +165,36 @@ CARRIER_BOUND_EMITTER = "_owner_numbers"
 #: говорит» стояла ЛИТЕРАЛОМ в причине обоих KPI, а у носителя её не спрашивал никто.
 BOUND_SAID = "said"
 BOUND_SILENT = "silent"
+
+# ──────────── ГЛАЗА владельца: доходимость слова носителя (ADR-1156) ────────────
+#: ADR-1155 измерил, что слово носителя доезжает до ВЫДАЧИ (``said``), и САМ назвал
+#: границу своей двери: «Чего эта дверь НЕ говорит: доезжает ли слово носителя до ГЛАЗ
+#: владельца». Выдача ``brief_from_history`` глазами НЕ является — это словарь API, и
+#: человек его не читает ни разу. Поверхностей глаз объявлено ДВЕ, и у них РАЗНАЯ природа,
+#: поэтому вопрос к ним разный:
+#:
+#: * ``rendered_text`` — поверхность отдаёт ГОТОВЫЙ текст (утренний отчёт собирается
+#:   целиком), и спросить можно ЗНАЧЕНИЕ: доходит ли слово носителя ДОСЛОВНО;
+#: * ``key_consumer`` — поверхность есть ШАБЛОН, значение приезжает в неё в рантайме из
+#:   выдачи API. Спрашивать у шаблона ЗНАЧЕНИЕ было бы неверной меркой: она ответила бы
+#:   «не доходит» ВСЕГДА, в том числе у исправной страницы. Спрашивается ключ выдачи.
+EYE_RENDERED_TEXT = "rendered_text"
+EYE_KEY_CONSUMER = "key_consumer"
+#: Перечень ЗАМКНУТ намеренно: «все поверхности, где владелец видит эти числа» этой дверью
+#: НЕ ИЗМЕРЕНЫ, и нулём это не считается (инв. #17). Замкнутый перечень зелен по построению
+#: (урок ADR-1113), поэтому полнота спрашивается НЕ у него: население поверхностей названо
+#: в ADR-1156 отдельным числом с причиной.
+OWNER_EYE_SURFACES: Tuple[Dict[str, str], ...] = (
+    {"key": "morning_report", "kind": EYE_RENDERED_TEXT,
+     "rel": "spa_core/telegram/reports/daily.py",
+     "title": "утренний отчёт владельцу (Telegram)"},
+    {"key": "owner_page", "kind": EYE_KEY_CONSUMER,
+     "rel": "landing/src/pages/admin/portfolio-summary.astro",
+     "title": "страница владельца /admin/portfolio-summary"},
+)
+#: Исходы доходимости — ТРИ, и третий назван причиной (инв. #17).
+REACH_REACHES = "reaches"
+REACH_SILENT = "silent"
 #: Рука реплея, отвечающая за ТЕКУЩУЮ аллокацию, и рука CIO-«оптимума».
 REPLAY_CURRENT_ARM = "current"
 REPLAY_OPT_ARM = "cio_opt"
@@ -635,6 +666,202 @@ def _bound_declared_in_carrier(disc: Dict[str, Any]) -> Optional[bool]:
     return None
 
 
+def _surface_takes_carrier_name(text: str, const: str) -> Optional[bool]:
+    """Берёт ли поверхность ОБЪЯВЛЕНИЕ носителя ПО ИМЕНИ (ввоз либо употребление)?
+
+    Вопрос о ПРОВОДКЕ, а не о прозе. Строка, набранная у поверхности заново, есть ВТОРАЯ
+    КОПИЯ объявления: читается она так же, расходится молча, и сверка слова носителя
+    превратилась бы в сверку опечаток — ровно то, против чего написан
+    :func:`_emits_const_under_key` у самого носителя.
+
+    ``None`` — текст не разбирается, то есть НЕ ИЗМЕРЕНО, а не «не берёт».
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(a.name == const for a in node.names):
+            return True
+        if isinstance(node, ast.Name) and node.id == const:
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == const:
+            return True
+    return False
+
+
+def _template_code_only(text: str) -> str:
+    """Шаблон БЕЗ комментариев — иначе ПРОЗА сходит за чтение ключа.
+
+    Найдено на самом себе (#1302): пояснение, добавленное на страницу владельца, НАЗЫВАЕТ
+    ключ выдачи словами («…→ ключ выдачи optimum_bound»), и мерка по подстроке зачла бы
+    его за чтение. Это ровно тот же дефект, что «имя двери, найденное в ДОКСТРИНГЕ, зачтено
+    за зов»: ошибка идёт в сторону «доходит», то есть в сторону молчания сторожа.
+
+    Снимаются три формы, которыми комментируют эти поверхности: ``/* … */`` · ``// …`` ·
+    ``<!-- … -->``. Форма, которой здесь нет, комментарием для этой двери не является —
+    и ошибка такого пропуска идёт в сторону НАХОДКИ, а не в сторону «чисто».
+    """
+    out = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    out = re.sub(r"<!--.*?-->", " ", out, flags=re.S)
+    return re.sub(r"(?m)^\s*//.*$", " ", out)
+
+
+def _eye_report_text(data_dir: str, now: dt.datetime,
+                     reader: Optional[Any] = None) -> Tuple[Optional[str], Optional[str]]:
+    """НАСТОЯЩИЙ текст утреннего отчёта владельцу — ЧУЖОЙ дверью, своей копии нет.
+
+    Дверь — :func:`spa_core.analytics.daily_report_census.live_report_reader` (сборка с
+    ``drain=False``, только чтение). Своя сборка отчёта здесь была бы ВТОРЫМ отчётом, и
+    доходимость мерилась бы до текста, которого владелец не видит.
+    """
+    try:
+        from spa_core.analytics import daily_report_census as drc
+    except Exception as exc:  # noqa: BLE001 — «нечем прочитать» ≠ «не доходит»
+        return None, f"читатель отчёта не ввезён: {type(exc).__name__}: {exc}"
+    fn = reader or drc.live_report_reader
+    try:
+        head, details, _data, why = fn(data_dir, now)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"читатель отчёта упал: {type(exc).__name__}: {exc}"
+    if why is not None:
+        return None, str(why)
+    if head is None and details is None:
+        return None, "сборщик отчёта не вернул ни заголовка, ни подробностей"
+    return f"{head or ''}\n{details or ''}", None
+
+
+def carrier_word_reaches_owner(disc: Dict[str, Any], root: str, data_dir: str,
+                               now: dt.datetime, report_reader: Optional[Any] = None,
+                               surfaces_declared: Optional[Sequence[Dict[str, str]]] = None
+                               ) -> Dict[str, Any]:
+    """Доезжает ли слово носителя до ГЛАЗ владельца (ADR-1156).
+
+    Дверь, которую :func:`carrier_bound_disclosure` назвала своей границей дословно.
+    Замер 30.11 на живом каталоге данных, ДО всякой правки:
+
+    * выдача ``brief_from_history`` — ``said`` (ADR-1155): слово в словаре API есть;
+    * утренний отчёт владельцу — слово НЕ доходит, и вместо него у строки
+      «Optimal policy-compliant APY» стояла ВТОРАЯ КОПИЯ объявления, набранная в отчёте
+      руками, а строка «Yield gap» — тот самый KPI, который владелец выделил словами
+      «Особенно важен» — молчала о роде числа ВОВСЕ;
+    * страница владельца — ключ выдачи ``optimum_bound`` не читается ни разу.
+
+    Вторая копия и есть самое дорогое состояние: поверхность ВЫГЛЯДИТ объясняющей, поэтому
+    второй раз туда никто не посмотрит, — а число, которое читается как «вот сколько теряет
+    аллокация», говорит «теряем НЕ МЕНЬШЕ столького».
+
+    Три исхода у КАЖДОЙ поверхности (инв. #17):
+
+    * ``reaches`` — слово доезжает; у ``rendered_text`` это ЗНАЧЕНИЕ в готовом тексте,
+      у ``key_consumer`` — ключ выдачи, названный шаблоном;
+    * ``silent`` — поверхность прочитана и слова не несёт; под-причина названа
+      (``unwired`` — объявления носителя не берёт вовсе · ``wired_but_absent`` — берёт, а
+      в тексте значения нет · ``key_unread`` — ключ выдачи не читает);
+    * ``unmeasured`` — поверхность не прочитана · не разбирается · отчёт не собрался ·
+      у носителя слова НЕТ (``carrier_has_no_word``). Последнее отдельно: нечему доезжать —
+      это НЕ вина поверхности и НЕ «не доходит».
+
+    Чего дверь НЕ говорит: ВЕРНО ли само слово · ПРОЧЁЛ ли владелец отчёт · исчерпан ли
+    перечень поверхностей (:data:`OWNER_EYE_SURFACES` ЗАМКНУТ, и его полнота — отдельное
+    число ADR-1156, а не следствие зелёного ответа) · и каким «оптимум» быть должен: это
+    money-path и предмет №1 ADR-285. Дверь только ЧИТАЕТ.
+    """
+    word = disc.get("word")
+    # Перечень поверхностей — ВХОД, а не окружение: подмена модульного атрибута пережила бы
+    # сцену и заглушила бы контроль у СОСЕДА по процессу (`.claude/rules/deployment.md`,
+    # § «СОСЕД ПО ПРОЦЕССУ»). Умолчание — объявленный перечень, и боевой зов не меняется.
+    declared: Sequence[Dict[str, str]] = (OWNER_EYE_SURFACES if surfaces_declared is None
+                                          else tuple(surfaces_declared))
+    base = {"carrier": CARRIER_MODULE_REL, "const": CARRIER_BOUND_CONST,
+            "out_key": CARRIER_BOUND_OUT_KEY, "carrier_outcome": disc.get("outcome"),
+            "surfaces_declared": len(declared)}
+    surfaces: Dict[str, Any] = {}
+
+    if disc.get("outcome") != BOUND_SAID or not (isinstance(word, str) and word.strip()):
+        why = (f"у носителя слова нет (носитель: {disc.get('outcome')}) — доезжать нечему; "
+               f"это НЕ «не доходит» и НЕ вина поверхности")
+        for s in declared:
+            surfaces[s["key"]] = {**{k: s[k] for k in ("kind", "rel", "title")},
+                                  "outcome": UNMEASURED, "cause": "carrier_has_no_word",
+                                  "reason": why, "takes_carrier_name": None}
+        return {**base, "word": None, "surfaces": surfaces,
+                "reaches": 0, "silent": 0, "unmeasured": len(declared)}
+
+    report_text: Optional[str] = None
+    report_why: Optional[str] = None
+    if any(s["kind"] == EYE_RENDERED_TEXT for s in declared):
+        report_text, report_why = _eye_report_text(data_dir, now, report_reader)
+
+    for s in declared:
+        rec: Dict[str, Any] = {**{k: s[k] for k in ("kind", "rel", "title")},
+                               "takes_carrier_name": None}
+        text, why = smc._read_text(os.path.join(root, s["rel"]))
+        if text is None:
+            rec.update({"outcome": UNMEASURED, "cause": "surface_not_read",
+                        "reason": f"поверхность {s['rel']} не прочитана: {why}"})
+            surfaces[s["key"]] = rec
+            continue
+
+        if s["kind"] == EYE_RENDERED_TEXT:
+            rec["takes_carrier_name"] = _surface_takes_carrier_name(text, CARRIER_BOUND_CONST)
+            if report_text is None:
+                rec.update({"outcome": UNMEASURED, "cause": "report_not_built",
+                            "reason": (f"готовый текст поверхности не получен: {report_why} — "
+                                       f"доходимость НЕ ИЗМЕРЕНА, а не «нет»")})
+                surfaces[s["key"]] = rec
+                continue
+            try:
+                from spa_core.analytics import daily_report_census as drc
+                reach = drc.value_reaches(word, "word", report_text)
+            except Exception as exc:  # noqa: BLE001
+                rec.update({"outcome": UNMEASURED, "cause": "reach_door_absent",
+                            "reason": (f"дверь доходимости не ввезена: "
+                                       f"{type(exc).__name__}: {exc}")})
+                surfaces[s["key"]] = rec
+                continue
+            if reach is True:
+                rec.update({"outcome": REACH_REACHES, "cause": None,
+                            "reason": None, "where": f"{s['rel']} → готовый текст отчёта"})
+            elif reach is None:
+                rec.update({"outcome": UNMEASURED, "cause": "no_rendering",
+                            "reason": "рендера слова нет — доходимость НЕ ИЗМЕРЕНА"})
+            elif rec["takes_carrier_name"] is None:
+                rec.update({"outcome": UNMEASURED, "cause": "surface_not_parsed",
+                            "reason": (f"слова в тексте нет, а разобрать {s['rel']} нечем — "
+                                       f"берёт ли поверхность объявление носителя, НЕ ИЗМЕРЕНО")})
+            else:
+                cause = "wired_but_absent" if rec["takes_carrier_name"] else "unwired"
+                tail = ("берёт объявление носителя по имени, но до готового текста значение "
+                        "не доезжает" if rec["takes_carrier_name"] else
+                        f"объявления носителя {CARRIER_BOUND_CONST} не берёт вовсе — слову "
+                        f"нечем приехать")
+                rec.update({"outcome": REACH_SILENT, "cause": cause,
+                            "reason": f"{s['rel']}: {tail}"})
+            surfaces[s["key"]] = rec
+            continue
+
+        # key_consumer: значение приезжает в рантайме, поэтому спрашивается КЛЮЧ выдачи —
+        # и спрашивается он у КОДА, а не у прозы: комментарий, НАЗЫВАЮЩИЙ ключ словами,
+        # чтением не является (найдено на самом себе, см. `_template_code_only`).
+        reads_key = CARRIER_BOUND_OUT_KEY in _template_code_only(text)
+        if reads_key:
+            rec.update({"outcome": REACH_REACHES, "cause": None, "reason": None,
+                        "where": f"{s['rel']} читает ключ выдачи {CARRIER_BOUND_OUT_KEY!r}"})
+        else:
+            rec.update({"outcome": REACH_SILENT, "cause": "key_unread",
+                        "reason": (f"{s['rel']} не читает ключ выдачи "
+                                   f"{CARRIER_BOUND_OUT_KEY!r} ни разу — слово носителя "
+                                   f"до этой поверхности не доезжает ничем")})
+        surfaces[s["key"]] = rec
+
+    tally = {k: sum(1 for r in surfaces.values() if r["outcome"] == k)
+             for k in (REACH_REACHES, REACH_SILENT, UNMEASURED)}
+    return {**base, "word": word, "surfaces": surfaces,
+            "reaches": tally[REACH_REACHES], "silent": tally[REACH_SILENT],
+            "unmeasured": tally[UNMEASURED]}
+
+
 def measure_optimal_apy(carriers: Dict[str, Any]) -> Dict[str, Any]:
     cs: List[Dict[str, Any]] = []
     rows, n = _record_rows(carriers, "target_apy_pp")
@@ -1035,6 +1262,20 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
     slo = ecc.load_slo(root)
     kpis = measure_kpis(carriers, slo, stamped)
     findings, unmeasured = _findings(parity_r, kpis)
+    # ADR-1156: слово носителя доезжает до ВЫДАЧИ (ADR-1155) — доезжает ли до ГЛАЗ.
+    bound_disc = carrier_bound_disclosure(carriers)
+    reach = carrier_word_reaches_owner(bound_disc, root, data_dir, stamped)
+    if reach["silent"]:
+        mute = sorted(k for k, r in reach["surfaces"].items() if r["outcome"] == REACH_SILENT)
+        findings.append({
+            "severity": "WARN", "code": "bound_word_does_not_reach_owner_eyes",
+            "message": (f"слово носителя о НИЖНЕЙ ГРАНИЦЕ не доезжает до {reach['silent']} из "
+                        f"{reach['surfaces_declared']} поверхностей ГЛАЗ владельца "
+                        f"({', '.join(mute)}): "
+                        + " · ".join(f"{k} — {reach['surfaces'][k]['reason']}" for k in mute))})
+    for key, r in sorted(reach["surfaces"].items()):
+        if r["outcome"] == UNMEASURED:
+            unmeasured.append(f"доходимость слова носителя до «{r['title']}»: {r['reason']}")
     counts = {
         "critical": sum(1 for f in findings if f["severity"] == "CRITICAL"),
         "warn": sum(1 for f in findings if f["severity"] == "WARN"),
@@ -1065,8 +1306,11 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
                      "bound_disclosure_form": {"const": CARRIER_BOUND_CONST,
                                                "emitter": CARRIER_BOUND_EMITTER,
                                                "out_key": CARRIER_BOUND_OUT_KEY},
-                     "bound_disclosure_outcomes": [BOUND_SAID, BOUND_SILENT, UNMEASURED]},
-        "bound_disclosure": carrier_bound_disclosure(carriers),
+                     "bound_disclosure_outcomes": [BOUND_SAID, BOUND_SILENT, UNMEASURED],
+                     "owner_eye_surfaces": [dict(s) for s in OWNER_EYE_SURFACES],
+                     "bound_reach_outcomes": [REACH_REACHES, REACH_SILENT, UNMEASURED]},
+        "bound_disclosure": bound_disc,
+        "bound_word_reach": reach,
         "parity": parity_r,
         "kpis": kpis,
         "carriers_read": {k: (carriers.get(k) is not None)
@@ -1105,6 +1349,16 @@ def _print(doc: Dict[str, Any]) -> None:
                  f" ({fr.get('age_hours')} ч / SLO {fr.get('slo_hours')} ч)")
         print(f"      «{name}»: {r['kind']} — носителей {len(r.get('carriers') or [])}, "
               f"население {r.get('population')}, род числа {r.get('number_kind')}{fresh}")
+    br = doc.get("bound_word_reach") or {}
+    if br:
+        print(f"   слово носителя о НИЖНЕЙ ГРАНИЦЕ (носитель: {br.get('carrier_outcome')}) "
+              f"доходит до ГЛАЗ владельца: {br.get('reaches')} из "
+              f"{br.get('surfaces_declared')} поверхност(и/ей) "
+              f"(молчит {br.get('silent')} · не измерено {br.get('unmeasured')})")
+        for key, r in sorted((br.get("surfaces") or {}).items()):
+            mark = {REACH_REACHES: "✅", REACH_SILENT: "🚨"}.get(r["outcome"], "[НЕ ИЗМЕРЕНО]")
+            tail = r.get("where") or r.get("reason")
+            print(f"      {mark} «{r['title']}» ({r['kind']}): {r['outcome']} — {tail}")
     for fnd in doc["findings"]:
         print(f"   [{fnd['severity']}] {fnd['code']}: {fnd['message']}")
     for u in doc["unmeasured"]:
