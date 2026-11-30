@@ -392,3 +392,220 @@ class TheInstrumentOnlyReads(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheNamedTreeIsTheOfferedTree(unittest.TestCase):
+    """ADR-1149: напечатанное дерево И предложенное пробе — ОДНО значение.
+
+    Предмет замерен, а не предположен. Прежде отчёт получал
+    `measure_tree or repo_root`, а пробам предлагалось `measure_tree`, поэтому
+    при ПРЕДПИСАННОМ зове (`--data-dir <прод>/data` без `--measure-tree`) вход
+    `repo_root` не доходил ВОВСЕ, проба выводила дерево КОДА из каталога ДАННЫХ
+    и читала прод-дерево, отстающее на сотни коммитов (ADR-152), — а заголовок
+    утверждал дерево прибора. Замер #1295 на `origin/main` 620e8d717 с живым
+    `data/`: сводка §50 была `5·11·4` без флага против `5·12·3` с флагом, и у
+    критерия «Новый CIO показывает понятный Yield Gap» вердикт менялся
+    `НЕ ИЗМЕРЕНО` ↔ `НЕ ВЫПОЛНЕНО` — то есть зависел от флага, про который
+    заголовок говорил, что он ничего не меняет.
+    """
+
+    def setUp(self):
+        self.root = _tree(_card(["Есть мерка."]))
+
+    def _measure(self, *, inputs=("repo_root", "data_dir"), **kw):
+        seen: dict = {}
+
+        def runner(spec, **got):
+            seen.update(got)
+            return SATISFIED, "ок"
+
+        real = dod.probes_by_s50_criterion
+        real_inputs = dod.probe_tree_inputs
+        dod.probes_by_s50_criterion = lambda: {"Есть мерка.": ["p1"]}
+        dod.probe_tree_inputs = lambda name: tuple(inputs)
+        try:
+            return dod.measure(self.root, probe_runner=runner, **kw), seen
+        finally:
+            dod.probes_by_s50_criterion = real
+            dod.probe_tree_inputs = real_inputs
+
+    def test_a_data_dir_alone_still_offers_the_NAMED_tree(self):
+        rep, seen = self._measure(data_dir="/live/data")
+        self.assertEqual(seen, {"repo_root": self.root, "data_dir": "/live/data"})
+        self.assertEqual(rep["measure_tree"], self.root)
+        row = rep["rows"][0]
+        self.assertEqual(row["tree_inputs_reached"], ["repo_root", "data_dir"])
+
+    def test_a_named_flag_reaches_the_probe_verbatim(self):
+        rep, seen = self._measure(measure_tree="/surfaces", data_dir="/live/data")
+        self.assertEqual(seen, {"repo_root": "/surfaces",
+                                "data_dir": "/live/data"})
+        self.assertEqual(rep["measure_tree"], "/surfaces")
+
+    def test_the_data_dir_defaults_to_the_named_trees_own_data(self):
+        """Обратная половина: `--data-dir` не назван ⇒ берётся data/ ПРЕДМЕТА."""
+        rep, seen = self._measure(measure_tree="/surfaces")
+        self.assertEqual(seen["data_dir"], os.path.join("/surfaces", "data"))
+        self.assertFalse(rep["split_tree"])
+
+    def test_the_tracker_dir_is_NEVER_derived_from_the_code_tree(self):
+        """Карточки живые, их git-копия заморожена — класс ADR-1080/1083.
+
+        Вывести трекер из дерева кода значило бы судить ЖИВОЙ ответ владельца по
+        снимку worktree: замер 25.11 на реестре агентов показал, что такой снимок
+        даёт ЛОЖНУЮ находку и прячет верную.
+        """
+        rep, seen = self._measure(inputs=("repo_root", "tracker_dir"),
+                                  measure_tree="/surfaces")
+        self.assertEqual(seen, {"repo_root": "/surfaces", "tracker_dir": None})
+        self.assertEqual(rep["rows"][0]["tree_inputs_reached"], ["repo_root"])
+        self.assertTrue(rep["tree_input_provenance"]["tracker_dir"].startswith(
+            "НЕ ПРЕДЛОЖЕН"))
+
+    def test_the_tracker_dir_reaches_the_probe_when_NAMED(self):
+        rep, seen = self._measure(inputs=("repo_root", "tracker_dir"),
+                                  measure_tree="/surfaces",
+                                  tracker_dir="/live/tracker")
+        self.assertEqual(seen, {"repo_root": "/surfaces",
+                                "tracker_dir": "/live/tracker"})
+        self.assertEqual(rep["rows"][0]["tree_inputs_reached"],
+                         ["repo_root", "tracker_dir"])
+
+    def test_only_the_inputs_the_probe_DECLARED_are_offered(self):
+        """Обратная сторона: предлагается объявленное, иначе проба упала бы."""
+        _, seen = self._measure(inputs=("data_dir",), data_dir="/live/data")
+        self.assertEqual(seen, {"data_dir": "/live/data"})
+
+    def test_the_provenance_of_every_input_is_NAMED_not_implied(self):
+        rep, _ = self._measure(data_dir="/live/data")
+        prov = rep["tree_input_provenance"]
+        self.assertEqual(prov["repo_root"], "умолчание: дерево прибора")
+        self.assertEqual(prov["data_dir"], "названо флагом --data-dir")
+        self.assertTrue(prov["tracker_dir"].startswith("НЕ ПРЕДЛОЖЕН"))
+
+    def test_a_row_without_a_probe_keeps_reach_as_None(self):
+        """`None` ≠ `[]`: «вопрос не стои́т» и «спросили, не дошло» — разное."""
+        real = dod.probes_by_s50_criterion
+        dod.probes_by_s50_criterion = lambda: {}
+        try:
+            rep = dod.measure(self.root, probe_runner=_runner({}),
+                              data_dir="/live/data")
+        finally:
+            dod.probes_by_s50_criterion = real
+        row = rep["rows"][0]
+        self.assertIsNone(row["probe"])
+        self.assertIsNone(row["tree_inputs_reached"])
+        self.assertIsNone(row["tree_inputs_declared"])
+
+
+class ThePrintoutNamesWhatDidNotReach(unittest.TestCase):
+    """Дыра сцены, найденная мутацией M07 прогона #1295.
+
+    Печать §50 называла только ДОШЕДШЕЕ. «входы дерева: объявлены
+    ['repo_root', 'tracker_dir'], дошли ['repo_root']» читается как «дерево
+    дошло», хотя вторая дверь осталась закрыта; мутация «не печатать НЕ ДОШЛИ»
+    выжила, потому что ни одна сцена печати §50 этого не спрашивала.
+    """
+
+    def setUp(self):
+        self.root = _tree(_card(["Есть мерка."]))
+
+    def _run(self, extra=()):
+        out = subprocess.run(
+            [sys.executable, str(_SCRIPTS / "cio_dod_rollup.py"),
+             "--repo-root", self.root, *extra],
+            capture_output=True, timeout=300)
+        return out.returncode, out.stdout.decode("utf-8", errors="replace")
+
+    def test_a_criterion_without_a_probe_prints_no_reach_question(self):
+        # Контроль шума: у строки без мерки входов нет ВОВСЕ
+        # (`tree_inputs_declared is None`), поэтому строка о входах не печатается,
+        # и «НЕ ДОШЛИ» здесь означало бы выдуманную дверь.
+        code, out = self._run()
+        self.assertEqual(code, 1)
+        self.assertNotIn("НЕ ДОШЛИ", out)
+        self.assertNotIn("входы дерева", out)
+        # Провенанс входов — свойство СВОДКИ, а не строки, и он сказан всегда.
+        self.assertIn("вход tracker_dir: НЕ ПРЕДЛОЖЕН", out)
+
+    def test_a_criterion_WITH_a_probe_prints_the_inputs_line(self):
+        """Обратная половина пары: мерка есть ⇒ строка о входах печатается."""
+        real = dod.probes_by_s50_criterion
+        real_inputs = dod.probe_tree_inputs
+        dod.probes_by_s50_criterion = lambda: {"Есть мерка.": ["p1"]}
+        dod.probe_tree_inputs = lambda name: ("repo_root", "tracker_dir")
+        try:
+            rep = dod.measure(self.root,
+                              probe_runner=_runner({"p1": (SATISFIED, "ок")}))
+        finally:
+            dod.probes_by_s50_criterion = real
+            dod.probe_tree_inputs = real_inputs
+        self.assertEqual(rep["rows"][0]["tree_inputs_declared"],
+                         ["repo_root", "tracker_dir"])
+        self.assertEqual(rep["rows"][0]["tree_inputs_reached"], ["repo_root"])
+
+
+class ThePartialArrivalIsPrintedByName(unittest.TestCase):
+    """Та же дыра на СОБРАННОМ отчёте: пара «назвали всё» / «назвали часть»."""
+
+    def _rows(self, *, inputs, **kw):
+        real = dod.probes_by_s50_criterion
+        real_inputs = dod.probe_tree_inputs
+        dod.probes_by_s50_criterion = lambda: {"Есть мерка.": ["p1"]}
+        dod.probe_tree_inputs = lambda name: tuple(inputs)
+        try:
+            rep = dod.measure(_tree(_card(["Есть мерка."])),
+                              probe_runner=_runner({"p1": (SATISFIED, "ок")}), **kw)
+        finally:
+            dod.probes_by_s50_criterion = real
+            dod.probe_tree_inputs = real_inputs
+        return rep
+
+    def test_a_partial_arrival_leaves_the_missing_input_out_of_reached(self):
+        rep = self._rows(inputs=("repo_root", "tracker_dir"))
+        self.assertEqual(rep["rows"][0]["tree_inputs_declared"],
+                         ["repo_root", "tracker_dir"])
+        self.assertEqual(rep["rows"][0]["tree_inputs_reached"], ["repo_root"])
+
+    def test_a_full_arrival_leaves_nothing_missing(self):
+        rep = self._rows(inputs=("repo_root", "tracker_dir"),
+                         tracker_dir="/live/tracker")
+        self.assertEqual(rep["rows"][0]["tree_inputs_reached"],
+                         ["repo_root", "tracker_dir"])
+
+    # Поля отчёта проверены выше; здесь — что до ЧИТАТЕЛЯ доходит ИМЕННО НЕ
+    # ДОШЕДШИЙ вход. Прогон 2 мутации M07 показал, почему пара обязана быть
+    # на ПЕЧАТИ, а не на полях: сцена, читающая `tree_inputs_reached`, мутацию
+    # «не печатать НЕ ДОШЛИ» не убивает — печать и поле суть два наблюдения.
+    # Зов в ЭТОМ процессе (не подпроцессом): реестр проб подменяется, а
+    # подпроцесс унаследовал бы настоящий.
+    def _printout(self, *, inputs, **kw):
+        import contextlib
+        import io
+        real = dod.probes_by_s50_criterion
+        real_inputs = dod.probe_tree_inputs
+        real_runner = dod.run_probe
+        dod.probes_by_s50_criterion = lambda: {"Есть мерка.": ["p1"]}
+        dod.probe_tree_inputs = lambda name: tuple(inputs)
+        dod.run_probe = lambda spec, **got: (SATISFIED, "ок")
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                code = dod.main(["--repo-root", _tree(_card(["Есть мерка."])), *kw.get("argv", ())])
+        finally:
+            dod.probes_by_s50_criterion = real
+            dod.probe_tree_inputs = real_inputs
+            dod.run_probe = real_runner
+        return code, buf.getvalue()
+
+    def test_the_printout_NAMES_the_input_that_did_not_reach(self):
+        _, out = self._printout(inputs=("repo_root", "tracker_dir"))
+        self.assertIn("НЕ ДОШЛИ", out)
+        self.assertIn("tracker_dir", out)
+
+    def test_the_printout_says_nothing_about_missing_when_all_reached(self):
+        """Обратная половина пары — иначе «НЕ ДОШЛИ всегда» неотличимо."""
+        _, out = self._printout(inputs=("repo_root", "tracker_dir"),
+                                argv=("--tracker-dir", "/live/tracker"))
+        self.assertNotIn("НЕ ДОШЛИ", out)
+        self.assertIn("дошли ['repo_root', 'tracker_dir']", out)

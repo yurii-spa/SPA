@@ -274,6 +274,7 @@ def read_population(repo_root: str, *, ref: str = ORIGIN_REF,
 
 def measure(repo_root: str, *, ref: str = ORIGIN_REF, card_rel: str = CARD_REL,
             measure_tree: str | None = None, data_dir: str | None = None,
+            tracker_dir: str | None = None,
             probe_runner=None) -> dict:
     """Свести §50: у каждого критерия — вердикт либо названная причина его отсутствия.
 
@@ -283,12 +284,35 @@ def measure(repo_root: str, *, ref: str = ORIGIN_REF, card_rel: str = CARD_REL,
     а не подразумевается: вердикт пробы, читающей своё дерево, относится к ЭТОМУ
     дереву, и выдать его за вердикт о проде значило бы ответить на другой вопрос
     (`.claude/rules/deployment.md`, «половина инъекции — та же бомба»).
+
+    **Напечатанное дерево И предложенное пробам — ОДНО значение (ADR-1149).**
+    Прежде это были два выражения: в отчёт уходило `measure_tree or repo_root`,
+    а пробам предлагалось `measure_tree`. При ПРЕДПИСАННОМ зове
+    (`--data-dir <прод>/data` без `--measure-tree`) заголовок утверждал дерево
+    прибора, вход `repo_root` до проб не доходил ВОВСЕ, и проба выводила дерево
+    кода из КАТАЛОГА ДАННЫХ — то есть читала прод-дерево, отстающее на сотни
+    коммитов (ADR-152). Замер #1295 на ОДНОМ дереве и ОДНОМ живом `data/`:
+    `5·11·4` без флага против `5·12·3` с флагом, у критерия «понятный Yield Gap»
+    вердикт `unmeasured` против `not_satisfied` — то есть сводка §50 зависела от
+    флага, про который заголовок говорил, что он ничего не меняет.
+
+    `tracker_dir` — ОТДЕЛЬНЫЙ вход, а НЕ производная от дерева кода, и это
+    названный выбор: карточки живут в прод-дереве, а в git ЗАМОРОЖЕНЫ, поэтому
+    worktree отдаёт их СНИМОК. Вывести его из `measure_tree` значило бы судить
+    живой ответ владельца по замороженной копии — ровно класс ADR-1080/1083, где
+    замороженный реестр дал ЛОЖНУЮ находку и спрятал верную.
     """
     # Мерка разрешается В МОМЕНТ ЗОВА, а не умолчанием в сигнатуре: умолчание
     # связывается при ОПРЕДЕЛЕНИИ функции, поэтому подмена `run_probe` в модуле
     # до него не доходила бы — и контроль, думающий, что подменил мерку, на
     # самом деле мерил бы настоящую. Такой контроль зелен по построению.
     probe_runner = probe_runner or run_probe
+
+    # Дерево-предмет разрешается ОДИН раз и дальше живёт одним именем: оно же
+    # печатается заголовком, оно же предлагается пробам входом `repo_root`. Две
+    # копии одного значения расходятся молча (ADR-220), и разошлись бы они ровно
+    # там, где их читает человек, — в ИТОГЕ §50.
+    subject_tree = measure_tree or repo_root
 
     population = read_population(repo_root, ref=ref, card_rel=card_rel)
     names = population["criteria"]
@@ -316,22 +340,22 @@ def measure(repo_root: str, *, ref: str = ORIGIN_REF, card_rel: str = CARD_REL,
                          "tree_inputs_reached": None})
             continue
         accepted = probe_tree_inputs(probes[0])
-        if measure_tree or data_dir:
-            # ОДНА копия правила: что предложено, то и напечатано дошедшим
-            # (ADR-220 — вторая копия мерки соврала бы о достижимости).
-            offered = {
-                "repo_root": measure_tree,
-                "data_dir": data_dir or (os.path.join(measure_tree, "data")
-                                         if measure_tree else None),
-                "tracker_dir": (os.path.join(measure_tree, TRACKER_REL)
-                                if measure_tree else None),
-            }
-            kw = {k: offered.get(k) for k in accepted}
-            verdict, detail = probe_runner(probes[0], **kw)
-            reached = [k for k in accepted if kw.get(k)]
-        else:
-            verdict, detail = probe_runner(probes[0])
-            reached = None
+        # ОДНА копия правила: что предложено, то и напечатано дошедшим
+        # (ADR-220 — вторая копия мерки соврала бы о достижимости). Ветки «флаг
+        # не типизирован ⇒ не предлагать ничего» здесь больше нет: предмет
+        # вердикта существует ВСЕГДА (умолчание — дерево прибора), поэтому
+        # «дерева не объявляли» есть состояние заголовка, а не состояние
+        # предложения (ADR-1149).
+        offered = {
+            "repo_root": subject_tree,
+            "data_dir": data_dir or os.path.join(subject_tree, "data"),
+            # НЕ производная от дерева кода — см. докстринг: живые карточки
+            # против замороженного снимка (класс ADR-1080/1083).
+            "tracker_dir": tracker_dir,
+        }
+        kw = {k: offered.get(k) for k in accepted}
+        verdict, detail = probe_runner(probes[0], **kw)
+        reached = [k for k in accepted if kw.get(k)]
         rows.append({"criterion": name, "probe": probes[0], "verdict": verdict,
                      "detail": detail, "tree_inputs_declared": list(accepted),
                      "tree_inputs_reached": reached})
@@ -358,8 +382,23 @@ def measure(repo_root: str, *, ref: str = ORIGIN_REF, card_rel: str = CARD_REL,
             "sources": population["sources"],
             "comparison": population["comparison"],
             "problems": population["problems"],
-            "measure_tree": measure_tree or repo_root,
+            "measure_tree": subject_tree,
             "data_dir": data_dir,
+            "tracker_dir": tracker_dir,
+            # Провенанс КАЖДОГО входа печатается отдельно: «названо флагом»,
+            # «выведено из дерева-предмета» и «умолчание самой пробы» — три
+            # разных утверждения, и свести их в одно слово значило бы снова не
+            # сказать, о чьём дереве вердикт (инв. #17).
+            "tree_input_provenance": {
+                "repo_root": ("названо флагом --measure-tree" if measure_tree
+                              else "умолчание: дерево прибора"),
+                "data_dir": ("названо флагом --data-dir" if data_dir
+                             else "выведено из дерева-предмета"),
+                "tracker_dir": ("названо флагом --tracker-dir" if tracker_dir
+                                else "НЕ ПРЕДЛОЖЕН: проба читает свой трекер "
+                                     "(карточки живут в прод-дереве, в git "
+                                     "заморожены)"),
+            },
             # Сборность судится против ДЕЙСТВУЮЩЕГО дерева (`measure_tree or
             # repo_root`), а не против названного флагом. Условие «обязаны быть
             # заданы ОБА флага» молчало бы ровно в самом частом зове: из worktree
@@ -369,7 +408,7 @@ def measure(repo_root: str, *, ref: str = ORIGIN_REF, card_rel: str = CARD_REL,
             # `.claude/rules/deployment.md`).
             "split_tree": bool(data_dir and os.path.abspath(data_dir)
                                != os.path.abspath(os.path.join(
-                                   measure_tree or repo_root, "data")))}
+                                   subject_tree, "data")))}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -384,12 +423,17 @@ def main(argv: list[str] | None = None) -> int:
                          "прибора)")
     ap.add_argument("--data-dir", default=None,
                     help="каталог живого data/ для проб, объявивших такой вход")
+    ap.add_argument("--tracker-dir", default=None,
+                    help="каталог ЖИВЫХ карточек для проб, объявивших такой "
+                         "вход; из дерева-предмета НЕ выводится — в git он "
+                         "заморожен (ADR-1149)")
     ap.add_argument("--json", action="store_true", help="машинный вывод")
     args = ap.parse_args(argv)
 
     try:
         report = measure(args.repo_root, ref=args.ref,
-                         measure_tree=args.measure_tree, data_dir=args.data_dir)
+                         measure_tree=args.measure_tree, data_dir=args.data_dir,
+                         tracker_dir=args.tracker_dir)
     except Unmeasured as exc:
         if args.json:
             print(json.dumps({"state": "unmeasured", "reason": str(exc)},
@@ -409,6 +453,8 @@ def main(argv: list[str] | None = None) -> int:
           f"({len(report['criteria'])} критери(й/ев), источники: "
           f"{', '.join(report['sources'])})")
     print(f"  вердикт выносится о дереве: {report['measure_tree']}")
+    for inp, prov in report["tree_input_provenance"].items():
+        print(f"      вход {inp}: {prov}")
     if report["split_tree"]:
         print(f"  ⚠️  СБОРНЫЙ ЗАМЕР: поверхности из {report['measure_tree']}, "
               f"артефакты из {report['data_dir']} — это вердикт НИ ОБ ОДНОМ "
@@ -433,9 +479,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {marks[row['verdict']]}  {row['criterion']}  [{probe}]{tag}")
         print(f"      {row['detail']}")
         if row.get("tree_inputs_declared") is not None:
+            reach = row["tree_inputs_reached"]
+            # Называется НЕ ДОШЕДШЕЕ, а не только дошедшее (ADR-1149).
+            missing = ([k for k in (row["tree_inputs_declared"] or [])
+                        if k not in (reach or [])] if reach is not None else [])
             print(f"      входы дерева: объявлены "
                   f"{row['tree_inputs_declared'] or '—'}, дошли "
-                  f"{row['tree_inputs_reached'] if row['tree_inputs_reached'] is not None else 'дерево не объявлялось'}")
+                  f"{reach if reach is not None else 'дерево не объявлялось'}"
+                  + (f", НЕ ДОШЛИ {missing}" if missing else ""))
     print()
     print(f"ИТОГ: ВЫПОЛНЕНО {counts[SATISFIED]} · НЕ ВЫПОЛНЕНО "
           f"{counts[NOT_SATISFIED]} · НЕ ИЗМЕРЕНО {counts[UNMEASURED]} "

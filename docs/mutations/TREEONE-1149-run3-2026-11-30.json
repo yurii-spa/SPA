@@ -1,0 +1,15 @@
+{
+ "title": "ADR-1149 TREEONE прогон 3 — выживший M07 прогона 2: пара сцен на ПЕЧАТЬ, а не на поля отчёта",
+ "tests": [
+  "spa_core/tests/test_cio_dod_rollup.py",
+  "spa_core/tests/test_cio_acceptance_rollup.py"
+ ],
+ "mutations": [
+  {
+   "name": "M07 §50: НЕ ДОШЕДШИЕ входы снова не печатаются",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "                  + (f\", НЕ ДОШЛИ {missing}\" if missing else \"\"))",
+   "new": "                  + \"\")"
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "title": "ADR-1149 TREEONE прогон 2 — ТРИ выживших прогона 1, каждому дана РАЗЛИЧАЮЩАЯ сцена (все три были дырами СЦЕН, дефектом кода НИ ОДИН)",
+ "tests": [
+  "spa_core/tests/test_cio_dod_rollup.py",
+  "spa_core/tests/test_cio_acceptance_rollup.py"
+ ],
+ "mutations": [
+  {
+   "name": "M07 §50: НЕ ДОШЕДШИЕ входы снова не печатаются",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "                  + (f\", НЕ ДОШЛИ {missing}\" if missing else \"\"))",
+   "new": "                  + \"\")"
+  },
+  {
+   "name": "M13 классификатор: `reached is None` перестаёт быть отдельным исходом",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    if declared and reached is not None and set(reached) != set(declared):",
+   "new": "    if declared and set(reached or []) != set(declared):"
+  },
+  {
+   "name": "M16 §49: ЧАСТИЧНЫЙ доход в печати снова выглядит как полный",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "            elif missing:\n                tag = (\"  · дерево замера дошло ЧАСТИЧНО: \" + \", \".join(reach)\n                       + \" · НЕ ДОШЛИ: \" + \", \".join(missing))",
+   "new": "            elif False:\n                tag = (\"  · дерево замера дошло ЧАСТИЧНО: \" + \", \".join(reach)\n                       + \" · НЕ ДОШЛИ: \" + \", \".join(missing))"
+  }
+ ]
+}

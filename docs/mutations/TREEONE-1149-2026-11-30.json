@@ -1,0 +1,117 @@
+{
+ "title": "ADR-1149 TREEONE — дельта цикла #1295: напечатанное дерево И предложенное пробе становятся ОДНИМ значением у ОБОИХ приборов приёмки приказа CIO (§49 cio_acceptance_rollup, §50 cio_dod_rollup); `tracker_dir` перестаёт выводиться из дерева кода (класс ADR-1080/1083: живые карточки против замороженного снимка); ЧАСТИЧНЫЙ доход дерева получает свой класс «НЕ О ТОМ ДЕРЕВЕ» вместо «по существу»; провенанс каждого входа и НЕ ДОШЕДШИЕ входы ПЕЧАТАЮТСЯ",
+ "tests": [
+  "spa_core/tests/test_cio_dod_rollup.py",
+  "spa_core/tests/test_cio_acceptance_rollup.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 §50: пробе снова предлагается только НАЗВАННОЕ флагом (дефект ADR-1149)",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "            \"repo_root\": subject_tree,\n            \"data_dir\": data_dir or os.path.join(subject_tree, \"data\"),",
+   "new": "            \"repo_root\": measure_tree,\n            \"data_dir\": data_dir or os.path.join(subject_tree, \"data\"),"
+  },
+  {
+   "name": "M02 §50: заголовок снова печатает ДРУГОЕ значение, чем предложено",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "            \"measure_tree\": subject_tree,\n            \"data_dir\": data_dir,",
+   "new": "            \"measure_tree\": repo_root,\n            \"data_dir\": data_dir,"
+  },
+  {
+   "name": "M03 §50: tracker_dir снова ВЫВОДИТСЯ из дерева кода",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "            \"tracker_dir\": tracker_dir,\n        }\n        kw = {k: offered.get(k) for k in accepted}",
+   "new": "            \"tracker_dir\": tracker_dir or os.path.join(subject_tree, TRACKER_REL),\n        }\n        kw = {k: offered.get(k) for k in accepted}"
+  },
+  {
+   "name": "M04 §50: дошедшим называется ОБЪЯВЛЕННОЕ, а не переданное",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "        reached = [k for k in accepted if kw.get(k)]\n        rows.append({\"criterion\": name, \"probe\": probes[0], \"verdict\": verdict,",
+   "new": "        reached = list(accepted)\n        rows.append({\"criterion\": name, \"probe\": probes[0], \"verdict\": verdict,"
+  },
+  {
+   "name": "M05 §50: разрыв деревьев судится против ФЛАГА, а не против предмета",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "            \"split_tree\": bool(data_dir and os.path.abspath(data_dir)\n                               != os.path.abspath(os.path.join(\n                                   subject_tree, \"data\")))}",
+   "new": "            \"split_tree\": bool(measure_tree and data_dir\n                               and os.path.abspath(data_dir)\n                               != os.path.abspath(os.path.join(\n                                   subject_tree, \"data\")))}"
+  },
+  {
+   "name": "M06 §50: провенанс входа перестаёт различать флаг и умолчание",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "                \"repo_root\": (\"названо флагом --measure-tree\" if measure_tree\n                              else \"умолчание: дерево прибора\"),",
+   "new": "                \"repo_root\": \"названо флагом --measure-tree\","
+  },
+  {
+   "name": "M07 §50: НЕ ДОШЕДШИЕ входы снова не печатаются",
+   "file": "scripts/cio_dod_rollup.py",
+   "old": "                  + (f\", НЕ ДОШЛИ {missing}\" if missing else \"\"))",
+   "new": "                  + \"\")"
+  },
+  {
+   "name": "M08 §49: пробе снова предлагается только НАЗВАННОЕ флагом",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "            \"repo_root\": subject_tree,\n            \"data_dir\": data_dir or os.path.join(subject_tree, \"data\"),",
+   "new": "            \"repo_root\": measure_tree,\n            \"data_dir\": data_dir or os.path.join(subject_tree, \"data\"),"
+  },
+  {
+   "name": "M09 §49: tracker_dir снова ВЫВОДИТСЯ из дерева кода",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "            \"tracker_dir\": tracker_dir,\n        }\n        kw = {k: offered.get(k) for k in accepted}",
+   "new": "            \"tracker_dir\": tracker_dir or os.path.join(subject_tree, TRACKER_REL),\n        }\n        kw = {k: offered.get(k) for k in accepted}"
+  },
+  {
+   "name": "M10 §49: заголовок снова печатает дерево прибора вместо предмета",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "            \"measure_tree\": subject_tree, \"data_dir\": data_dir,",
+   "new": "            \"measure_tree\": measure_tree, \"data_dir\": data_dir,"
+  },
+  {
+   "name": "M11 классификатор: ЧАСТИЧНЫЙ доход снова числится «по существу»",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    if declared and reached is not None and set(reached) != set(declared):\n        return UNMEASURED_TREE_NOT_REACHED",
+   "new": "    if declared and reached == []:\n        return UNMEASURED_TREE_NOT_REACHED"
+  },
+  {
+   "name": "M12 классификатор: ПОРЯДОК входов становится различием (список вместо множества)",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    if declared and reached is not None and set(reached) != set(declared):",
+   "new": "    if declared and reached is not None and list(reached) != list(declared):"
+  },
+  {
+   "name": "M13 классификатор: `reached is None` перестаёт быть отдельным исходом",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    if declared and reached is not None and set(reached) != set(declared):",
+   "new": "    if declared and set(reached or []) != set(declared):"
+  },
+  {
+   "name": "M14 классификатор: класс выдаётся и ИЗМЕРЕННОЙ строке",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    if row.get(\"verdict\") != UNMEASURED:\n        return None\n    if not row.get(\"probe\"):\n        return UNMEASURED_NO_MEASURE",
+   "new": "    if not row.get(\"probe\"):\n        return UNMEASURED_NO_MEASURE"
+  },
+  {
+   "name": "M15 §49: провенанс трекера перестаёт говорить «НЕ ПРЕДЛОЖЕН»",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "                \"tracker_dir\": (\"названо флагом --tracker-dir\" if tracker_dir\n                                else \"НЕ ПРЕДЛОЖЕН: проба читает свой трекер \"\n                                     \"(карточки живут в прод-дереве, в git \"\n                                     \"заморожены)\"),\n            },\n            \"split_tree\": split,",
+   "new": "                \"tracker_dir\": \"названо флагом --tracker-dir\",\n            },\n            \"split_tree\": split,"
+  },
+  {
+   "name": "M16 §49: ЧАСТИЧНЫЙ доход в печати снова выглядит как полный",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "            elif missing:\n                tag = (\"  · дерево замера дошло ЧАСТИЧНО: \" + \", \".join(reach)\n                       + \" · НЕ ДОШЛИ: \" + \", \".join(missing))",
+   "new": "            elif False:\n                tag = (\"  · дерево замера дошло ЧАСТИЧНО: \" + \", \".join(reach)\n                       + \" · НЕ ДОШЛИ: \" + \", \".join(missing))"
+  },
+  {
+   "name": "M17 §49: поимённый перечень «НЕ О ТОМ ДЕРЕВЕ» заводит ВТОРУЮ копию правила",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "        if r.get(\"unmeasured_class\") == UNMEASURED_TREE_NOT_REACHED]",
+   "new": "        if r.get(\"tree_inputs_reached\") == []]"
+  },
+  {
+   "name": "M18 §49: цена мерится не о дереве-предмете",
+   "file": "scripts/cio_acceptance_rollup.py",
+   "old": "    price_tree = subject_tree",
+   "new": "    price_tree = repo_root"
+  }
+ ]
+}

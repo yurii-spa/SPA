@@ -376,8 +376,22 @@ def test_a_data_dir_that_matches_the_tree_is_not_a_split(tmp_path, monkeypatch):
                         "--data-dir", os.path.join("/t", "data")]) == 0
 
 
-def test_a_data_dir_alone_reaches_only_the_data_input(tmp_path, monkeypatch):
-    """`--data-dir` без `--measure-tree`: `repo_root` пробе НЕ подсовывается."""
+# ПРАВКА ТЕСТА, ОБОСНОВАНИЕ (инв. #16, запись в `docs/journal/2026-W49.md`).
+# Здесь стоял `test_a_data_dir_alone_reaches_only_the_data_input`, утверждавший
+# «`--data-dir` без `--measure-tree`: `repo_root` пробе НЕ подсовывается». Он был
+# ПОЛОЖИТЕЛЬНЫМ КОНТРОЛЕМ ДЕФЕКТА, а не свойства: при этом самом зове (а он
+# ПРЕДПИСАН протоколом, потому что из worktree живого `data/` нет по построению)
+# заголовок печатал «вердикт выносится о дереве <дерево прибора>», а проба
+# `repo_root` не получала ВОВСЕ и выводила дерево КОДА из каталога ДАННЫХ — то
+# есть читала прод-дерево, отстающее на сотни коммитов (ADR-152). Замер #1295 на
+# `origin/main` 620e8d717: §50 давал `5·11·4` без флага против `5·12·3` с
+# флагом — у критерия «понятный Yield Gap» вердикт зависел от флага, про который
+# заголовок говорил, что он ничего не меняет (ADR-1149). Утверждение ЗАМЕНЕНО
+# обратным, а не снято: ни одна проверка не удалена, их стало больше.
+
+def test_a_data_dir_alone_still_reaches_the_NAMED_tree_by_repo_root(tmp_path,
+                                                                    monkeypatch):
+    """Предписанный зов: напечатанное дерево И есть предложенное пробе (ADR-1149)."""
     seen: dict = {}
 
     def runner(spec, **kw):
@@ -388,22 +402,49 @@ def test_a_data_dir_alone_reaches_only_the_data_input(tmp_path, monkeypatch):
                         lambda: {"Architecture": ["p1"]})
     monkeypatch.setattr(rollup, "probe_tree_inputs",
                         lambda name: ("repo_root", "data_dir"))
-    report = rollup.measure(_scene(tmp_path), ref=BRANCH, data_dir="/d",
+    root = _scene(tmp_path)
+    report = rollup.measure(root, ref=BRANCH, data_dir="/d",
                             probe_runner=runner)
-    assert seen == {"repo_root": None, "data_dir": "/d"}
+    assert seen == {"repo_root": root, "data_dir": "/d"}
+    # ОДНО значение, а не два совпавших: читатель отчёта и проба обязаны
+    # получить ОДИН И ТОТ ЖЕ адрес, иначе заголовок утверждает чужое дерево.
+    assert report["measure_tree"] == root
     row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
-    assert row["tree_inputs_reached"] == ["data_dir"]
+    assert row["tree_inputs_reached"] == ["repo_root", "data_dir"]
 
 
-def test_without_a_measure_tree_the_reach_question_is_not_asked(tmp_path,
-                                                                monkeypatch):
-    """`None` ≠ `[]`: «не спрашивали» и «спросили, не дошло» — разные ответы."""
+def test_the_header_tree_and_the_offered_tree_are_ONE_value(tmp_path, monkeypatch):
+    """Обратная половина: флаг назван ⇒ пробе уезжает РОВНО названное."""
+    seen: dict = {}
+
+    def runner(spec, **kw):
+        seen.update(kw)
+        return SATISFIED, "ок"
+
     monkeypatch.setattr(rollup, "probes_by_s49_criterion",
                         lambda: {"Architecture": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs", lambda name: ("repo_root",))
+    report = rollup.measure(_scene(tmp_path), ref=BRANCH,
+                            measure_tree="/surfaces", probe_runner=runner)
+    assert seen == {"repo_root": "/surfaces"}
+    assert report["measure_tree"] == "/surfaces"
+
+
+def test_a_row_without_a_probe_keeps_reach_as_None_not_as_empty(tmp_path,
+                                                                monkeypatch):
+    """`None` ≠ `[]`: «вопрос не стои́т» и «спросили, не дошло» — разные ответы.
+
+    Прежде это свойство держалось на зове БЕЗ деревьев, а дерево-предмет
+    существует всегда (ADR-1149), поэтому носителем различия стала строка, у
+    которой измерять нечем: мерки нет ⇒ ни один вход не предлагался НИКОМУ.
+    """
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion", lambda: {})
     report = rollup.measure(_scene(tmp_path), ref=BRANCH,
                             probe_runner=_fixed(SATISFIED))
     row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
+    assert row["probe"] is None
     assert row["tree_inputs_reached"] is None
+    assert row["tree_inputs_declared"] is None
 
 
 # --------------------------------------------------------------------------
@@ -769,8 +810,40 @@ def test_the_price_never_changes_the_exit_code(tmp_path):
 # одной мерки расходятся молча).
 # --------------------------------------------------------------------------
 
-def test_a_probe_declaring_the_tracker_dir_actually_receives_it(tmp_path,
-                                                                monkeypatch):
+# ПРАВКА ТЕСТА, ОБОСНОВАНИЕ (инв. #16, запись в `docs/journal/2026-W49.md`).
+# Эта пара утверждала, что `tracker_dir` ВЫВОДИТСЯ из дерева замера. ADR-1149
+# это запретил: карточки живут в прод-дереве, а в git ЗАМОРОЖЕНЫ, поэтому
+# worktree отдаёт их СНИМОК, и вывести трекер из дерева кода значило бы судить
+# ЖИВОЙ ответ владельца по замороженной копии — ровно класс ADR-1080/1083, где
+# замороженный реестр дал ЛОЖНУЮ находку и спрятал верную. Вход теперь НАЗЫВАЮТ
+# (`--tracker-dir`). Обе половины сохранены и стали ПРОТИВОПОЛОЖНЫМИ сценами.
+
+def test_a_probe_declaring_the_tracker_dir_receives_it_when_NAMED(tmp_path,
+                                                                  monkeypatch):
+    seen: dict = {}
+
+    def runner(spec, **kw):
+        seen.update(kw)
+        return SATISFIED, "ок"
+
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion",
+                        lambda: {"Architecture": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs",
+                        lambda name: ("repo_root", "tracker_dir"))
+    report = rollup.measure(_scene(tmp_path), ref=BRANCH, measure_tree="/somewhere",
+                            tracker_dir="/live/tracker", probe_runner=runner)
+    assert seen == {"repo_root": "/somewhere", "tracker_dir": "/live/tracker"}
+    row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
+    assert row["tree_inputs_reached"] == ["repo_root", "tracker_dir"]
+
+
+def test_the_tracker_dir_is_NEVER_derived_from_the_code_tree(tmp_path,
+                                                             monkeypatch):
+    """Обратная сцена той же пары: дерево кода названо, трекер — нет.
+
+    Ответ обязан быть «не предложен», а не «вот тебе снимок из worktree»:
+    замороженная копия карточек ответила бы о ВЧЕРАШНЕЙ очереди владельца.
+    """
     seen: dict = {}
 
     def runner(spec, **kw):
@@ -783,18 +856,20 @@ def test_a_probe_declaring_the_tracker_dir_actually_receives_it(tmp_path,
                         lambda name: ("repo_root", "tracker_dir"))
     report = rollup.measure(_scene(tmp_path), ref=BRANCH, measure_tree="/somewhere",
                             probe_runner=runner)
-    assert seen == {"repo_root": "/somewhere",
-                    "tracker_dir": os.path.join("/somewhere", rollup.TRACKER_REL)}
+    assert seen == {"repo_root": "/somewhere", "tracker_dir": None}
     row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
-    assert row["tree_inputs_reached"] == ["repo_root", "tracker_dir"]
+    # Отчёт не вправе обогнать передачу: не передали ⇒ дошедшим не называем.
+    assert row["tree_inputs_reached"] == ["repo_root"]
+    assert report["tree_input_provenance"]["tracker_dir"].startswith(
+        "НЕ ПРЕДЛОЖЕН")
 
 
 def test_reach_never_names_an_input_that_was_not_passed(tmp_path, monkeypatch):
     """Положительный контроль аварии: отчёт не вправе обогнать передачу.
 
-    `--data-dir` без `--measure-tree`: `tracker_dir` вывести НЕ из чего, и
-    достижимым он называться не смеет. Вторая копия мерки назвала бы его дошедшим
-    (её `else`-ветка отдавала `data_dir or measure_tree`), не передав ничего.
+    `--data-dir` без `--tracker-dir`: трекер вывести НЕ из чего, и достижимым он
+    называться не смеет. Вторая копия мерки назвала бы его дошедшим, не передав
+    ничего (ADR-220).
     """
     seen: dict = {}
 
@@ -806,11 +881,12 @@ def test_reach_never_names_an_input_that_was_not_passed(tmp_path, monkeypatch):
                         lambda: {"Architecture": ["p1"]})
     monkeypatch.setattr(rollup, "probe_tree_inputs",
                         lambda name: ("repo_root", "tracker_dir"))
-    report = rollup.measure(_scene(tmp_path), ref=BRANCH, data_dir="/d",
+    root = _scene(tmp_path)
+    report = rollup.measure(root, ref=BRANCH, data_dir="/d",
                             probe_runner=runner)
-    assert seen == {"repo_root": None, "tracker_dir": None}
+    assert seen == {"repo_root": root, "tracker_dir": None}
     row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
-    assert row["tree_inputs_reached"] == []
+    assert row["tree_inputs_reached"] == ["repo_root"]
 
 
 def test_an_input_outside_the_registry_is_never_offered(tmp_path, monkeypatch):
@@ -1024,16 +1100,44 @@ _REACHED = "дерево замера дошло входами"
 _NOT_REACHED = "дерево замера НЕ дошло"
 
 
-def test_the_printout_says_nothing_about_reach_when_no_tree_was_offered(
+# ПРАВКА ТЕСТА, ОБОСНОВАНИЕ (инв. #16, запись в `docs/journal/2026-W49.md`).
+# Здесь стоял `test_the_printout_says_nothing_about_reach_when_no_tree_was_offered`:
+# «дерева не предлагали ⇒ о достижимости НЕ СКАЗАНО НИЧЕГО». После ADR-1149
+# дерево-предмет предлагается ВСЕГДА, поэтому «ничего не сказано» стало бы
+# молчанием там, где читателю как раз и нужен адрес. Проверка заменена на
+# ПРОВЕНАНС каждого входа — три разных утверждения вместо одного молчания
+# (инв. #17); контроль «_NOT_REACHED печатается» сохранён соседом ниже.
+
+def test_the_printout_names_the_PROVENANCE_of_every_tree_input(
         tmp_path, monkeypatch, capsys):
-    """Дерева не предлагали ⇒ о достижимости НЕ СКАЗАНО НИЧЕГО."""
+    """Флагов нет ⇒ сказано, что дерево взято УМОЛЧАНИЕМ, а трекер не предлагался."""
     monkeypatch.setattr(rollup, "probes_by_s49_criterion", lambda: {"Economics": ["p1"]})
     monkeypatch.setattr(rollup, "probe_tree_inputs", lambda name: ("repo_root",))
     monkeypatch.setattr(rollup, "run_probe", _fixed(SATISFIED, "ок"))
-    rollup.main(["--repo-root", _scene(tmp_path), "--ref", BRANCH])
+    root = _scene(tmp_path)
+    rollup.main(["--repo-root", root, "--ref", BRANCH])
     out = capsys.readouterr().out
-    assert _REACHED not in out
+    assert f"вердикт выносится о дереве: {root}" in out
+    assert "вход repo_root: умолчание: дерево прибора" in out
+    assert "вход tracker_dir: НЕ ПРЕДЛОЖЕН" in out
+    # Дерево ДОШЛО — и об этом сказано, а не умолчано.
+    assert _REACHED in out
     assert _NOT_REACHED not in out
+
+
+def test_the_printout_names_the_flag_when_the_tree_was_NAMED(
+        tmp_path, monkeypatch, capsys):
+    """Обратная сцена: флаг назван ⇒ провенанс говорит про флаг, не про умолчание."""
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion", lambda: {"Economics": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs", lambda name: ("repo_root",))
+    monkeypatch.setattr(rollup, "run_probe", _fixed(SATISFIED, "ок"))
+    rollup.main(["--repo-root", _scene(tmp_path), "--ref", BRANCH,
+                 "--measure-tree", "/surfaces", "--tracker-dir", "/live/tracker"])
+    out = capsys.readouterr().out
+    assert "вердикт выносится о дереве: /surfaces" in out
+    assert "вход repo_root: названо флагом --measure-tree" in out
+    assert "вход tracker_dir: названо флагом --tracker-dir" in out
+    assert "умолчание: дерево прибора" not in out
 
 
 def test_the_printout_says_the_tree_did_not_reach_a_probe_that_takes_nothing(
@@ -1146,3 +1250,144 @@ def test_the_printout_names_a_queue_problem_instead_of_swallowing_it(
     rollup.main(["--repo-root", root, "--ref", BRANCH])
     out = capsys.readouterr().out
     assert "очередь:" in out and "own-block" in out
+
+
+# --------------------------------------------------------------------------
+# ЧАСТИЧНЫЙ ДОХОД ДЕРЕВА — свой класс, а не «по существу» (ADR-1149)
+#
+# Ветка `tree_not_reached` до #1295 не была покрыта НИ ОДНОЙ проверкой в обеих
+# батареях приёмки приказа, и именно в ней жил дефект: классом считался только
+# случай «не дошло НИ ОДНОГО входа», а проба, объявившая `repo_root` и `data_dir`
+# и получившая один `data_dir`, числилась «НЕ ИЗМЕРЕНО по существу». Она при этом
+# выводит дерево КОДА из каталога ДАННЫХ, то есть вердикт снят о прод-дереве,
+# которого сводка не называет. Это «половина инъекции — та же бомба»
+# (`.claude/rules/deployment.md`), и ошибалась мерка в сторону «чисто».
+#
+# Ожидаемое — ЛИТЕРАЛ, а не вычисление из предмета: сцена, считающая ответ тем
+# же правилом, которое проверяет, тавтологична.
+# --------------------------------------------------------------------------
+
+def test_a_PARTIAL_tree_arrival_is_not_called_in_subject_tree():
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": ["repo_root", "data_dir"],
+           "tree_inputs_reached": ["data_dir"]}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_TREE_NOT_REACHED
+
+
+def test_a_FULL_tree_arrival_IS_in_subject_tree():
+    """Обратная половина: дошло всё объявленное ⇒ вердикт о предмете сводки."""
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": ["repo_root", "data_dir"],
+           "tree_inputs_reached": ["repo_root", "data_dir"]}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_IN_SUBJECT_TREE
+
+
+def test_no_tree_arrival_at_all_is_still_tree_not_reached():
+    """Прежняя, более узкая форма класса сохранена — она была ВЕРНА."""
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": ["repo_root"],
+           "tree_inputs_reached": []}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_TREE_NOT_REACHED
+
+
+def test_a_probe_declaring_NO_tree_input_is_in_subject_tree():
+    """Дерево её ответ изменить НЕ МОЖЕТ ⇒ `in_subject_tree` здесь верен."""
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": [], "tree_inputs_reached": []}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_IN_SUBJECT_TREE
+
+
+def test_order_of_arrival_is_not_a_difference():
+    """Множества, а не списки: порядок входов классом не является."""
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": ["repo_root", "data_dir"],
+           "tree_inputs_reached": ["data_dir", "repo_root"]}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_IN_SUBJECT_TREE
+
+
+def test_a_measured_row_has_no_class_even_with_a_partial_arrival():
+    """Класс есть ответ про «НЕ ИЗМЕРЕНО»; у измеренной строки вопрос не стои́т."""
+    for verdict in (SATISFIED, NOT_SATISFIED):
+        row = {"verdict": verdict, "probe": "p1",
+               "tree_inputs_declared": ["repo_root", "data_dir"],
+               "tree_inputs_reached": ["data_dir"]}
+        assert rollup.unmeasured_class(row) is None
+
+
+def test_the_named_list_and_the_counter_cannot_disagree(tmp_path, monkeypatch):
+    """Поимённый перечень «НЕ О ТОМ ДЕРЕВЕ» выводится ИЗ класса, а не рядом с ним.
+
+    Вторая копия правила разошлась бы молча (ADR-220) ровно там, где её читает
+    человек: счёт в ИТОГЕ против перечня адресов под ним.
+    """
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion",
+                        lambda: {"Architecture": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs",
+                        lambda name: ("repo_root", "tracker_dir"))
+    report = rollup.measure(_scene(tmp_path), ref=BRANCH, data_dir="/d",
+                            probe_runner=_fixed(UNMEASURED, "нечем"))
+    row = next(r for r in report["rows"] if r["criterion"] == "Architecture")
+    assert row["tree_inputs_reached"] == ["repo_root"]
+    assert row["unmeasured_class"] == rollup.UNMEASURED_TREE_NOT_REACHED
+    named = [m["criterion"] for m in report["not_about_subject_tree"]]
+    assert named == ["Architecture"]
+    assert report["unmeasured_classes"][
+        rollup.UNMEASURED_TREE_NOT_REACHED] == len(named)
+
+
+# --------------------------------------------------------------------------
+# ДЫРЫ СЦЕН, НАЙДЕННЫЕ МУТАЦИОННЫМ ПРОГОНОМ #1295 (прогон 1: 18/15/3)
+#
+# Все три выживших были дефектами СЦЕНЫ, а не кода — девятый цикл подряд
+# (#1202…#1295). Выживших ЗАПИСЫВАЮТ и дают каждому РАЗЛИЧАЮЩУЮ сцену, а не
+# замазывают: мутация без различающей сцены выживает по построению.
+# --------------------------------------------------------------------------
+
+def test_declared_inputs_with_reach_NEVER_ASKED_stay_in_subject_tree():
+    """M13: `reached is None` — отдельный исход, а не «дошло пусто».
+
+    Состояние недостижимо через `measure()` (предмет вердикта существует всегда
+    и предлагается), но `unmeasured_class` — ПУБЛИЧНАЯ дверь, её зовут и мимо
+    сводки. `set(reached or [])` ответил бы «НЕ О ТОМ ДЕРЕВЕ» там, где дерева не
+    предлагали ВОВСЕ: «не спрашивали» превратилось бы в находку (инв. #17).
+    """
+    row = {"verdict": UNMEASURED, "probe": "p1",
+           "tree_inputs_declared": ["repo_root"], "tree_inputs_reached": None}
+    assert rollup.unmeasured_class(row) == rollup.UNMEASURED_IN_SUBJECT_TREE
+
+
+_PARTIAL = "дерево замера дошло ЧАСТИЧНО"
+
+
+def test_the_printout_says_PARTIAL_and_names_what_did_not_reach(
+        tmp_path, monkeypatch, capsys):
+    """M16: «дошло входами: data_dir» читается как «дерево дошло».
+
+    Проба объявила ДВА входа, назван один ⇒ печать обязана сказать ЧАСТИЧНО и
+    назвать НЕ ДОШЕДШИЙ. Полная форма проверена соседом ниже — без пары «частично
+    ≠ полностью» мутация «печатать как полный» не отличима от свойства.
+    """
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion", lambda: {"Economics": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs",
+                        lambda name: ("repo_root", "tracker_dir"))
+    monkeypatch.setattr(rollup, "run_probe", _fixed(SATISFIED, "ок"))
+    rollup.main(["--repo-root", _scene(tmp_path), "--ref", BRANCH])
+    out = capsys.readouterr().out
+    assert _PARTIAL in out
+    assert "НЕ ДОШЛИ: tracker_dir" in out
+    assert _REACHED not in out
+
+
+def test_the_printout_says_FULL_when_every_declared_input_reached(
+        tmp_path, monkeypatch, capsys):
+    """Обратная половина пары: дошло всё объявленное ⇒ «ЧАСТИЧНО» не печатается."""
+    monkeypatch.setattr(rollup, "probes_by_s49_criterion", lambda: {"Economics": ["p1"]})
+    monkeypatch.setattr(rollup, "probe_tree_inputs",
+                        lambda name: ("repo_root", "tracker_dir"))
+    monkeypatch.setattr(rollup, "run_probe", _fixed(SATISFIED, "ок"))
+    rollup.main(["--repo-root", _scene(tmp_path), "--ref", BRANCH,
+                 "--tracker-dir", "/live/tracker"])
+    out = capsys.readouterr().out
+    assert _REACHED in out
+    assert _PARTIAL not in out
+    assert "НЕ ДОШЛИ" not in out
