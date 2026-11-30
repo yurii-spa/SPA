@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T02:28:45Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-30T02:57:17Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (7d2e98bea) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (1c3545e81) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1726** · ждёт владельца: **19** · занято сессиями: **14**.
 
