@@ -57,7 +57,13 @@ import unittest
 
 from spa_core.analytics import portfolio_kpi_census as PK
 from spa_core.analytics.transaction_economics import UNMEASURED
+from spa_core.tests._freshness import ts
 
+# FROZEN-DATE-OK: injected-clock — NOW уезжает АРГУМЕНТОМ в проверяемый код и нигде не
+# сверяется со стенными часами: `PK.carrier_word_reaches_owner(..., NOW, ...)` (три сцены) и
+# `PK.run(..., now=NOW)`. Подпроцессов, судящих о свежести, файл не поднимает ни одного
+# (девятая дверь `.claude/rules/deployment.md` не применима — замер цикла #1303: 0 зовов
+# subprocess/Popen), читатель готового текста во всех сценах ИНЪЕКТИРОВАН.
 #: Момент — ВХОД сцены, а не стенные часы. Значения не касается ни одна проверка ниже:
 #: он лишь уезжает в читателя готового текста, который во всех сценах ИНЪЕКТИРОВАН.
 NOW = dt.datetime(2026, 11, 30, 12, 0, tzinfo=dt.timezone.utc)
@@ -410,7 +416,13 @@ class TheRealReportCarriesTheCarrierWord(unittest.TestCase):
     """Положительный контроль самой правки — через НАСТОЯЩИЙ рендер секции отчёта."""
 
     #: Запись ленты в минимальной форме: предмет — НЕ числа, а строка о роде рядом с ними.
-    REC = ('{"book_id": "conservative", "generated_at": "2026-11-30T08:00:00+00:00", '
+    #: Отметка ОТНОСИТЕЛЬНАЯ (`_freshness.ts`), а не литеральная дата: секция о свежести не
+    #: судит, но `generated_at` есть понятие свежести, и литерал рядом с ним — бомба
+    #: замедленного действия (`.claude/rules/deployment.md`, приём №2). Литерал
+    #: `2026-11-30T08:00:00+00:00` краснил `test_frozen_date_ratchet` на чистом
+    #: `origin/main` с момента доставки ADR-1156 (замер цикла #1303); база храповика
+    #: только убывает, дописывать в неё файл ЗАПРЕЩЕНО — чинится фикстура.
+    REC = ('{"book_id": "conservative", "generated_at": "' + ts(hours_ago=1.0) + '", '
            '"book_apy_pp": 3.825, "target_apy_pp": 3.833, "gain_pp": 0.008, '
            '"required_gain_pp": 0.5, "verdict": "HOLD"}\n')
 

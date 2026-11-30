@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import html as _html
 import os
 import re
 from pathlib import Path
@@ -355,6 +356,54 @@ def _ledger_shape(rows: List[dict], key: str) -> Dict[str, Any]:
 
 
 # ───────────────────────────── ось читателя: рендеры значения ────────────────
+
+#: Теги, которые Telegram разбирает как РАЗМЕТКУ (``parse_mode=HTML``) — и только они.
+#: Перечень НАЗВАН, а не угадан шаблоном ``<[^>]+>``: широкий шаблон съел бы и то, что
+#: владелец читает ДОСЛОВНО. Замер #1303: значение ленты ``cooldown_active:1.0d<3d``
+#: рядом с ``day_turnover_over_budget:25.0%>15%`` даёт ровно такую пару «<…>», и широкая
+#: мерка вырезала бы кусок ВИДИМОГО текста, то есть ответила бы «не доходит» о том, что
+#: доходит, — тот же класс, который эта дверь и закрывает, только с другой стороны.
+#: Тег вне перечня разметкой НЕ считается: Telegram такое сообщение не принял бы вовсе.
+TELEGRAM_MARKUP_TAGS: Tuple[str, ...] = (
+    "b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "span", "tg-spoiler",
+    "a", "code", "pre", "blockquote", "tg-emoji")
+_MARKUP_TAG_RE = re.compile(
+    r"</?(?:" + "|".join(TELEGRAM_MARKUP_TAGS) + r")(?:\s[^<>]*)?/?>", re.IGNORECASE)
+
+
+def owner_visible_text(markup: Optional[str]) -> Optional[str]:
+    """Текст, который ВИДИТ владелец, из разметки, которую отправляет сборщик.
+
+    Ось читателя спрашивает «ДОШЛО ли значение до владельца», а до 30.11 искала его в
+    СЫРОМ HTML дайджеста — то есть отвечала на свой вопрос («лежат ли эти байты в
+    разметке»), а не на нужный. Замер #1303 на живом каталоге данных: пункт §34 `Reason`
+    несёт значения ``gain_below_band:0.008pp<0.500pp`` · ``cooldown_active:1.0d<3d`` ·
+    ``day_turnover_over_budget:25.0%>15%``, писатель ОБЯЗАН экранировать ``<`` и ``>``
+    (``parse_mode=HTML``, иначе дайджест не разберётся вовсе), Telegram печатает их
+    владельцу обратно — а подстрочный поиск по разметке их не находил, и мера объявляла
+    ИЗМЕРЕННОЕ «не доходит до отчёта» у пункта, который владелец читает каждое утро.
+    Ошибка шла в сторону НАХОДКИ: критерий приказа владельца значился неисполненным там,
+    где он исполнен.
+
+    **Порядок двух действий — несущая часть, а не стиль.** Теги снимаются ПЕРВЫМИ,
+    сущности разворачиваются ВТОРЫМИ. Сделай наоборот — и значение, которое владелец
+    видит ДОСЛОВНО как ``<b>`` (писатель прислал ``&lt;b&gt;``), развернулось бы в тег и
+    было бы снято как разметка, то есть мера потеряла бы ровно то значение, о котором
+    спрашивает. Обратный порядок разобран тестом, а не оставлен на внимание.
+
+    Это та же дверь, которой уже считает видимый текст отправитель
+    (``spa_core.telegram.bot``, обрезка под предел Telegram): свой разбор разметки здесь
+    был бы ВТОРЫМ объявлением одного и того же.
+
+    Что дверь НЕ делает: не разворачивает сущность дважды (``&amp;lt;`` даёт ``&lt;``, а
+    не ``<`` — двойное экранирование остаётся ИЗМЕРЕННЫМ отказом, и так и надо), не
+    считает разметкой тег вне ``TELEGRAM_MARKUP_TAGS`` и не судит, ВЕРНО ли значение.
+    ``None`` на входе — ``None`` на выходе: «отчёт не собран» не есть «пустой отчёт».
+    """
+    if markup is None:
+        return None
+    return _html.unescape(_MARKUP_TAG_RE.sub("", markup))
+
 
 def _significant_digits(value: float, decimals: int) -> int:
     """Значащие цифры числа, напечатанного с ``decimals`` знаками: ведущие нули и нули,
@@ -696,7 +745,11 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
     carriers = load_carriers(data_dir, root)
     slo = ecc.load_slo(root)
     headline, details, data, report_reason = read(data_dir, stamped)
-    report_text = None if headline is None and details is None else f"{headline or ''}\n{details or ''}"
+    report_markup = (None if headline is None and details is None
+                     else f"{headline or ''}\n{details or ''}")
+    # Ось читателя — про то, что владелец ВИДИТ, и мерится на видимом тексте;
+    # длины ниже остаются про РАЗМЕТКУ: её предел телеграмный, вопрос другой.
+    report_text = owner_visible_text(report_markup)
     brief, brief_reason = brief_for(carriers.get("records") or []) if carriers.get("records") else (None, None)
     items = measure_items(carriers, report_text, brief)
     preserved = measure_preserved(data, report_text)

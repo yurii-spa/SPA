@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T17:39:48Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-11-30T23:39:08Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (b8b247f74) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (2b76f6b4b).
 >
-> Всего карточек: **1733** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1735** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1022)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1024)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1366,6 +1366,7 @@
 - Семь скриптов, вскрытых строгим сканером: разобрать поштучно (подключить / списать / вывести класс правилом)  ·  `inbox-sem-skriptov-vskrytyh-strogim-skanerom-r.md` · 2026-08-16
 - Сессия теряет доступ на ЧТЕНИЕ прод-дерева, а запись продолжает работать — второй случай из двух аудитов  ·  `inbox-sessiya-teryaet-dostup-na-chtenie-prod-de.md` · 2026-08-26
 - Сетевая подрезка не должна быть приговором протоколу (решение владельца ADR-193, вариант 1)  ·  `inbox-setevaya-podrezka-ne-dolzhna-byt-prigovo.md` · 2026-08-31
+- Шаг 0-офис говорит «не прочитано 2» и не называет, какие именно — число есть, перечня нет  ·  `inbox-shag-0-ofis-govorit-ne-prochitano-2-i-ne.md` · 2026-11-30
 - Шаг 0-офис идёт 5 минут при пределе 180 с — два его теста красны на main постоянно  ·  `inbox-shag-0-ofis-idet-5-minut-pri-predele-180.md` · 2026-10-09
 - Шаг 0-офис: три артефакта несут не те поля, что объявлены — «СХЕМА РАЗОШЛАСЬ» без карточки  ·  `inbox-shag-0-ofis-tri-artefakta-nesut-ne-te-po.md` · 2026-10-11
 - Шаг 0a мерит дерево ЗАПУСКАТЕЛЯ, а не работника: недоставленную работу он назвал вердиктом «поднимать нечего»  ·  `inbox-shag-0a-merit-derevo-zapuskatelya-a-ne-r.md` · 2026-10-16
@@ -1459,6 +1460,7 @@
 - Убитый прогон переписи оставляет МУТАНТ чужого модуля в рабочем дереве: форсированный исходник пишется сквозь символическую ссылку  ·  `inbox-ubityi-progon-perepisi-ostavlyaet-mutant.md` · 2026-10-09
 - Убрать два пустых артефакта из корня прод-дерева после починки контракта переписей  ·  `inbox-ubrat-dva-pustyh-artefakta-iz-kornya-pro.md` · 2026-09-11
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
+- Утренние претензии «CI control RED N» не называют прогон — перемерить нечем у 9 из 71  ·  `inbox-utrennie-pretenzii-ci-control-red-n-ne-n.md` · 2026-11-30
 - Утренняя сводка читает журнал из дерева, куда журнал не доезжает — 12 дней из 14 пустой первый источник  ·  `inbox-utrennyaya-svodka-chitaet-zhurnal-iz-der.md` · 2026-11-26
 - Вердикт деска по sUSDS стоит на СНЯТОЙ причине — а книга этот актив держит  ·  `inbox-verdikt-deska-po-susds-stoit-na-snyatoi.md` · 2026-08-25
 - Вердикт памяти копий не доходит до читателя очереди: шаг 1 печатает origin_check и молчит про 94 пропавшие записи  ·  `inbox-verdikt-pamyati-kopii-ne-dohodit-do-chit.md` · 2026-10-13

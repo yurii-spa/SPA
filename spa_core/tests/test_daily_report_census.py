@@ -278,6 +278,86 @@ def test_word_allocation_legs_and_reasons_reach():
     assert DR.value_reaches([], "reasons", "x") is None
 
 
+# ──────────────── ось читателя: ВИДИМЫЙ текст, а не разметка (ADR-1157) ───────
+#
+# Каждая проверка ниже — положительный контроль НАСТОЯЩЕГО дефекта цикла #1303: мера
+# искала значение в СЫРОМ HTML дайджеста и объявляла ИЗМЕРЕННОЕ «не доходит до отчёта»
+# у пункта §34 `Reason`, который владелец читает каждое утро. Писатель обязан
+# экранировать `<` (иначе `parse_mode=HTML` не разберёт сообщение), Telegram печатает
+# его обратно, а подстрочный поиск по разметке значения не находил.
+
+_ESCAPED_REASONS = ["gain_below_band:0.429pp<0.500pp", "payback_too_long:91.8d"]
+
+
+def test_owner_visible_text_strips_tags_before_unescaping_entities():
+    """Порядок двух действий — несущая часть двери, а не стиль.
+
+    Разверни сущности ПЕРВЫМИ — и значение, которое владелец видит ДОСЛОВНО как
+    ``<b>`` (писатель прислал ``&lt;b&gt;``), стало бы тегом и было бы снято как
+    разметка: мера потеряла бы ровно то значение, о котором спрашивает.
+    """
+    assert DR.owner_visible_text("<b>5</b>") == "5"
+    assert DR.owner_visible_text("&lt;b&gt;") == "<b>"          # обратный порядок дал бы ""
+    assert DR.owner_visible_text('<a href="x">t</a>') == "t"
+    assert DR.owner_visible_text("a&lt;b") == "a<b"
+
+
+def test_angle_brackets_inside_a_value_are_not_mistaken_for_markup():
+    """Широкий шаблон ``<[^>]+>`` вырезал бы кусок ВИДИМОГО текста.
+
+    Живая лента даёт ровно такую пару: ``cooldown_active:1.0d<3d`` рядом с
+    ``day_turnover_over_budget:25.0%>15%``. Это тот же класс, что и предмет ADR-1157,
+    только с другой стороны — поэтому перечень тегов НАЗВАН, а не угадан.
+    """
+    plain = "cooldown_active:1.0d<3d · day_turnover_over_budget:25.0%>15%"
+    assert DR.owner_visible_text(plain) == plain
+    assert DR.owner_visible_text("<notatag>x</notatag>") == "<notatag>x</notatag>"
+
+
+def test_owner_visible_text_keeps_absent_distinct_from_empty():
+    """Инв. #17: «отчёт не собран» не есть «пустой отчёт»."""
+    assert DR.owner_visible_text(None) is None
+    assert DR.owner_visible_text("") == ""
+
+
+def test_double_escaped_value_stays_a_measured_refusal():
+    """Дверь разворачивает сущность ОДИН раз: искажение писателя остаётся отказом.
+
+    Иначе починка меры заодно погасила бы находку о двойном экранировании — то есть
+    ослабила бы сторожа под видом уточнения.
+    """
+    value = "gain_below_band:0.429pp<0.500pp"
+    mangled = "Reason: " + value.replace("<", "&amp;lt;")
+    assert DR.value_reaches([value], "reasons", DR.owner_visible_text(mangled)) is False
+
+
+def test_run_measures_reach_on_what_the_owner_sees_not_on_the_markup(tmp_path):
+    """Проводка: нормализация стои́т на ГРАНИЦЕ, где разметка читателя входит в меру.
+
+    Контроль в обе стороны на ОДНОЙ сцене: один и тот же набор значений, поданный
+    экранированным (как это делает живой писатель) и НЕ поданный вовсе.
+    """
+    rec = _record(0, reasons=list(_ESCAPED_REASONS))
+    root = _scene_dir(tmp_path, records=_records(5) + [rec])
+    visible = _render_all(rec)
+    markup = ("<b>" + DR.OWNER_SECTION_TITLE + "</b>\n"
+              + visible.replace("<", "&lt;").replace(">", "&gt;"))
+
+    doc = DR.run(root=root, card_path=_card(tmp_path, _GOOD_CARD), write=False, now=_NOW,
+                 reader=_reader_with(markup))
+    assert doc["items"]["items"]["Reason"]["report_reach"] is True
+    assert doc["items"]["section_title_in_report"] is True, (
+        "заголовок, разрезанный тегом, владелец читает — и мера обязана его видеть")
+    # Длины остаются про РАЗМЕТКУ: её предел телеграмный, вопрос другой.
+    assert doc["report"]["headline_chars"] == len("ЗАГОЛОВОК\n" + markup)
+
+    # Обратная половина: значения в отчёте НЕТ ⇒ сторож по-прежнему краснеет.
+    gone = DR.run(root=root, card_path=_card(tmp_path, _GOOD_CARD), write=False, now=_NOW,
+                  reader=_reader_with("<b>" + DR.OWNER_SECTION_TITLE + "</b>\nнет ни одного значения"))
+    assert gone["items"]["items"]["Reason"]["report_reach"] is False
+    assert gone["items"]["reach_report"] == 0
+
+
 # ───────────────────────────── пункты: производитель ─────────────────────────
 
 def _items(root: str, text: str | None, brief=None) -> dict:
