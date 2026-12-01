@@ -510,15 +510,59 @@ def measure_surfaces(spec: Dict[str, Any], values: Dict[str, Dict[str, Any]],
     dv = spec.get("digest_value")
     value = (_dig(digest_data, dv) if isinstance(dv, tuple) else (digest_data or {}).get(dv)) if (digest_data is not None and dv) else None
     value_in_text = None
+    value_evidence: Optional[Dict[str, Any]] = None
     if report_text is not None and _num(value):
-        value_in_text = drc.value_reaches(value, "rate", report_text)
+        # Улика спрашивается ВМЕСТЕ с вердиктом — дверь `reach_evidence`, а не обёртка
+        # `value_reaches`, которая по построению возвращает только ['reach'] (ADR-1161,
+        # класс «мера спрашивает дверь доходимости и ВЫБРАСЫВАЕТ улику»). Вердикт от
+        # этого не меняется НИ НА ОДИН БАЙТ, и это КОНТРОЛЬ, а не рассуждение: прежняя
+        # мера объявлена независимо в `test_value_evidence_does_not_move_the_verdict`.
+        # Ярлык — ИЗМЕРЕННЫЙ (`g["label"]` — тот, что `grade_text` НАШЁЛ в тексте), а не
+        # выдуманный: ярлыка в отчёте нет ⇒ локальность честно остаётся `unmeasured`.
+        # Ярлык — ОДНА привязка на оба утверждения: и дверь спрашивается ИМ, и запись
+        # улики называет ЕГО. Два отдельных выражения `g.get("label")` разошлись бы
+        # молча — улика была бы привязана к одному ярлыку, а напечатан другой (мутация
+        # #3 прогона #1310 выжила ровно на этом: класс «одно имя — один объект»).
+        at_label = g.get("label")
+        ev = drc.reach_evidence(value, "rate", report_text, at_label)
+        value_in_text = ev["reach"]
+        # Локальность есть свойство ТОЧНОЙ оси. Вердикт, вынесенный осью ПРИВЯЗКИ к ярлыку
+        # (рендеров с достаточной точностью нет вовсе — `anchored_reach`), локальности не
+        # имеет ВОВСЕ, и `None` тут был бы четвёртым, безымянным исходом. Называем его.
+        locality, locality_reason = ev.get("locality"), ev.get("locality_reason")
+        if locality is None:
+            locality = drc.EVIDENCE_UNMEASURED
+            locality_reason = (
+                f"вердикт вынесла ось ПРИВЯЗКИ к ярлыку (how={ev.get('how')}): рендера с "
+                f"≥{drc.MIN_SIGNIFICANT_DIGITS} значащими цифрами нет вовсе, и локальность "
+                f"улики точной оси к ЭТОМУ вердикту не применима")
+        value_evidence = {"decided_by": f"{ev.get('how')}_axis", "how": ev.get("how"),
+                          "at_label": at_label, "token": ev.get("token"),
+                          "locality": locality,
+                          "locality_reason": locality_reason,
+                          "token_fit": ev.get("token_fit"),
+                          "reported_locality": ev.get("reported_locality"),
+                          "reported_token_fit": ev.get("reported_token_fit")}
         if value_in_text is not True and spec["digest_labels"] == ("год.",):
             # строка книг печатает ОДИН знак («~4.9% год.») — рендера с тремя значащими цифрами нет
             value_in_text = f"{float(value):.1f}% год." in report_text
+            # Вердикт вынесла ДРУГАЯ ось, и улика точной оси к нему НЕ ОТНОСИТСЯ.
+            # Оставить её тут значило бы приписать вердикту улику, которой он не получен —
+            # ровно тот дефект «вердикт верен, улика ЧУЖАЯ», против которого ось написана.
+            value_evidence = {**value_evidence, "decided_by": "one_digit_books_row",
+                              "locality": drc.EVIDENCE_UNMEASURED, "token": None,
+                              "token_fit": None, "reported_locality": None,
+                              "reported_token_fit": None,
+                              "locality_reason": (
+                                  f"вердикт вынесла ОДНОЗНАЧНАЯ ось строки книг "
+                                  f"(«{float(value):.1f}% год.»); улика точной оси относится к "
+                                  f"рендеру с ≥{drc.MIN_SIGNIFICANT_DIGITS} значащими цифрами и "
+                                  f"к ЭТОМУ вердикту не применима")}
     rate_dict = _dig(digest_data, spec["digest_rate_dict"]) if (digest_data is not None and spec.get("digest_rate_dict")) else None
     out["digest"] = {"reach": None if g["grade"] == UNMEASURED else g["grade"] != "absent",
                      "label": g.get("label"), "value": value if _num(value) else None,
-                     "value_in_text": value_in_text, "definition": g,
+                     "value_in_text": value_in_text, "value_evidence": value_evidence,
+                     "definition": g,
                      "definition_in_data": grade_dict(rate_dict) if isinstance(rate_dict, dict) else None}
     sec = spec.get("digest_secondary")
     if sec:

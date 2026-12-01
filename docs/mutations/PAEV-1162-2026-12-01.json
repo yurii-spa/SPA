@@ -1,0 +1,153 @@
+{
+ "title": "ADR-1162 PAEV — цикл #1310: §35 Paper APY ПЕЧАТАЕТ улику вердикта доходимости при НЕИЗМЕННОМ вердикте (заказ G1121 п. 3). Мутации выведены МЕХАНИЧЕСКИ из точек решения правки, не подобраны под тесты. Прогон №2 (эти байты): применено 24/24, убито 23, ВЫЖИЛА 1 — ЭКВИВАЛЕНТНЫЙ мутант «локальность у однозначной оси не обнулена», равенство ИЗМЕРЕНО перебором 500 сочетаний (нарушений инварианта «reach is not True ⇒ локальность не own/foreign» — 0). Порог MIN_SIGNIFICANT_DIGITS и порядок осей не тронуты (инв. #16)",
+ "tests": [
+  "spa_core/tests/test_paper_apy_census.py"
+ ],
+ "run1": "21 мутация: применено 20, убито 16, ВЫЖИЛО 4, НЕ ПРИМЕНЕНО 1 (якорь ×2). Дефектом КОДА был ОДИН выживший из четырёх («ярлык ВЫДУМАН литералом» — g.get(\"label\") стояло ДВА раза и могло разойтись молча); два — дыры СЦЕН, один — эквивалентный.",
+ "mutations": [
+  {
+   "name": "01 дверь улики → прежняя обёртка (роняет улику по построению)",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "ev = drc.reach_evidence(value, \"rate\", report_text, at_label)\n        value_in_text = ev[\"reach\"]",
+   "new": "value_in_text = drc.value_reaches(value, \"rate\", report_text)\n        ev = {}"
+  },
+  {
+   "name": "02 ярлык не передан двери",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "ev = drc.reach_evidence(value, \"rate\", report_text, at_label)",
+   "new": "ev = drc.reach_evidence(value, \"rate\", report_text, None)"
+  },
+  {
+   "name": "03 ярлык ВЫДУМАН литералом вместо измеренного",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "at_label = g.get(\"label\")",
+   "new": "at_label = \"APY\""
+  },
+  {
+   "name": "04 вердикт взят не из оси доходимости, а из рода улики",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "value_in_text = ev[\"reach\"]",
+   "new": "value_in_text = ev.get(\"how\") == \"precise\""
+  },
+  {
+   "name": "05 улика точной оси ПРИПИСАНА вердикту однозначной оси",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"decided_by\": \"one_digit_books_row\",",
+   "new": "\"decided_by\": f\"{ev.get('how')}_axis\","
+  },
+  {
+   "name": "06 локальность у однозначной оси не обнулена",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"locality\": drc.EVIDENCE_UNMEASURED, \"token\": None,",
+   "new": "\"token\": None,"
+  },
+  {
+   "name": "07 безымянная локальность оси ПРИВЯЗКИ не названа (остаётся None)",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "        if locality is None:\n            locality = drc.EVIDENCE_UNMEASURED",
+   "new": "        if False:\n            locality = drc.EVIDENCE_UNMEASURED"
+  },
+  {
+   "name": "08 ось вердикта объявлена точной ВСЕГДА",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"decided_by\": f\"{ev.get('how')}_axis\", \"how\": ev.get(\"how\"),",
+   "new": "\"decided_by\": \"precise_axis\", \"how\": ev.get(\"how\"),"
+  },
+  {
+   "name": "09 поле decided_by не пишется",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "value_evidence = {\"decided_by\": f\"{ev.get('how')}_axis\", \"how\": ev.get(\"how\"),",
+   "new": "value_evidence = {\"how\": ev.get(\"how\"),"
+  },
+  {
+   "name": "10 поле locality_reason не пишется",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"locality_reason\": locality_reason,\n                          \"token_fit\": ev.get(\"token_fit\"),",
+   "new": "\"token_fit\": ev.get(\"token_fit\"),"
+  },
+  {
+   "name": "11 поле locality не пишется",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"locality\": locality,\n                          \"locality_reason\": locality_reason,",
+   "new": "\"locality_reason\": locality_reason,"
+  },
+  {
+   "name": "12 улика не доезжает до выдачи меры",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"value_in_text\": value_in_text, \"value_evidence\": value_evidence,",
+   "new": "\"value_in_text\": value_in_text, \"value_evidence\": None,"
+  },
+  {
+   "name": "13 ярлык в улике не назван",
+   "file": "spa_core/analytics/paper_apy_census.py",
+   "old": "\"at_label\": at_label, \"token\": ev.get(\"token\"),",
+   "new": "\"at_label\": None, \"token\": ev.get(\"token\"),"
+  },
+  {
+   "name": "14 проба: словарь локальностей раскрыт настежь",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "named_localities = {\"own\", \"foreign\", UNMEASURED}",
+   "new": "named_localities = {\"own\", \"foreign\", UNMEASURED, None}"
+  },
+  {
+   "name": "15 проба: выброшенная улика не проверяется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if not isinstance(ev, dict):\n            dropped[name] = \"улика ВЫБРОШЕНА: вердикт есть, value_evidence отсутствует\"\n            continue",
+   "new": "        if not isinstance(ev, dict):\n            continue"
+  },
+  {
+   "name": "16 проба: пустая причина принимается за причину",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "elif not (isinstance(why, str) and why.strip()):",
+   "new": "elif not (isinstance(why, str) or why is None):"
+  },
+  {
+   "name": "17 проба: ось вердикта не спрашивается",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        elif not (isinstance(ev.get(\"decided_by\"), str) and ev[\"decided_by\"].strip()):\n            dropped[name] = \"ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО\"",
+   "new": "        elif False:\n            dropped[name] = \"ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО\""
+  },
+  {
+   "name": "18 проба: НЕ ИЗМЕРЕНО считается вердиктом",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if d.get(\"value_in_text\") is None:\n            # ДВА разных «не вердикта», и они различимы (инв. #17): числа нет вовсе —\n            # доезжать нечему; число есть, а доходимость НЕ ИЗМЕРЕНА — улику спрашивать\n            # не у чего. Ни то, ни другое не есть вердикт, и считать их вердиктами\n            # значило бы требовать улику у ответа, которого не было.\n            (no_number if d.get(\"value\") is None else unmeasured_reach).append(name)\n            continue\n        verdicts += 1",
+   "new": "        verdicts += 1"
+  },
+  {
+   "name": "19 проба: два «не вердикта» слиты в один (причина перестаёт различать)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "(no_number if d.get(\"value\") is None else unmeasured_reach).append(name)",
+   "new": "no_number.append(name)"
+  },
+  {
+   "name": "20 проба: находки не роняют вердикт",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if dropped:\n        return NOT_SATISFIED, (f\"вердиктов доходимости {verdicts}, улика НЕ НАЗВАНА у \"",
+   "new": "    if dropped and False:\n        return NOT_SATISFIED, (f\"вердиктов доходимости {verdicts}, улика НЕ НАЗВАНА у \""
+  },
+  {
+   "name": "21 проба: несобранный отчёт выдан за исполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not measured.get(\"report_built\"):\n        return UNMEASURED, (f\"утренний отчёт владельцу не собран: \"\n                            f\"{(doc.get('report') or {}).get('reason')} — НЕ ИЗМЕРЕНО\")\n    rows = measured.get(\"quantities\") or {}\n    if not rows:\n        return UNMEASURED, \"прибор §35 не вернул ни одной величины — НЕ ИЗМЕРЕНО\"",
+   "new": "    rows = measured.get(\"quantities\") or {}\n    if not rows:\n        return UNMEASURED, \"прибор §35 не вернул ни одной величины — НЕ ИЗМЕРЕНО\""
+  },
+  {
+   "name": "22 проба: дверь прибора не спрашивается",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not hasattr(pac, \"QUANTITY_SPEC\") or not hasattr(pac, \"run\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "23 проба: аргумент принимается",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    try:\n        from spa_core.analytics import paper_apy_census as pac\n    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»\n        return UNMEASURED, f\"прибор §35 не импортирован: {type(exc).__name__}: {exc}\"\n    if not hasattr(pac, \"QUANTITY_SPEC\") or not hasattr(pac, \"run\"):",
+   "new": "    if False:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    try:\n        from spa_core.analytics import paper_apy_census as pac\n    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»\n        return UNMEASURED, f\"прибор §35 не импортирован: {type(exc).__name__}: {exc}\"\n    if not hasattr(pac, \"QUANTITY_SPEC\") or not hasattr(pac, \"run\"):"
+  },
+  {
+   "name": "24 проба: отсутствие вердиктов выдано за исполнение",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not verdicts:\n        return UNMEASURED, (f\"ни у одной из {len(rows)} величин вердикта доходимости нет — \"",
+   "new": "    if not verdicts and False:\n        return UNMEASURED, (f\"ни у одной из {len(rows)} величин вердикта доходимости нет — \""
+  }
+ ]
+}

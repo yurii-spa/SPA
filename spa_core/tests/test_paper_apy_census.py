@@ -646,3 +646,314 @@ def test_probe_is_not_a_substring_check(tmp_path, monkeypatch):
     monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_DEFINED_TEXT, _LIVE_LIKE_DATA))
     verdict, _ = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
     assert verdict == UNMEASURED
+
+
+# ─────────── ось УЛИКИ вердикта доходимости (ADR-1161, заказ G1121 п. 3) ───────────
+#: Сцена РАЗЛИЧАЮЩАЯ: вердикт «доходит» ТОТ ЖЕ, а улика стои́т в ЧУЖОЙ строке — у ярлыка
+#: «APY сегодня» числа нет ни одного. Это дословная форма дефекта, найденного замером #1306
+#: у пункта `Break-even` (ADR-1160): вердикт верен, улика чужая. Без такой сцены мутация
+#: «улику не выбирать» ВЫЖИВАЕТ — на `_LIVE_LIKE_TEXT` локальность `own` и так.
+_FOREIGN_EVIDENCE_TEXT = ("$102,017 · +$11 за день\n"
+                          "APY сегодня ставка не напечатана\n"
+                          "Reason: apy_drift:3,83pp\n"
+                          "среднее за 7 дн. 4,00 %\n"
+                          "  • Conservative: $102,017 (+2.02%, ~4.9% год.)\n")
+
+
+def _former_value_in_text(digest_labels, value, report_text):
+    """ПРЕЖНЯЯ мера §35, объявленная НЕЗАВИСИМО от правки — дословная копия редакции ДО
+    починки выбора улики: тонкая обёртка ``value_reaches`` БЕЗ ярлыка плюс однозначная
+    ось строки книг.
+
+    Объявлена здесь нарочно, а не ввезена из кода: «вердикт не сдвинулся» обязано быть
+    КОНТРОЛЕМ, а не рассуждением (ADR-1160 п. 2). Ввези ту же дверь, которой считает
+    правка, — и контроль сверял бы одно и то же с самим собой.
+    """
+    v = PA.drc.value_reaches(value, "rate", report_text)
+    if v is not True and tuple(digest_labels) == ("год.",):
+        v = f"{float(value):.1f}% год." in report_text
+    return v
+
+
+def _digest_of(doc: dict, name: str) -> dict:
+    return doc["measured"]["quantities"][name]["surfaces"]["digest"]
+
+
+def test_value_evidence_does_not_move_the_verdict(tmp_path):
+    """КОНТРОЛЬ неизменности: ``value_in_text`` у КАЖДОЙ величины в ТРЁХ сценах равен
+    независимо объявленной прежней мере. Привязка к ярлыку меняет ВЫБОР печатаемой улики
+    и не имеет права менять вердикт ни в одном случае."""
+    scenes = {
+        "live-like": (_LIVE_LIKE_TEXT, tmp_path / "a"),
+        "foreign": (_FOREIGN_EVIDENCE_TEXT, tmp_path / "b"),
+        "defined": (_DEFINED_TEXT, tmp_path / "c"),
+    }
+    compared = 0
+    for scene, (text, tmp) in scenes.items():
+        doc = _run(_scene_dir(tmp), tmp, reader=_reader_with(text, _LIVE_LIKE_DATA))
+        report_text = "ЗАГОЛОВОК\n" + text + "\nПОДРОБНОСТИ"
+        for name, spec in PA.QUANTITY_SPEC.items():
+            d = _digest_of(doc, name)
+            if d.get("value") is None:
+                assert d.get("value_evidence") is None, (scene, name)
+                continue
+            want = _former_value_in_text(spec["digest_labels"], d["value"], report_text)
+            assert d["value_in_text"] == want, (scene, name, d["value_in_text"], want)
+            compared += 1
+    assert compared >= 6, compared          # сцен три, величин с числом — три
+
+
+def test_evidence_locality_distinguishes_own_from_foreign_at_the_same_verdict(tmp_path):
+    """РАЗЛИЧАЮЩАЯ сцена: вердикт в обеих `True`, а улика в одной своя, в другой ЧУЖАЯ."""
+    own = _digest_of(_run(_scene_dir(tmp_path), tmp_path), "Current displayed weighted APY")
+    assert own["value_in_text"] is True
+    assert own["value_evidence"]["locality"] == PA.drc.EVIDENCE_OWN
+    assert own["value_evidence"]["token"] == "3,83"
+    assert own["value_evidence"]["at_label"] == "APY сегодня"
+    assert own["value_evidence"]["token_fit"] == "whole"
+    assert own["value_evidence"]["decided_by"] == "precise_axis"
+
+    far = _digest_of(_run(_scene_dir(tmp_path / "b"), tmp_path / "b",
+                          reader=_reader_with(_FOREIGN_EVIDENCE_TEXT, _LIVE_LIKE_DATA)),
+                     "Current displayed weighted APY")
+    assert far["value_in_text"] is True, "вердикт обязан остаться ТЕМ ЖЕ"
+    assert far["value_evidence"]["locality"] == PA.drc.EVIDENCE_FOREIGN
+    assert "ЧУЖАЯ" in far["value_evidence"]["locality_reason"]
+    assert far["value_evidence"]["at_label"] == "APY сегодня"
+
+
+def test_books_row_verdict_does_not_borrow_the_precise_axis_evidence(tmp_path):
+    """«Realized APY» судится ОДНОЗНАЧНОЙ осью строки книг («~4.9% год.»). Улика точной
+    оси к этому вердикту НЕ ОТНОСИТСЯ, и приписать её значило бы воспроизвести ровно
+    дефект «вердикт верен, улика чужая» — поэтому локальность честно `unmeasured`
+    с НАЗВАННОЙ причиной (инв. #17)."""
+    r = _digest_of(_run(_scene_dir(tmp_path), tmp_path), "Realized APY")
+    assert r["value_in_text"] is True
+    ev = r["value_evidence"]
+    assert ev["decided_by"] == "one_digit_books_row"
+    assert ev["locality"] == PA.drc.EVIDENCE_UNMEASURED
+    assert ev["token"] is None and ev["token_fit"] is None
+    assert "ОДНОЗНАЧНАЯ ось" in ev["locality_reason"]
+    assert str(PA.drc.MIN_SIGNIFICANT_DIGITS) in ev["locality_reason"]
+
+
+def test_evidence_is_unmeasured_with_a_reason_when_the_label_is_absent(tmp_path):
+    """Ярлыка величины в отчёте НЕТ ⇒ отнести улику нечем, и это НАЗВАНО, а не выдано
+    за «улика своя»: выдумывать ярлык запрещено (`docs/37`)."""
+    text = "ставка за сегодня 3,83 %\nбольше ничего\n"
+    d = _digest_of(_run(_scene_dir(tmp_path), tmp_path,
+                        reader=_reader_with(text, _LIVE_LIKE_DATA)),
+                   "Current displayed weighted APY")
+    assert d["value_in_text"] is True            # вердикт по точной оси — тот же
+    assert d["value_evidence"]["at_label"] is None
+    assert d["value_evidence"]["locality"] == PA.drc.EVIDENCE_UNMEASURED
+    assert "ярлык" in d["value_evidence"]["locality_reason"]
+
+
+def test_evidence_absent_when_the_report_was_not_built(tmp_path):
+    """Отчёт не собрался ⇒ улики нет ВОВСЕ (``None``), и это отличимо от «улика пустая»."""
+    doc = _run(_scene_dir(tmp_path), tmp_path, reader=_reader_failing)
+    d = _digest_of(doc, "Current displayed weighted APY")
+    assert d["value_in_text"] is None and d["value_evidence"] is None
+
+
+# ───────── проба `paper_apy_reach_evidence_is_named` — контроль в ОБЕ стороны ─────────
+EV_PROBE = "paper_apy_reach_evidence_is_named"
+
+
+def _ev_probe(root: str) -> tuple[str, str]:
+    return CA.run_probe(EV_PROBE, data_dir=os.path.join(root, "data"))
+
+
+def _break_evidence(monkeypatch, mutate):
+    """Рвёт ОДНО звено контура: выдача настоящей меры §35 правится на выходе."""
+    orig = PA.measure_surfaces
+
+    def patched(spec, values, report_text, digest_data, brief, shelf):
+        out = orig(spec, values, report_text, digest_data, brief, shelf)
+        ev = out.get("digest", {}).get("value_evidence")
+        if isinstance(ev, dict):
+            out["digest"]["value_evidence"] = mutate(dict(ev))
+        return out
+
+    monkeypatch.setattr(PA, "measure_surfaces", patched)
+
+
+def test_ev_probe_is_green_on_the_whole_contour(tmp_path, monkeypatch):
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, _LIVE_LIKE_DATA))
+    verdict, why = _ev_probe(root)
+    assert verdict == "satisfied", why
+    assert "own/precise_axis" in why and "one_digit_books_row" in why
+
+
+def test_ev_probe_is_green_when_the_evidence_is_foreign(tmp_path, monkeypatch):
+    """Чужая улика — ВЕРНЫЙ ответ меры о состоянии отчёта, а не её дефект: проба мерит,
+    что про улику СКАЗАНО. Роняй её на `foreign` — и зелёный вердикт требовал бы правки
+    поверхности владельца, то есть предмета №2 ADR-285."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader",
+                        _reader_with(_FOREIGN_EVIDENCE_TEXT, _LIVE_LIKE_DATA))
+    verdict, why = _ev_probe(root)
+    assert verdict == "satisfied", why
+    assert "foreign/precise_axis" in why
+
+
+def test_ev_probe_reddens_when_the_evidence_is_dropped(tmp_path, monkeypatch):
+    """ЗВЕНО: улика ВЫБРОШЕНА — дословное состояние ДО починки (обёртка `value_reaches`
+    возвращала только вердикт)."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, _LIVE_LIKE_DATA))
+    _break_evidence(monkeypatch, lambda ev: None)
+    verdict, why = _ev_probe(root)
+    assert verdict == "not_satisfied", why
+    assert "ВЫБРОШЕНА" in why and "Current displayed weighted APY" in why
+
+
+def test_ev_probe_reddens_on_a_locality_outside_the_dictionary(tmp_path, monkeypatch):
+    """ЗВЕНО: локальность названа словом не из объявленного словаря."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, _LIVE_LIKE_DATA))
+    _break_evidence(monkeypatch, lambda ev: {**ev, "locality": "наверное своя"})
+    verdict, why = _ev_probe(root)
+    assert verdict == "not_satisfied", why
+    assert "не из словаря" in why
+
+
+def test_ev_probe_reddens_on_a_locality_without_a_reason(tmp_path, monkeypatch):
+    """ЗВЕНО: локальность есть, причины нет — «не измерено» стало бы неотличимо от ответа."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, _LIVE_LIKE_DATA))
+    _break_evidence(monkeypatch, lambda ev: {**ev, "locality_reason": "   "})
+    verdict, why = _ev_probe(root)
+    assert verdict == "not_satisfied", why
+    assert "без причины" in why
+
+
+def test_ev_probe_reddens_when_the_verdict_axis_is_not_named(tmp_path, monkeypatch):
+    """ЗВЕНО: `decided_by` не назван — ЧЕМ получен вердикт, остаётся неизвестным."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, _LIVE_LIKE_DATA))
+    _break_evidence(monkeypatch, lambda ev: {**ev, "decided_by": None})
+    verdict, why = _ev_probe(root)
+    assert verdict == "not_satisfied", why
+    assert "decided_by" in why
+
+
+def test_ev_probe_is_unmeasured_when_the_report_is_not_built(tmp_path, monkeypatch):
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_failing)
+    verdict, why = _ev_probe(root)
+    assert verdict == UNMEASURED and "не собран" in why
+
+
+def test_ev_probe_is_unmeasured_without_the_prober_door(tmp_path, monkeypatch):
+    """Прибора нет ⇒ НЕ ИЗМЕРЕНО, а не «исполнено»: отсутствие инструмента — третий исход."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.delattr(PA, "QUANTITY_SPEC")
+    verdict, why = _ev_probe(root)
+    assert verdict == UNMEASURED and "двери замера" in why
+
+
+def test_ev_probe_is_unmeasured_when_no_verdict_was_reached(tmp_path, monkeypatch):
+    """Текст отчёта собран, но ни одного числа величины в `data` нет ⇒ доезжать нечему,
+    и это НЕ «улика не названа»."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, {}))
+    verdict, why = _ev_probe(root)
+    assert verdict == UNMEASURED and "вердикта доходимости нет" in why
+
+
+def test_ev_probe_does_not_pass_by_substring(tmp_path, monkeypatch):
+    """Файл с нужными словами, но без структуры носителей, производителем не является
+    (ADR-333): проба мерит ИСХОД прибора, а не наличие слов в дереве."""
+    root = _scene_dir(tmp_path, records=None, track=None)
+    (tmp_path / "root" / "data" / PA.RECORD_REL).write_text(
+        "value_evidence locality own precise_axis locality_reason decided_by\n", encoding="utf-8")
+    (tmp_path / "root" / "data" / PA.TRACK_REL).write_text(
+        "value_evidence own precise_axis\n", encoding="utf-8")
+    monkeypatch.setattr(PA.drc, "live_report_reader", _reader_with(_LIVE_LIKE_TEXT, {}))
+    verdict, _ = _ev_probe(root)
+    assert verdict == UNMEASURED
+
+
+def test_evidence_names_the_label_it_was_actually_anchored_to(tmp_path):
+    """Привязка улики и НАПЕЧАТАННЫЙ при ней ярлык — ОДНО значение, не два выражения.
+
+    Сцена различающая: ярлык «APY (paper)» стои́т в строке БЕЗ числа, а измеренный лучший
+    ярлык («APY сегодня») — в строке с числом. Привяжи дверь к литералу «APY» — и улика
+    стала бы относиться к первой строке, а запись печатала бы второй ярлык. Мутация #3
+    прогона #1310 выжила ровно на этом разрыве.
+    """
+    text = ("📈 APY (paper): ставка ниже\n"
+            "APY сегодня 3,83 %\n"
+            "среднее за 7 дн. 4,00 %\n")
+    d = _digest_of(_run(_scene_dir(tmp_path), tmp_path,
+                        reader=_reader_with(text, _LIVE_LIKE_DATA)),
+                   "Current displayed weighted APY")
+    ev = d["value_evidence"]
+    assert d["value_in_text"] is True
+    assert ev["at_label"] == "APY сегодня"
+    assert ev["locality"] == PA.drc.EVIDENCE_OWN
+    # Улика обязана стоя́ть в строке НАПЕЧАТАННОГО ярлыка, а не любого похожего слова.
+    assert ev["at_label"] in ev["locality_reason"] and ev["token"] in ev["locality_reason"]
+
+
+def test_anchored_axis_verdict_names_its_locality_as_unmeasured(tmp_path):
+    """Рендеров с ≥3 значащими цифрами у числа нет ВОВСЕ (4.0) ⇒ вердикт выносит ось
+    ПРИВЯЗКИ, у которой локальности не бывает. Безымянного `None` быть не должно."""
+    data = {**_LIVE_LIKE_DATA, "apy_today_pct": 4.0}
+    text = "APY сегодня 4,00 %\nсреднее за 7 дн. 4,00 %\n"
+    ev = _digest_of(_run(_scene_dir(tmp_path), tmp_path, reader=_reader_with(text, data)),
+                    "Current displayed weighted APY")["value_evidence"]
+    assert ev["decided_by"] == "anchored_axis"
+    assert ev["locality"] == PA.drc.EVIDENCE_UNMEASURED
+    assert "ПРИВЯЗКИ" in ev["locality_reason"]
+
+
+def test_ev_probe_is_unmeasured_when_reach_itself_is_unmeasured(tmp_path, monkeypatch):
+    """Число ЕСТЬ, а доходимость НЕ ИЗМЕРЕНА (ни рендера, ни ярлыка) — это НЕ вердикт, и
+    требовать у него улику нельзя. Два «не вердикта» названы РАЗДЕЛЬНО (инв. #17)."""
+    root = _scene_dir(tmp_path)
+    monkeypatch.setattr(PA.drc, "live_report_reader",
+                        _reader_with("ничего особенного\n", {"apy_today_pct": 4.0}))
+    verdict, why = _ev_probe(root)
+    assert verdict == UNMEASURED, why
+    assert "доходимость НЕ ИЗМЕРЕНА у ['Current displayed weighted APY']" in why
+    assert "числа нет у [" in why
+
+
+def test_ev_probe_refuses_an_argument():
+    verdict, why = CA.run_probe(f"{EV_PROBE}:foo")
+    assert verdict == UNMEASURED and "аргумент" in why
+
+
+def test_locality_is_never_named_when_the_verdict_is_not_true():
+    """ПОЧЕМУ у мутации «локальность у однозначной оси не обнулена» различающей сцены НЕТ,
+    и это ИЗМЕРЕНО, а не заявлено.
+
+    ``own``/``foreign`` требует непустых ``sites``; непустые ``sites`` требуют найденного
+    рендера; найденный рендер И ЕСТЬ вердикт ``True``. Ветка однозначной оси строки книг
+    входит только при ``value_in_text is not True`` — то есть локальность там уже НЕ
+    own/foreign, и явный сброс её не меняет. Мутант ЭКВИВАЛЕНТЕН, и записан эквивалентным,
+    а не замазан выдуманной сценой (урок #1217).
+
+    Инвариант закреплён перебором: сломайся он у двери — сброс перестанет быть избыточным,
+    и этот тест покраснеет РАНЬШЕ, чем мутация станет значимой.
+    """
+    vals = [3.8286, 4.0, 0.008, 36.0, 1613.26, 0.0, -4.86, 100.0, 12345.678, 4.86]
+    texts = ["", "APY сегодня 3,83 %", "Reason: apy_drift:3,83pp", "APY сегодня нет числа",
+             "год. 4,9 %", "x 1613 y", "Break-even: 1 613,26", "APY сегодня 4,00 %",
+             "APY сегодня 36,00 $ · 0,008 пп", "APY сегодня 12 345,678"]
+    labels = [None, "APY сегодня", "год.", "Break-even", "нет такого"]
+    named = (PA.drc.EVIDENCE_OWN, PA.drc.EVIDENCE_FOREIGN)
+    checked, bad = 0, []
+    for v in vals:
+        for t in texts:
+            for lab in labels:
+                ev = PA.drc.reach_evidence(v, "rate", t, lab)
+                checked += 1
+                if ev["reach"] is not True and ev.get("locality") in named:
+                    bad.append((v, t, lab, ev["reach"], ev.get("locality")))
+    assert checked == len(vals) * len(texts) * len(labels) == 500, checked
+    assert not bad, bad

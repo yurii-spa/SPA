@@ -22196,6 +22196,96 @@ def _probe_paper_apy_quantities_defined_and_distinct(
                        f"владельца, коллизий слов нет, разбросы объяснены: {list(rows)}")
 
 
+def _probe_paper_apy_reach_evidence_is_named(
+        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
+    """ADR-1161, заказ G1121 п. 3: у КАЖДОГО вердикта доходимости величины §35 на поверхности
+    владельца НАЗВАНА улика — чем именно вердикт получен и ГДЕ эта улика стои́т.
+
+    Зачем отдельная проба. ``paper_apy_quantities_defined_and_distinct`` (§35) мерит, что
+    величина владельца ОПРЕДЕЛЕНА и отличима; она ничего не говорит о том, чем получен
+    вердикт «число доезжает». Замер #1306 нашёл живой случай, где вердикт ВЕРЕН, а улика
+    ЧУЖАЯ: у пункта ``Break-even`` = 1613.26 рендер «1613» был найден в строке ДРУГОГО
+    пункта, и владелец, проверяя, у своего ярлыка числа не находил вовсе. Класс «мера
+    спрашивает дверь доходимости и ВЫБРАСЫВАЕТ улику» измерен #1308 (ADR-1161): из шести
+    мест предмета ТРИ — живые поверхности владельца, и это одно из них.
+
+    Меряется ИСХОДОМ по прибору §35 (``paper_apy_census.run``) на живом каталоге данных:
+    отчёт СОБИРАЕТСЯ настоящим сборщиком (``drain=False``, ничего не пишется). Проба судит
+    ровно одно — названа ли улика у ВЫНЕСЕННОГО вердикта; ВЕРНА ли сама ставка, и доезжает
+    ли она, — другие вопросы, и ответом этой пробы они не становятся.
+
+    Три исхода (инв. #17):
+
+    * прибор не ввезён · отчёт не собран · ни у одной величины нет числа (нечему доезжать)
+      ⇒ ``unmeasured`` с названной причиной;
+    * вердикт вынесен, а улики НЕТ ВОВСЕ · локальность не из объявленного словаря ·
+      ``unmeasured`` без причины · ось вердикта (``decided_by``) не названа ⇒
+      ``not_satisfied``, и величины названы поимённо;
+    * у каждого вынесенного вердикта улика названа ⇒ ``satisfied`` с перечнем локальностей.
+
+    ``foreign`` пробу НЕ роняет намеренно: чужая улика есть ВЕРНЫЙ ответ меры о состоянии
+    отчёта, а не её дефект, — починка отчёта лежит у писателя дайджеста. Проба мерит, что
+    про улику СКАЗАНО, а не что она своя (иначе зелёный вердикт требовал бы правки
+    поверхности владельца, то есть предмета №2 ADR-285).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        from spa_core.analytics import paper_apy_census as pac
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор §35 не импортирован: {type(exc).__name__}: {exc}"
+    if not hasattr(pac, "QUANTITY_SPEC") or not hasattr(pac, "run"):
+        return UNMEASURED, ("прибор §35 не несёт двери замера (QUANTITY_SPEC/run) — "
+                            "НЕ ИЗМЕРЕНО")
+    base = data_dir or os.path.join(REPO_ROOT, "data")
+    root = os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT
+    doc = pac.run(root=root, data_dir=base, card_path=os.path.join(root, pac.CARD_REL),
+                  write=False)
+    measured = doc.get("measured") or {}
+    if not measured.get("report_built"):
+        return UNMEASURED, (f"утренний отчёт владельцу не собран: "
+                            f"{(doc.get('report') or {}).get('reason')} — НЕ ИЗМЕРЕНО")
+    rows = measured.get("quantities") or {}
+    if not rows:
+        return UNMEASURED, "прибор §35 не вернул ни одной величины — НЕ ИЗМЕРЕНО"
+    named_localities = {"own", "foreign", UNMEASURED}
+    verdicts, dropped, localities = 0, {}, {}
+    no_number, unmeasured_reach = [], []
+    for name, row in rows.items():
+        d = ((row.get("surfaces") or {}).get("digest") or {})
+        if d.get("value_in_text") is None:
+            # ДВА разных «не вердикта», и они различимы (инв. #17): числа нет вовсе —
+            # доезжать нечему; число есть, а доходимость НЕ ИЗМЕРЕНА — улику спрашивать
+            # не у чего. Ни то, ни другое не есть вердикт, и считать их вердиктами
+            # значило бы требовать улику у ответа, которого не было.
+            (no_number if d.get("value") is None else unmeasured_reach).append(name)
+            continue
+        verdicts += 1
+        ev = d.get("value_evidence")
+        if not isinstance(ev, dict):
+            dropped[name] = "улика ВЫБРОШЕНА: вердикт есть, value_evidence отсутствует"
+            continue
+        loc, why = ev.get("locality"), ev.get("locality_reason")
+        if loc not in named_localities:
+            dropped[name] = f"локальность улики не из словаря {sorted(named_localities)}: {loc!r}"
+        elif not (isinstance(why, str) and why.strip()):
+            dropped[name] = f"локальность {loc!r} названа без причины"
+        elif not (isinstance(ev.get("decided_by"), str) and ev["decided_by"].strip()):
+            dropped[name] = "ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО"
+        else:
+            localities[name] = f"{loc}/{ev['decided_by']}"
+    if not verdicts:
+        return UNMEASURED, (f"ни у одной из {len(rows)} величин вердикта доходимости нет — "
+                            f"НЕ ИЗМЕРЕНО: числа нет у {no_number}, доходимость НЕ ИЗМЕРЕНА "
+                            f"у {unmeasured_reach}")
+    if dropped:
+        return NOT_SATISFIED, (f"вердиктов доходимости {verdicts}, улика НЕ НАЗВАНА у "
+                               f"{len(dropped)}: {dropped}")
+    return SATISFIED, (f"у всех {verdicts} вердиктов доходимости §35 улика НАЗВАНА: "
+                       f"{localities}")
+
+
 def _probe_owner_main_screen_is_owner_first(
         arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
     """Критерий §36 приказа владельца «Portfolio CIO» (ADR-982): на ОСНОВНОМ экране владельца
@@ -27152,6 +27242,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_unmeasured_gate_order_population_measured,
     "paper_apy_quantities_defined_and_distinct":
         _probe_paper_apy_quantities_defined_and_distinct,
+    "paper_apy_reach_evidence_is_named":
+        _probe_paper_apy_reach_evidence_is_named,
     "owner_main_screen_is_owner_first":
         _probe_owner_main_screen_is_owner_first,
     "owner_scenes_pass_and_discriminate":

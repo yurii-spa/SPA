@@ -121,8 +121,14 @@ KNOWN_SITES: Tuple[Tuple[str, str, str, str], ...] = (
      "value_reaches", "measure_preserved", "dropped"),
     (os.path.join("spa_core", "analytics", "portfolio_kpi_census.py"),
      "value_reaches", "carrier_word_reaches_owner", "dropped"),
+    # ПОЧИНЕН циклом #1310 (заказ G1121 п. 3): мера §35 спрашивает улику дверью
+    # `reach_evidence` и ЧИТАЕТ её ключи. Член не УДАЛЁН из перечня, а ПЕРЕВЕДЁН с
+    # НАЗВАННЫМ ожидаемым родом `read` — удали строку, и регрессия обратно в `dropped`
+    # прошла бы молча (инв. #16: ослаблять проверку запрещено, перечень только
+    # УТОЧНЯЕТСЯ). Вердикт доходимости правкой не сдвинут ни на байт, контроль —
+    # `test_value_evidence_does_not_move_the_verdict`.
     (os.path.join("spa_core", "analytics", "paper_apy_census.py"),
-     "value_reaches", "measure_surfaces", "dropped"),
+     "reach_evidence", "measure_surfaces", "read"),
     (os.path.join("spa_core", "analytics", "daily_report_census.py"),
      "reach_evidence", "measure_items", "read"),
 )
