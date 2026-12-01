@@ -9,12 +9,6 @@ priority: critical
 status_trail:
   - "2026-08-26T22:31:36.748790+00:00 new -> in-progress · queue.set_status · cycle-96657"
 acceptance_probe: apy_name_carries_one_kind
-claimed_by: cycle-77901
-claimed_at: 2026-12-01T07:36:49Z
-claimed_run_id: orchestrator-77901-8313E942514A4EB4A4716FB4E48EE645
-claimed_pid: 77901
-claimed_pid_start: Tue Dec  1 08:15:48 2026
-claim_takeover_reason: шаг 0a-ГОЛОД + шаг 0a: держатель cycle-21316 (pid21316) мёртв, вердикт stale. Шаг 0a назвал ОСИРОТЕВШУЮ работу МОЕГО ЖЕ номера — cycle-39505 объявил 'цикл #1307: ADR-1160 — население класса вердикт верен, улика ЧУЖАЯ (заказ G1119 п. 4)' и умер; его дерево доставки /private/tmp/spa_c1307 я СТЁР своим rm -rf при создании worktree по тому же пути. Работа ВОССТАНОВЛЕНА побайтовой сверкой трёх выживших копий (spa_c1307mut == spa_c1307guard == spa_c1307anchor по коду; mut2 держит МУТАНТА в тест-файле и как источник отвергнут), собрана в /private/tmp/spa_c1307r от origin/main 6331f84f0: батарея 27 passed/13 subtests, вердикты §34 до и после ПОБАЙТОВО равны
 ---
 
 ## УКАЗАНИЕ ВЛАДЕЛЬЦА 2026-08-22 (cloud-сессия): ЗАПУСТИТЬ СЛЕДУЮЩИМ ЦИКЛОМ
