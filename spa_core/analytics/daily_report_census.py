@@ -559,6 +559,116 @@ def anchored_reach(value: object, label: Optional[str], text: Optional[str]) -> 
                        f"{_short(value)} ни на одной напечатанной точности")}
 
 
+#: Локальность улики точной оси: у СВОЕГО ярлыка · в ЧУЖОЙ строке · НЕ ИЗМЕРЕНО.
+#: Третий исход назван отдельным значением и нулём не считается (инв. #17).
+EVIDENCE_OWN = "own"
+EVIDENCE_FOREIGN = "foreign"
+EVIDENCE_UNMEASURED = "unmeasured"
+
+
+def evidence_sites(value: object, value_kind: str, label: Optional[str],
+                   text: Optional[str]) -> Dict[str, Any]:
+    """ГДЕ стои́т улика, которой ТОЧНАЯ ось вынесла вердикт «доходит» — у СВОЕГО ярлыка
+    пункта или в ЧУЖОЙ строке отчёта.
+
+    Зачем отдельный вопрос. Точная ось ищет ПОДСТРОКУ по всему видимому тексту, и порог
+    ≥``MIN_SIGNIFICANT_DIGITS`` значащих цифр держит ошибку случайного совпадения, но
+    НЕ отвечает, чьё это число. Замер #1306 нашёл живой пример: у ``Break-even`` =
+    1613.26 вердикт ``True`` даёт рендер «1613», найденный в строке ПУНКТА ``Reason``
+    («… payback_too_long:1613.3d …»), а у своего ярлыка числа нет вовсе. **Вердикт верен
+    — улика ЧУЖАЯ**, и это разные утверждения: владелец видит цифру, но не рядом с тем
+    пунктом, о котором мера отвечает.
+
+    Дверь только ЧИТАЕТ и вердикта точной оси НЕ меняет ни на один байт — порядок осей
+    несущий (ADR-1159), и менять его ради локальности запрещено: уже измеренные вердикты
+    начали бы отвечать о другом. Здесь считается УЛИКА, а не доходимость.
+
+    Вторая, отдельная ось того же чтения — **посадка рендера в токен**: «3,82» найдено
+    внутри напечатанного «3,825», то есть улика есть ПРЕФИКС чужого числа, даже когда
+    стоит в своей строке. Это ЕЩЁ не ошибка вердикта (на напечатанной точности число то
+    же), но и не цельное совпадение, поэтому называется отдельно (``token_fit``:
+    ``whole`` · ``partial`` · ``None`` — к словесному значению посадка не применима).
+
+    Исходы ``locality`` различимы (инв. #17): ``own`` (хоть одно вхождение стои́т в
+    строке, несущей ярлык) · ``foreign`` (вхождения есть, своего — ни одного) ·
+    ``unmeasured`` с НАЗВАННОЙ причиной (отчёт не собран · рендеров с достаточной
+    точностью нет, то есть вердикт выносила не точная ось · ярлык не назван · ярлыка в
+    видимом тексте нет — отнести улику нечем · рендер в тексте не найден, вердикта
+    «доходит» не было).
+    """
+    if text is None:
+        return {"locality": EVIDENCE_UNMEASURED, "sites": [], "token_fit": None,
+                "reason": "отчёт не собран"}
+    forms = renderings(value, value_kind)
+    if not forms:
+        return {"locality": EVIDENCE_UNMEASURED, "sites": [], "token_fit": None,
+                "reason": (f"рендера с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами нет — "
+                           f"вердикт выносила НЕ точная ось, локальность к ней не применима")}
+    if not label:
+        return {"locality": EVIDENCE_UNMEASURED, "sites": [], "token_fit": None,
+                "reason": "ярлык пункта не назван — отнести улику к своему пункту нечем"}
+    lines = text.splitlines()
+    if not any(label in ln for ln in lines):
+        return {"locality": EVIDENCE_UNMEASURED, "sites": [], "token_fit": None,
+                "reason": (f"ярлыка «{label}» в видимом тексте отчёта НЕТ — отнести улику "
+                           f"к своему пункту нечем")}
+    numeric = value_kind in ("rate", "days", "money")
+    sites: List[Dict[str, Any]] = []
+    for idx, ln in enumerate(lines):
+        at_label = label in ln
+        for form in forms:
+            at = ln.find(form)
+            while at >= 0:
+                token = None
+                if numeric:
+                    token = next((m.group(0) for m in _NUMBER_TOKEN_RE.finditer(ln)
+                                  if m.start() <= at < m.end()), None)
+                sites.append({"line": idx, "render": form, "at_label": at_label,
+                              "token": token,
+                              "whole_token": (token == form) if numeric else None})
+                at = ln.find(form, at + 1)
+    if not sites:
+        return {"locality": EVIDENCE_UNMEASURED, "sites": [], "token_fit": None,
+                "reason": (f"ни один из {len(forms)} рендеров значения {_short(value)} в "
+                           f"видимом тексте не найден — вердикта «доходит» точная ось "
+                           f"не выносила")}
+    own = [s for s in sites if s["at_label"]]
+    carry = own or sites                      # улику несут СВОИ вхождения, если они есть
+    fits = [s["whole_token"] for s in carry if s["whole_token"] is not None]
+    token_fit = None if not fits else ("whole" if any(fits) else "partial")
+    if own:
+        # Называется САМАЯ ТОЧНАЯ своя улика — ровно та, которую выберет печатать
+        # `reach_evidence`. Назови первую по порядку перечня — и причина спорила бы с
+        # напечатанным токеном того же вердикта, то есть читателя снова отослали бы
+        # не туда, только на один шаг короче.
+        best = max(own, key=lambda s: len(s["render"]))
+        return {"locality": EVIDENCE_OWN, "sites": sites, "token_fit": token_fit,
+                "reason": (f"улика «{best['render']}» стои́т в строке {best['line']}, "
+                           f"несущей ярлык «{label}»"
+                           + ("" if token_fit != "partial" else
+                              f"; рендер — ПРЕФИКС напечатанного «{best['token']}»"))}
+    return {"locality": EVIDENCE_FOREIGN, "sites": sites, "token_fit": token_fit,
+            "reason": (f"вердикт «доходит» верен, а улика ЧУЖАЯ: рендер "
+                       f"«{sites[0]['render']}» найден в строке {sites[0]['line']} "
+                       f"(«{lines[sites[0]['line']].strip()[:80]}»), у ярлыка «{label}» "
+                       f"его нет ни одного")}
+
+
+def _aggregate_locality(parts: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Локальность СОСТАВНОГО рода — по слагаемым, и ошибается в сторону НАХОДКИ:
+    чужая улика хотя бы у одного слагаемого делает чужой улику составного пункта."""
+    seen = [p.get("locality") for p in parts]
+    if EVIDENCE_FOREIGN in seen:
+        return {"locality": EVIDENCE_FOREIGN,
+                "reason": (f"слагаемых {len(parts)}, у "
+                           f"{sum(1 for s in seen if s == EVIDENCE_FOREIGN)} улика ЧУЖАЯ")}
+    if EVIDENCE_OWN in seen:
+        return {"locality": EVIDENCE_OWN,
+                "reason": f"слагаемых {len(parts)}, улика у каждого измеренного — своя"}
+    return {"locality": EVIDENCE_UNMEASURED,
+            "reason": f"слагаемых {len(parts)}, локальность ни у одного не измерена"}
+
+
 def reach_evidence(value: object, value_kind: str, text: Optional[str],
                    label: Optional[str] = None) -> Dict[str, Any]:
     """ЕДИНСТВЕННАЯ дверь оси читателя: вердикт доходимости ВМЕСТЕ с тем, чем он получен.
@@ -584,7 +694,10 @@ def reach_evidence(value: object, value_kind: str, text: Optional[str],
         unm = next((p for p in parts if p["reach"] is None), None)
         if unm is not None:
             return {"reach": None, "how": "composite", "reason": unm["reason"]}
+        agg = _aggregate_locality(parts)
         return {"reach": all(p["reach"] for p in parts), "how": "composite",
+                "locality": agg["locality"], "token_fit": None,
+                "locality_reason": agg["reason"], "sites": [],
                 "reason": (f"слагаемых {len(parts)}, доходит "
                            f"{sum(1 for p in parts if p['reach'])}; "
                            f"привязкой {sum(1 for p in parts if p['how'] == 'anchored')}")}
@@ -592,10 +705,16 @@ def reach_evidence(value: object, value_kind: str, text: Optional[str],
         legs = [lg for lg in value if isinstance(lg, dict) and _num(lg.get("delta_usd"))]
         if not legs:
             return {"reach": None, "how": "composite", "reason": "в ходе нет ни одной ноги с суммой"}
-        hits = [(str(lg.get("protocol")) in text)
-                and reach_evidence(abs(float(lg["delta_usd"])), "money", text, label)["reach"] is True
-                for lg in legs]
+        # Слагаемые СОХРАНЯЮТСЯ (прежде вычислялись в коротком замыкании и пропадали) —
+        # вердикт от этого не меняется ни на один байт, а локальность становится спросима.
+        parts = [reach_evidence(abs(float(lg["delta_usd"])), "money", text, label)
+                 for lg in legs]
+        hits = [(str(lg.get("protocol")) in text) and p["reach"] is True
+                for lg, p in zip(legs, parts)]
+        agg = _aggregate_locality(parts)
         return {"reach": all(hits), "how": "composite",
+                "locality": agg["locality"], "token_fit": None,
+                "locality_reason": agg["reason"], "sites": [],
                 "reason": f"ног {len(legs)}, доходит {sum(1 for h in hits if h)}"}
     if value_kind == "reasons" and isinstance(value, list):
         reasons = [str(r) for r in value if str(r).strip()]
@@ -605,12 +724,36 @@ def reach_evidence(value: object, value_kind: str, text: Optional[str],
                 "reason": f"причин {len(reasons)}, доходит {sum(1 for r in reasons if r in text)}"}
     forms = renderings(value, value_kind)
     if forms:
+        # Локальность улики — ОТДЕЛЬНОЕ чтение, НЕ влияющее на вердикт (ADR-1160).
+        loc = evidence_sites(value, value_kind, label, text)
         hit = next((f for f in forms if f in text), None)
-        return {"reach": hit is not None, "how": "precise", "token": hit,
-                "reason": (f"точный рендер «{hit}» найден в видимом тексте" if hit is not None
-                           else (f"ни один из {len(forms)} рендеров значения {_short(value)} "
-                                 f"с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами в видимом "
-                                 f"тексте не найден"))}
+        # ПЕЧАТАЕМАЯ улика выбирается у СВОЕГО ярлыка и в самой точной форме, когда там
+        # есть хоть одна. Вердикт от выбора не зависит НИ В ОДНОМ случае: он есть
+        # «нашёлся ли ХОТЬ ОДИН рендер», а оба выбора берутся из одного и того же
+        # непустого множества найденных (контроль — `test_reach_evidence_locality`).
+        # Зачем (замер #1306, G1119 п. 4): у `Break-even` = 1613.26 печаталась улика
+        # «1613» из ЧУЖОЙ строки пункта `Reason` («payback_too_long:1613.3d»), хотя у
+        # своего ярлыка владелец читает «1 613,26». Вердикт был верен, улика ЧУЖАЯ —
+        # и чужой её делал порядок перечня `renderings` (0 знаков идут первыми), а не
+        # отчёт. Чинится ВЫБОРОМ улики, а не порогом и не порядком осей (инв. #16).
+        own_renders = {s["render"] for s in loc["sites"] if s["at_label"]}
+        if own_renders:
+            hit = max((f for f in forms if f in own_renders), key=len)
+        reported = [s for s in loc["sites"] if s["render"] == hit]
+        out = {"reach": hit is not None, "how": "precise", "token": hit,
+               "reason": (f"точный рендер «{hit}» найден в видимом тексте" if hit is not None
+                          else (f"ни один из {len(forms)} рендеров значения {_short(value)} "
+                                f"с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами в видимом "
+                                f"тексте не найден"))}
+        out.update({"locality": loc["locality"], "token_fit": loc["token_fit"],
+                    "locality_reason": loc["reason"], "sites": loc["sites"],
+                    "reported_locality": (EVIDENCE_UNMEASURED if not reported else
+                                          (EVIDENCE_OWN if any(s["at_label"] for s in reported)
+                                           else EVIDENCE_FOREIGN)),
+                    "reported_token_fit": next((("whole" if s["whole_token"] else "partial")
+                                                for s in reported
+                                                if s["whole_token"] is not None), None)})
+        return out
     return anchored_reach(value, label, text)
 
 
@@ -737,6 +880,11 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
                                    else "последняя запись ленты значения не несёт")})
             r["report_reach"] = ev["reach"]
             r["reach_how"] = ev.get("how")
+            r["reach_locality"] = ev.get("locality")
+            r["reach_reported_locality"] = ev.get("reported_locality")
+            r["reach_reported_token_fit"] = ev.get("reported_token_fit")
+            r["reach_token_fit"] = ev.get("token_fit")
+            r["reach_locality_reason"] = ev.get("locality_reason")
             r["reach_reason"] = ev.get("reason")
             r["reach_token"] = ev.get("token")
             r["brief_reach"] = _brief_reach(spec, value, brief) if present else None

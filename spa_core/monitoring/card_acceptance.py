@@ -26496,6 +26496,240 @@ def _probe_owner_report_low_precision_value_reaches_the_owner(
                                        threshold=threshold)
 
 
+def _locality_scene(label: str, own_line: str, foreign_line: str) -> str:
+    """Сцена отчёта владельцу из ДВУХ строк: своя (с ярлыком) и чужая.
+
+    Форма дословно та, которую печатает писатель секции («• <ярлык>: <число>»), иначе
+    сцена проверяла бы не ту дверь, что отвечает владельцу.
+    """
+    return f"🧠 Portfolio CIO\n• {label}: {own_line}\n• Reason: {foreign_line}"
+
+
+def _evidence_locality_live_verdict(live: dict, where: str, *, named: bool) -> tuple[str, str]:
+    """Вердикт о ЖИВОМ замере населения — ОТДЕЛЬНОЙ дверью, и это не стиль.
+
+    Ворота ниже на настоящем отчёте достижимы лишь при каталоге живого трека, которого из
+    worktree нет ПО ПОСТРОЕНИЮ: оставь их внутри пробы — и каждое останется дырой покрытия,
+    невидимой прибору мутаций (ровно урок G1119 п. 5, записанный циклом #1306). Здесь
+    вердикт выносится из ДОБЫЧИ замера, поэтому каждые ворота спрашиваются синтетической
+    выдачей.
+
+    Исходы различимы (инв. #17): `satisfied` — население НАЗВАНО и чужой ПЕЧАТАЕМОЙ улики
+    нет ни у одного пункта · `not_satisfied` — чужая улика названа поимённо ·
+    `unmeasured` — замер не состоялся либо поверхность ПУСТА (населения такой мерой не
+    измерить, и это не ноль). Выбор каталога ПЕЧАТАЕТСЯ всегда.
+    """
+    choice = "НАЗВАН входом" if named else "УМОЛЧАНИЕ"
+    if live.get("measured") is not True:
+        return UNMEASURED, (f"население НЕ ИЗМЕРЕНО: {live.get('reason')} "
+                            f"(каталог {where}, {choice})")
+    surface = live.get("surface") or 0
+    if surface == 0:
+        return UNMEASURED, (f"поверхность ПУСТА: ни один пункт §34 не получил вердикта "
+                            f"«доходит» — населения этой мерой не измерить (каталог "
+                            f"{where}, {choice})")
+    printed = (f"каталог {where} ({choice}), поверхность {surface}; ось «а» (у ярлыка нет "
+               f"НИ ОДНОГО рендера): {live['lower_bound']} … {live['upper_bound']} — вилка, "
+               f"НЕ ИЗМЕРЕНО нулём не считается; ось «б» (печатаемая улика): чужих "
+               f"{live['reported_lower_bound']}, вилка {live['reported_lower_bound']} … "
+               f"{live['reported_upper_bound']}")
+    if live["reported_foreign"]:
+        return NOT_SATISFIED, (f"мера ПЕЧАТАЕТ чужую улику у пунктов "
+                               f"{live['reported_foreign']} — читателя переписи отсылают в "
+                               f"чужой пункт; {printed}")
+    if live["foreign"]:
+        return NOT_SATISFIED, (f"у ярлыка пунктов {live['foreign']} нет НИ ОДНОГО рендера "
+                               f"значения — владелец числа рядом с пунктом не читает; "
+                               f"{printed}")
+    return SATISFIED, (f"население класса НАЗВАНО и чужой печатаемой улики нет ни у одного "
+                       f"пункта: {printed}; свои — {live['own']}")
+
+
+def _probe_owner_report_evidence_locality_population_named(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «вердикт верен, улика ЧУЖАЯ» ИЗМЕРЕНО и НАЗВАНО.
+
+    Предмет — заказ G1119 п. 4 приказа владельца «Portfolio CIO»: он назвал класс и
+    честно сказал, что население его **НЕ ИЗМЕРЕНО и нулём не считается**. Точная ось
+    читателя §34 ищет рендер ПОДСТРОКОЙ по всему видимому тексту, и порог
+    ≥`MIN_SIGNIFICANT_DIGITS` держит ошибку случайного совпадения, но на вопрос «ЧЬЁ
+    это число» не отвечает вовсе.
+
+    Замер ADR-1160 внутри одной фразы заказа нашёл ДВА разных утверждения, и они
+    расходятся на том самом примере, которым класс был назван: у ярлыка `Break-even`
+    владелец читает «1 613,26» СВОЕЙ строкой (ось «а» = 0), а чужой улику сделал
+    ПОРЯДОК перечня `renderings` — нулевой знак идёт первым, и короткое замыкание
+    `next(...)` печатало «1613» из строки пункта `Reason` (ось «б» = 1). Дефект был у
+    ПЕЧАТИ меры, а не у чтения владельца; чинится он ВЫБОРОМ улики, а не порогом
+    (инв. #16) и не порядком осей (G1119 п. 3).
+
+    Контроль в обе стороны, и каждое звено рвётся ПООДИНОЧКЕ. Вердикт выносится из
+    ДОБЫЧИ синтетических сцен, а не из живого каталога трека: ворота, достижимые
+    только при живом окружении, — дыра покрытия ПО ПОСТРОЕНИЮ (урок G1119 п. 5).
+
+    * **чужая улика ОБЯЗАНА называться чужой**, а своя — своей, и ответы обязаны
+      РАЗЛИЧАТЬСЯ: совпади они — ось не мерит ничего;
+    * **ярлыка в тексте нет ⇒ `unmeasured`** с названной причиной, а не `foreign`:
+      «отнести улику нечем» и «улика чужая» — разные утверждения (инв. #17);
+    * **отчёт не собран ⇒ `unmeasured`**, а не находка;
+    * **рендера с достаточной точностью нет ⇒ `unmeasured`**: вердикт выносила НЕ
+      точная ось, и локальность к ней не применима;
+    * **ВЕРДИКТ доходимости локальностью НЕ МЕНЯЕТСЯ ни на одной сцене** — это несущее
+      условие всей правки: иначе она была бы сдвигом уже измеренных ворот;
+    * **печатаемая улика берётся у СВОЕГО ярлыка**, когда там есть хоть одна, и в самой
+      точной форме — ровно та починка, которую требует замер «б»;
+    * **перепись населения отвечает БЕЗ живого дерева** (сборщик отчёта — её ВХОД) и
+      НЕ прячет неизмеренное внутри вилки;
+    * **живой замер**: на сегодняшнем отчёте печатаемая улика обязана быть своей у
+      каждого пункта поверхности, а вилка оси «а» — НАЗВАНА. Каталог данных — ВХОД,
+      и выбор ПЕЧАТАЕТСЯ.
+
+    Дерево — ВХОД (`repo_root`); и мера, и перепись ввозятся ИЗ НЕГО по пути (класс
+    ADR-1127: ввоз по имени мерил бы ЧУЖОЕ дерево из `sys.modules`). Проба только
+    ЧИТАЕТ: `write=False`, порог значимости и порядок осей не трогает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса ЛОКАЛЬНОСТИ улики, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    paths = {"мера §34": root / "spa_core" / "analytics" / "daily_report_census.py",
+             "перепись класса": root / "scripts" / "reach_evidence_locality_census.py"}
+    mods = {}
+    for what, path in paths.items():
+        if not path.is_file():
+            return UNMEASURED, f"{what} в названном дереве отсутствует: {path}"
+        saved = list(_sys.path)
+        _sys.path.insert(0, str(root))
+        name = f"spa_locality_probe_{path.stem}"
+        try:
+            spec = _ilu.spec_from_file_location(name, path)
+            mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+            _sys.modules[name] = mod
+            spec.loader.exec_module(mod)               # type: ignore[union-attr]
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, f"{what} не импортируется: {type(exc).__name__}: {exc}"
+        finally:
+            _sys.path[:] = saved
+        mods[what] = mod
+
+    drc, census = mods["мера §34"], mods["перепись класса"]
+    for door in ("evidence_sites", "reach_evidence", "value_reaches", "renderings",
+                 "EVIDENCE_OWN", "EVIDENCE_FOREIGN", "EVIDENCE_UNMEASURED"):
+        if not hasattr(drc, door):
+            return UNMEASURED, (f"у меры §34 нет двери `{door}` — спрашивать локальность "
+                                "улики нечем")
+    if not hasattr(census, "measure"):
+        return UNMEASURED, "у переписи класса нет двери `measure` — население спросить нечем"
+    OWN, FOREIGN = drc.EVIDENCE_OWN, drc.EVIDENCE_FOREIGN
+
+    # Сцены — дословная форма писателя секции. `Break-even` = 1613.26: своя строка несёт
+    # «1 613,26» (узкий пробел), а форма «1613» живёт в ЧУЖОЙ строке пункта `Reason`.
+    BE, VAL = "Break-even", 1613.26
+    # Улика — РЕНДЕР числа, а не вся строка: единица измерения в неё не входит.
+    OWN_RENDER = f"1{chr(0x2009)}613,26"
+    FOREIGN_ONLY = _locality_scene(BE, "нет данных", "payback_too_long:1613.3d")
+    BOTH = _locality_scene(BE, f"{OWN_RENDER} дн", "payback_too_long:1613.3d")
+    NO_LABEL = "🧠 Portfolio CIO\n• Reason: payback_too_long:1613.3d"
+    PREFIX = _locality_scene("Current expected net APY", "3,825 пп", "нет причин")
+
+    try:
+        foreign = drc.evidence_sites(VAL, "days", BE, FOREIGN_ONLY)
+        own = drc.evidence_sites(VAL, "days", BE, BOTH)
+        unnamed = drc.evidence_sites(VAL, "days", BE, NO_LABEL)
+        unbuilt = drc.evidence_sites(VAL, "days", BE, None)
+        coarse = drc.evidence_sites(36.0, "money", "Switching cost",
+                                    "• Switching cost: 36,00 $")
+        prefix = drc.evidence_sites(3.82, "rate", "Current expected net APY", PREFIX)
+        ev_foreign = drc.reach_evidence(VAL, "days", FOREIGN_ONLY, BE)
+        ev_both = drc.reach_evidence(VAL, "days", BOTH, BE)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены локальности не измерены: {type(exc).__name__}: {exc}"
+
+    broken = []
+    if foreign.get("locality") != FOREIGN:
+        broken.append(f"улика ТОЛЬКО из чужой строки названа {foreign.get('locality')!r} "
+                      f"вместо {FOREIGN!r} — класс, названный заказом, мера не видит")
+    if own.get("locality") != OWN:
+        broken.append(f"улика у СВОЕГО ярлыка названа {own.get('locality')!r} вместо "
+                      f"{OWN!r} — ось отвечает «чужая» о своём же числе")
+    if foreign.get("locality") == own.get("locality"):
+        broken.append("своя и чужая улики получили ОДИН ответ — ось не различает "
+                      "ничего, и население ею не измеримо")
+    if unnamed.get("locality") != drc.EVIDENCE_UNMEASURED or not unnamed.get("reason"):
+        broken.append(f"ярлыка в тексте нет, а ось говорит {unnamed.get('locality')!r} — "
+                      "«отнести нечем» стало неотличимо от «улика чужая» (инв. #17)")
+    if unbuilt.get("locality") != drc.EVIDENCE_UNMEASURED:
+        broken.append(f"отчёт не собран, а ось говорит {unbuilt.get('locality')!r} — "
+                      "«нечем мерить» выдано за находку (инв. #17)")
+    if coarse.get("locality") != drc.EVIDENCE_UNMEASURED:
+        broken.append(f"у малозначного числа (вердикт выносила ПРИВЯЗКА, не точная ось) "
+                      f"локальность объявлена {coarse.get('locality')!r} — мера отвечает "
+                      "о той оси, которая вердикта не выносила")
+    if prefix.get("token_fit") != "partial":
+        broken.append(f"рендер «3,82» внутри напечатанного «3,825» назван "
+                      f"{prefix.get('token_fit')!r} вместо 'partial' — вторая ось "
+                      "(посадка в токен) смешана с первой")
+    # Несущее условие правки: вердикт доходимости локальностью НЕ двигается.
+    if ev_foreign.get("reach") is not True or ev_both.get("reach") is not True:
+        broken.append(f"вердикт доходимости изменился от локальности "
+                      f"({ev_foreign.get('reach')!r} / {ev_both.get('reach')!r} вместо "
+                      "True/True) — правка стала сдвигом уже измеренных ворот (G1119 п. 3)")
+    if ev_foreign.get("reported_locality") != FOREIGN:
+        broken.append(f"своей строки нет, а печатаемая улика объявлена "
+                      f"{ev_foreign.get('reported_locality')!r} вместо {FOREIGN!r} — "
+                      "починка печати ПЕРЕКРАСИЛА находку вместо того, чтобы её назвать")
+    if ev_both.get("reported_locality") != OWN or ev_both.get("token") != OWN_RENDER:
+        broken.append(f"при СВОЕЙ строке мера печатает улику "
+                      f"{ev_both.get('token')!r} ({ev_both.get('reported_locality')!r}) "
+                      f"вместо {OWN_RENDER!r} — читателя переписи по-прежнему отсылают "
+                      "в чужой пункт (ось «б» замера ADR-1160)")
+
+    # Перепись обязана отвечать о населении БЕЗ живого дерева: сборщик отчёта — ВХОД.
+    # Лента решений при этом тоже СЦЕНА (одноразовый каталог с одной записью): без неё
+    # пункты §34 вердикта «доходит» не получают вовсе, и ворота класса остались бы
+    # недостижимы — то есть «синтетическая проверка» проверяла бы пустоту.
+    import json as _json
+    import tempfile as _tf
+
+    def _reader(text):
+        return lambda _d, _n: ("🧠 Portfolio CIO", text.split("\n", 1)[1], {}, None)
+
+    try:
+        with _tf.TemporaryDirectory() as _tmp:
+            scene_dir = os.path.join(_tmp, "data")
+            os.makedirs(scene_dir, exist_ok=True)
+            with open(os.path.join(scene_dir, drc.RECORD_REL), "w", encoding="utf-8") as fh:
+                fh.write(_json.dumps({"payback_days": VAL, "verdict": "HOLD"},
+                                     ensure_ascii=False) + "\n")
+            synth_foreign = census.measure(scene_dir, reader=_reader(FOREIGN_ONLY))
+            synth_broken = census.measure(
+                scene_dir, reader=lambda _d, _n: (None, None, None, "сборщика нет"))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"перепись на синтетической выдаче не отвечает: {type(exc).__name__}: {exc}"
+    if synth_broken.get("measured") is not False or not synth_broken.get("reason"):
+        broken.append("перепись при несобранном отчёте не объявила НЕ ИЗМЕРЕНО с причиной "
+                      "— «нечем мерить» слилось бы с «класс пуст»")
+    if BE not in (synth_foreign.get("foreign") or []):
+        broken.append(f"на синтетической выдаче перепись НЕ НАЗВАЛА «{BE}» чужой уликой "
+                      f"(измерено={synth_foreign.get('measured')!r}, чужих="
+                      f"{synth_foreign.get('foreign')!r}) — ворота класса достижимы только "
+                      "живым деревом, то есть остаются дырой покрытия ПО ПОСТРОЕНИЮ")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+
+    where = data_dir or os.path.join(str(root), "data")
+    try:
+        live = census.measure(where)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер населения не снят: {type(exc).__name__}: {exc} ({where})"
+    return _evidence_locality_live_verdict(live, where, named=data_dir is not None)
+
+
 def _probe_owner_report_reason_reaches_the_owner(
         arg: str | None, *, repo_root: str | None = None,
         data_dir: str | None = None) -> tuple[str, str]:
@@ -26629,6 +26863,8 @@ def _probe_owner_report_reason_reaches_the_owner(
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "owner_report_reason_reaches_the_owner":
         _probe_owner_report_reason_reaches_the_owner,
+    "owner_report_evidence_locality_population_named":
+        _probe_owner_report_evidence_locality_population_named,
     "owner_report_low_precision_value_reaches_the_owner":
         _probe_owner_report_low_precision_value_reaches_the_owner,
     "owner_eye_surface_population_named":

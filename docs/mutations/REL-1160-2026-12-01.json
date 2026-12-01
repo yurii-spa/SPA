@@ -1,0 +1,189 @@
+{
+  "title": "ADR-1160 REL — дельта цикла #1307: локальность улики точной оси §34 (своя / ЧУЖАЯ / НЕ ИЗМЕРЕНО) + посадка рендера в токен + выбор ПЕЧАТАЕМОЙ улики; порог значимости и порядок осей вердикта не тронуты (инв. #16) + достройка #1307r: проба приёмки (она же ПРОВОДКА переписи)",
+  "tests": [
+    "spa_core/tests/test_anchored_value_reach.py",
+    "spa_core/tests/test_reach_evidence_locality.py"
+  ],
+  "mutations": [
+    {
+      "name": "01 ярлык перестал различать строки — улика ВСЕГДА своя, класс исчезает",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        at_label = label in ln",
+      "new": "        at_label = True"
+    },
+    {
+      "name": "02 ярлык отвергает ВСЕ строки — улика всегда ЧУЖАЯ (ошибка в сторону находки)",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        at_label = label in ln\n",
+      "new": "        at_label = False\n"
+    },
+    {
+      "name": "03 отказ «отчёт не собран» снят — None читается как пустой текст",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if text is None:\n        return {\"locality\": EVIDENCE_UNMEASURED, \"sites\": [], \"token_fit\": None,\n                \"reason\": \"отчёт не собран\"}\n    forms = renderings(value, value_kind)",
+      "new": "    text = text or \"\"\n    forms = renderings(value, value_kind)"
+    },
+    {
+      "name": "04 ворота «точная ось вердикта не выносила» сняты — локальность отвечает о чужом вопросе",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not forms:\n        return {\"locality\": EVIDENCE_UNMEASURED, \"sites\": [], \"token_fit\": None,\n                \"reason\": (f\"рендера с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами нет — \"\n                           f\"вердикт выносила НЕ точная ось, локальность к ней не применима\")}",
+      "new": "    forms = forms or []"
+    },
+    {
+      "name": "05 отказ «ярлык не назван» снят — пустой ярлык совпадает с любой строкой",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not label:\n        return {\"locality\": EVIDENCE_UNMEASURED, \"sites\": [], \"token_fit\": None,\n                \"reason\": \"ярлык пункта не назван — отнести улику к своему пункту нечем\"}",
+      "new": "    label = label or \"\""
+    },
+    {
+      "name": "06 «ярлыка в тексте нет» объявлено ЧУЖОЙ уликой вместо НЕ ИЗМЕРЕНО",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not any(label in ln for ln in lines):\n        return {\"locality\": EVIDENCE_UNMEASURED, \"sites\": [], \"token_fit\": None,\n                \"reason\": (f\"ярлыка «{label}» в видимом тексте отчёта НЕТ — отнести улику \"\n                           f\"к своему пункту нечем\")}",
+      "new": "    pass"
+    },
+    {
+      "name": "07 ворота «рендер в тексте не найден» сняты — пустая перепись читается как вердикт",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not sites:\n        return {\"locality\": EVIDENCE_UNMEASURED, \"sites\": [], \"token_fit\": None,\n                \"reason\": (f\"ни один из {len(forms)} рендеров значения {_short(value)} в \"\n                           f\"видимом тексте не найден — вердикта «доходит» точная ось \"\n                           f\"не выносила\")}",
+      "new": "    pass"
+    },
+    {
+      "name": "08 посадка в токен ослаблена до «токен нашёлся» — ПРЕФИКС больше не называется",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "\"whole_token\": (token == form) if numeric else None})",
+      "new": "\"whole_token\": (token is not None) if numeric else None})"
+    },
+    {
+      "name": "09 посадка требует ВСЕХ вхождений цельными — «whole» почти исчезает",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "token_fit = None if not fits else (\"whole\" if any(fits) else \"partial\")",
+      "new": "token_fit = None if not fits else (\"whole\" if all(fits) else \"partial\")"
+    },
+    {
+      "name": "10 посадка считается по ЧУЖИМ вхождениям — отвечает не о той улике",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    carry = own or sites  ",
+      "new": "    carry = sites  "
+    },
+    {
+      "name": "11 выбор ПЕЧАТАЕМОЙ улики снят — авария #1306 возвращается",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if own_renders:\n            hit = max((f for f in forms if f in own_renders), key=len)",
+      "new": "        pass"
+    },
+    {
+      "name": "12 печатаемая улика берётся в САМОЙ ГРУБОЙ своей форме — причина спорит с токеном",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "            hit = max((f for f in forms if f in own_renders), key=len)",
+      "new": "            hit = min((f for f in forms if f in own_renders), key=len)"
+    },
+    {
+      "name": "13 локальность печатаемой улики объявлена СВОЕЙ всегда",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "                    \"reported_locality\": (EVIDENCE_UNMEASURED if not reported else\n                                          (EVIDENCE_OWN if any(s[\"at_label\"] for s in reported)\n                                           else EVIDENCE_FOREIGN)),",
+      "new": "                    \"reported_locality\": EVIDENCE_OWN,"
+    },
+    {
+      "name": "14 составной род ошибается в сторону ЧИСТОГО: чужая улика нужна у ВСЕХ слагаемых",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if EVIDENCE_FOREIGN in seen:",
+      "new": "    if seen and all(s == EVIDENCE_FOREIGN for s in seen):"
+    },
+    {
+      "name": "15 слагаемые ног снова теряются в коротком замыкании — локальность неспросима",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        parts = [reach_evidence(abs(float(lg[\"delta_usd\"])), \"money\", text, label)\n                 for lg in legs]\n        hits = [(str(lg.get(\"protocol\")) in text) and p[\"reach\"] is True\n                for lg, p in zip(legs, parts)]",
+      "new": "        parts = []\n        hits = [(str(lg.get(\"protocol\")) in text)\n                and reach_evidence(abs(float(lg[\"delta_usd\"])), \"money\", text, label)[\"reach\"] is True\n                for lg in legs]"
+    },
+    {
+      "name": "16 причина называет ПЕРВУЮ свою улику, а не напечатанную — читателя снова шлют не туда",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        best = max(own, key=lambda s: len(s[\"render\"]))",
+      "new": "        best = own[0]"
+    },
+    {
+      "name": "17 перепись берёт и пункты БЕЗ вердикта «доходит» — поверхность раздута",
+      "file": "scripts/reach_evidence_locality_census.py",
+      "old": "        if r.get(\"report_reach\") is not True:\n            continue",
+      "new": "        if False:\n            continue"
+    },
+    {
+      "name": "18 верхняя граница вилки схлопнута в нижнюю — НЕ ИЗМЕРЕНО выдано за ноль",
+      "file": "scripts/reach_evidence_locality_census.py",
+      "old": "\"upper_bound\": len(foreign) + len(unmeasured),",
+      "new": "\"upper_bound\": len(foreign),"
+    },
+    {
+      "name": "19 находка перестала менять код возврата — перепись зеленеет на классе",
+      "file": "scripts/reach_evidence_locality_census.py",
+      "old": "    if (doc[\"foreign\"] or doc[\"unmeasured\"] or doc[\"reported_foreign\"]\n            or doc[\"reported_unmeasured\"] or doc[\"reported_partial\"]):\n        return FINDINGS",
+      "new": "    if False:\n        return FINDINGS"
+    },
+    {
+      "name": "20 пустой --now молча возвращается к стенным часам (инв. #17 наизнанку)",
+      "file": "scripts/reach_evidence_locality_census.py",
+      "old": "    if not text:\n        raise ValueError(\"--now передан пустым: «сейчас» не названо и не отказано\")",
+      "new": "    if not text:\n        return None"
+    },
+    {
+      "name": "21 «отчёт не собран» перестал быть НЕ ИЗМЕРЕНО — перепись мерит пустоту",
+      "file": "scripts/reach_evidence_locality_census.py",
+      "old": "    if why:\n        return {\"measured\": False, \"reason\": f\"отчёт не собран: {why}\"}",
+      "new": "    why = None"
+    },
+    {
+      "name": "22 числовые рода забыты — посадка в токен не применяется ни к одному числу",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    numeric = value_kind in (\"rate\", \"days\", \"money\")",
+      "new": "    numeric = False"
+    },
+    {
+      "name": "23 проба приёмки: отказ на аргумент снят — предмет без пофайловой формы отвечает о файле",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): предмет — \"\n                            \"население класса ЛОКАЛЬНОСТИ улики, пофайловой формы у него нет\")",
+      "new": "        pass"
+    },
+    {
+      "name": "24 проба зеленеет на классе: чужая ПЕЧАТАЕМАЯ улика перестала быть находкой",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if live[\"reported_foreign\"]:\n        return NOT_SATISFIED, (f\"мера ПЕЧАТАЕТ чужую улику у пунктов \"",
+      "new": "    if False and live[\"reported_foreign\"]:\n        return NOT_SATISFIED, (f\"мера ПЕЧАТАЕТ чужую улику у пунктов \""
+    },
+    {
+      "name": "25 проба не спрашивает, РАЗЛИЧАЕТ ли ось — слепая ось локальности проходит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if foreign.get(\"locality\") == own.get(\"locality\"):",
+      "new": "    if False and foreign.get(\"locality\") == own.get(\"locality\"):"
+    },
+    {
+      "name": "26 проба не проверяет наличие переписи — дерево без прибора зеленеет (проводка исчезает)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        if not path.is_file():\n            return UNMEASURED, f\"{what} в названном дереве отсутствует: {path}\"",
+      "new": "        if not path.is_file():\n            continue"
+    },
+    {
+      "name": "27 проба не спрашивает синтетическую выдачу — дыра покрытия по построению не видна",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if BE not in (synth_foreign.get(\"foreign\") or []):",
+      "new": "    if False and BE not in (synth_foreign.get(\"foreign\") or []):"
+    },
+    {
+      "name": "28 проба не требует вердикта о ПЕЧАТАЕМОЙ улике у своей строки — ось «б» не судится",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if ev_both.get(\"reported_locality\") != OWN or ev_both.get(\"token\") != OWN_RENDER:",
+      "new": "    if False and ev_both.get(\"reported_locality\") != OWN:"
+    },
+    {
+      "name": "29 проба не отличает «поверхность пуста» от зелёного — НЕ ИЗМЕРЕНО выдано за ноль",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if surface == 0:\n        return UNMEASURED, (f\"поверхность ПУСТА: ни один пункт §34 не получил вердикта \"",
+      "new": "    if False and surface == 0:\n        return UNMEASURED, (f\"поверхность ПУСТА: ни один пункт §34 не получил вердикта \""
+    },
+    {
+      "name": "30 проба не отличает «отчёт не собран» от измеренного — НЕ ИЗМЕРЕНО слилось бы с «класс пуст»",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if synth_broken.get(\"measured\") is not False or not synth_broken.get(\"reason\"):",
+      "new": "    if False and synth_broken.get(\"measured\") is not False:"
+    }
+  ]
+}
