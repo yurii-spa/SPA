@@ -1,0 +1,164 @@
+{
+ "title": "ADR-1164 KPIREACH — §33 KPI: вердикт доходимости слова носителя ПЕЧАТАЕТ улику, которой получен. Мутации выведены МЕХАНИЧЕСКИ по изменённым байтам: каждый ключ улики · каждая ветвь называния локальности · проводка вердикта · каждое звено новой пробы приёмки",
+ "tests": [
+  "spa_core/tests/test_carrier_word_reaches_owner.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 вердикт зашит: ключ `reach` у двери не читается",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                reach = ev[\"reach\"]",
+   "new": "                reach = True"
+  },
+  {
+   "name": "M02 РЕГРЕССИЯ в класс: мера снова зовёт тонкую обёртку `value_reaches`",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                ev = drc.reach_evidence(word, \"word\", report_text)",
+   "new": "                ev = {\"reach\": drc.value_reaches(word, \"word\", report_text)}"
+  },
+  {
+   "name": "M03 токен улики ВЫБРОШЕН",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "\"token\": ev.get(\"token\"), \"reason\": ev.get(\"reason\"),",
+   "new": "\"token\": None, \"reason\": ev.get(\"reason\"),"
+  },
+  {
+   "name": "M04 причина вердикта ВЫБРОШЕНА",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "\"token\": ev.get(\"token\"), \"reason\": ev.get(\"reason\"),",
+   "new": "\"token\": ev.get(\"token\"), \"reason\": None,"
+  },
+  {
+   "name": "M05 ось вердикта зашита константой вместо ответа двери",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                    \"decided_by\": f\"{ev.get('how')}_axis\", \"how\": ev.get(\"how\"),",
+   "new": "                    \"decided_by\": \"precise_axis\", \"how\": \"precise\","
+  },
+  {
+   "name": "M06 улика локальности вычислена и ВЫБРОШЕНА (ловушка #1311)",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                locality, locality_reason = _named_locality(\n                    ev.get(\"locality\"), ev.get(\"locality_reason\"), ev.get(\"how\"))",
+   "new": "                locality, locality_reason = None, None"
+  },
+  {
+   "name": "M07 называние снято: локальность берётся у двери как есть, безымянный None возможен",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                locality, locality_reason = _named_locality(\n                    ev.get(\"locality\"), ev.get(\"locality_reason\"), ev.get(\"how\"))",
+   "new": "                locality, locality_reason = ev.get(\"locality\"), ev.get(\"locality_reason\")"
+  },
+  {
+   "name": "M08 ПОДМЕНА измеренной причины двери выдуманной подстановкой",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    if locality is not None:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M09 причина, которую дверь не назвала, уезжает безымянным None",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "        return locality, (reason if reason else\n                          f\"дверь локальности причины не назвала (how={how})\")",
+   "new": "        return locality, reason"
+  },
+  {
+   "name": "M10 подстановка не НАЗЫВАЕТ ось, которой вынесен вердикт",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "    return UNMEASURED, (f\"дверь локальности не несёт: вердикт вынесла ось how={how}, и \"",
+   "new": "    return UNMEASURED, (f\"дверь локальности не несёт, и \""
+  },
+  {
+   "name": "M11 отсутствие ярлыка НЕ НАЗВАНО",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "\"at_label\": None, \"at_label_reason\": WORD_HAS_NO_LABEL_REASON,",
+   "new": "\"at_label\": None, \"at_label_reason\": None,"
+  },
+  {
+   "name": "M12 ярлык ВЫДУМАН (docs/37)",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "\"at_label\": None, \"at_label_reason\": WORD_HAS_NO_LABEL_REASON,",
+   "new": "\"at_label\": \"Optimal\", \"at_label_reason\": WORD_HAS_NO_LABEL_REASON,"
+  },
+  {
+   "name": "M13 порог значащих цифр ПЕРЕПЕЧАТАН, а не прочитан у двери",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                    \"significant_digits_floor\": drc.MIN_SIGNIFICANT_DIGITS}",
+   "new": "                    \"significant_digits_floor\": 3}"
+  },
+  {
+   "name": "M14 посадка рендера в токен ВЫДУМАНА",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                    \"token_fit\": ev.get(\"token_fit\"),",
+   "new": "                    \"token_fit\": \"whole\","
+  },
+  {
+   "name": "M15 локальность НАПЕЧАТАННОЙ улики ВЫБРОШЕНА",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                    \"reported_locality\": ev.get(\"reported_locality\"),",
+   "new": "                    \"reported_locality\": None,"
+  },
+  {
+   "name": "M16 посадка НАПЕЧАТАННОЙ улики ВЫБРОШЕНА",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                    \"reported_token_fit\": ev.get(\"reported_token_fit\"),",
+   "new": "                    \"reported_token_fit\": None,"
+  },
+  {
+   "name": "M17 улика не доезжает до записи под читаемым ключом",
+   "file": "spa_core/analytics/portfolio_kpi_census.py",
+   "old": "                rec[\"reach_evidence\"] = {",
+   "new": "                rec[\"_evidence_nobody_reads\"] = {"
+  },
+  {
+   "name": "M18 проба: ВЫБРОШЕННАЯ улика не ловится",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            dropped[key] = \"улика ВЫБРОШЕНА: вердикт есть, reach_evidence отсутствует\"",
+   "new": "            seen[key] = \"улика ВЫБРОШЕНА, но проба молчит\""
+  },
+  {
+   "name": "M19 проба: ось вердикта не проверяется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if not (isinstance(ev.get(\"decided_by\"), str) and ev[\"decided_by\"].strip()):\n            dropped[key] = \"ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО\"",
+   "new": "        if False:\n            dropped[key] = \"ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО\""
+  },
+  {
+   "name": "M20 проба: словарь локальностей не проверяется",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        elif loc not in named:",
+   "new": "        elif False:"
+  },
+  {
+   "name": "M21 проба: локальность без причины проходит",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        elif not (isinstance(why, str) and why.strip()):\n            dropped[key] = f\"локальность {loc!r} названа без причины\"",
+   "new": "        elif False:\n            dropped[key] = f\"локальность {loc!r} названа без причины\""
+  },
+  {
+   "name": "M22 проба: неназванное отсутствие ярлыка проходит",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        elif ev.get(\"at_label\") is None and not (\n                isinstance(ev.get(\"at_label_reason\"), str) and ev[\"at_label_reason\"].strip()):",
+   "new": "        elif False:"
+  },
+  {
+   "name": "M23 проба: «у носителя слова нет» выдаётся за вердикт, а не за НЕ ИЗМЕРЕНО",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if reach.get(\"word\") is None:",
+   "new": "    if False:"
+  },
+  {
+   "name": "M24 проба: ноль вердиктов объявляется ВЫПОЛНЕННЫМ критерием (fail-OPEN)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not verdicts:\n        return UNMEASURED, (f\"ни по одной поверхности рода «готовый текст» вердикта \"",
+   "new": "    if False:\n        return UNMEASURED, (f\"ни по одной поверхности рода «готовый текст» вердикта \""
+  },
+  {
+   "name": "M25 проба: поверхность-ШАБЛОН судится дверью, которой её не спрашивали",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        if rec.get(\"kind\") != pkc.EYE_RENDERED_TEXT:",
+   "new": "        if False:"
+  },
+  {
+   "name": "M26 проба: аргумент принимается — критерий сужается молча",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if arg:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    try:\n        from spa_core.analytics import portfolio_kpi_census as pkc",
+   "new": "    if False:\n        return UNMEASURED, (f\"проба не принимает аргумента (дано {arg!r}): критерий \"\n                            \"назван целиком\")\n    try:\n        from spa_core.analytics import portfolio_kpi_census as pkc"
+  }
+ ]
+}

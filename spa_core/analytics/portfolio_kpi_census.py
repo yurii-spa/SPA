@@ -731,6 +731,35 @@ def _eye_report_text(data_dir: str, now: dt.datetime,
     return f"{head or ''}\n{details or ''}", None
 
 
+#: Ярлыка у ЭТОГО пункта нет ПО ПОСТРОЕНИЮ, и причина названа ОДИН раз: слово носителя
+#: есть фраза, которую отчёт печатает своей строкой, а не число у подписи. Поэтому дверь
+#: доходимости зовётся БЕЗ ярлыка намеренно, локальность улики к точной оси не относится,
+#: и честный ответ о ней — `unmeasured` с причиной ДВЕРИ. Выдумать ярлык значило бы
+#: приписать вердикту улику, которой он не получен (`docs/37`).
+WORD_HAS_NO_LABEL_REASON = (
+    "слово носителя есть фраза отдельной строки, а не число у подписи — ярлыка у этого "
+    "пункта нет, и выдумывать его запрещено (docs/37); дверь позвана БЕЗ ярлыка намеренно")
+
+
+def _named_locality(locality: Optional[str], reason: Optional[str],
+                    how: Optional[str]) -> Tuple[str, str]:
+    """Локальность улики и её ПРИЧИНА — всегда НАЗВАННЫЕ, безымянного ``None`` нет.
+
+    Дверь ``evidence_sites`` несёт локальность и причину сама, и пока несёт — они НЕ
+    ПОДМЕНЯЮТСЯ (урок цикла #1311: когда величина ОДИНАКОВА во всех сценах — а здесь
+    локальность ``unmeasured`` всегда, ярлыка нет по построению, — различающая ось есть её
+    ПРИЧИНА, и подстановка ИЗМЕРЕННОЙ причины выдуманной есть возврат в класс ADR-1161
+    под зелёным набором). Дверь не несёт локальности только там, где вердикт вынесла
+    ДРУГАЯ ось; тогда — и только тогда — подстановка НАЗЫВАЕТ эту ось, потому что
+    безымянный ``None`` был бы четвёртым, неотличимым исходом (инв. #17).
+    """
+    if locality is not None:
+        return locality, (reason if reason else
+                          f"дверь локальности причины не назвала (how={how})")
+    return UNMEASURED, (f"дверь локальности не несёт: вердикт вынесла ось how={how}, и "
+                        f"локальность улики ТОЧНОЙ оси к этому вердикту не применима")
+
+
 def carrier_word_reaches_owner(disc: Dict[str, Any], root: str, data_dir: str,
                                now: dt.datetime, report_reader: Optional[Any] = None,
                                surfaces_declared: Optional[Sequence[Dict[str, str]]] = None
@@ -813,7 +842,33 @@ def carrier_word_reaches_owner(disc: Dict[str, Any], root: str, data_dir: str,
                 continue
             try:
                 from spa_core.analytics import daily_report_census as drc
-                reach = drc.value_reaches(word, "word", report_text)
+                # Улика спрашивается ВМЕСТЕ с вердиктом — дверью `reach_evidence`, а не
+                # обёрткой `value_reaches`, которая ПО ПОСТРОЕНИЮ возвращает только
+                # ['reach'] и выбрасывает всё, чем вердикт получен (ADR-1161, класс «мера
+                # спрашивает дверь доходимости и ВЫБРАСЫВАЕТ улику»). Вердикт от этого не
+                # меняется НИ НА ОДИН БАЙТ, и это КОНТРОЛЬ, а не рассуждение: прежняя мера
+                # объявлена НЕЗАВИСИМО в `test_word_evidence_does_not_move_the_verdict`.
+                ev = drc.reach_evidence(word, "word", report_text)
+                reach = ev["reach"]
+                # Ключи улики читаются ЗДЕСЬ, а не за помощником: передай `ev` целиком —
+                # и перепись класса ADR-1161 честно ответит `dropped` (она меряет ЧТЕНИЕ
+                # ключей у привязки, и один хоп через помощника ей не виден). Замер этого
+                # же цикла: первая редакция правки прятала чтение за дверью переноса, и
+                # прибор назвал её выброшенной уликой — он был прав по мерке.
+                locality, locality_reason = _named_locality(
+                    ev.get("locality"), ev.get("locality_reason"), ev.get("how"))
+                rec["reach_evidence"] = {
+                    "decided_by": f"{ev.get('how')}_axis", "how": ev.get("how"),
+                    "token": ev.get("token"), "reason": ev.get("reason"),
+                    "at_label": None, "at_label_reason": WORD_HAS_NO_LABEL_REASON,
+                    "locality": locality, "locality_reason": locality_reason,
+                    # Посадка рендера в токен к СЛОВЕСНОМУ значению не применима — это
+                    # ответ ДВЕРИ (`None` у словесного рода), а не наша подстановка.
+                    "token_fit": ev.get("token_fit"),
+                    "reported_locality": ev.get("reported_locality"),
+                    "reported_token_fit": ev.get("reported_token_fit"),
+                    # Порог — ЧИСЛО ДВЕРИ, а не перепечатанная константа (инв. #16).
+                    "significant_digits_floor": drc.MIN_SIGNIFICANT_DIGITS}
             except Exception as exc:  # noqa: BLE001
                 rec.update({"outcome": UNMEASURED, "cause": "reach_door_absent",
                             "reason": (f"дверь доходимости не ввезена: "

@@ -1,0 +1,14 @@
+{
+ "title": "ADR-1164 KPIREACH-CENSUS — ожидаемый род известного члена в перечне прибора класса: перечень только УТОЧНЯЕТСЯ, и регрессия обратно в `dropped` обязана краснеть, а не проходить молча",
+ "tests": [
+  "spa_core/tests/test_reach_door_evidence_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "M27 ожидаемый род известного члена возвращён в `dropped` — контроль обязан покраснеть",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "     \"reach_evidence\", \"carrier_word_reaches_owner\", \"read\"),",
+   "new": "     \"reach_evidence\", \"carrier_word_reaches_owner\", \"dropped\"),"
+  }
+ ]
+}

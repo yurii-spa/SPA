@@ -34,7 +34,18 @@ ADR-1155 научил носителя (`cio_brief`) объявлять род �
 * «у носителя слова НЕТ» — отдельная причина НЕ ИЗМЕРЕНО (`carrier_has_no_word`), а не
   вина поверхности: доезжать нечему;
 * дверь берёт готовый текст ЧУЖОЙ дверью (`daily_report_census.live_report_reader`), а
-  доходимость спрашивает ЧУЖИМ `value_reaches` — своей копии ни у той, ни у другой нет;
+  доходимость спрашивает ЧУЖОЙ дверью `reach_evidence` — своей копии ни у той, ни у
+  другой нет;
+* **улика вердикта ДОЕЗЖАЕТ до выдачи, а сам вердикт не сдвинут ни на байт** (ADR-1164,
+  класс ADR-1161): до правки мера звала тонкую обёртку `value_reaches`, которая по
+  построению возвращает только `['reach']`, и ось, токен, причина и локальность
+  вычислялись дверью и выбрасывались. Контроль — НЕЗАВИСИМОЕ объявление прежней меры
+  (`_former_word_reach`) и сверка вердикта И ЕГО ТИПА в каждой сцене;
+* ярлыка у этого пункта НЕТ по построению (слово носителя — фраза отдельной строки, а не
+  число у подписи), поэтому локальность улики честно `unmeasured` ВО ВСЕХ сценах. Значит
+  различающая ось — её ПРИЧИНА, а не значение (урок цикла #1311): причина сверяется
+  ДОСЛОВНО с ответом двери И названной подстрокой, и причины разных исходов обязаны быть
+  РАЗНЫМИ;
 * ПРОВОДКА живого дерева: настоящий отчёт БЕРЁТ объявление носителя по имени, а
   настоящая страница ЧИТАЕТ ключ выдачи. Разойдись это — вернулась бы вторая копия;
 * род числа от доходимости НЕ повышается: нижняя граница, названная нижней границей,
@@ -352,12 +363,20 @@ class TheLiveWiringHoldsInTheNamedTree(unittest.TestCase):
                           f"{rel} перестал читать ключ выдачи — слову нечем приехать")
 
     def test_the_foreign_doors_this_measure_leans_on_still_exist(self):
-        """Прибор чужой двери НЕ копирует. Исчезни она — это НЕ ИЗМЕРЕНО, а не «чисто»."""
+        """Прибор чужой двери НЕ копирует. Исчезни она — это НЕ ИЗМЕРЕНО, а не «чисто».
+
+        Спрашивается ровно та дверь, на которую мера ОПИРАЕТСЯ с ADR-1164 —
+        ``reach_evidence``, а не обёртка ``value_reaches``: исчезни она, и мера получила бы
+        `reach_door_absent`, то есть НЕ ИЗМЕРЕНО с названной причиной.
+        """
         from spa_core.analytics import daily_report_census as drc
         self.assertTrue(callable(getattr(drc, "live_report_reader", None)))
-        self.assertTrue(callable(getattr(drc, "value_reaches", None)))
-        self.assertIs(drc.value_reaches(WORD, "word", f"• {WORD}"), True)
-        self.assertIs(drc.value_reaches(WORD, "word", "• без слова"), False)
+        self.assertTrue(callable(getattr(drc, "reach_evidence", None)))
+        self.assertIs(drc.reach_evidence(WORD, "word", f"• {WORD}")["reach"], True)
+        self.assertIs(drc.reach_evidence(WORD, "word", "• без слова")["reach"], False)
+        # Улика у этой двери ЕСТЬ — иначе переносить было бы нечего и правка ADR-1164
+        # оказалась бы о пустом словаре.
+        self.assertIn("token", drc.reach_evidence(WORD, "word", f"• {WORD}"))
 
 
 class TheMeasureIsWiredIntoTheReport(unittest.TestCase):
@@ -452,6 +471,259 @@ class TheRealReportCarriesTheCarrierWord(unittest.TestCase):
         self.assertIn("0,008 пп", section)
 
 
+def _former_word_reach(word: str, text: str | None):
+    """ПРЕЖНЯЯ мера доходимости, объявленная НЕЗАВИСИМО от правки ADR-1164.
+
+    Это ровно то выражение, которое стояло в мере до правки: тонкая обёртка
+    ``value_reaches``. Объявлена здесь, а не позвана у меры, нарочно — иначе контроль
+    сверял бы правку с самой собой. Сверяется и ЗНАЧЕНИЕ вердикта, и его ТИП: ``False``
+    и ``None`` суть разные исходы (инв. #17), а ``assertEqual`` их не различает.
+    """
+    from spa_core.analytics import daily_report_census as drc
+    return drc.value_reaches(word, "word", text)
+
+
+class TheEvidenceRidesAlongAndTheVerdictDoesNotMove(unittest.TestCase):
+    """ADR-1164: улика ДОЕЗЖАЕТ до выдачи, вердикт не сдвинут НИ НА ОДИН БАЙТ."""
+
+    #: Сцены, на которых сверяется вердикт: доходит · не доходит · не доходит у
+    #: поверхности-второй-копии. Текст — ВХОД, дерево одноразовое.
+    SCENES = {
+        "доходит": (_TAKES_BY_IMPORT, f"шапка\n• {WORD}\nхвост"),
+        "не доходит": (_TAKES_BY_IMPORT, "шапка без слова"),
+        "вторая копия": (_SECOND_COPY, "• Optimal APY — НИЖНЯЯ граница оптимума"),
+        "нечем разобрать": (_UNPARSABLE, "шапка без слова"),
+    }
+
+    def test_word_evidence_does_not_move_the_verdict(self):
+        """Прежняя мера объявлена НЕЗАВИСИМО и совпадает по ЗНАЧЕНИЮ и по ТИПУ."""
+        for name, (surface, text) in self.SCENES.items():
+            with self.subTest(scene=name):
+                root = _tree(**{"surf/eye.py": surface})
+                rec, _ = _one(_SAID, root, _EYE_PY, _reader(text))
+                former = _former_word_reach(WORD, text)
+                now = rec["reach_evidence"]
+                # Вердикт сам в выдаче не лежит отдельным полем — он есть ИСХОД записи,
+                # поэтому сверяется ровно то соответствие, которое мера и объявляет.
+                expected = PK.REACH_REACHES if former is True else (
+                    UNMEASURED if former is None else None)
+                if expected is None:
+                    self.assertIn(rec["outcome"], (PK.REACH_SILENT, UNMEASURED))
+                else:
+                    self.assertEqual(rec["outcome"], expected)
+                self.assertIs(type(former), bool)
+                # Токен улики и вердикт прежней меры согласованы: токен есть ТОГДА И
+                # ТОЛЬКО ТОГДА, когда прежняя мера сказала `True`.
+                self.assertIs(now["token"] is not None, former)
+
+    def test_the_evidence_rides_into_the_record_of_the_rendered_surface(self):
+        """Все ключи улики ДОЕЗЖАЮТ, и ни один не безымянный `None` (инв. #17)."""
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader(f"• {WORD}"))
+        ev = rec["reach_evidence"]
+        self.assertEqual(set(ev), {"decided_by", "how", "token", "reason", "at_label",
+                                   "at_label_reason", "locality", "locality_reason",
+                                   "token_fit", "reported_locality",
+                                   "reported_token_fit", "significant_digits_floor"})
+        self.assertEqual((ev["how"], ev["decided_by"]), ("precise", "precise_axis"))
+        self.assertEqual(ev["token"], WORD)
+        self.assertEqual(ev["locality"], UNMEASURED)
+        self.assertIsNotNone(ev["locality_reason"])
+        self.assertIsNotNone(ev["at_label_reason"])
+        # Причина отсутствия ярлыка — ОДНА константа модуля, а не вторая копия текста:
+        # два набранных объявления разошлись бы молча (класс «одно имя — один объект»).
+        self.assertEqual(ev["at_label_reason"], PK.WORD_HAS_NO_LABEL_REASON)
+
+    def test_a_silent_surface_carries_the_evidence_too(self):
+        """ОБРАТНАЯ половина: улика едет и у измеренного «не доходит», а не только у
+        «доходит». Иначе читатель узнавал бы ЧЕМ получен лишь удобный вердикт."""
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader("шапка без слова"))
+        ev = rec["reach_evidence"]
+        self.assertEqual(rec["outcome"], PK.REACH_SILENT)
+        self.assertIsNone(ev["token"])
+        self.assertIn("не найден", ev["reason"])
+
+    def test_word_reach_evidence_reason_comes_from_the_door_not_from_a_substitute(self):
+        """РАЗЛИЧАЮЩАЯ сцена: причина ДОЕЗЖАЕТ от двери, а не подставлена мерой.
+
+        Зачем отдельной сценой (урок цикла #1311, заказ G1123 п. 2): когда величина
+        ОДИНАКОВА во всех сценах, различающая ось — её ПРИЧИНА, а не значение. Здесь
+        ``locality`` есть ``unmeasured`` В КАЖДОЙ сцене — ярлыка у этого пункта нет по
+        построению, ``own``/``foreign`` недостижимы, — поэтому мутация «улика вычислена и
+        ВЫБРОШЕНА» (``locality, locality_reason = None, None``) не двигает ни вердикта, ни
+        значения локальности и выглядела бы эквивалентной. Отличается РОВНО причина:
+        дверь называет ИЗМЕРЕННУЮ («ярлык пункта не назван…»), а подстановка меры — свою
+        («вердикт вынесла ось how=…»). Сцена, проверявшая лишь «причина непуста»,
+        пропускала подмену измеренной причины выдуманной — возврат в класс ADR-1161 под
+        зелёным набором.
+        """
+        from spa_core.analytics import daily_report_census as drc
+        text_hit, text_miss = f"• {WORD}", "шапка без слова"
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        hit, _ = _one(_SAID, root, _EYE_PY, _reader(text_hit))
+        miss, _ = _one(_SAID, root, _EYE_PY, _reader(text_miss))
+        # Причина локальности ДОСЛОВНО равна ответу двери (утверждение о ПЕРЕНОСЕ) И
+        # названа подстрокой (утверждение о том, ЧЬЯ она).
+        at_door = drc.evidence_sites(WORD, "word", None, text_hit)
+        self.assertEqual(hit["reach_evidence"]["locality_reason"], at_door["reason"])
+        self.assertIn("ярлык пункта не назван", hit["reach_evidence"]["locality_reason"])
+        self.assertNotIn("how=", hit["reach_evidence"]["locality_reason"])
+        # Причина ВЕРДИКТА тоже от двери — и у разных исходов она РАЗНАЯ.
+        for rec, text in ((hit, text_hit), (miss, text_miss)):
+            self.assertEqual(rec["reach_evidence"]["reason"],
+                             drc.reach_evidence(WORD, "word", text)["reason"])
+        self.assertNotEqual(hit["reach_evidence"]["reason"],
+                            miss["reach_evidence"]["reason"])
+        self.assertIn("найден в видимом тексте", hit["reach_evidence"]["reason"])
+        self.assertIn("не найден", miss["reach_evidence"]["reason"])
+
+    def test_the_substitution_names_the_axis_when_the_door_carries_no_locality(self):
+        """ТРЕТИЙ исход: дверь локальности не несёт ВОВСЕ (вердикт вынесла другая ось) ⇒
+        подстановка НАЗЫВАЕТ эту ось, а безымянного `None` в выдаче нет (инв. #17).
+
+        Дверь называния подаётся НАПРЯМУЮ намеренно: на словесном роде ось привязки
+        недостижима по построению (``renderings`` всегда даёт одну форму для непустой
+        строки), и сцена через ``carrier_word_reaches_owner`` этой ветки не достала бы ни
+        одним входом — «не достать» и «работает» неразличимы без прямого зова.
+        """
+        loc, why = PK._named_locality(None, None, "anchored")
+        self.assertEqual(loc, UNMEASURED)
+        self.assertIn("how=anchored", why)
+        # И ОБРАТНАЯ половина: причина двери, когда дверь её несёт, НЕ подменяется —
+        # ни значение, ни причина не трогаются ни одним байтом.
+        loc2, why2 = PK._named_locality(UNMEASURED, "причина ДВЕРИ", "precise")
+        self.assertEqual((loc2, why2), (UNMEASURED, "причина ДВЕРИ"))
+        self.assertNotIn("how=", why2)
+        # ТРЕТИЙ, отличимый случай: локальность есть, а причины дверь не назвала —
+        # безымянного `None` в выдаче всё равно нет (инв. #17).
+        loc3, why3 = PK._named_locality(UNMEASURED, None, "precise")
+        self.assertEqual(loc3, UNMEASURED)
+        self.assertIn("причины не назвала", why3)
+        self.assertEqual(len({why, why2, why3}), 3)
+
+    def test_the_absent_label_is_said_not_invented(self):
+        """Ярлыка нет — и это СКАЗАНО (`docs/37`), а не выдумано и не замолчано."""
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader(f"• {WORD}"))
+        ev = rec["reach_evidence"]
+        self.assertIsNone(ev["at_label"])
+        self.assertIn("ярлыка у этого пункта нет", ev["at_label_reason"])
+        self.assertIn("docs/37", ev["at_label_reason"])
+
+    def test_the_verdict_axis_is_read_from_the_door_not_hardwired(self):
+        """РАЗЛИЧАЮЩАЯ сцена на ПРОВОДКУ оси вердикта.
+
+        Зачем сцена синтетическая (замер цикла #1312, прогон №1): у СЛОВЕСНОГО рода ось
+        вердикта ровно одна — ``renderings`` даёт непустой перечень для любой непустой
+        строки, поэтому дверь всегда отвечает ``how="precise"``, а ``anchored`` недостижим
+        по построению. Мутация «ось зашита константой ``precise``» поэтому ВЫЖИЛА и
+        выглядела эквивалентной: ни один вердикт и ни одно значение не менялись. Различить
+        можно только ДВЕРЬ: дай ей ответить ДРУГОЙ осью — и зашитая константа соврёт.
+
+        Дверь подменяется ЕДИНСТВЕННЫМ установщиком с возвратом (`unittest.mock.patch` +
+        ``addCleanup``): подмена, пережившая сцену, заглушила бы контроль у СОСЕДА по
+        процессу (`.claude/rules/deployment.md`, § «СОСЕД ПО ПРОЦЕССУ»).
+        """
+        from unittest import mock
+        from spa_core.analytics import daily_report_census as drc
+        p = mock.patch.object(drc, "reach_evidence", lambda *a, **kw: {
+            "reach": True, "how": "anchored", "token": "у ярлыка",
+            "reason": "привязка к ярлыку", "locality": UNMEASURED,
+            "locality_reason": "причина ДВЕРИ", "token_fit": None,
+            "reported_locality": UNMEASURED, "reported_token_fit": None})
+        p.start()
+        self.addCleanup(p.stop)
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader("шапка"))
+        ev = rec["reach_evidence"]
+        self.assertEqual((ev["how"], ev["decided_by"]), ("anchored", "anchored_axis"))
+        self.assertEqual(ev["token"], "у ярлыка")
+
+    def test_a_door_that_carries_no_locality_is_still_named_at_the_call_site(self):
+        """РАЗЛИЧАЮЩАЯ сцена на ПРОВОДКУ называния третьего исхода.
+
+        Зачем сцена синтетическая (замер цикла #1312, прогон №1): у словесного рода дверь
+        локальность несёт ВСЕГДА, поэтому мутация «называние снято — берём у двери как
+        есть» ВЫЖИЛА: безымянного ``None`` сегодня не возникает ни при одном входе. Прямой
+        зов ``_named_locality`` эту мутацию не трогает вовсе — он проверяет ДВЕРЬ, а
+        мутация рвёт ПРОВОДКУ к ней. Различает только дверь, НЕ несущая локальности.
+        """
+        from unittest import mock
+        from spa_core.analytics import daily_report_census as drc
+        p = mock.patch.object(drc, "reach_evidence", lambda *a, **kw: {
+            "reach": False, "how": "anchored", "reason": "у ярлыка числа нет"})
+        p.start()
+        self.addCleanup(p.stop)
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader("шапка"))
+        ev = rec["reach_evidence"]
+        self.assertEqual(ev["locality"], UNMEASURED)
+        self.assertIn("how=anchored", ev["locality_reason"])
+        self.assertIsNotNone(ev["locality_reason"])
+
+    def test_every_evidence_key_is_carried_from_the_door_verbatim(self):
+        """РАЗЛИЧАЮЩАЯ сцена на КАЖДЫЙ ключ улики: перенос, а не подстановка.
+
+        Зачем сцена синтетическая (замер цикла #1312, прогон №1). У словесного рода часть
+        ключей двери постоянна ПО ПОСТРОЕНИЮ: ``token_fit`` всегда ``None`` (посадка
+        рендера в токен к слову не применима), ``reported_locality`` всегда
+        ``unmeasured``, ``reported_token_fit`` всегда ``None`` — ярлыка нет, своих
+        вхождений не бывает. Поэтому мутации «значение ВЫДУМАНО» и «значение ВЫБРОШЕНО»
+        на живых входах ВЫЖИЛИ: ни один вердикт и ни одна напечатанная величина не
+        менялись. Различает только дверь, отвечающая ДРУГИМИ значениями, — и тогда
+        подстановка соврёт, а перенос скажет ровно то, что дверь измерила.
+        """
+        from unittest import mock
+        from spa_core.analytics import daily_report_census as drc
+        answer = {"reach": True, "how": "precise", "token": "ТОКЕН ДВЕРИ",
+                  "reason": "причина ВЕРДИКТА от двери", "locality": "own",
+                  "locality_reason": "причина ЛОКАЛЬНОСТИ от двери",
+                  "token_fit": "partial", "reported_locality": "foreign",
+                  "reported_token_fit": "whole"}
+        p = mock.patch.object(drc, "reach_evidence", lambda *a, **kw: dict(answer))
+        p.start()
+        self.addCleanup(p.stop)
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader("шапка"))
+        ev = rec["reach_evidence"]
+        for key in ("token", "reason", "locality", "locality_reason", "token_fit",
+                    "reported_locality", "reported_token_fit"):
+            with self.subTest(key=key):
+                self.assertEqual(ev[key], answer[key])
+        # ПРЕДПОСЫЛКА сцены НАЗВАНА и ИЗМЕРЕНА: ни одно подставленное значение не совпадает
+        # с тем, что дверь даёт на ЖИВОМ входе, — иначе сцена не различала бы перенос от
+        # подстановки и была бы зелена при любой из них.
+        p.stop()
+        self.addCleanup(lambda: None)                 # снятие уже состоялось
+        live = drc.reach_evidence(WORD, "word", f"• {WORD}")
+        for key in ("token", "locality", "token_fit", "reported_locality",
+                    "reported_token_fit"):
+            with self.subTest(precondition=key):
+                self.assertNotEqual(live.get(key), answer[key])
+
+    def test_the_significant_digits_floor_is_read_from_the_door_not_retyped(self):
+        """Порог значащих цифр — ЧИСЛО ДВЕРИ, а не перепечатанная константа (инв. #16:
+        порог не трогается, и мера о нём не спорит).
+
+        РАЗЛИЧАЮЩАЯ половина: порог двери сдвигается, и запись обязана ПОЙТИ ЗА НИМ.
+        Без неё мутация «порог перепечатан литералом 3» выживала — сегодняшнее значение
+        двери и есть 3, и равенство выполнялось у обоих (замер прогона №1).
+        """
+        from unittest import mock
+        from spa_core.analytics import daily_report_census as drc
+        root = _tree(**{"surf/eye.py": _TAKES_BY_IMPORT})
+        rec, _ = _one(_SAID, root, _EYE_PY, _reader(f"• {WORD}"))
+        self.assertEqual(rec["reach_evidence"]["significant_digits_floor"],
+                         drc.MIN_SIGNIFICANT_DIGITS)
+        moved = drc.MIN_SIGNIFICANT_DIGITS + 4
+        p = mock.patch.object(drc, "MIN_SIGNIFICANT_DIGITS", moved)
+        p.start()
+        self.addCleanup(p.stop)
+        rec2, _ = _one(_SAID, root, _EYE_PY, _reader(f"• {WORD}"))
+        self.assertEqual(rec2["reach_evidence"]["significant_digits_floor"], moved)
+
+
 class ReachDoesNotPromoteTheNumberKind(unittest.TestCase):
     """Ложного усиления нет: граница, названная границей, оптимумом не становится."""
 
@@ -470,3 +742,148 @@ class ReachDoesNotPromoteTheNumberKind(unittest.TestCase):
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+# ───── проба `kpi_word_reach_evidence_is_named` — контроль в ОБЕ стороны ──────
+# Правило `.claude/rules/acceptance.md` п. 3: новая проба регистрируется ТОЛЬКО с
+# тестом, где она зелена на ЦЕЛОМ контуре и красна на КАЖДОМ порванном звене — с
+# названным звеном. Прибор здесь настоящий, дерево одноразовое, читатель готового
+# текста ИНЪЕКТИРОВАН (единственный установщик с возвратом — `monkeypatch`,
+# `.claude/rules/deployment.md` § «СОСЕД ПО ПРОЦЕССУ»).
+EV_PROBE = "kpi_word_reach_evidence_is_named"
+
+#: Носитель в одноразовом дереве говорит слово объявленной формой. Без него дерево
+#: честно отвечает «у носителя слова нет» — и проба обязана быть НЕ ИЗМЕРЕНА.
+_PROBE_CARRIER = (f'OWNER_OPTIMUM_BOUND = "{WORD}"\n\n\n'
+                  'def _owner_numbers(rec: dict) -> dict:\n'
+                  '    return {"optimum_bound": OWNER_OPTIMUM_BOUND}\n')
+
+
+def _probe_tree(surface: str = _TAKES_BY_IMPORT, carrier: str | None = _PROBE_CARRIER) -> str:
+    files = {PK.OWNER_EYE_SURFACES[0]["rel"]: surface,
+             PK.OWNER_EYE_SURFACES[1]["rel"]: _TEMPLATE_READS_KEY}
+    if carrier is not None:
+        files[PK.CARRIER_MODULE_REL] = carrier
+    return _tree(**files)
+
+
+def _ask_probe(root: str):
+    from spa_core.monitoring import card_acceptance as CA
+    return CA.run_probe(EV_PROBE, data_dir=os.path.join(root, "data"))
+
+
+def _inject_report(monkeypatch, text: str | None, why: str | None = None):
+    """Читатель готового текста — ВХОД пробы через ЕДИНСТВЕННУЮ чужую дверь."""
+    from spa_core.analytics import daily_report_census as drc
+    monkeypatch.setattr(drc, "live_report_reader", lambda _d, _n: (text, "", {}, why))
+
+
+def _break_evidence(monkeypatch, mutate):
+    """Рвёт ОДНО звено контура: выдача НАСТОЯЩЕЙ меры §33 правится на выходе."""
+    orig = PK.carrier_word_reaches_owner
+
+    def patched(*a, **kw):
+        out = orig(*a, **kw)
+        for rec in (out.get("surfaces") or {}).values():
+            if isinstance(rec.get("reach_evidence"), dict):
+                rec["reach_evidence"] = mutate(dict(rec["reach_evidence"]))
+        return out
+
+    monkeypatch.setattr(PK, "carrier_word_reaches_owner", patched)
+
+
+def test_kpi_ev_probe_is_green_on_the_whole_contour(monkeypatch):
+    _inject_report(monkeypatch, f"шапка\n• {WORD}\nхвост")
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "satisfied", why
+    assert "morning_report" in why and "precise_axis" in why
+    # Поверхность-ШАБЛОН пропущена с НАЗВАННОЙ причиной, а не молча выпала из счёта.
+    assert "key_consumer" in why
+
+
+def test_kpi_ev_probe_is_green_on_a_measured_no_reach_too(monkeypatch):
+    """ОБРАТНАЯ половина зелёного: вердикт «не доходит» — тоже вердикт, и улика у него
+    обязана быть названа. Роняй пробу на нём — и она мерила бы доходимость, а не улику."""
+    _inject_report(monkeypatch, "шапка без слова")
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "satisfied", why
+
+
+def test_kpi_ev_probe_reddens_when_the_evidence_is_dropped(monkeypatch):
+    """ЗВЕНО: улика ВЫБРОШЕНА — дословное состояние ДО починки (обёртка `value_reaches`
+    возвращала только вердикт)."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    _break_evidence(monkeypatch, lambda _ev: None)
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "not_satisfied", why
+    assert "ВЫБРОШЕНА" in why and "morning_report" in why
+
+
+def test_kpi_ev_probe_reddens_when_the_verdict_axis_is_not_named(monkeypatch):
+    """ЗВЕНО: `decided_by` не назван — ЧЕМ получен вердикт, остаётся неизвестным."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    _break_evidence(monkeypatch, lambda ev: {**ev, "decided_by": "  "})
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "not_satisfied", why
+    assert "decided_by" in why
+
+
+def test_kpi_ev_probe_reddens_on_a_locality_outside_the_dictionary(monkeypatch):
+    """ЗВЕНО: локальность названа словом не из объявленного словаря."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    _break_evidence(monkeypatch, lambda ev: {**ev, "locality": "наверное своя"})
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "not_satisfied", why
+    assert "не из словаря" in why
+
+
+def test_kpi_ev_probe_reddens_on_a_locality_without_a_reason(monkeypatch):
+    """ЗВЕНО: локальность есть, причины нет — «не измерено» стало бы неотличимо от ответа.
+
+    Это же звено ловит мутацию «улика вычислена и ВЫБРОШЕНА» на локальности: значение
+    остаётся `unmeasured` во всех сценах, различает ПРИЧИНА (урок #1311)."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    _break_evidence(monkeypatch, lambda ev: {**ev, "locality_reason": "   "})
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "not_satisfied", why
+    assert "без причины" in why
+
+
+def test_kpi_ev_probe_reddens_when_the_absent_label_is_not_named(monkeypatch):
+    """ЗВЕНО: ярлыка нет, и это НЕ СКАЗАНО — молчание выдаётся за ответ (`docs/37`)."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    _break_evidence(monkeypatch, lambda ev: {**ev, "at_label_reason": None})
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == "not_satisfied", why
+    assert "НЕ НАЗВАНО" in why
+
+
+def test_kpi_ev_probe_is_unmeasured_when_the_carrier_has_no_word(monkeypatch):
+    """ЗВЕНО: носителя в дереве нет ⇒ доезжать нечему ⇒ НЕ ИЗМЕРЕНО с причиной,
+    а НЕ `not_satisfied`: обвинять поверхность в молчании о том, чего ей не давали,
+    значило бы выдать отсутствие вопроса за отрицательный ответ (инв. #17)."""
+    _inject_report(monkeypatch, f"• {WORD}")
+    verdict, why = _ask_probe(_probe_tree(carrier=None))
+    assert verdict == UNMEASURED, why
+    assert "доезжать нечему" in why
+
+
+def test_kpi_ev_probe_is_unmeasured_when_the_report_did_not_build(monkeypatch):
+    """ЗВЕНО: отчёт не собрался — причина ЧУЖАЯ, и вердикта доходимости нет ни одного."""
+    _inject_report(monkeypatch, None, "сборщик отчёта упал: KeyError")
+    verdict, why = _ask_probe(_probe_tree())
+    assert verdict == UNMEASURED, why
+    assert "вердикта доходимости нет" in why
+
+
+def test_kpi_ev_probe_refuses_an_argument():
+    """Критерий назван ЦЕЛИКОМ: аргумент пробы сузил бы его молча."""
+    from spa_core.monitoring import card_acceptance as CA
+    # Реестр отвергает аргумент уже СНАРУЖИ — и это первый из двух рубежей.
+    outer_verdict, outer_why = CA.run_probe(f"{EV_PROBE}:что-нибудь")
+    assert outer_verdict == UNMEASURED, outer_why
+    # Второй рубеж — у самой пробы: позови её напрямую, и она откажет СВОЕЙ причиной,
+    # а не измерит критерий по кусочку. Один рубеж без другого оставил бы дверь открытой.
+    inner_verdict, inner_why = CA.PROBES[EV_PROBE]("что-нибудь")
+    assert inner_verdict == UNMEASURED, inner_why
+    assert "не принимает аргумента" in inner_why

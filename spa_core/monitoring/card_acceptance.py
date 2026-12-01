@@ -22286,6 +22286,99 @@ def _probe_paper_apy_reach_evidence_is_named(
                        f"{localities}")
 
 
+def _probe_kpi_word_reach_evidence_is_named(
+        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
+    """ADR-1164, заказ G1123 п. 1: у КАЖДОГО вердикта доходимости слова носителя до ГЛАЗ
+    владельца (§33 KPI) НАЗВАНА улика — чем вердикт получен и что про её локальность
+    известно.
+
+    Зачем отдельная проба. ``carrier_word_reaches_owner`` (ADR-1156) мерит, ДОЕЗЖАЕТ ли
+    слово носителя о нижней границе до поверхностей, которые владелец читает. Чем именно
+    вердикт получен, она до этой правки не говорила: мера звала тонкую обёртку
+    ``value_reaches``, возвращающую только ``['reach']``, и ось, токен, причина и
+    локальность вычислялись дверью и ВЫБРАСЫВАЛИСЬ (класс ADR-1161, измерен #1308:
+    предмет 6, из них ТРИ — живые поверхности владельца; это одна из них).
+
+    Меряется ИСХОДОМ по прибору §33 (``portfolio_kpi_census.run``) на живом каталоге
+    данных, ничего не пишется (``write=False``). Проба судит ровно одно — названа ли улика
+    у ВЫНЕСЕННОГО вердикта; доезжает ли слово и ВЕРНО ли оно — другие вопросы, и ответом
+    этой пробы они не становятся.
+
+    Три исхода (инв. #17):
+
+    * прибор не ввезён · у носителя слова НЕТ (доезжать нечему) · ни одной поверхности
+      рода «готовый текст» ⇒ ``unmeasured`` с названной причиной;
+    * вердикт вынесен, а улики НЕТ ВОВСЕ · ось вердикта не названа · локальность не из
+      объявленного словаря · локальность без причины · отсутствие ярлыка не названо ⇒
+      ``not_satisfied``, и поверхности названы поимённо;
+    * у каждого вынесенного вердикта улика названа ⇒ ``satisfied``.
+
+    ``unmeasured``-локальность пробу НЕ роняет намеренно: ярлыка у этого пункта нет ПО
+    ПОСТРОЕНИЮ (слово носителя — фраза отдельной строки, а не число у подписи), и
+    требовать ``own`` значило бы требовать выдумать ярлык (``docs/37``). Проба мерит, что
+    про улику СКАЗАНО, а не что она своя.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        from spa_core.analytics import portfolio_kpi_census as pkc
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор §33 не импортирован: {type(exc).__name__}: {exc}"
+    for door in ("run", "carrier_word_reaches_owner", "EYE_RENDERED_TEXT",
+                 "REACH_REACHES", "REACH_SILENT"):
+        if not hasattr(pkc, door):
+            return UNMEASURED, f"прибор §33 не несёт двери `{door}` — НЕ ИЗМЕРЕНО"
+    base = data_dir or os.path.join(REPO_ROOT, "data")
+    root = os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT
+    doc = pkc.run(root=root, data_dir=base,
+                  card_path=os.path.join(root, pkc.CARD_REL), write=False)
+    reach = doc.get("bound_word_reach")
+    if not isinstance(reach, dict):
+        return UNMEASURED, "прибор §33 не вернул замера доходимости слова — НЕ ИЗМЕРЕНО"
+    if reach.get("word") is None:
+        return UNMEASURED, (f"у носителя слова нет (носитель: {reach.get('carrier_outcome')}) "
+                            f"— доезжать нечему, улику спрашивать не у чего")
+    named = {"own", "foreign", UNMEASURED}
+    verdicts, dropped, seen = 0, {}, {}
+    skipped = {}
+    for key, rec in (reach.get("surfaces") or {}).items():
+        if rec.get("kind") != pkc.EYE_RENDERED_TEXT:
+            # Поверхность-ШАБЛОН спрашивается КЛЮЧОМ выдачи, а не значением: двери
+            # доходимости там не зовут вовсе, и требовать у неё улику значило бы
+            # требовать ответа у вопроса, который не задавался.
+            skipped[key] = rec.get("kind")
+            continue
+        if rec.get("outcome") not in (pkc.REACH_REACHES, pkc.REACH_SILENT):
+            skipped[key] = f"{rec.get('outcome')}/{rec.get('cause')}"
+            continue
+        verdicts += 1
+        ev = rec.get("reach_evidence")
+        if not isinstance(ev, dict):
+            dropped[key] = "улика ВЫБРОШЕНА: вердикт есть, reach_evidence отсутствует"
+            continue
+        loc, why = ev.get("locality"), ev.get("locality_reason")
+        if not (isinstance(ev.get("decided_by"), str) and ev["decided_by"].strip()):
+            dropped[key] = "ось вердикта (decided_by) не названа — чем получен, НЕ ИЗМЕРЕНО"
+        elif loc not in named:
+            dropped[key] = f"локальность улики не из словаря {sorted(named)}: {loc!r}"
+        elif not (isinstance(why, str) and why.strip()):
+            dropped[key] = f"локальность {loc!r} названа без причины"
+        elif ev.get("at_label") is None and not (
+                isinstance(ev.get("at_label_reason"), str) and ev["at_label_reason"].strip()):
+            dropped[key] = "ярлыка нет, и это НЕ НАЗВАНО — молчание выдаётся за ответ"
+        else:
+            seen[key] = f"{loc}/{ev['decided_by']}"
+    if not verdicts:
+        return UNMEASURED, (f"ни по одной поверхности рода «готовый текст» вердикта "
+                            f"доходимости нет — НЕ ИЗМЕРЕНО; пропущено: {skipped}")
+    if dropped:
+        return NOT_SATISFIED, (f"вердиктов доходимости {verdicts}, улика НЕ НАЗВАНА у "
+                               f"{len(dropped)}: {dropped}")
+    return SATISFIED, (f"у всех {verdicts} вердиктов доходимости §33 улика НАЗВАНА: "
+                       f"{seen}; пропущено (вопрос не задавался): {skipped}")
+
+
 def _probe_owner_main_screen_is_owner_first(
         arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
     """Критерий §36 приказа владельца «Portfolio CIO» (ADR-982): на ОСНОВНОМ экране владельца
@@ -27244,6 +27337,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_paper_apy_quantities_defined_and_distinct,
     "paper_apy_reach_evidence_is_named":
         _probe_paper_apy_reach_evidence_is_named,
+    "kpi_word_reach_evidence_is_named":
+        _probe_kpi_word_reach_evidence_is_named,
     "owner_main_screen_is_owner_first":
         _probe_owner_main_screen_is_owner_first,
     "owner_scenes_pass_and_discriminate":
