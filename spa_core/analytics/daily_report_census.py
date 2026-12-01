@@ -43,6 +43,19 @@ ADR-488 нашёл, что журнал нёс все три числа, сло�
 («4,01» / «4.01» / «55,000»), а не слово «Yield gap». Сборщик — ВХОД (``reader=``), по
 умолчанию живой; сцена батареи подаёт своего читателя для контроля в обе стороны.
 
+🪤 ВТОРАЯ ЛОВУШКА, И ОНА У САМОЙ ДВЕРИ (ADR-1159, цикл #1306)
+=============================================================
+Порог «≥3 значащих цифры» первой оси необходим ровно потому, что она ищет ПОДСТРОКУ по
+всему тексту: «36» или «0» совпали бы с чем угодно. Но у двух пунктов §34 рендера с такой
+точностью нет ВОВСЕ — ``Switching cost`` = 36,00 $ и ``Yield gap`` = 0,008 пп, — и мера
+отвечала «НЕ ИЗМЕРЕНО» о числах, которые владелец читает каждое утро («• Switching cost:
+36,00 $»). Это свойство ДВЕРИ, а не производителя, и понижать порог запрещено (инв. #16).
+Поэтому у оси читателя ДВЕ половины: точный рендер по всему тексту (прежняя, не тронутая
+ни байтом) и ПРИВЯЗКА к ярлыку пункта со сверкой РАВЕНСТВА на напечатанной точности
+(``anchored_reach``). Равенство — утверждение, а не совпадение, поэтому второго порога
+нет и не вводится. Привязка спрашивается ТОЛЬКО там, где точная ось отвечала «не
+измерено»; поставь её первой — и правка стала бы сдвигом ворот.
+
 Что прибор НЕ делает
 ====================
 Только ЧИТАЕТ (``applied=False``): отчёт не отправляет, запись, дайджест, очередь событий и
@@ -435,33 +448,181 @@ def renderings(value: object, value_kind: str) -> List[str]:
     return uniq
 
 
-def value_reaches(value: object, value_kind: str, text: str) -> Optional[bool]:
-    """Доходит ли ЗНАЧЕНИЕ до текста. ``None`` — рендера с достаточной точностью нет
-    (например 0.43 → две значащие цифры), то есть доходимость НЕ ИЗМЕРЕНА, не «нет»."""
+#: Разделители тысяч, которые писатель печатает владельцу: узкий пробел — RU-форма
+#: ``renderings``, неразрывный — наследие прежних шаблонов, обычный — EN-форма.
+#: Перечень НАЗВАН, а не угадан шаблоном ``\s``: широкий класс съел бы перевод строки
+#: и склеил числа ДВУХ пунктов в один токен, то есть привязка к ярлыку перестала бы
+#: быть привязкой.
+_GROUP_SPACES = "\u2009\u00a0 "
+
+#: Числовой токен ВИДИМОГО текста. Начало — не за словесным символом, и это НЕСУЩЕЕ:
+#: иначе «3» из ``aave_v3`` в строке «aave_v3 15 000,00 $» открыла бы жадный токен
+#: «3 15 000,00», проглотив настоящее число пункта, и ответ ушёл бы в сторону
+#: «не доходит» — ровно та ошибка, против которой вся эта ось написана.
+_NUMBER_TOKEN_RE = re.compile(r"(?<!\w)\d(?:[\d" + _GROUP_SPACES + r",.]*\d)?")
+
+
+def _token_readings(token: str) -> List[Tuple[float, int]]:
+    """Как напечатанный токен ЧИТАЕТСЯ человеком: ``(значение, знаков после запятой)``.
+
+    Две конвенции живут в одном отчёте рядом: RU («0,008» — восемь тысячных, «15 000,00»
+    — пятнадцать тысяч) и EN («15,000.00» — то же число). Токен разбирается в ОБЕИХ, и
+    это не угадывание: ниже сверяется РАВЕНСТВО с числом носителя на НАПЕЧАТАННОЙ
+    точности, поэтому чтение, которое равенства не даёт, отваливается само. Неразобранный
+    токен даёт ПУСТОЙ список — «не прочитали» остаётся отличимо от «прочитали нуль»
+    (инв. #17)."""
+    out: List[Tuple[float, int]] = []
+    bare = token
+    for ch in _GROUP_SPACES:
+        bare = bare.replace(ch, "")
+    for sep, group in ((".", ","), (",", ".")):       # EN: дробная точка · RU: дробная запятая
+        if not _groups_well_formed(bare, group):
+            continue
+        s = bare.replace(group, "")
+        if not s or s.count(sep) > 1 or s.endswith(sep) or s.startswith(sep):
+            continue
+        whole, _, frac = s.partition(sep)
+        if not whole.isdigit() or (frac and not frac.isdigit()):
+            continue
+        try:
+            out.append((float(whole + ("." + frac if frac else "")), len(frac)))
+        except ValueError:                             # pragma: no cover — защита разбора
+            continue
+    return out
+
+
+def _groups_well_formed(token: str, group: str) -> bool:
+    """Правда ли ``group`` в этом токене — разделитель ТЫСЯЧ: группы 1…3 и далее ровно 3.
+
+    Без этой проверки чтение выдумывает число: «1.2.3» под RU-конвенцией (точка —
+    тысячи) прочлось бы как 123, то есть неразобранный токен превратился бы в ответ.
+    Третий исход обязан остаться третьим (инв. #17): не прочитали ⇒ чтения НЕТ."""
+    if group not in token:
+        return True
+    parts = token.split(group)
+    if not parts[0] or not parts[0].isdigit() or not 1 <= len(parts[0]) <= 3:
+        return False
+    return all(len(p) >= 3 and p[:3].isdigit() for p in parts[1:])
+
+
+def anchored_reach(value: object, label: Optional[str], text: Optional[str]) -> Dict[str, Any]:
+    """Доходимость числа, ПРИВЯЗАННАЯ к ярлыку пункта, — и сверяется РАВЕНСТВО, а не
+    вхождение подстроки.
+
+    Зачем вторая ось. Первая (``renderings``) ищет подстроку по всему тексту и поэтому
+    обязана требовать ≥``MIN_SIGNIFICANT_DIGITS`` значащих цифр: «36» или «0» совпали бы
+    с чем угодно, и совпадение не было бы уликой. У двух пунктов §34 рендера с такой
+    точностью нет ВОВСЕ — ``Switching cost`` = 36,00 $ (две цифры) и ``Yield gap`` =
+    0,008 пп (одна), — и мера честно отвечала «НЕ ИЗМЕРЕНО» о числах, которые владелец
+    читает каждое утро («• Switching cost: 36,00 $», «• Yield gap: 0,008 пп»). Это
+    свойство ДВЕРИ, а не производителя: порог первой оси тут не при чём, и понижать его
+    запрещено (инв. #16) — он защищает ровно от случайного совпадения.
+
+    Привязка снимает случайность без порога: ярлык пункта НАЗЫВАЕТ, кому принадлежит
+    число, стоящее рядом, а сверяется равенство значения носителя и напечатанного токена
+    НА ТОЙ ТОЧНОСТИ, с которой токен напечатан (``0,008`` ⇒ три знака ⇒ 0.008145 → 0.008).
+    Равенство — утверждение, а не совпадение, поэтому второй порог не нужен и не вводится.
+
+    Три исхода различимы (инв. #17): число у ярлыка НАЙДЕНО · ярлык есть, равного числа у
+    него НЕТ (это «не доходит», измеренное) · ярлыка в видимом тексте нет — привязать
+    нечем, и это НЕ ИЗМЕРЕНО с названной причиной, а не «нет».
+
+    Дверь только ЧИТАЕТ и не судит, ВЕРНО ли число: она отвечает «видит ли это владелец».
+    Знак не сверяется (сравнивается модуль) — печатное «−15 000,00 $» несёт направление
+    словом/стрелкой, и это другой вопрос.
+    """
+    if text is None:
+        return {"reach": None, "how": "anchored", "reason": "отчёт не собран"}
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return {"reach": None, "how": "anchored",
+                "reason": f"значение {_short(value)} не число — привязывать к ярлыку нечего"}
+    if not label:
+        return {"reach": None, "how": "anchored",
+                "reason": "ярлык пункта не назван — привязать нечем"}
+    lines = [ln for ln in text.splitlines() if label in ln]
+    if not lines:
+        return {"reach": None, "how": "anchored", "label_lines": 0,
+                "reason": f"ярлыка «{label}» в видимом тексте отчёта НЕТ — привязать нечем"}
+    target = abs(float(value))
+    for ln in lines:
+        for m in _NUMBER_TOKEN_RE.finditer(ln):
+            for parsed, decimals in _token_readings(m.group(0)):
+                if f"{parsed:.{decimals}f}" == f"{target:.{decimals}f}":
+                    return {"reach": True, "how": "anchored", "token": m.group(0),
+                            "decimals": decimals, "label_lines": len(lines),
+                            "reason": (f"у ярлыка «{label}» напечатано «{m.group(0)}» — равно "
+                                       f"значению носителя на напечатанной точности "
+                                       f"({decimals} зн. после запятой)")}
+    return {"reach": False, "how": "anchored", "label_lines": len(lines),
+            "reason": (f"ярлык «{label}» в отчёте есть (строк {len(lines)}), а ни одно "
+                       f"напечатанное у него число не равно значению носителя "
+                       f"{_short(value)} ни на одной напечатанной точности")}
+
+
+def reach_evidence(value: object, value_kind: str, text: Optional[str],
+                   label: Optional[str] = None) -> Dict[str, Any]:
+    """ЕДИНСТВЕННАЯ дверь оси читателя: вердикт доходимости ВМЕСТЕ с тем, чем он получен.
+
+    Порядок осей — несущая часть. Сперва спрашивается ТОЧНЫЙ рендер по всему тексту
+    (прежнее поведение, ни одним байтом не изменённое: был ``True`` — остался ``True``,
+    был ``False`` — остался ``False``), и только там, где рендера с достаточной точностью
+    нет ВОВСЕ — то есть ровно в ветке «НЕ ИЗМЕРЕНО», — спрашивается ПРИВЯЗКА к ярлыку.
+    Поставь привязку первой — и правка стала бы сдвигом ворот: вердикты, уже измеренные
+    точной осью, начали бы отвечать о другом.
+
+    ``how``: ``precise`` (точный рендер) · ``anchored`` (привязка к ярлыку) ·
+    ``composite`` (составной род — вердикт по И слагаемых) · ``unmeasured``.
+    """
+    if text is None:
+        return {"reach": None, "how": "unmeasured", "reason": "отчёт не собран"}
     if value_kind == "allocation" and isinstance(value, dict):
         amounts = [v for v in value.values() if _num(v)]
         if not amounts:
-            return None
-        hits = [value_reaches(v, "money", text) for v in amounts]
-        if any(h is None for h in hits):
-            return None
-        return all(hits)
+            return {"reach": None, "how": "composite",
+                    "reason": "в раскладке нет ни одного числа"}
+        parts = [reach_evidence(v, "money", text, label) for v in amounts]
+        unm = next((p for p in parts if p["reach"] is None), None)
+        if unm is not None:
+            return {"reach": None, "how": "composite", "reason": unm["reason"]}
+        return {"reach": all(p["reach"] for p in parts), "how": "composite",
+                "reason": (f"слагаемых {len(parts)}, доходит "
+                           f"{sum(1 for p in parts if p['reach'])}; "
+                           f"привязкой {sum(1 for p in parts if p['how'] == 'anchored')}")}
     if value_kind == "legs" and isinstance(value, list):
         legs = [lg for lg in value if isinstance(lg, dict) and _num(lg.get("delta_usd"))]
         if not legs:
-            return None
-        hits = [(str(lg.get("protocol")) in text) and value_reaches(abs(float(lg["delta_usd"])), "money", text) is True
+            return {"reach": None, "how": "composite", "reason": "в ходе нет ни одной ноги с суммой"}
+        hits = [(str(lg.get("protocol")) in text)
+                and reach_evidence(abs(float(lg["delta_usd"])), "money", text, label)["reach"] is True
                 for lg in legs]
-        return all(hits)
+        return {"reach": all(hits), "how": "composite",
+                "reason": f"ног {len(legs)}, доходит {sum(1 for h in hits if h)}"}
     if value_kind == "reasons" and isinstance(value, list):
         reasons = [str(r) for r in value if str(r).strip()]
         if not reasons:
-            return None
-        return all(r in text for r in reasons)
+            return {"reach": None, "how": "composite", "reason": "перечень причин пуст"}
+        return {"reach": all(r in text for r in reasons), "how": "composite",
+                "reason": f"причин {len(reasons)}, доходит {sum(1 for r in reasons if r in text)}"}
     forms = renderings(value, value_kind)
-    if not forms:
-        return None
-    return any(f in text for f in forms)
+    if forms:
+        hit = next((f for f in forms if f in text), None)
+        return {"reach": hit is not None, "how": "precise", "token": hit,
+                "reason": (f"точный рендер «{hit}» найден в видимом тексте" if hit is not None
+                           else (f"ни один из {len(forms)} рендеров значения {_short(value)} "
+                                 f"с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами в видимом "
+                                 f"тексте не найден"))}
+    return anchored_reach(value, label, text)
+
+
+def value_reaches(value: object, value_kind: str, text: str,
+                  label: Optional[str] = None) -> Optional[bool]:
+    """Доходит ли ЗНАЧЕНИЕ до текста. ``None`` — доходимость НЕ ИЗМЕРЕНА (не «нет»):
+    рендера с достаточной точностью нет И привязать к ярлыку нечем.
+
+    Тонкая обёртка над ``reach_evidence`` — своего разбора здесь НЕТ намеренно: два
+    объявления одной меры разошлись бы, и вердикт зависел бы от того, какую дверь
+    набрал потребитель (класс «одно имя — один объект», `.claude/rules/adapters.md`)."""
+    return reach_evidence(value, value_kind, text, label)["reach"]
 
 
 ReportReader = Callable[[str, dt.datetime], Tuple[Optional[str], Optional[str], Optional[Dict[str, Any]], Optional[str]]]
@@ -566,8 +727,18 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
                 seen = sorted({str(x.get(key)) for x in recs if x.get(key) is not None})
                 r["vocabulary"] = {"owner": list(spec["vocabulary"]), "ledger": seen,
                                    "agrees": bool(set(seen) & set(spec["vocabulary"]))}
-            r["report_reach"] = (value_reaches(value, spec["value_kind"], report_text)
-                                 if (present and report_text is not None) else None)
+            # Ярлык пункта — ВХОД оси читателя: ровно его печатает писатель секции
+            # («• Switching cost: 36,00 $»), и ровно он делает число у ярлыка числом
+            # ЭТОГО пункта. Без него вторая ось отвечала бы «привязать нечем».
+            ev = (reach_evidence(value, spec["value_kind"], report_text, label=name)
+                  if (present and report_text is not None)
+                  else {"reach": None, "how": "unmeasured",
+                        "reason": ("отчёт не собран" if report_text is None
+                                   else "последняя запись ленты значения не несёт")})
+            r["report_reach"] = ev["reach"]
+            r["reach_how"] = ev.get("how")
+            r["reach_reason"] = ev.get("reason")
+            r["reach_token"] = ev.get("token")
             r["brief_reach"] = _brief_reach(spec, value, brief) if present else None
         else:
             r.update({"kind": "absent", "carrier": None, "reason": spec["nearest"],
@@ -668,7 +839,8 @@ def _findings(parity_r: Dict[str, Any], items: Dict[str, Any], preserved: Dict[s
             reach = r.get("report_reach")
             if reach is True:
                 add("INFO", f"item_reaches_report:{name}",
-                    f"«{name}»: {r['carrier']} → утренний отчёт; род числа «{r.get('number_kind')}»; "
+                    f"«{name}»: {r['carrier']} → утренний отчёт ({r.get('reach_how')}: "
+                    f"{r.get('reach_reason')}); род числа «{r.get('number_kind')}»; "
                     f"третий исход: {r.get('third_outcome')}")
             elif reach is False:
                 where = " (доходит до дашборда, не до отчёта — форма ADR-808)" if r.get("brief_reach") else ""
@@ -677,8 +849,11 @@ def _findings(parity_r: Dict[str, Any], items: Dict[str, Any], preserved: Dict[s
                     f"до утреннего отчёта владельцу не доходит{where}; род числа «{r.get('number_kind')}»; "
                     f"третий исход: {r.get('third_outcome')}")
             else:
-                unmeasured.append(f"доходимость пункта «{name}»: отчёт не собран либо у значения "
-                                  f"{_short(r.get('value'))} нет рендера с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами")
+                # Причина НАЗВАНА дверью, а не пересказана здесь: прежняя строка
+                # («отчёт не собран ЛИБО рендера нет») склеивала два разных состояния
+                # в одно слово, и читатель не узнавал, которое из них измерено.
+                unmeasured.append(f"доходимость пункта «{name}» НЕ ИЗМЕРЕНА: "
+                                  f"{r.get('reach_reason')}")
             if r.get("qualifier"):
                 add("WARN", f"item_qualifier:{name}", f"«{name}»: {r['qualifier']}")
             voc = r.get("vocabulary")

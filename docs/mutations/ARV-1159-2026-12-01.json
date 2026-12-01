@@ -1,0 +1,146 @@
+{
+ "title": "ADR-1159 ARV — дельта цикла #1306: у оси читателя §34 появилась ВТОРАЯ половина — привязка числа к ярлыку пункта со сверкой РАВЕНСТВА на напечатанной точности; порог значимости точной оси не тронут (инв. #16)",
+ "tests": [
+  "spa_core/tests/test_anchored_value_reach.py"
+ ],
+ "mutations": [
+  {
+   "name": "01 привязка снята — мера молчит о числе, которое владелец читает каждое утро",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    return anchored_reach(value, label, text)",
+   "new": "    return {\"reach\": None, \"how\": \"unmeasured\", \"reason\": \"привязки нет\"}"
+  },
+  {
+   "name": "02 ярлык перестал гейтить строки — привязка отвечает о ВСЁМ тексте",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    lines = [ln for ln in text.splitlines() if label in ln]",
+   "new": "    lines = list(text.splitlines())"
+  },
+  {
+   "name": "03 отказ «ярлык не назван» снят — пустой ярлык совпадает с любой строкой",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    if not label:\n        return {\"reach\": None, \"how\": \"anchored\",\n                \"reason\": \"ярлык пункта не назван — привязать нечем\"}",
+   "new": "    label = label or \"\""
+  },
+  {
+   "name": "04 равенство выродилось в ВХОЖДЕНИЕ подстроки («136,00» зачлось за 36,00)",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "if f\"{parsed:.{decimals}f}\" == f\"{target:.{decimals}f}\":",
+   "new": "if f\"{target:.{decimals}f}\".rstrip(\"0\").rstrip(\".\") in m.group(0):"
+  },
+  {
+   "name": "05 отсутствие ярлыка объявлено ОТКАЗОМ, а не «не измерено» (инв. #17)",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        return {\"reach\": None, \"how\": \"anchored\", \"label_lines\": 0,",
+   "new": "        return {\"reach\": False, \"how\": \"anchored\", \"label_lines\": 0,"
+  },
+  {
+   "name": "06 порядок осей перевёрнут — привязка переписывает ИЗМЕРЕННОЕ «не доходит»",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    forms = renderings(value, value_kind)\n    if forms:",
+   "new": "    forms = renderings(value, value_kind)\n    if False:"
+  },
+  {
+   "name": "07 порог значимости точной оси ПОНИЖЕН (ложное усиление, инв. #16)",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "MIN_SIGNIFICANT_DIGITS = 3",
+   "new": "MIN_SIGNIFICANT_DIGITS = 1"
+  },
+  {
+   "name": "08 запрет начинать токен за словесным символом снят — жадный токен съел число пункта",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "r\"(?<!\\w)\\d(?:[\\d\" + _GROUP_SPACES + r\",.]*\\d)?\"",
+   "new": "r\"\\d(?:[\\d\" + _GROUP_SPACES + r\",.]*\\d)?\""
+  },
+  {
+   "name": "09 правильность групп не проверяется — неразобранный токен становится ЧИСЛОМ",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        if not _groups_well_formed(bare, group):\n            continue",
+   "new": "        if False:\n            continue"
+  },
+  {
+   "name": "10 длина первой группы не ограничена — «1234,567» читается ещё и как 1234567",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    if not parts[0] or not parts[0].isdigit() or not 1 <= len(parts[0]) <= 3:",
+   "new": "    if not parts[0] or not parts[0].isdigit():"
+  },
+  {
+   "name": "11 узкий пробел выпал из разделителей тысяч — RU-форма писателя не читается",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "_GROUP_SPACES = \"\\u2009\\u00a0 \"",
+   "new": "_GROUP_SPACES = \" \""
+  },
+  {
+   "name": "12 напечатанная точность потеряна — равенство судится по целой части",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            out.append((float(whole + (\".\" + frac if frac else \"\")), len(frac)))",
+   "new": "            out.append((float(whole + (\".\" + frac if frac else \"\")), 0))"
+  },
+  {
+   "name": "13 модуль снят — напечатанное число не сходится со знаковым значением носителя",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    target = abs(float(value))",
+   "new": "    target = float(value)"
+  },
+  {
+   "name": "14 ярлык не доходит до меры из проводки — привязывать становится нечем",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            ev = (reach_evidence(value, spec[\"value_kind\"], report_text, label=name)",
+   "new": "            ev = (reach_evidence(value, spec[\"value_kind\"], report_text)"
+  },
+  {
+   "name": "15 причина «не измерено» не сохраняется — склейка двух состояний в одно слово",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            r[\"reach_reason\"] = ev.get(\"reason\")",
+   "new": "            r[\"reach_reason\"] = None"
+  },
+  {
+   "name": "16 составной род не передаёт ярлык слагаемым",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        parts = [reach_evidence(v, \"money\", text, label) for v in amounts]",
+   "new": "        parts = [reach_evidence(v, \"money\", text) for v in amounts]"
+  },
+  {
+   "name": "17 обёртка теряет ярлык — потребитель, набравший короткое имя, получает другой вердикт",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    return reach_evidence(value, value_kind, text, label)[\"reach\"]",
+   "new": "    return reach_evidence(value, value_kind, text)[\"reach\"]"
+  },
+  {
+   "name": "18 проверка «значение не число» снята — привязка судит слово и перечень",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "    if not isinstance(value, (int, float)) or isinstance(value, bool):",
+   "new": "    if False:"
+  },
+  {
+   "name": "19 имя пробы в реестре подменено — критерий карточки спрашивать нечем",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    \"owner_report_low_precision_value_reaches_the_owner\":\n        _probe_owner_report_low_precision_value_reaches_the_owner,",
+   "new": "    \"owner_report_low_precision_value_reaches_the_owner_OFF\":\n        _probe_owner_report_low_precision_value_reaches_the_owner,"
+  },
+  {
+   "name": "20 проба перестала требовать, что вердикт получен ПРИВЯЗКОЙ",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    by_anchor = [n for n, (_r, h, _k) in verdicts.items() if h == \"anchored\"]",
+   "new": "    by_anchor = list(verdicts)"
+  },
+  {
+   "name": "21 «доходимость не измерена» объявлена ОТКАЗОМ — третий исход склеен (инв. #17)",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        return UNMEASURED, (f\"доходимость пунктов {unmeasured_rows} НЕ ИЗМЕРЕНА — {causes} \"\n                            f\"(данные {where})\")",
+   "new": "        return NOT_SATISFIED, (f\"доходимость пунктов {unmeasured_rows} НЕ ИЗМЕРЕНА — {causes} \"\n                               f\"(данные {where})\")"
+  },
+  {
+   "name": "22 отсутствие пункта в выдаче объявлено ОТКАЗОМ, а не «не измерено»",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "            return UNMEASURED, (f\"у прибора §34 нет пункта `{name}` в выдаче — предмет \"\n                                f\"карточки НЕ ИЗМЕРЕН (данные {where})\")",
+   "new": "            return NOT_SATISFIED, (f\"у прибора §34 нет пункта `{name}` в выдаче — предмет \"\n                                   f\"карточки НЕ ИЗМЕРЕН (данные {where})\")"
+  },
+  {
+   "name": "23 выбор каталога не печатается — умолчание неотличимо от названного входа",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        f\"({'НАЗВАН входом' if named else 'УМОЛЧАНИЕ — дерево кода'})\")",
+   "new": "        f\"(каталог данных)\")"
+  }
+ ]
+}

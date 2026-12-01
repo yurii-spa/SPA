@@ -608,9 +608,14 @@ class TheReasonReachProbeIsGreenOnTheWholeContourAndRedOnEveryBrokenLink(unittes
         Эта же мутация рвёт звено «тот же текст СЫРЫМ не доходит»: оно про `value_reaches`,
         а не про дверь видимого текста, и проба обязана назвать ОБА.
         """
+        # Якорь обновлён циклом #1306: ветка перечня причин переехала в `reach_evidence`
+        # (ADR-1159 — у оси читателя появилась вторая половина). Мутация та же и той же
+        # силы — «отсутствие причин читается как доходимость»; переписано ИМЯ строки, а
+        # не притязание (инв. #16, запись в `docs/journal/2026-W49.md`).
         ca, (st, why) = self._with_broken_door(
-            lambda s: s.replace('        return all(r in text for r in reasons)',
-                                '        return True'))
+            lambda s: s.replace('        return {"reach": all(r in text for r in reasons), '
+                                '"how": "composite",',
+                                '        return {"reach": True, "how": "composite",'))
         self.assertEqual(st, ca.NOT_SATISFIED, why)
         self.assertIn("ложное усиление", why)
         self.assertIn("СЫРЫМ", why)
@@ -630,11 +635,12 @@ class TheReasonReachProbeIsGreenOnTheWholeContourAndRedOnEveryBrokenLink(unittes
         а `value_reaches` цела — иначе первые четыре звена покраснели бы раньше, и
         проверка отвечала бы о них, а не о живом пункте.
         """
+        # Якорь обновлён циклом #1306: проводка `report_reach` теперь идёт через
+        # `reach_evidence` (ADR-1159). Мутация та же и той же силы — проводка рвётся
+        # ЦЕЛИКОМ, `value_reaches` цела (инв. #16, запись в `docs/journal/2026-W49.md`).
         ca, (st, why) = self._with_broken_door(
-            lambda s: s.replace(
-                '            r["report_reach"] = (value_reaches(value, spec["value_kind"], report_text)\n'
-                '                                 if (present and report_text is not None) else None)',
-                '            r["report_reach"] = None'))
+            lambda s: s.replace('            r["report_reach"] = ev["reach"]',
+                                '            r["report_reach"] = None'))
         self.assertEqual(st, ca.UNMEASURED, why)
         self.assertIn("НЕ ИЗМЕРЕНА", why)
 

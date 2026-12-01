@@ -26321,6 +26321,181 @@ def _probe_owner_eye_surface_population_named(
         f"противоположной сценой")
 
 
+LOW_PRECISION_SUBJECT: tuple[str, ...] = ("Switching cost", "Yield gap")
+
+
+def _low_precision_live_verdict(doc: dict, where: str, *, named: bool,
+                                threshold: object) -> tuple[str, str]:
+    """Вердикт живой половины пробы ADR-1159 — ОТДЕЛЬНОЙ дверью, и это не стиль.
+
+    Живой замер §34 требует настоящего каталога трека, которого из worktree нет ПО
+    ПОСТРОЕНИЮ, поэтому ворота вердикта были недостижимы для герметичной сцены — и
+    мутационный прогон #1306 это нашёл: мутант «проба перестала требовать, что вердикт
+    получен ПРИВЯЗКОЙ» ВЫЖИЛ дырой покрытия (девятый цикл подряд, где выживший есть
+    дефект СЦЕНЫ, а не кода). Вердикт отделён от добычи замера, чтобы каждые его ворота
+    спрашивались синтетической выдачей, а не удачей окружения.
+
+    Исходы (инв. #17): пункта нет в выдаче ⇒ НЕ ИЗМЕРЕНО · доходимость `None` ⇒ НЕ
+    ИЗМЕРЕНО с названной причиной ДВЕРИ · не доходит ⇒ отказ · доходит, но НИ ОДИН не
+    ПРИВЯЗКОЙ ⇒ отказ (замером не затронут предмет карточки) · доходит привязкой ⇒ да.
+    """
+    block = doc.get("items") or {}
+    rows = block.get("items") or {}
+    verdicts = {}
+    for name in LOW_PRECISION_SUBJECT:
+        item = rows.get(name)
+        if not isinstance(item, dict):
+            return UNMEASURED, (f"у прибора §34 нет пункта `{name}` в выдаче — предмет "
+                                f"карточки НЕ ИЗМЕРЕН (данные {where})")
+        verdicts[name] = (item.get("report_reach"), item.get("reach_how"), item.get("kind"))
+    unmeasured_rows = [n for n, (r, _h, _k) in verdicts.items() if r is None]
+    if unmeasured_rows:
+        causes = "; ".join(f"{n}: {rows[n].get('reach_reason')}" for n in unmeasured_rows)
+        return UNMEASURED, (f"доходимость пунктов {unmeasured_rows} НЕ ИЗМЕРЕНА — {causes} "
+                            f"(данные {where})")
+    missing = [n for n, (r, _h, _k) in verdicts.items() if r is not True]
+    if missing:
+        return NOT_SATISFIED, (f"пункты {missing} до утреннего отчёта владельцу НЕ доходят "
+                               f"(данные {where})")
+    by_anchor = [n for n, (_r, h, _k) in verdicts.items() if h == "anchored"]
+    if not by_anchor:
+        return NOT_SATISFIED, (f"оба пункта доходят, но НИ ОДИН не привязкой ({verdicts}) — "
+                               f"предмет карточки этим замером не затронут (данные {where})")
+    return SATISFIED, (
+        f"малозначные пункты §34 ДОХОДЯТ измеренно: {verdicts}; привязкой — {by_anchor}; "
+        f"порог значимости не тронут ({threshold}, точных рендеров у 36,00 $ ноль), "
+        f"подстрока «136,00» за равенство НЕ зачтена, отсутствие ярлыка остаётся `None`, "
+        f"измеренное «не доходит» привязка не переписывает; доходящих пунктов всего "
+        f"{block.get('reach_report')}; данные {where} "
+        f"({'НАЗВАН входом' if named else 'УМОЛЧАНИЕ — дерево кода'})")
+
+
+def _probe_owner_report_low_precision_value_reaches_the_owner(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий: пункт §34 с МАЛЫМ числом значащих цифр ДОХОДИТ до владельца измеренно.
+
+    Предмет — карточка `inbox-dohodimost-maloznachnogo-chisla-34-ne-izm`. Ось читателя
+    прибора §34 искала значение ПОДСТРОКОЙ по всему тексту и поэтому обязана требовать
+    ≥3 значащих цифр: «36» или «0» совпали бы с чем угодно. У двух пунктов приказа
+    рендера с такой точностью нет ВОВСЕ — `Switching cost` = 36,00 $ (две цифры) и
+    `Yield gap` = 0,008 пп (одна), — и мера отвечала «НЕ ИЗМЕРЕНО» о числах, которые
+    владелец читает каждое утро. Это свойство ДВЕРИ, а не производителя.
+
+    Понижать порог ЗАПРЕЩЕНО (инв. #16) — он и защищает от случайного совпадения;
+    поэтому у оси появилась ВТОРАЯ половина: привязка к ярлыку пункта со сверкой
+    РАВЕНСТВА на напечатанной точности. Равенство — утверждение, а не совпадение.
+
+    Контроль в обе стороны, и каждое звено рвётся ПООДИНОЧКЕ:
+
+    * **малозначное число у ярлыка ОБЯЗАНО доходить**, и тот же текст БЕЗ ярлыка обязан
+      остаться `None`: совпади оба ответа — привязка не несущая;
+    * **подстрока равенством НЕ является**: «136,00 $» содержит «36,00», и ответ обязан
+      быть `False`. Это и есть разница между вхождением и равенством;
+    * **ярлыка в тексте нет ⇒ `None`** с названной причиной, а не `False` (инв. #17);
+    * **порог НЕ понижен**: точных рендеров у 36,00 $ по-прежнему НОЛЬ, а
+      `MIN_SIGNIFICANT_DIGITS` по-прежнему 3 — иначе «починка» была бы сдвигом ворот;
+    * **порядок осей несущий**: там, где точная ось вынесла ИЗМЕРЕННОЕ «не доходит»,
+      привязка НЕ ПЕРЕПИСЫВАЕТ вердикт — иначе правка сдвинула бы уже измеренное;
+    * **живой замер**: у обоих пунктов ось отчёта обязана быть `True` и получена именно
+      привязкой (`anchored`). Каталог данных — ВХОД, и выбор ПЕЧАТАЕТСЯ.
+
+    Дерево — ВХОД (`repo_root`), прибор ввозится ИЗ НЕГО по пути (класс ADR-1127).
+    Проба только ЧИТАЕТ: `write=False`, артефакт §34 пишет его агент, а не измеритель.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось читателя §34, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "spa_core" / "analytics" / "daily_report_census.py"
+    if not census_path.is_file():
+        return UNMEASURED, f"прибора §34 в названном дереве нет: {census_path}"
+    saved = list(_sys.path)
+    _sys.path.insert(0, str(root))
+    try:
+        spec = _ilu.spec_from_file_location("spa_drc_anchor_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_drc_anchor_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор §34 не импортируется: {type(exc).__name__}: {exc}"
+    finally:
+        _sys.path[:] = saved
+
+    for door in ("anchored_reach", "reach_evidence", "value_reaches", "renderings", "run"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у прибора §34 нет двери `{door}` — спрашивать вердикт "
+                                "привязкой нечем")
+    if not hasattr(mod, "MIN_SIGNIFICANT_DIGITS"):
+        return UNMEASURED, "у прибора §34 не объявлен порог значимости — сверять нечего"
+
+    SEEN = "🧠 Portfolio CIO\n• Switching cost: 36,00 $"
+    LOOKALIKE = "🧠 Portfolio CIO\n• Switching cost: 136,00 $"
+    ELSEWHERE = "🧠 Portfolio CIO\n• Что-то ещё: 36,00 $"
+    # Европейская форма «1.000,00»: точных рендеров 1000,00 $ в ней НЕТ ни одного
+    # (точная ось печатает «1000» · «1,000» · «1 000»), а привязка число ПРОЧТЁТ и
+    # найдёт равным. Ровно на этой сцене и видно, чья ось отвечает первой.
+    ORDER = "🧠 Portfolio CIO\n• Switching cost: 1.000,00 $"
+
+    try:
+        anchored = mod.value_reaches(36.0, "money", SEEN, "Switching cost")
+        unanchored = mod.value_reaches(36.0, "money", SEEN)
+        lookalike = mod.value_reaches(36.0, "money", LOOKALIKE, "Switching cost")
+        no_label = mod.value_reaches(36.0, "money", ELSEWHERE, "Switching cost")
+        precise_forms = mod.renderings(36.0, "money")
+        threshold = mod.MIN_SIGNIFICANT_DIGITS
+        # Точные рендеры у 1000,00 $ ЕСТЬ, в тексте их нет ни одного ⇒ точная ось
+        # выносит ИЗМЕРЕННОЕ «не доходит», и привязка не вправе его переписать, хотя
+        # у ярлыка стои́т РАВНОЕ число. Контроль самой сцены — ниже, в батарее.
+        order = mod.value_reaches(1000.0, "money", ORDER, "Switching cost")
+        order_anchor = mod.anchored_reach(1000.0, "Switching cost", ORDER).get("reach")
+        none_text = mod.value_reaches(36.0, "money", None, "Switching cost")
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены не измерены: {type(exc).__name__}: {exc}"
+
+    broken = []
+    if anchored is not True:
+        broken.append(f"малозначное число у ярлыка до владельца НЕ доходит ({anchored!r}) — "
+                      "мера молчит о том, что владелец читает каждое утро")
+    if unanchored is not None:
+        broken.append(f"тот же текст БЕЗ ярлыка дал {unanchored!r} вместо `None` — "
+                      "привязка не несущая, ответы обеих сторон совпали")
+    if lookalike is not False:
+        broken.append(f"«136,00 $» зачтено за 36,00 $ ({lookalike!r}) — мера сверяет "
+                      "ВХОЖДЕНИЕ подстроки, а не РАВЕНСТВО числа")
+    if no_label is not None:
+        broken.append(f"ярлыка в тексте нет, а мера говорит {no_label!r} — «привязать "
+                      "нечем» стало неотличимо от «не доходит» (инв. #17)")
+    if precise_forms:
+        broken.append(f"у 36,00 $ появились точные рендеры ({precise_forms[:3]}) — порог "
+                      f"значимости ПОНИЖЕН, и это сдвиг ворот, а не починка (инв. #16)")
+    if threshold != 3:
+        broken.append(f"порог значимости стал {threshold} вместо 3 — ложное усиление")
+    if order_anchor is not True:
+        broken.append(f"сцена порядка ТАВТОЛОГИЧНА: привязка сама не находит числа у "
+                      f"ярлыка ({order_anchor!r}), и вопрос «кто отвечает первым» не задан")
+    elif order is not False:
+        broken.append(f"привязка ПЕРЕПИСАЛА измеренное «не доходит» ({order!r}) — порядок "
+                      "осей нарушен, и уже измеренные вердикты начали отвечать о другом")
+    if none_text is not None:
+        broken.append(f"`None` на входе дал {none_text!r} — «отчёт не собран» стало "
+                      "неотличимо от «не доходит» (инв. #17)")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+
+    where = data_dir or os.path.join(str(root), "data")
+    try:
+        doc = mod.run(str(root), where, write=False)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер §34 не снят: {type(exc).__name__}: {exc} ({where})"
+    return _low_precision_live_verdict(doc, where, named=data_dir is not None,
+                                       threshold=threshold)
+
+
 def _probe_owner_report_reason_reaches_the_owner(
         arg: str | None, *, repo_root: str | None = None,
         data_dir: str | None = None) -> tuple[str, str]:
@@ -26454,6 +26629,8 @@ def _probe_owner_report_reason_reaches_the_owner(
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "owner_report_reason_reaches_the_owner":
         _probe_owner_report_reason_reaches_the_owner,
+    "owner_report_low_precision_value_reaches_the_owner":
+        _probe_owner_report_low_precision_value_reaches_the_owner,
     "owner_eye_surface_population_named":
         _probe_owner_eye_surface_population_named,
     "probe_tree_input_derivation_is_measured":
