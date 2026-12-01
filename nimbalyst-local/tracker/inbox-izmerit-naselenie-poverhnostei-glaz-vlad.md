@@ -2,10 +2,13 @@
 trackerStatus:
   type: inbox
 title: Измерить население поверхностей ГЛАЗ владельца, где печатаются числа Yield Gap
-status: new
+status: in-progress
 source: nimbalyst
 created: 2026-11-30
 twin_key: "sha256:be6714ea12cfdf58f228a4907b501a7ae481bc0a5fea41f77e34b028975c115f"
+acceptance_probe: owner_eye_surface_population_named
+status_trail:
+  - "2026-12-01T01:34:26.850278+00:00 new -> in-progress · queue.set_status · cycle-68845"
 ---
 
 ## Что случилось и почему это важно

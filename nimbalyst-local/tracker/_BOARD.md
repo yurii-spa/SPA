@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-11-30T23:39:08Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-01T02:39:34Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (2b76f6b4b).
+> Сверено с `origin/main` (a916898b9) · у **3** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1735** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1736** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1024)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1025)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -472,6 +472,7 @@
 - Храповик STATE.md снова красный на main: 164 строки при собственном пределе 150 — разовое сокращение классом не лечится  ·  `inbox-hrapovik-state-md-snova-krasnyi-na-main.md` · 2026-08-28
 - Измерить население класса: проба отдаёт НЕ ИЗМЕРЕНО при уже известном ложном члене конъюнкции  ·  `inbox-izmerit-naselenie-klassa-proba-otdaet-ne.md` · 2026-11-30
 - Измерить население класса «производный артефакт уехал без перемера»  ·  `inbox-izmerit-naselenie-klassa-proizvodnyi-art.md` · 2026-11-23
+- Измерить население поверхностей ГЛАЗ владельца, где печатаются числа Yield Gap  ·  `inbox-izmerit-naselenie-poverhnostei-glaz-vlad.md` · 2026-11-30
 - Критерий §49 «Architecture»: существует ли владелец решения на уровне ВСЕГО портфеля — не мерил никто  ·  `inbox-kriterii-49-architecture-suschestvuet-li.md` · 2026-09-28
 - Перепись платит за вложенные worktree: 88,7 % прод-дерева — чужие клоны  ·  `inbox-perepis-platit-za-vlozhennye-worktree-88.md` · 2026-11-05
 - Полные прогоны мёртвой сессии продолжают жить и морят машину — третий случай за сутки, а сторож этого класса сам осиротел  ·  `inbox-polnye-progony-mertvoi-sessii-zhivut-i-morya.md` · 2026-08-28 · 🔒 `pid87687`
@@ -666,6 +667,7 @@
 - Манифест архитектуры отстал от РЕАЛЬНОСТИ: три агента стали reboot-safe, тест красный на чистом origin  ·  `inbox-manifest-arhitektury-otstal-ot-realnosti.md` · 2026-08-06
 - Машинная приёмка обязательна: исходная проба тир-контура + запрет карточки без критерия (5 из 1021 сегодня)  ·  `inbox-mashinnaya-priemka-obyazatelna-ishodnaya.md` · 2026-09-11
 - Маячок бота объявляет ОДНУ способность, а решает за ДВЕ — найдено #194, не чинил  ·  `inbox-mayachok-obyavlyaet-odnu-sposobnost-gejtit-dve.md` · 2026-08-10
+- Мера доходимости §34 ищет сырой HTML, а владелец читает рендер — экранированная причина читается как «не дошло»  ·  `inbox-mera-dohodimosti-34-ischet-syroi-html-a.md` · 2026-11-30
 - Мост доставки вечно должен пять карточек, которые origin закрыл РАНЬШЕ нас  ·  `inbox-most-dostavki-vechno-dolzhen-pyat-kartoc.md` · 2026-08-28
 - Мост находок может РОДИТЬ карточку на origin, но не может её ОБНОВИТЬ — закрытия не доезжают никогда  ·  `inbox-most-nahodok-mozhet-rodit-kartochku-na-o.md` · 2026-08-12
 - Мост не может довезти закрытие, потому что origin ОБОГНАЛ нашу копию на 67 строк тела (доказательство переноса требует равенства)  ·  `inbox-most-ne-mozhet-dovezti-zakrytie-potomu-c.md` · 2026-09-03
@@ -1176,7 +1178,6 @@
 - Измерить население класса «умолчание связывает изменяемый объявленный дом»  ·  `inbox-izmerit-naselenie-klassa-umolchanie-svya.md` · 2026-11-15
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
 - Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
-- Измерить население поверхностей ГЛАЗ владельца, где печатаются числа Yield Gap  ·  `inbox-izmerit-naselenie-poverhnostei-glaz-vlad.md` · 2026-11-30
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18
@@ -1202,7 +1203,6 @@
 - main КРАСЕН: храповик инварианта #17 вырос на три координаты из двух чужих доставок  ·  `inbox-main-krasen-hrapovik-invarianta-17-vyros.md` · 2026-10-08
 - manifest.json уехал с indent=2 вместо канонического indent=1 — следующая регенерация выдаст 10 000 строк диффа за чужой счёт  ·  `inbox-manifest-json-uehal-s-indent-2-vmesto-ka.md` · 2026-10-08
 - Медленную группу приёмки CIO держит ОДИН тест: 1703 с на обходе всего дерева (замер #985, заказ G867 п. 10)  ·  `inbox-medlennuyu-gruppu-priemki-cio-derzhit-od.md` · 2026-10-30
-- Мера доходимости §34 ищет сырой HTML, а владелец читает рендер — экранированная причина читается как «не дошло»  ·  `inbox-mera-dohodimosti-34-ischet-syroi-html-a.md` · 2026-11-30
 - Мёртвые объявленные корни: 352 из 2729, и у 110 библиотек без точки входа сторожа нет вовсе  ·  `inbox-mertvye-obyavlennye-korni-352-iz-2729-i.md` · 2026-11-16
 - Модуль #39: третьей рукой обязана быть ПРИЧИННАЯ статика, иначе через 30 дней форвард снова не отличит тайминг от недовеса  ·  `inbox-modul-39-tretei-rukoi-obyazana-byt-prich.md` · 2026-08-09
 - Модуль bot_commands заменён, но жив: свой getUpdates-поллер и свои двери в чат  ·  `inbox-modul-bot-commands-zamenen-no-zhiv-svoi.md` · 2026-08-13
@@ -1265,6 +1265,7 @@
 - Отсутствие оценки TVL публикуется НУЛЁМ у 4 записей — инв. #17 на вложенном пути  ·  `inbox-otsutstvie-otsenki-tvl-publikuetsya-nule.md` · 2026-10-12
 - Отсутствие поля в чужом своде читается как измеренный ноль — население класса НЕ ИЗМЕРЕНО  ·  `inbox-otsutstvie-polya-v-chuzhom-svode-chitaet.md` · 2026-11-03
 - Ответ владельца о качелях не исполнен: двери сравнивают ход, а он просил состояние книги  ·  `inbox-otvet-vladeltsa-o-kachelyah-ne-ispolnen.md` · 2026-11-09
+- Падение внутри subTest невидимо прибору мутаций — контроль живой, а мутация числится выжившей  ·  `inbox-padenie-vnutri-subtest-nevidimo-priboru.md` · 2026-12-01
 - Paper-модули #39 CDR и #36 dwell обязаны логировать концентрацию и duty — иначе форвард будет неатрибутируем  ·  `inbox-paper-moduli-39-cdr-i-36-dwell-obyazany.md` · 2026-08-08
 - Печать ступени переписей убивает третий исход прибора: 78 жёстких индексов по counts  ·  `inbox-pechat-stupeni-perepisei-ubivaet-tretii.md` · 2026-09-11
 - Перечень красных на чистом origin/main ведётся прозой заказа, а не замером: названо два, измерено не меньше пяти  ·  `inbox-perechen-krasnyh-na-chistom-origin-main.md` · 2026-11-30

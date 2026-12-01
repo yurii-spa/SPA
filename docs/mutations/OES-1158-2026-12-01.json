@@ -1,0 +1,194 @@
+{
+ "title": "ADR-1158 OES — дельта цикла #1305: население поверхностей ГЛАЗ владельца становится ЗАМЕРОМ (вилка 2…3) вместо замкнутого перечня ADR-1156, и пункт §34 `Reason` получает СВОЮ мерку вместо ближней §50",
+ "tests": [
+  "spa_core/tests/test_owner_eye_surface_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "01 имена: берётся ТОЛЬКО ключ выдачи — теряется известный член (отчёт читает ПОЛЕ журнала)",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    all_names = list(dict.fromkeys(list(names[\"out_keys\"]) + list(names[\"journal_keys\"])))",
+   "new": "    all_names = list(dict.fromkeys(list(names[\"out_keys\"])))"
+  },
+  {
+   "name": "02 имена: берётся ТОЛЬКО поле журнала — теряется известный член (страница читает КЛЮЧ выдачи)",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    all_names = list(dict.fromkeys(list(names[\"out_keys\"]) + list(names[\"journal_keys\"])))",
+   "new": "    all_names = list(dict.fromkeys(list(names[\"journal_keys\"])))"
+  },
+  {
+   "name": "03 имена: носитель, набранный НЕ литералами, принимается за перечень",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "                return None, (f\"пара {CARRIER_FIELDS_CONST} набрана не литералами — \"\n                              f\"имена чисел владельца НЕ ИЗМЕРЕНЫ\")",
+   "new": "                continue"
+  },
+  {
+   "name": "04 имена: пустой перечень носителя принимается за измеренный",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        if not out_keys:\n            return None, f\"{CARRIER_FIELDS_CONST} пуст — имён чисел владельца НЕТ\"",
+   "new": "        if False:\n            return None, f\"{CARRIER_FIELDS_CONST} пуст — имён чисел владельца НЕТ\""
+  },
+  {
+   "name": "05 имена: элемент не-пара принимается за пару",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "            if not isinstance(pair, (ast.Tuple, ast.List)) or len(pair.elts) != 2:",
+   "new": "            if False:"
+  },
+  {
+   "name": "06 чтение: форма `.get(\"имя\")` снята — отчёт перестаёт быть читателем",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        elif isinstance(node, ast.Call):\n            fn = node.func\n            if (isinstance(fn, ast.Attribute) and fn.attr == \"get\" and node.args",
+   "new": "        elif isinstance(node, ast.Call) and False:\n            fn = node.func\n            if (isinstance(fn, ast.Attribute) and fn.attr == \"get\" and node.args"
+  },
+  {
+   "name": "07 чтение: форма атрибута снята",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        elif isinstance(node, ast.Attribute):\n            if node.attr in wanted:",
+   "new": "        elif isinstance(node, ast.Attribute):\n            if False:"
+  },
+  {
+   "name": "08 чтение: форма индекса по литералу снята",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        if isinstance(node, ast.Subscript):\n            idx = node.slice",
+   "new": "        if isinstance(node, ast.Subscript) and False:\n            idx = node.slice"
+  },
+  {
+   "name": "09 чтение: ЛЮБОЙ строковый литерал зачтён за чтение — проза сходит за чтение",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    for node in ast.walk(tree):\n        if isinstance(node, ast.Subscript):",
+   "new": "    for node in ast.walk(tree):\n        if isinstance(node, ast.Constant) and node.value in wanted:\n            hits.append((str(node.value), node))\n        if isinstance(node, ast.Subscript):"
+  },
+  {
+   "name": "10 шаблон: комментарии НЕ снимаются — проза шаблона сходит за чтение ключа",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "            code = door._template_code_only(text)",
+   "new": "            code = text"
+  },
+  {
+   "name": "11 разметка: единица мерки сужена с ИНСТРУКЦИИ до её собственного узла — теряется пульт владельца",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    return [n for n in ast.walk(tree) if isinstance(n, ast.stmt)]",
+   "new": "    return [n for n in ast.walk(tree) if isinstance(n, ast.Expr)]"
+  },
+  {
+   "name": "12 разметка: ось всегда ИСТИННА — перепись объявляется поверхностью ГЛАЗ",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "                if m:\n                    return True, f\"разметка {node.value[m.start():m.start() + 24]!r} в той же инструкции\"\n    return False, None",
+   "new": "                if m or True:\n                    return True, \"разметка\"\n    return True, \"разметка\""
+  },
+  {
+   "name": "13 экранирователь: один хоп через привязку снят",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    bound: Dict[str, ast.AST] = {}",
+   "new": "    return False, None\n    bound: Dict[str, ast.AST] = {}"
+  },
+  {
+   "name": "14 экранирователь: прямой хоп снят",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    # прямой хоп: чтение лежит в аргументах зова экранирователя/отправителя\n    for node in ast.walk(tree):",
+   "new": "    # прямой хоп: чтение лежит в аргументах зова экранирователя/отправителя\n    for node in []:"
+  },
+  {
+   "name": "15 вердикт: «глаза» требуют СОГЛАСИЯ обеих осей — теряется пульт владельца",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        if rec[\"axis_markup\"] or rec[\"axis_emitter\"]:",
+   "new": "        if rec[\"axis_markup\"] and rec[\"axis_emitter\"]:"
+  },
+  {
+   "name": "16 третий исход: неразобранный кандидат объявляется мерой, а не НЕ ИЗМЕРЕНО",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "                rec.update({\"outcome\": UNMEASURED, \"cause\": \"not_parsed\",\n                            \"reason\": f\"{rel} не разбирается: {exc} — чтение НЕ ИЗМЕРЕНО\"})",
+   "new": "                rec.update({\"outcome\": MEASURE_ONLY, \"names\": [],\n                            \"reason\": f\"{rel} не разбирается: {exc}\"})"
+  },
+  {
+   "name": "17 контроль: потеря известного члена объявляется чистым ответом",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    lost = [m for m in KNOWN_MEMBERS if m not in surface[\"human\"]]\n    return (not lost), lost",
+   "new": "    lost = []\n    return True, lost"
+  },
+  {
+   "name": "18 код возврата: потерянный известный член даёт 0 вместо отказа",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "              f\"было бы ответом о поверхности, которой прибор не видел\", file=sys.stderr)\n        return 2",
+   "new": "              f\"было бы ответом о поверхности, которой прибор не видел\", file=sys.stderr)\n        return 0"
+  },
+  {
+   "name": "19 код возврата: НЕ ИЗМЕРЕНО даёт 0 вместо 2 (инв. #17)",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "        print(f\"НЕ ИЗМЕРЕНО {len(surface['unmeasured'])} — нулём это не считается\", file=sys.stderr)\n        return 2",
+   "new": "        print(f\"НЕ ИЗМЕРЕНО {len(surface['unmeasured'])} — нулём это не считается\", file=sys.stderr)\n        return 0"
+  },
+  {
+   "name": "20 дверь: ввозится ПО ИМЕНИ пакета вместо названного дерева (класс ADR-1127)",
+   "file": "scripts/owner_eye_surface_census.py",
+   "old": "    path = root / DOOR_REL\n    if not path.is_file():\n        return None, f\"двери {DOOR_REL} в названном дереве нет\"",
+   "new": "    path = root / DOOR_REL\n    if False:\n        return None, f\"двери {DOOR_REL} в названном дереве нет\"\n    if not path.is_file():\n        from spa_core.analytics import portfolio_kpi_census as _live\n        return _live, None"
+  },
+  {
+   "name": "21 проба населения: контроль «спроси дерево» снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if other_named[\"readers\"] != 1 or other_silent[\"readers\"] != 0:",
+   "new": "    if False:"
+  },
+  {
+   "name": "22 проба населения: контроль прозы снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if got[\"prose_py\"][\"readers\"] != 0:",
+   "new": "    if False:"
+  },
+  {
+   "name": "23 проба населения: контроль различимости меры и глаз снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if got[\"measure_only\"][\"human\"] or not got[\"measure_only\"][\"measure_only\"]:",
+   "new": "    if False:"
+  },
+  {
+   "name": "24 проба населения: контроль известного члена снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    ok, lost = mod.known_members_inside(live)\n    if not ok:",
+   "new": "    ok, lost = mod.known_members_inside(live)\n    if False:"
+  },
+  {
+   "name": "25 проба населения: третий исход кандидата не сторожится",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not got[\"broken\"][\"unmeasured\"] or got[\"broken\"][\"measure_only\"]:",
+   "new": "    if False:"
+  },
+  {
+   "name": "26 проба Reason: контроль «сырой текст НЕ доходит» снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if raw is not False:",
+   "new": "    if False:"
+  },
+  {
+   "name": "27 проба Reason: контроль `None на входе — None на выходе` снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if none_in is not None:",
+   "new": "    if False:"
+  },
+  {
+   "name": "28 проба Reason: контроль порядка двух действий снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if \"<b>\" not in (order or \"\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "29 проба Reason: «рендера нет» объявляется выполненным критерием",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if reach is None:\n        return UNMEASURED, (f\"доходимость `Reason` НЕ ИЗМЕРЕНА (рендера нет): \"",
+   "new": "    if reach is None:\n        return SATISFIED, (f\"доходимость `Reason` НЕ ИЗМЕРЕНА (рендера нет): \""
+  },
+  {
+   "name": "30 проба Reason: измеритель становится ПИСАТЕЛЕМ артефакта",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "        doc = mod.run(str(root), where, write=False)",
+   "new": "        doc = mod.run(str(root), where, write=True)"
+  },
+  {
+   "name": "31 проба Reason: контроль «экранированная причина доходит» снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if through is not True:",
+   "new": "    if False:"
+  }
+ ]
+}

@@ -26159,7 +26159,303 @@ def _probe_probe_tree_input_derivation_is_measured(
                        f"({where})")
 
 
+def _probe_owner_eye_surface_population_named(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: население поверхностей ГЛАЗ владельца НАЗВАНО прибором, а не прозой.
+
+    Предмет — карточка `inbox-izmerit-naselenie-poverhnostei-glaz-vlad`, заказ
+    G1117 п. 1 приказа владельца «Portfolio CIO». ADR-1156 завёл дверь
+    `portfolio_kpi_census.carrier_word_reaches_owner` и САМ назвал свою границу:
+    перечень `OWNER_EYE_SURFACES` ЗАМКНУТ, а замкнутый перечень зелен ПО
+    ПОСТРОЕНИЮ (урок ADR-1113) — «2 из 2» есть ответ ПРО СПИСОК, а не про мир.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в приборе ни слова
+    «поверхность», ни имени оси: она зовёт `scripts/owner_eye_surface_census.py`
+    и спрашивает ВЕРДИКТ ЗНАЧЕНИЕМ на одноразовых сценах. Подстрокой она не
+    проходит (ADR-333) — сцена, где имя лежит в комментарии, критерия не
+    выполняет.
+
+    Контроль в обе стороны — внутри самой проверки:
+
+    * **имена чисел берутся У НОСИТЕЛЯ, а не литералом.** Носитель с ДРУГИМИ
+      именами обязан менять ответ: тот же файл-кандидат читается как читатель
+      при одном носителе и не читается при другом. Имя, набранное в приборе
+      руками, ответило бы о памяти автора, а не о дереве;
+    * **проза чтением не является** — имя в докстринге и в `/* … */` шаблона
+      обязано дать НОЛЬ читателей, а то же имя в КОДЕ — одного. Зачти прибор
+      прозу, и ошибка пошла бы в сторону «доходит», то есть молчания сторожа;
+    * **ось «глаза» обязана РАЗЛИЧАТЬ** перепись от поверхности: читатель без
+      разметки и без экранирователя — `measure_only`, он же с тегом в той же
+      ИНСТРУКЦИИ — `human_surface`. Совпали — прибор мерит не то, что объявляет;
+    * **контроль полноты ставит ИЗВЕСТНЫЙ ЧЛЕН**: обе поверхности, объявленные
+      дверью ADR-1156, обязаны оказаться внутри замера живого дерева. Потерян
+      хоть один ⇒ `not_satisfied`, потому что при такой форме число предмета
+      есть ответ о поверхности, которой прибор не видел (урок ADR-1074);
+    * **ответ обязан быть ВИЛКОЙ с отдельным «не измерено»** (инв. #17): одно
+      число вместо вилки выдало бы неизвестное за ноль либо за находку.
+
+    Дерево — ВХОД (`repo_root`), и прибор ввозится ИЗ НЕГО по пути: ввоз по имени
+    мерил бы дерево ЗАПУЩЕННОГО процесса (класс ADR-1127). Проба только ЧИТАЕТ:
+    живое `data/`, часы, pid, сеть и подпроцессы она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "owner_eye_surface_census.py"
+    if not census_path.is_file():
+        return NOT_SATISFIED, (f"переписи населения нет: {census_path} отсутствует — "
+                               "население поверхностей ГЛАЗ владельца НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("spa_oes_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_oes_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"перепись не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("measure_surface", "names_from_carrier", "load_door",
+                 "known_members_inside", "KNOWN_MEMBERS", "HUMAN_SURFACE",
+                 "MEASURE_ONLY", "CARRIER_REL"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у переписи нет двери `{door}` — спрашивать вердикт "
+                                "значением нечем")
+
+    real_door, why = mod.load_door(root)
+    if real_door is None:
+        return UNMEASURED, f"дверь ADR-1156 из названного дерева не ввезена: {why}"
+
+    # ── сцены: ответ спрашивается ЗНАЧЕНИЕМ, носитель у каждой свой ───────────
+    CARRIER = ("OWNER_NUMBER_FIELDS = (\n"
+               "    ('out_alpha', 'journal_alpha'),\n)\n")
+    CARRIER_OTHER = ("OWNER_NUMBER_FIELDS = (\n"
+                     "    ('zz_out_other', 'zz_journal_other'),\n)\n")
+    SCENES: dict[str, tuple[str, str]] = {
+        # имя сцены: (относительный путь кандидата, его текст)
+        "measure_only": ("spa_core/analytics/m.py",
+                         "def j(rec):\n    return rec.get('journal_alpha') is None\n"),
+        "markup": ("spa_core/telegram/r.py",
+                   "def l(rec):\n    return f\"<b>gap</b> {rec.get('journal_alpha')}\"\n"),
+        "prose_py": ("scripts/p.py",
+                     '"""Про journal_alpha и out_alpha."""\nX = 1\n'),
+        "prose_tpl": ("landing/src/pages/p.astro",
+                      "<div>/* печатаем journal_alpha */</div>\n"),
+        "code_tpl": ("landing/src/pages/p.astro",
+                     "<div>{br.journal_alpha}</div>\n"),
+        "broken": ("scripts/b.py",
+                   "def f(rec):\n    return rec.get('journal_alpha'\n"),
+    }
+
+    def _measure(rel: str, body: str, carrier: str) -> dict:
+        with _tempfile.TemporaryDirectory(prefix="oes_probe_") as d:
+            scene = _pathlib.Path(d)
+            cp = scene / mod.CARRIER_REL
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            cp.write_text(carrier, encoding="utf-8")
+            cand = scene / rel
+            cand.parent.mkdir(parents=True, exist_ok=True)
+            cand.write_text(body, encoding="utf-8")
+            names, nwhy = mod.names_from_carrier(scene)
+            if names is None:
+                raise RuntimeError(f"имена у носителя сцены не прочитаны: {nwhy}")
+            return mod.measure_surface(scene, real_door, names)
+
+    try:
+        got = {k: _measure(rel, body, CARRIER) for k, (rel, body) in SCENES.items()}
+        # «спроси дерево»: тот же кандидат при ДРУГОМ носителе читателем не является
+        rel, body = ("scripts/x.py",
+                     "def f(rec):\n    return rec.get('zz_journal_other')\n")
+        other_named = _measure(rel, body, CARRIER_OTHER)
+        other_silent = _measure(rel, body, CARRIER)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены не измерены: {type(exc).__name__}: {exc}"
+
+    broken = []
+    if other_named["readers"] != 1 or other_silent["readers"] != 0:
+        broken.append("имена чисел взяты ЛИТЕРАЛОМ, а не у носителя: тот же кандидат "
+                      f"читается при обоих носителях ({other_named['readers']} и "
+                      f"{other_silent['readers']}) — ответ о памяти автора, а не о дереве")
+    if got["prose_py"]["readers"] != 0:
+        broken.append("имя в докстринге зачтено за чтение — ошибка в сторону «доходит»")
+    if got["prose_tpl"]["readers"] != 0:
+        broken.append("проза шаблона зачтена за чтение ключа — ошибка в сторону «доходит»")
+    if got["code_tpl"]["readers"] != 1:
+        broken.append("имя в КОДЕ шаблона чтением не признано — сцена прозы тавтологична")
+    if got["measure_only"]["human"] or not got["measure_only"]["measure_only"]:
+        broken.append("перепись без разметки и без экранирователя названа поверхностью "
+                      "ГЛАЗ — ось не различает меру от глаз владельца")
+    if len(got["markup"]["human"]) != 1:
+        broken.append("разметка в той же ИНСТРУКЦИИ поверхностью не признана — "
+                      "потеря идёт в сторону «чисто»")
+    if not got["broken"]["unmeasured"] or got["broken"]["measure_only"]:
+        broken.append("неразобранный кандидат не стал третьим исходом (инв. #17): "
+                      "«не измерено» неотличимо от «не поверхность»")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+
+    # ── живое дерево: население НАЗВАНО и известные члены ВНУТРИ ──────────────
+    names, nwhy = mod.names_from_carrier(root)
+    if names is None:
+        return UNMEASURED, f"имена чисел владельца у носителя не прочитаны: {nwhy}"
+    live = mod.measure_surface(root, real_door, names)
+    ok, lost = mod.known_members_inside(live)
+    if not ok:
+        return NOT_SATISFIED, (f"известный член класса ПОТЕРЯН поверхностью: {lost} — "
+                               "число предмета было бы ответом о поверхности, которой "
+                               "прибор не видел")
+    if live["fork_low"] > live["fork_high"]:
+        return UNMEASURED, (f"вилка населения вывернута ({live['fork_low']} > "
+                            f"{live['fork_high']}) — ответу верить нечем")
+    beyond = [r for r in live["human"] if r not in mod.KNOWN_MEMBERS]
+    return SATISFIED, (
+        f"население поверхностей ГЛАЗ НАЗВАНО вилкой {live['fork_low']}…{live['fork_high']} "
+        f"при читателях {live['readers']} (мера/монитор {len(live['measure_only'])}, "
+        f"НЕ ИЗМЕРЕНО {len(live['unmeasured'])}); оба известных члена ВНУТРИ; "
+        f"вне объявленного перечня ADR-1156 — {len(beyond)}: {beyond}; имена чисел "
+        f"взяты У НОСИТЕЛЯ ({mod.CARRIER_REL}), а не литералом, и это ИЗМЕРЕНО "
+        f"противоположной сценой")
+
+
+def _probe_owner_report_reason_reaches_the_owner(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий: пункт §34 `Reason` ДОХОДИТ до отчёта, который владелец читает глазами.
+
+    Предмет — карточка `inbox-mera-dohodimosti-34-ischet-syroi-html-a`. Ось читателя
+    прибора §34 искала значение ПОДСТРОКОЙ в сыром HTML дайджеста, а причины отказа
+    несут угловые скобки (`gain_below_band:0.008pp<0.500pp`), и писатель ОБЯЗАН их
+    экранировать — иначе `parse_mode=HTML` не разберёт сообщение и владелец не получит
+    отчёт ВОВСЕ. Владелец читает `<` дословно, а мера искала `<` в байтах и отвечала
+    «не доходит»: ошибка шла в сторону НАХОДКИ, и критерий приказа значился
+    неисполненным там, где он исполнен.
+
+    **Мерка УЖЕ ширины критерия быть не должна, и это РЕШЕНИЕ.** Проба §50
+    `daily_report_carries_every_cio_item` судит все ТРИНАДЦАТЬ пунктов и остаётся
+    `not_satisfied` из-за пяти ПО СУЩЕСТВУ не производимых. Объявить её этой карточке
+    прицепом значило бы ложное усиление (`.claude/rules/acceptance.md` п. 3): карточка
+    спрашивает ОДИН пункт, и спрашивается именно он.
+
+    Контроль в обе стороны, и нулевая сцена воспроизводит НАСТОЯЩУЮ находку #1303:
+
+    * **экранированная причина ОБЯЗАНА доходить** через дверь видимого текста — и тот
+      же текст СЫРЫМ обязан НЕ доходить. Совпали оба ответа ⇒ дверь не несущая, и
+      починка ADR-1157 ничего не изменила;
+    * **причины в отчёте НЕТ вовсе ⇒ `False`**, иначе правка «мера находит БОЛЬШЕ»
+      ушла бы в ложное усиление, против которого карточка и предупреждает;
+    * **порядок двух действий — несущая часть**: сущности, развёрнутые ПЕРВЫМИ,
+      превратили бы дословное `&lt;b&gt;` в тег и сняли бы его как разметку, то есть
+      мера потеряла бы ровно то значение, о котором спрашивает;
+    * **`None` на входе — `None` на выходе** (инв. #17): «отчёт не собран» не есть
+      «пустой отчёт» и не есть «не доходит»;
+    * **живой замер**: у пункта `Reason` ось отчёта обязана быть `True` на НАЗВАННОМ
+      каталоге данных. Из worktree живого `data/` нет по построению, поэтому каталог —
+      ВХОД, и выбор ПЕЧАТАЕТСЯ.
+
+    Дерево — ВХОД (`repo_root`), прибор ввозится ИЗ НЕГО по пути: ввоз по имени мерил бы
+    дерево ЗАПУЩЕННОГО процесса (класс ADR-1127). Проба только ЧИТАЕТ.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ОДИН пункт §34, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "spa_core" / "analytics" / "daily_report_census.py"
+    if not census_path.is_file():
+        return UNMEASURED, f"прибора §34 в названном дереве нет: {census_path}"
+    saved = list(_sys.path)
+    _sys.path.insert(0, str(root))
+    try:
+        spec = _ilu.spec_from_file_location("spa_drc_reason_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_drc_reason_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор §34 не импортируется: {type(exc).__name__}: {exc}"
+    finally:
+        _sys.path[:] = saved
+
+    for door in ("owner_visible_text", "value_reaches", "run"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у прибора §34 нет двери `{door}` — спрашивать вердикт "
+                                "значением нечем")
+
+    REASONS = ["gain_below_band:0.008pp<0.500pp", "cooldown_active:1.0d<3d"]
+    ESCAPED = ("🧠 <b>Portfolio CIO</b>\n• Reason: "
+               "gain_below_band:0.008pp&lt;0.500pp · cooldown_active:1.0d&lt;3d")
+    WITHOUT = "🧠 <b>Portfolio CIO</b>\n• Reason: причин в отчёте нет ни одной"
+    LITERAL_TAG = "• Reason: владелец видит &lt;b&gt; дословно"
+
+    try:
+        through = mod.value_reaches(REASONS, "reasons", mod.owner_visible_text(ESCAPED))
+        raw = mod.value_reaches(REASONS, "reasons", ESCAPED)
+        absent = mod.value_reaches(REASONS, "reasons", mod.owner_visible_text(WITHOUT))
+        order = mod.owner_visible_text(LITERAL_TAG)
+        none_in = mod.owner_visible_text(None)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены не измерены: {type(exc).__name__}: {exc}"
+
+    broken = []
+    if through is not True:
+        broken.append(f"экранированная причина до владельца НЕ доходит ({through!r}) — "
+                      "мера отвечает о БАЙТАХ транспорта, а не о читателе")
+    if raw is not False:
+        broken.append(f"тот же текст СЫРЫМ доходит ({raw!r}) — дверь видимого текста не "
+                      "несущая, и ответы обеих сторон совпали")
+    if absent is not False:
+        broken.append(f"причин в отчёте НЕТ, а мера говорит {absent!r} — ложное усиление")
+    if "<b>" not in (order or ""):
+        broken.append("дословное `&lt;b&gt;` снято как разметка — сущности развёрнуты "
+                      "ПЕРВЫМИ, и мера потеряла значение, о котором спрашивает")
+    if none_in is not None:
+        broken.append(f"`None` на входе дал {none_in!r} — «отчёт не собран» стало "
+                      "неотличимо от «пустой отчёт» (инв. #17)")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+
+    where = data_dir or os.path.join(str(root), "data")
+    try:
+        # `write=False` — НЕСУЩЕЕ: проба только ЧИТАЕТ, и артефакт §34 пишет его агент,
+        # а не измеритель. Запиши проба его сама — свежесть артефакта стала бы
+        # следствием ЗАМЕРА, то есть прибор отвечал бы о себе.
+        doc = mod.run(str(root), where, write=False)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер §34 не снят: {type(exc).__name__}: {exc} ({where})"
+    # Пункты лежат вложенно (`doc["items"]["items"]`): внешний ключ — весь замер оси,
+    # внутренний — пункты. Спросить внешний значило бы прочесть счётчики за пункт.
+    block = doc.get("items") or {}
+    item = (block.get("items") or {}).get("Reason")
+    if not isinstance(item, dict):
+        return UNMEASURED, (f"у прибора §34 нет пункта `Reason` в выдаче — предмет "
+                            f"карточки НЕ ИЗМЕРЕН (данные {where})")
+    reach = item.get("report_reach")
+    if reach is None:
+        return UNMEASURED, (f"доходимость `Reason` НЕ ИЗМЕРЕНА (рендера нет): "
+                            f"{item.get('kind')} (данные {where})")
+    if reach is not True:
+        return NOT_SATISFIED, (f"пункт `Reason` до утреннего отчёта НЕ доходит "
+                               f"(род производителя {item.get('kind')}, данные {where})")
+    reaching = block.get("reach_report")
+    return SATISFIED, (
+        f"пункт §34 `Reason` ДОХОДИТ до владельца (род производителя "
+        f"{item.get('kind')}); доходящих пунктов всего {reaching}; дверь видимого текста "
+        f"несущая — тот же текст СЫРЫМ не доходит, отсутствие причин остаётся `False`, "
+        f"дословное `&lt;b&gt;` не снято, `None` остаётся `None`; данные {where} "
+        f"({'НАЗВАН входом' if data_dir else 'УМОЛЧАНИЕ — дерево кода'})")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "owner_report_reason_reaches_the_owner":
+        _probe_owner_report_reason_reaches_the_owner,
+    "owner_eye_surface_population_named":
+        _probe_owner_eye_surface_population_named,
     "probe_tree_input_derivation_is_measured":
         _probe_probe_tree_input_derivation_is_measured,
     "snapshot_view_exclusions_are_measured":
