@@ -26730,6 +26730,248 @@ def _probe_owner_report_evidence_locality_population_named(
     return _evidence_locality_live_verdict(live, where, named=data_dir is not None)
 
 
+def _probe_owner_reach_door_evidence_population_named(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «мера спрашивает дверь доходимости и ВЫБРАСЫВАЕТ
+    улику» ИЗМЕРЕНО и НАЗВАНО.
+
+    Предмет — заказ G1120 приказа владельца «Portfolio CIO», пп. 5 и 6. Оба остатка
+    класса ADR-1160 были названы словами «НЕ ИЗМЕРЕНО, и нулём это не считается»:
+    п. 5 — «класс „мера выбрасывает своё же слагаемое“ за пределами рода „ноги хода“ НЕ
+    ИЗМЕРЕН», п. 6 — «население (а) на ИНЫХ поверхностях НЕ ИЗМЕРЕНО».
+
+    Чего нельзя смешивать. Класс ADR-1160 («вердикт верен, улика ЧУЖАЯ») на иной
+    поверхности не кусает НЕ потому, что он там пуст, а потому, что его **нечем
+    спросить**: мера взяла тонкую обёртку `value_reaches`, которая зовёт единственную
+    дверь `reach_evidence` и возвращает `["reach"]` — улику ВЫЧИСЛЯЕТ и выбрасывает.
+    «Улики нет» и «улика своя» — РАЗНЫЕ утверждения (инв. #17).
+
+    Контроль в обе стороны, и каждое звено рвётся ПООДИНОЧКЕ. Вердикт выносится из
+    ДОБЫЧИ синтетических сцен, а не из живого дерева: ворота, достижимые только живым
+    окружением, — дыра покрытия ПО ПОСТРОЕНИЮ (урок G1119 п. 5).
+
+    * **форма двери спрашивается У ПИСАТЕЛЯ**: обёртка, отдающая выдачу ЦЕЛИКОМ, обязана
+      перестать быть членом класса, а теряющая `["reach"]` — остаться; ответы обязаны
+      РАЗЛИЧАТЬСЯ, иначе ось не мерит ничего;
+    * **тело условного выражения — НЕ его проверка**: зов, стоящий телом `IfExp` и
+      привязанный именем, улику ДЕРЖИТ, а зов в проверке — выбрасывает. Это
+      положительный контроль настоящего дефекта первой редакции прибора: контроль
+      ПОВЕРХНОСТИ его не видит по построению, поймал контроль ВЕРДИКТА;
+    * **`["reach"]` против ключа улики**: один и тот же зов обязан получить разные рода;
+    * **сцена пробы мерой не является**, и узнаётся она по РЕЕСТРУ `PROBES`, а не по
+      форме имени: правило «имя начинается с `_probe_`» зеленело бы от переименования;
+    * **имя двери есть, получатель не разрешается ⇒ НЕ ИЗМЕРЕНО с причиной**, а не
+      молчаливый пропуск: пропуск слил бы «не измерено» с «чисто»;
+    * **потерян известный член либо не воспроизведён его РОД ⇒ ОТКАЗ**: форма,
+      ошибающаяся на известном члене, класс не сужает, а ПОДМЕНЯЕТ (урок ADR-1074);
+    * **прибор ничего НЕ ИСПОЛНЯЕТ**: модуль, который умер бы при импорте, он всё равно
+      мерит — исполнить уезжающие байты, чтобы узнать, что они про себя говорят, значит
+      поверить им на слово;
+    * **живой замер**: на НАЗВАННОМ дереве вилка объявлена, «не разобрано» внутри неё не
+      спрятано, и поверхность, названную заказом по имени (`owner_ui_census`), класс
+      обязан содержать. Дерево — ВХОД, и выбор ПЕЧАТАЕТСЯ.
+
+    Прибор ввозится ИЗ НАЗВАННОГО дерева по пути (класс ADR-1127: ввоз по имени мерил бы
+    дерево ЗАПУЩЕННОГО процесса). Проба только ЧИТАЕТ: вердиктов доходимости не трогает,
+    порог `MIN_SIGNIFICANT_DIGITS` не видит вовсе (инв. #16), карточек не двигает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса по ЗОВАМ двери, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "reach_door_evidence_census.py"
+    if not census_path.is_file():
+        return UNMEASURED, f"переписи класса в названном дереве нет: {census_path}"
+    saved = list(_sys.path)
+    _sys.path.insert(0, str(root))
+    try:
+        spec = _ilu.spec_from_file_location("spa_reach_door_probe", census_path)
+        rdc = _ilu.module_from_spec(spec)              # type: ignore[arg-type]
+        _sys.modules["spa_reach_door_probe"] = rdc
+        spec.loader.exec_module(rdc)                   # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"перепись класса не импортируется: {type(exc).__name__}: {exc}"
+    finally:
+        _sys.path[:] = saved
+
+    for door in ("door_shapes", "sites_in_source", "registered_probes", "measure",
+                 "EVIDENCE_READ", "EVIDENCE_DROPPED", "EVIDENCE_SCENE",
+                 "EVIDENCE_UNMEASURED", "LABEL_ABSENT", "LABEL_PASSED", "KNOWN_SITES"):
+        if not hasattr(rdc, door):
+            return UNMEASURED, (f"у переписи класса нет двери `{door}` — спрашивать "
+                                "население нечем")
+    DROPPED, READ = rdc.EVIDENCE_DROPPED, rdc.EVIDENCE_READ
+    SCENE, UNM = rdc.EVIDENCE_SCENE, rdc.EVIDENCE_UNMEASURED
+
+    # Сцена-ПИСАТЕЛЬ: та же форма, что у живой оси читателя — единственная дверь и
+    # тонкая обёртка над ней.
+    WRITER = (
+        "def reach_evidence(value, value_kind, text, label=None):\n"
+        "    return {'reach': True, 'token': '1 613,26', 'locality': 'own'}\n\n\n"
+        "def value_reaches(value, value_kind, text, label=None):\n"
+        "    return reach_evidence(value, value_kind, text, label)['reach']\n\n\n"
+        "def anchored_reach(value, label, text):\n    return {'reach': True}\n\n\n"
+        "def evidence_sites(value, value_kind, label, text):\n"
+        "    return {'locality': 'own', 'sites': []}\n")
+    WHOLE = WRITER.replace(
+        "return reach_evidence(value, value_kind, text, label)['reach']",
+        "return reach_evidence(value, value_kind, text, label)")
+    HEAD = "from spa_core.analytics import daily_report_census as drc\n"
+    REL = "spa_core/analytics/scene_census.py"
+
+    def _rows(body: str, writer: str = WRITER, rel: str = REL):
+        return rdc.sites_in_source(rel, HEAD + body, rdc.door_shapes(writer))[0]
+
+    def _genus(body: str, **kw) -> str:
+        got = _rows(body, **kw)
+        if len(got) != 1:
+            raise AssertionError(f"ожидался один зов, найдено {len(got)}")
+        return got[0]["evidence"]
+
+    WRAPPED = "def m(v, t):\n    return drc.value_reaches(v, 'rate', t)\n"
+    IN_BODY = ("def m(v, t, present, r):\n"
+               "    ev = (drc.reach_evidence(v, 'rate', t, label='x')\n"
+               "          if present else {'reach': None})\n"
+               "    r['how'] = ev.get('how')\n")
+    IN_TEST = ("def m(v, t):\n"
+               "    if drc.reach_evidence(v, 'rate', t, label='x'):\n        pass\n")
+    ONLY_REACH = "def m(v, t):\n    return drc.reach_evidence(v, 'rate', t, label='x')['reach']\n"
+    EV_KEY = "def m(v, t):\n    return drc.reach_evidence(v, 'rate', t, label='x')['token']\n"
+    PROBE_SHAPED = "def _probe_x(a):\n    return drc.value_reaches(v, 'rate', t)\n"
+    REGISTERED = PROBE_SHAPED + 'PROBES: dict[str, object] = {\n    "x": _probe_x,\n}\n'
+    STRANGER = "def m(v, t):\n    return stranger.value_reaches(v, 'rate', t)\n"
+    UNIMPORTABLE = ("raise SystemExit('этот модуль нельзя импортировать')\n"
+                    "r = drc.reach_evidence(v, 'rate', t, label='x')['token']\n")
+
+    broken: list[str] = []
+    try:
+        shapes = rdc.door_shapes(WRITER)
+        whole = rdc.door_shapes(WHOLE)
+        g_wrapped = _genus(WRAPPED)
+        g_whole = _genus(WRAPPED, writer=WHOLE)
+        g_body, g_test = _genus(IN_BODY), _genus(IN_TEST)
+        g_reach, g_key = _genus(ONLY_REACH), _genus(EV_KEY)
+        g_shaped, g_registered = _genus(PROBE_SHAPED), _genus(REGISTERED)
+        stranger_rows = _rows(STRANGER)
+        g_dead = _genus(UNIMPORTABLE)
+        label_row = _rows(IN_BODY)[0]
+        plain_row = _rows(WRAPPED)[0]
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"синтетические сцены не измерены: {type(exc).__name__}: {exc}"
+
+    if not shapes.get("value_reaches", {}).get("lossy"):
+        broken.append("обёртку, возвращающую только ['reach'], перепись НЕ назвала "
+                      "теряющей улику — класс ею не измерим")
+    if whole.get("value_reaches", {}).get("lossy"):
+        broken.append("обёртку, отдающую выдачу ЦЕЛИКОМ, перепись всё равно назвала "
+                      "теряющей — ось отвечает о форме, которой не видит")
+    if g_wrapped != DROPPED:
+        broken.append(f"зов через теряющую обёртку назван {g_wrapped!r} вместо {DROPPED!r}")
+    if g_whole == DROPPED:
+        broken.append("перепиши писатель обёртку — предмет обязан опустеть, а перепись "
+                      f"по-прежнему говорит {g_whole!r}: число берётся не у писателя")
+    if g_wrapped == g_whole:
+        broken.append("теряющая и сохраняющая обёртки получили ОДИН род — форма двери "
+                      "переписью не мерится вовсе")
+    if g_body != READ:
+        broken.append(f"зов ТЕЛОМ условного выражения назван {g_body!r} вместо {READ!r} — "
+                      "ровно дефект первой редакции прибора: тело принято за проверку")
+    if g_test != DROPPED:
+        broken.append(f"зов ПРОВЕРКОЙ условного выражения назван {g_test!r} вместо "
+                      f"{DROPPED!r} — короткое замыкание переписью не видно")
+    if g_body == g_test:
+        broken.append("тело и проверка условного выражения получили ОДИН род — ось "
+                      "подъёма к потребителю не мерит ничего")
+    if g_reach != DROPPED or g_key != READ or g_reach == g_key:
+        broken.append(f"чтение ['reach'] и чтение ключа улики дали {g_reach!r}/{g_key!r} "
+                      f"вместо {DROPPED!r}/{READ!r} — выбрасывание неотличимо от чтения")
+    if g_shaped != DROPPED:
+        broken.append(f"НЕзарегистрированная функция с именем пробы названа {g_shaped!r} "
+                      f"вместо {DROPPED!r} — род сцены берётся из формы имени, а это "
+                      "слабая дверь: она зеленела бы от переименования")
+    if g_registered != SCENE:
+        broken.append(f"зов внутри ОБЪЯВЛЕННОЙ реестром пробы назван {g_registered!r} "
+                      f"вместо {SCENE!r} — сцена контроля числится мерой, и предмет "
+                      "раздувается в сторону НАХОДКИ (дефект третьей редакции прибора)")
+    if g_shaped == g_registered:
+        broken.append("зарегистрированная и незарегистрированная пробы получили ОДИН "
+                      "род — реестр переписью не читается")
+    if [r["evidence"] for r in stranger_rows] != [UNM] or not stranger_rows[0].get(
+            "evidence_reason"):
+        broken.append(f"зов двери с неразрешимым получателем дал "
+                      f"{[r['evidence'] for r in stranger_rows]!r} вместо [{UNM!r}] с "
+                      "причиной — «не измерено» слилось бы с «чисто» (инв. #17)")
+    if g_dead != READ:
+        broken.append(f"модуль, который умер бы при импорте, получил род {g_dead!r} "
+                      f"вместо {READ!r} — значит перепись его ИСПОЛНЯЕТ, а не читает")
+    if label_row.get("label") != rdc.LABEL_PASSED:
+        broken.append(f"ярлык, названный `label=`, перепись объявила "
+                      f"{label_row.get('label')!r} — ось ярлыка не мерит ничего")
+    if plain_row.get("label") != rdc.LABEL_ABSENT:
+        broken.append(f"зов без ярлыка объявлен {plain_row.get('label')!r} вместо "
+                      f"{rdc.LABEL_ABSENT!r} — «локальность спросима» стало неотличимо "
+                      "от «неспросима»")
+
+    # ОТКАЗ при неверном РОДЕ известного члена — контроль ВЕРДИКТА, не поверхности.
+    saved_known = rdc.KNOWN_SITES
+    try:
+        rdc.KNOWN_SITES = tuple(
+            (f, d, s, (READ if e == DROPPED else DROPPED)) for f, d, s, e in saved_known)
+        flipped = rdc.measure(str(root))
+    except BaseException as exc:  # noqa: BLE001
+        rdc.KNOWN_SITES = saved_known
+        return UNMEASURED, f"контроль вердикта не снят: {type(exc).__name__}: {exc}"
+    finally:
+        rdc.KNOWN_SITES = saved_known
+    if flipped.get("measured") is not False or "известного члена" not in str(
+            flipped.get("reason")):
+        broken.append("с ПЕРЕВЁРНУТЫМ ожиданием известного члена перепись всё равно "
+                      f"ответила (measured={flipped.get('measured')!r}) — контроль "
+                      "вердикта зелен по построению")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+
+    try:
+        live = rdc.measure(str(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер не снят: {type(exc).__name__}: {exc} ({root})"
+    if not live.get("measured"):
+        return UNMEASURED, f"живой замер НЕ ИЗМЕРЕН ({root}): {live.get('reason')}"
+    if live["upper_bound"] != live["lower_bound"] + live["evidence_unmeasured"]:
+        return NOT_SATISFIED, ("вилка не сходится с числом НЕ ИЗМЕРЕНО — неизмеренное "
+                               "спрятано внутри вилки")
+    members = [r for r in live["rows"] if r["evidence"] == DROPPED]
+    if not members:
+        return NOT_SATISFIED, ("предмет ПУСТ при непустой поверхности — класс нечем "
+                               "держать, а пустота предмета есть утверждение, которое "
+                               "обязан подтвердить замер, а не форма мерки")
+    unlabelled = [r for r in members if r["label"] != rdc.LABEL_ABSENT]
+    named_by_order = "spa_core/analytics/owner_ui_census.py"
+    if named_by_order not in {r["file"].replace("\\", "/") for r in members}:
+        return NOT_SATISFIED, (f"поверхность, названную заказом G1120 п. 6 по имени "
+                               f"({named_by_order}), класс не содержит — перепись "
+                               "отвечает не о том предмете, о котором спрашивал заказ")
+    files = sorted({r["file"].replace("\\", "/") for r in members})
+    return SATISFIED, (
+        f"население ИЗМЕРЕНО по дереву {root}: поверхность {live['surface']} зов(ов) "
+        f"двери в {live['files_scanned']} файл(ах) (сцен пробы {live['evidence_scene']}, "
+        f"улику читает {live['evidence_read']}, внутренних зовов двери исключено "
+        f"{live['internal_calls_excluded']}); ПРЕДМЕТ {live['lower_bound']}, вилка "
+        f"{live['lower_bound']} … {live['upper_bound']}, НЕ ИЗМЕРЕНО "
+        f"{live['evidence_unmeasured']}, НЕ РАЗОБРАНО {len(live['unparsed'])}; мер в "
+        f"предмете {len(files)}: {', '.join(files)}; ось ЯРЛЫКА отдельная — у членов "
+        f"класса ярлык не назван у {len(members) - len(unlabelled)} из {len(members)}; "
+        f"контроль: известные члены внутри поверхности И с воспроизведённым РОДОМ "
+        f"{len(rdc.KNOWN_SITES)} из {len(rdc.KNOWN_SITES)}, перевёрнутое ожидание даёт "
+        f"ОТКАЗ; каталог данных классу не нужен — прибор читает исходники и ничего не "
+        f"исполняет (data_dir={'НАЗВАН' if data_dir else 'не нужен'})")
+
+
 def _probe_owner_report_reason_reaches_the_owner(
         arg: str | None, *, repo_root: str | None = None,
         data_dir: str | None = None) -> tuple[str, str]:
@@ -26865,6 +27107,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_owner_report_reason_reaches_the_owner,
     "owner_report_evidence_locality_population_named":
         _probe_owner_report_evidence_locality_population_named,
+    "owner_reach_door_evidence_population_named":
+        _probe_owner_reach_door_evidence_population_named,
     "owner_report_low_precision_value_reaches_the_owner":
         _probe_owner_report_low_precision_value_reaches_the_owner,
     "owner_eye_surface_population_named":

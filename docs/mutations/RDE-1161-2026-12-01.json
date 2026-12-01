@@ -1,0 +1,158 @@
+{
+ "title": "ADR-1161 RDE — дельта цикла #1308: ЗАМЕР населения класса «мера спрашивает дверь доходимости и ВЫБРАСЫВАЕТ улику» (заказ G1120 пп. 5+6). Прибор ЧИТАЕТ исходники и ничего не исполняет; вердикты доходимости, порог значащих цифр и порядок осей не тронуты (инв. #16)",
+ "tests": [
+  "spa_core/tests/test_reach_door_evidence_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "01 форма двери: обёртка НИКОГДА не теряет улику — класс исчезает",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "            \"lossy\": bool(lossy_keys),",
+   "new": "            \"lossy\": False,"
+  },
+  {
+   "name": "02 форма двери: ВСЯКАЯ дверь теряет улику — ошибка в сторону находки",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "            \"lossy\": bool(lossy_keys),",
+   "new": "            \"lossy\": True,"
+  },
+  {
+   "name": "03 место ярлыка взято НЕ у подписи, а числом 4 для всех дверей",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "            \"label_pos\": args.index(\"label\") if \"label\" in args else None,",
+   "new": "            \"label_pos\": 3 if \"label\" in args else None,"
+  },
+  {
+   "name": "04 тело условного выражения принято за его ПРОВЕРКУ (дефект 1-й редакции)",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if node is parent.test:\n            return TRUTHINESS, \"ПРОВЕРКОЙ условного выражения\"\n        return VALUE, None",
+   "new": "        return TRUTHINESS, \"ПРОВЕРКОЙ условного выражения\""
+  },
+  {
+   "name": "05 все операнды boolop спрашиваются на истинность",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if op == \"or\" or node is parent.values[-1]:\n            return VALUE, None",
+   "new": "        if False:\n            return VALUE, None"
+  },
+  {
+   "name": "06 все операнды boolop пробрасывают значение",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if op == \"or\" or node is parent.values[-1]:\n            return VALUE, None",
+   "new": "        if True:\n            return VALUE, None"
+  },
+  {
+   "name": "07 чтение ['reach'] на месте зачтено как чтение улики",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if key == \"reach\":\n            return (EVIDENCE_DROPPED,\n                    \"у выдачи двери на месте взят только ['reach'] — улика вычислена и \"\n                    \"выброшена\", [])",
+   "new": "        if False:\n            return (EVIDENCE_DROPPED,\n                    \"у выдачи двери на месте взят только ['reach'] — улика вычислена и \"\n                    \"выброшена\", [])"
+  },
+  {
+   "name": "08 у привязанного имени улика считается прочитанной всегда",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        read = sorted({k for n in names for k in _reads_evidence(scope, n)})",
+   "new": "        read = [\"token\"]"
+  },
+  {
+   "name": "09 ключ `reach` зачтён уликой в области привязки",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    return sorted({k for k in keys if k != \"reach\"})",
+   "new": "    return sorted({k for k in keys})"
+  },
+  {
+   "name": "10 реестр проб читается только простым присваиванием (дефект 3-й редакции)",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):\n            names = [node.target.id]",
+   "new": "        elif False:\n            names = []"
+  },
+  {
+   "name": "11 род СЦЕНЫ снят — сцены пробы числятся мерами",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if getattr(scope, \"name\", None) in probes:",
+   "new": "        if False:"
+  },
+  {
+   "name": "12 неразрешимый получатель пропускается молча",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        if unresolved is not None:\n            scope = _enclosing_def(node, parents)",
+   "new": "        if unresolved is not None:\n            continue\n            scope = _enclosing_def(node, parents)"
+  },
+  {
+   "name": "13 контроль ПОВЕРХНОСТИ известных членов снят",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    if lost:\n        return {\"measured\": False,",
+   "new": "    if False:\n        return {\"measured\": False,"
+  },
+  {
+   "name": "14 контроль ВЕРДИКТА известных членов снят",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    if wrong:\n        return {\"measured\": False,",
+   "new": "    if False:\n        return {\"measured\": False,"
+  },
+  {
+   "name": "15 внутренние зовы двери числятся местами зова",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "            internal += 1                   # тело двери, а не мера, её спросившая\n            continue",
+   "new": "            internal += 1                   # тело двери, а не мера, её спросившая"
+  },
+  {
+   "name": "16 тесты втянуты в поверхность — сцена пошла бы в предмет",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    parts = rel.replace(\"\\\\\", \"/\").split(\"/\")\n    return \"tests\" in parts or parts[-1].startswith(\"test_\")",
+   "new": "    return False"
+  },
+  {
+   "name": "17 верхний край вилки равен нижнему — третий исход прячется внутри",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "\"upper_bound\": len(dropped) + len(unm),",
+   "new": "\"upper_bound\": len(dropped),"
+  },
+  {
+   "name": "18 дорога значения к ввезённому по пути модулю снята",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    mod_aliases |= _provenance_aliases(tree)",
+   "new": "    mod_aliases |= set()"
+  },
+  {
+   "name": "19 неподвижная точка дороги значения сведена к одному проходу",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    for _ in range(8):                       # неподвижная точка: глубина ввоза мала",
+   "new": "    for _ in range(1):                       # неподвижная точка: глубина ввоза мала"
+  },
+  {
+   "name": "20 область чтения на уровне модуля подменена пустотой",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "                                          scope if scope is not None else tree)",
+   "new": "                                          scope)"
+  },
+  {
+   "name": "21 `.get` над выдачей двери не доходит до потребителя",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "        return VALUE, None          # `<выдача>.get(\"k\")`: получатель ключа — ВЫШЕ",
+   "new": "        return CONSUMER, None       # `<выдача>.get(\"k\")`: получатель ключа — ВЫШЕ"
+  },
+  {
+   "name": "22 проба перестала спрашивать род тела условного выражения",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if g_body != READ:\n        broken.append(",
+   "new": "    if False:\n        broken.append("
+  },
+  {
+   "name": "23 проба перестала спрашивать род зарегистрированной сцены",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if g_registered != SCENE:\n        broken.append(",
+   "new": "    if False:\n        broken.append("
+  },
+  {
+   "name": "24 проба перестала требовать ОТКАЗ при перевёрнутом ожидании члена",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if flipped.get(\"measured\") is not False or \"известного члена\" not in str(\n            flipped.get(\"reason\")):",
+   "new": "    if False:"
+  },
+  {
+   "name": "25 проба перестала требовать поверхность, названную заказом",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if named_by_order not in {r[\"file\"].replace(\"\\\\\", \"/\") for r in members}:",
+   "new": "    if False:"
+  }
+ ]
+}
