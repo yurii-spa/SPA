@@ -1,0 +1,105 @@
+{
+ "title": "ADR-1163 PRESERVED — §34 «существующие части»: мера спрашивает улику дверью reach_evidence и ПЕЧАТАЕТ её (ось вердикта · токен · причина · локальность с названной причиной · ярлык, которого НЕТ и это СКАЗАНО), а ВЕРДИКТ не сдвинут ни на байт. Контроль неизменности объявляет прежнюю меру НЕЗАВИСИМО.",
+ "tests": [
+  "spa_core/tests/test_daily_report_census.py",
+  "spa_core/tests/test_reach_door_evidence_census.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 вердикт берётся из ЧУЖОГО ключа выдачи двери",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        out[key] = {\"kind\": \"produced\", \"reach\": ev[\"reach\"],\n",
+   "new": "        out[key] = {\"kind\": \"produced\", \"reach\": ev.get(\"token_fit\"),\n"
+  },
+  {
+   "name": "M02 род значения подменён у НЕ-раскладочной ветки (все части судятся как ставка)",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            ev = reach_evidence(value, kind, report_text)\n",
+   "new": "            ev = reach_evidence(value, \"rate\", report_text)\n"
+  },
+  {
+   "name": "M03 суммы раскладки не извлекаются — двери отдан сырой словарь позиций",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            ev = reach_evidence(amounts, \"allocation\", report_text)\n",
+   "new": "            ev = reach_evidence(value, \"allocation\", report_text)\n"
+  },
+  {
+   "name": "M04 токен улики не печатается",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "                    \"reach_how\": ev.get(\"how\"), \"reach_token\": ev.get(\"token\"),\n",
+   "new": "                    \"reach_how\": ev.get(\"how\"), \"reach_token\": None,\n"
+  },
+  {
+   "name": "M05 ось вердикта объявлена константой «точная»",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        out[key] = {\"kind\": \"produced\", \"reach\": ev[\"reach\"],\n                    \"reach_how\": ev.get(\"how\"),",
+   "new": "        out[key] = {\"kind\": \"produced\", \"reach\": ev[\"reach\"],\n                    \"reach_how\": \"precise\","
+  },
+  {
+   "name": "M06 причина вердикта не печатается",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "                    \"reach_reason\": ev.get(\"reason\"),\n",
+   "new": "                    \"reach_reason\": None,\n"
+  },
+  {
+   "name": "M07 безымянный None локальности НЕ называется",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        if locality is None:\n            locality = EVIDENCE_UNMEASURED\n",
+   "new": "        if False and locality is None:\n            locality = EVIDENCE_UNMEASURED\n"
+  },
+  {
+   "name": "M08 ярлык ВЫДУМАН из ключа части",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "                    \"at_label\": None, \"at_label_reason\": PRESERVED_LABEL_REASON,\n",
+   "new": "                    \"at_label\": key, \"at_label_reason\": PRESERVED_LABEL_REASON,\n"
+  },
+  {
+   "name": "M09 причина отсутствия ярлыка пуста",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "PRESERVED_LABEL_REASON = (\"ярлыка у существующей части нет: владелец велел её СОХРАНИТЬ, \"\n                          \"а не назвал — выдумывать ярлык запрещено (docs/37)\")",
+   "new": "PRESERVED_LABEL_REASON = \"\""
+  },
+  {
+   "name": "M10 ненаблюдённая локальность выдана за СВОЮ",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            locality = EVIDENCE_UNMEASURED\n            locality_reason = (f\"вердикт вынесла ось how=",
+   "new": "            locality = EVIDENCE_OWN\n            locality_reason = (f\"вердикт вынесла ось how="
+  },
+  {
+   "name": "M11 у отсутствующей части причина не называется",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            out[key] = {\"kind\": \"absent\", \"reach\": None,\n                        \"reason\": f\"сборщик отчёта не дал значения по ключу {key}\"}\n",
+   "new": "            out[key] = {\"kind\": \"absent\", \"reach\": None}\n"
+  },
+  {
+   "name": "M12 находка о неснятых частях печатает ключи БЕЗ причины",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "                f\"существующие части отчёта, которые владелец велел сохранить, не доходят: \"\n                f\"{missing} — {why}\")",
+   "new": "                f\"существующие части отчёта, которые владелец велел сохранить, не доходят: \"\n                f\"{missing}\")"
+  },
+  {
+   "name": "M13 находка читает только ключ `reason`, игнорируя причину вердикта",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            why = \"; \".join(f\"{k}: {parts[k].get('reach_reason') or parts[k].get('reason')}\"\n",
+   "new": "            why = \"; \".join(f\"{k}: {parts[k].get('reason')}\"\n"
+  },
+  {
+   "name": "M14 общий вердикт частей считает «не False» вместо «есть True»",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "            \"all_reach\": all(p.get(\"reach\") is True for p in out.values()) if out else None}",
+   "new": "            \"all_reach\": all(p.get(\"reach\") is not False for p in out.values()) if out else None}"
+  },
+  {
+   "name": "M15 перечень известных членов откатан в прежний род (регрессия прошла бы молча)",
+   "file": "scripts/reach_door_evidence_census.py",
+   "old": "    (os.path.join(\"spa_core\", \"analytics\", \"daily_report_census.py\"),\n     \"reach_evidence\", \"measure_preserved\", \"read\"),",
+   "new": "    (os.path.join(\"spa_core\", \"analytics\", \"daily_report_census.py\"),\n     \"value_reaches\", \"measure_preserved\", \"dropped\"),"
+  },
+  {
+   "name": "M16 улика вычислена и ВЫБРОШЕНА — выдача двери взята ключом на месте (возврат класса)",
+   "file": "spa_core/analytics/daily_report_census.py",
+   "old": "        locality, locality_reason = ev.get(\"locality\"), ev.get(\"locality_reason\")\n",
+   "new": "        locality, locality_reason = None, None\n"
+  }
+ ]
+}

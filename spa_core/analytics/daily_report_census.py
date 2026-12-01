@@ -908,8 +908,32 @@ def _tally(items: Dict[str, Any], report_text: Optional[str]) -> Dict[str, Any]:
             "section_title_in_report": (OWNER_SECTION_TITLE in report_text) if report_text is not None else None}
 
 
+#: Ярлыка у существующей части НЕТ, и это свойство ТЗ, а не недосмотр: владелец велел их
+#: «СОХРАНИТЬ» (§34), а не назвал, и писатель печатает их без подписи вида «Label: value» —
+#: ``equity_usd`` выходит первым токеном строки «💰 Бумажный трек». Выдумать ярлык ЗАПРЕЩЕНО
+#: (``docs/37``), поэтому локальность улики здесь честно остаётся ``unmeasured`` с НАЗВАННОЙ
+#: причиной, а не выдаётся за ``own``/``foreign``. Это вторая, худшая по пользе, но НЕ лживая
+#: дорога заказа G1122 п. 2.
+PRESERVED_LABEL_REASON = ("ярлыка у существующей части нет: владелец велел её СОХРАНИТЬ, "
+                          "а не назвал — выдумывать ярлык запрещено (docs/37)")
+
+
 def measure_preserved(data: Optional[Dict[str, Any]], report_text: Optional[str]) -> Dict[str, Any]:
-    """Существующие части отчёта (владелец: СОХРАНИТЬ) — есть ли число у сборщика и доходит ли оно."""
+    """Существующие части отчёта (владелец: СОХРАНИТЬ) — есть ли число у сборщика и доходит ли оно.
+
+    Улика спрашивается ВМЕСТЕ с вердиктом — дверью ``reach_evidence``, а не обёрткой
+    ``value_reaches``, которая ПО ПОСТРОЕНИЮ возвращает только ``['reach']`` (ADR-1161,
+    класс «мера спрашивает дверь доходимости и ВЫБРАСЫВАЕТ улику»). Вердикт от этого не
+    меняется НИ НА ОДИН БАЙТ — аргументы двери те же, ярлык по-прежнему не назван, — и это
+    КОНТРОЛЬ, а не рассуждение: прежняя мера объявлена НЕЗАВИСИМО в
+    ``test_preserved_evidence_does_not_move_the_verdict``.
+
+    Зачем (замер #1311): у части, которая НЕ доходит, мера печатала ровно
+    ``{"kind": "produced", "reach": False}`` — ни токена, ни причины, — и находка
+    ``preserved_parts_missing`` называла КЛЮЧ, не умея сказать ПОЧЕМУ. «Не доходит» и
+    «рендера с ≥3 значащими цифрами нет вовсе» — разные состояния, и до этой правки они
+    были неразличимы у читателя находки.
+    """
     out: Dict[str, Any] = {}
     for key, kind in PRESERVED_PARTS:
         if data is None or report_text is None:
@@ -917,14 +941,30 @@ def measure_preserved(data: Optional[Dict[str, Any]], report_text: Optional[str]
             continue
         value = data.get(key)
         if value is None or value == {} or value == []:
-            out[key] = {"kind": "absent", "reach": None}
+            out[key] = {"kind": "absent", "reach": None,
+                        "reason": f"сборщик отчёта не дал значения по ключу {key}"}
             continue
         if kind == "allocation" and isinstance(value, dict):
             amounts = {k: (v.get("usd") if isinstance(v, dict) else v) for k, v in value.items()}
-            reach = value_reaches(amounts, "allocation", report_text)
+            ev = reach_evidence(amounts, "allocation", report_text)
         else:
-            reach = value_reaches(value, kind, report_text)
-        out[key] = {"kind": "produced", "reach": reach}
+            ev = reach_evidence(value, kind, report_text)
+        # Безымянного `None` у локальности не остаётся НИ В ОДНОМ исходе: ветки
+        # составного вердикта «не измерено» и привязки к ярлыку ключа `locality` не
+        # несут вовсе, и `None` там был бы ЧЕТВЁРТЫМ, безымянным исходом (инв. #17).
+        locality, locality_reason = ev.get("locality"), ev.get("locality_reason")
+        if locality is None:
+            locality = EVIDENCE_UNMEASURED
+            locality_reason = (f"вердикт вынесла ось how={ev.get('how')}: локальность улики "
+                               f"ТОЧНОЙ оси к этому вердикту не применима")
+        out[key] = {"kind": "produced", "reach": ev["reach"],
+                    "reach_how": ev.get("how"), "reach_token": ev.get("token"),
+                    "reach_reason": ev.get("reason"),
+                    "at_label": None, "at_label_reason": PRESERVED_LABEL_REASON,
+                    "reach_locality": locality, "reach_locality_reason": locality_reason,
+                    "reach_token_fit": ev.get("token_fit"),
+                    "reach_reported_locality": ev.get("reported_locality"),
+                    "reach_reported_token_fit": ev.get("reported_token_fit")}
     return {"parts": out,
             "all_reach": all(p.get("reach") is True for p in out.values()) if out else None}
 
@@ -1025,8 +1065,13 @@ def _findings(parity_r: Dict[str, Any], items: Dict[str, Any], preserved: Dict[s
             unmeasured.append("существующие части отчёта: сборщик собрал отчёт без единого числа трека "
                               f"({list(parts)}) — сохранены ли они, НЕ ИЗМЕРЕНО")
         elif missing:
+            # Причина печатается ПОИМЁННО: «не доходит» и «рендера с достаточной точностью
+            # нет вовсе» — разные состояния, и до ADR-1163 читатель находки их не различал.
+            why = "; ".join(f"{k}: {parts[k].get('reach_reason') or parts[k].get('reason')}"
+                            for k in missing)
             add("WARN", "preserved_parts_missing",
-                f"существующие части отчёта, которые владелец велел сохранить, не доходят: {missing}")
+                f"существующие части отчёта, которые владелец велел сохранить, не доходят: "
+                f"{missing} — {why}")
         elif unm:
             unmeasured.append(f"существующие части отчёта: не измерены {unm}")
         else:

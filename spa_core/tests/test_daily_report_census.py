@@ -507,6 +507,195 @@ def test_preserved_parts_without_report_are_unmeasured():
     assert all(p["kind"] == UNMEASURED for p in pr["parts"].values())
 
 
+# ── улика вердикта доходимости существующей части (ADR-1163, заказ G1122 п. 1) ──
+
+#: Сцены существующих частей. Вердикт в первых двух ОДИН И ТОТ ЖЕ (`True`), а улика разная:
+#: токен печатается тот, который реально стои́т в тексте. Третья — измеренное «не доходит»,
+#: четвёртая — «НЕ ИЗМЕРЕНО» (рендера с ≥3 значащими цифрами у 36,00 $ нет ВОВСЕ).
+_PRESERVED_SCENES: dict[str, tuple[dict, str]] = {
+    "короткий токен": (_FULL_DATA, _FULL_TEXT),
+    "полный токен": (_FULL_DATA,
+                     "$102\u2009006,67 · APY 3,890 % · 7 дн. 4,123 % · aave $5,000 · compound $40,000\n"),
+    "не доходит": (_FULL_DATA, "📊 отчёт без единого числа трека\n"),
+    "не измерено": ({**_FULL_DATA, "equity_usd": 36.0}, _FULL_TEXT),
+}
+
+
+def _former_preserved_reach(key: str, kind: str, data: dict, report_text: str):
+    """ПРЕЖНЯЯ мера §34 «существующие части», объявленная НЕЗАВИСИМО от правки — дословная
+    копия редакции ДО неё: тонкая обёртка ``value_reaches`` БЕЗ ярлыка плюс извлечение
+    сумм раскладки по ключу ``usd``.
+
+    Объявлена здесь нарочно, а не ввезена из кода: «вердикт не сдвинулся» обязано быть
+    КОНТРОЛЕМ, а не рассуждением (G1122 п. 6). Ввези ту же дверь, которой считает правка
+    (``reach_evidence``), — и контроль сверял бы одно и то же с самим собой.
+    """
+    value = data.get(key)
+    if value is None or value == {} or value == []:
+        return None
+    if kind == "allocation" and isinstance(value, dict):
+        amounts = {k: (v.get("usd") if isinstance(v, dict) else v) for k, v in value.items()}
+        return DR.value_reaches(amounts, "allocation", report_text)
+    return DR.value_reaches(value, kind, report_text)
+
+
+def test_preserved_evidence_does_not_move_the_verdict():
+    """КОНТРОЛЬ неизменности: ``reach`` у КАЖДОЙ существующей части в ЧЕТЫРЁХ сценах равен
+    независимо объявленной прежней мере. Печать улики меняет ВЫДАЧУ и не имеет права
+    сдвинуть вердикт ни в одном случае (инв. #16)."""
+    compared = 0
+    for scene, (data, text) in _PRESERVED_SCENES.items():
+        pr = DR.measure_preserved(data, text)
+        for key, kind in DR.PRESERVED_PARTS:
+            want = _former_preserved_reach(key, kind, data, text)
+            got = pr["parts"][key].get("reach")
+            assert got == want and type(got) is type(want), (scene, key, got, want)
+            compared += 1
+    assert compared == len(_PRESERVED_SCENES) * len(DR.PRESERVED_PARTS) >= 16, compared
+
+
+def test_preserved_evidence_names_the_token_and_the_axis_at_the_same_verdict():
+    """РАЗЛИЧАЮЩАЯ сцена: вердикт у ``equity_usd`` в обеих сценах ``True``, а напечатанный
+    токен РАЗНЫЙ — тот, который реально стои́т в тексте. Без этой пары мутация «печатать
+    токен из первого рендера перечня» выжила бы: у короткого текста она совпала бы
+    случайно."""
+    short = DR.measure_preserved(*_PRESERVED_SCENES["короткий токен"])["parts"]
+    full = DR.measure_preserved(*_PRESERVED_SCENES["полный токен"])["parts"]
+    assert short["equity_usd"]["reach"] is True and full["equity_usd"]["reach"] is True
+    assert short["equity_usd"]["reach_token"] == "102,007"
+    assert full["equity_usd"]["reach_token"] == "102\u2009006,67"
+    assert short["equity_usd"]["reach_token"] != full["equity_usd"]["reach_token"]
+    # ВТОРАЯ различающая ось того же вердикта — КАКАЯ ось его вынесла: у раскладки род
+    # составной (`composite`, токена нет вовсе), у суммы — точный рендер.
+    assert short["positions"]["reach"] is True and short["positions"]["reach_how"] == "composite"
+    assert short["equity_usd"]["reach_how"] == "precise"
+    assert short["positions"]["reach_token"] is None
+
+
+def test_preserved_part_that_does_not_reach_says_why():
+    """«Не доходит» ПЕРЕСТАЁТ быть голым ``False``: улика называет, сколько рендеров
+    значения искали и с какой точностью. До ADR-1163 мера печатала ровно
+    ``{"kind": "produced", "reach": False}``, и находка называла КЛЮЧ, не умея сказать
+    ПОЧЕМУ."""
+    part = DR.measure_preserved(*_PRESERVED_SCENES["не доходит"])["parts"]["equity_usd"]
+    assert part["kind"] == "produced" and part["reach"] is False
+    assert part["reach_how"] == "precise" and part["reach_token"] is None
+    assert "рендеров значения" in part["reach_reason"]
+    assert str(DR.MIN_SIGNIFICANT_DIGITS) in part["reach_reason"]
+
+
+def test_preserved_unmeasured_reach_is_not_the_same_as_not_reaching():
+    """ТРЕТИЙ исход различим (инв. #17): у 36,00 $ рендера с ≥3 значащими цифрами нет
+    ВОВСЕ, привязать его к ярлыку нечем (ярлыка у существующей части нет), и вердикт —
+    ``None`` с НАЗВАННОЙ причиной, а не ``False``."""
+    part = DR.measure_preserved(*_PRESERVED_SCENES["не измерено"])["parts"]["equity_usd"]
+    assert part["kind"] == "produced" and part["reach"] is None
+    assert part["reach_how"] == "anchored"
+    assert "ярлык" in part["reach_reason"] and "нечем" in part["reach_reason"]
+
+
+def test_preserved_label_is_never_invented():
+    """Ярлык у существующей части НЕ выдуман (``docs/37``): его нет, и это СКАЗАНО, а
+    локальность улики честно остаётся ``unmeasured`` — ни ``own``, ни ``foreign`` она
+    принять не может ни в одной сцене, потому что отнести улику не к чему."""
+    seen = 0
+    for scene, (data, text) in _PRESERVED_SCENES.items():
+        for key, _kind in DR.PRESERVED_PARTS:
+            part = DR.measure_preserved(data, text)["parts"][key]
+            if part["kind"] != "produced":
+                continue
+            assert part["at_label"] is None, (scene, key)
+            assert "выдумывать ярлык запрещено" in part["at_label_reason"], (scene, key)
+            assert part["reach_locality"] == DR.EVIDENCE_UNMEASURED, (scene, key)
+            assert part["reach_locality"] not in (DR.EVIDENCE_OWN, DR.EVIDENCE_FOREIGN)
+            assert part["reach_locality_reason"], (scene, key)
+            seen += 1
+    assert seen >= 16, seen
+
+
+def test_preserved_absent_part_names_the_key_the_builder_did_not_give():
+    """У части, которой сборщик НЕ дал значения, причина НАЗВАНА ключом: без неё находка
+    о неснятых частях печатала бы «equity_usd: None» — то есть сообщала бы о СВОЁМ
+    молчании, а не о состоянии отчёта."""
+    data = {k: v for k, v in _FULL_DATA.items() if k != "equity_usd"}
+    part = DR.measure_preserved(data, _FULL_TEXT)["parts"]["equity_usd"]
+    assert part["kind"] == "absent" and part["reach"] is None
+    assert "equity_usd" in part["reason"]
+
+
+def test_preserved_finding_carries_the_reason_not_only_the_key(tmp_path):
+    """Находка о неснятых частях НАЗЫВАЕТ причину каждой: ключа в сообщении было
+    недостаточно — читатель не мог отличить «не доходит» от «рендера нет вовсе»."""
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_PRESERVED_SCENES["не доходит"][1], _FULL_DATA))
+    f = next(f for f in doc["findings"] if f["code"] == "preserved_parts_missing")
+    assert f["severity"] == "WARN"
+    assert "equity_usd" in f["message"] and "рендеров значения" in f["message"]
+
+
+def test_preserved_locality_reason_comes_from_the_door_not_from_a_substitute():
+    """РАЗЛИЧАЮЩАЯ тройка: причина локальности ДОЕЗЖАЕТ от двери, а подстановка меры
+    стои́т РОВНО там, где дверь локальности не несёт вовсе.
+
+    Зачем отдельной сценой (замер цикла #1311, прогон №1): мутация «улика вычислена и
+    ВЫБРОШЕНА — ``locality, locality_reason = None, None``» ВЫЖИЛА. Вердикт она не
+    двигает, и ``locality`` остаётся ``unmeasured`` во ВСЕХ сценах — потому что ярлыка у
+    существующей части нет и ``own``/``foreign`` недостижимы по построению. Отличается
+    РОВНО одно: ПРИЧИНА. Дверь называет измеренную («ярлык пункта не назван», «слагаемых
+    N…»), а подстановка — свою («вердикт вынесла ось how=…»). Сцена, проверявшая лишь
+    «причина непуста», пропускала подмену измеренной причины выдуманной — то есть
+    РОВНО возврат в класс ADR-1161 под зелёным набором.
+    """
+    short_data, short_text = _PRESERVED_SCENES["короткий токен"]
+    short = DR.measure_preserved(short_data, short_text)["parts"]
+    unm = DR.measure_preserved(*_PRESERVED_SCENES["не измерено"])["parts"]
+    # Дверь ОТВЕТИЛА ⇒ её причина доезжает ДОСЛОВНО (утверждение о ПЕРЕНОСЕ, а не о
+    # правоте причины: поэтому сверяется и с дверью, и с названной подстрокой).
+    at_door = DR.evidence_sites(short_data["equity_usd"], "money", None, short_text)
+    assert short["equity_usd"]["reach_locality_reason"] == at_door["reason"]
+    assert "ярлык пункта не назван" in short["equity_usd"]["reach_locality_reason"]
+    assert "how=" not in short["equity_usd"]["reach_locality_reason"]
+    # Составная ось несёт СВОЮ причину, а не причину точной.
+    assert "слагаемых" in short["positions"]["reach_locality_reason"]
+    # Дверь локальности НЕ НЕСЁТ (вердикт вынесла привязка) ⇒ подстановка НАЗЫВАЕТ ось,
+    # которой вердикт получен, и это третий, отличимый исход (инв. #17).
+    assert unm["equity_usd"]["reach_how"] == "anchored"
+    assert "how=anchored" in unm["equity_usd"]["reach_locality_reason"]
+    assert len({short["equity_usd"]["reach_locality_reason"],
+                short["positions"]["reach_locality_reason"],
+                unm["equity_usd"]["reach_locality_reason"]}) == 3
+
+
+def test_preserved_kind_comes_from_the_declaration_not_from_a_constant(monkeypatch):
+    """РАЗЛИЧАЮЩАЯ сцена на РОД значения: он берётся из объявления ``PRESERVED_PARTS``,
+    а не зашит в мере.
+
+    Сцена синтетическая НАМЕРЕННО, и это ЗАМЕР, а не удобство: у трёх сегодняшних
+    не-раскладочных частей рода ``money`` и ``rate`` неразличимы ПО ПОСТРОЕНИЮ —
+    ``renderings`` принимает их одной проверкой ``value_kind in ("rate", "days",
+    "money")``, поэтому подмена ``money`` → ``rate`` на живых частях не меняет ни одного
+    байта выдачи (замер цикла #1311: мутация «все части судятся как ставка» на прогоне №1
+    ВЫЖИЛА, и её родом оказалась дыра СЦЕНЫ, а не дефект кода). Различает роды только
+    такой, который ``renderings`` обрабатывает ДРУГОЙ ветвью, — ``word``: у него рендер
+    есть у строки и НЕТ у числовых родов. Без этой сцены «род зашит константой» прошло бы
+    молча на любой части, которую владелец объявит словом.
+
+    Подмена перечня живёт ТОЛЬКО внутри сцены (``monkeypatch`` возвращает её сам) —
+    ``.claude/rules/deployment.md`` § «СОСЕД ПО ПРОЦЕССУ».
+    """
+    word = "blocked_by_policy"
+    monkeypatch.setattr(DR, "PRESERVED_PARTS", DR.PRESERVED_PARTS + (("cycle_status", "word"),))
+    data = {**_FULL_DATA, "cycle_status": word}
+    part = DR.measure_preserved(data, _FULL_TEXT + f"Cycle: last status {word}\n")["parts"]["cycle_status"]
+    assert part["kind"] == "produced"
+    assert part["reach"] is True, part
+    assert part["reach_how"] == "precise" and part["reach_token"] == word
+    # Обратная половина той же оси: тот же род у текста БЕЗ слова даёт измеренное
+    # «не доходит», а не «не измерено» — то есть род действительно доехал до двери.
+    away = DR.measure_preserved(data, _FULL_TEXT)["parts"]["cycle_status"]
+    assert away["reach"] is False and away["reach_how"] == "precise"
+
+
 def test_report_without_any_track_number_is_unmeasured_not_missing_parts(tmp_path):
     doc = _run(_scene_dir(tmp_path), tmp_path, reader=_reader_with(_PLAIN_TEXT, {}))
     assert "preserved_parts_missing" not in {f["code"] for f in doc["findings"]}
