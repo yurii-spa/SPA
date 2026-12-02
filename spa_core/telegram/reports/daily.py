@@ -51,6 +51,7 @@ from spa_core.reporting.daily_telegram_report import (
     format_daily_message,
 )
 from spa_core.telegram import push_policy
+from spa_core.telegram.reports import owner_words
 from spa_core.utils.atomic import atomic_load, atomic_save
 
 #: Контракт агента (ADR-154/158): что этот агент ПРОИЗВОДИТ.
@@ -723,7 +724,10 @@ def _system_line(ddir: Path, compact: bool = False) -> str:
     sh = sh if isinstance(sh, dict) else {}
     status = str(sh.get("overall_status") or "").upper()
     if not status:
-        return f"⚪ Система: {_UNMEASURED} (system_health.json не прочитан)"
+        # §36: имя артефакта на основном экране — implementation path. Что именно
+        # не прочитано, видно в «Подробнее» и в журнале агента, а владельцу нужен
+        # третий исход, а не путь к файлу.
+        return f"⚪ Система: {_UNMEASURED} (состояние системы не прочитано)"
     domains: dict = sh.get("domains") if isinstance(sh.get("domains"), dict) else {}
     by_status: dict[str, list[str]] = {"CRITICAL": [], "WARNING": []}
     for key, doc in domains.items():
@@ -817,10 +821,24 @@ def _short_date(value: Any) -> str:
 
 
 def _oversight_lines(ddir: Path, compact: bool = False) -> list[str]:
-    """Только НЕ-OK находки надзора аллокации, словами из ``detail`` (код правила в скобках)."""
+    """Только НЕ-OK находки надзора аллокации — СЛОВАМИ ВЛАДЕЛЬЦА (§36 ТЗ «Portfolio CIO»).
+
+    Эти строки идут ТОЛЬКО на основной экран (единственный зов — ``_changed_lines``
+    внутри ``_compose_headline``), а там владелец запретил видеть optimizer internals,
+    technical IDs и прочие четыре класса. Поэтому проза находки и подписи предметов
+    проходят через ОДНУ дверь :mod:`spa_core.telegram.reports.owner_words`, а код
+    правила и ключ протокола на экран НЕ печатаются вовсе: техническая личность
+    находки уже стоит во втором сообщении («Подробнее»), где владелец её разрешил —
+    ``🔎 Надзор аллокации: … нарушено: ECON-10 (compound_v3)``. Ничего не теряется,
+    меняется ЭКРАН, на который это попадает.
+
+    Отказ двери (осталось латинское слово вне словаря владельца) гасит не находку, а
+    только её ПРОЗУ: владелец всё равно узнаёт, что нарушение ЕСТЬ, и куда смотреть.
+    """
     raw = _load_json(ddir, "allocation_audit_daily.json")
     if not isinstance(raw, dict):
-        return [f"❓ Надзор аллокации: {_UNMEASURED} (allocation_auditor не отработал)"]
+        # §36: `allocation_auditor` — snake_case-идентификатор, запрещённый класс.
+        return [f"❓ Надзор аллокации: {_UNMEASURED} (надзор не отработал)"]
     findings = [f for f in (raw.get("findings") or [])
                 if isinstance(f, dict) and f.get("verdict") != "OK"]
     if not findings:
@@ -828,17 +846,33 @@ def _oversight_lines(ddir: Path, compact: bool = False) -> list[str]:
     viol = [f for f in findings if f.get("verdict") == "VIOLATION"]
     other = [f for f in findings if f.get("verdict") != "VIOLATION"]
     limit = 90 if compact else 160
+    names = _display_names(ddir)
     out: list[str] = []
     for f in viol[:2]:
-        detail = str(f.get("detail") or "").strip() or f"нарушение у {f.get('subject')}"
-        out.append(f"⚠️ Нарушение: {_esc(_clip(detail, limit))} "
-                   f"({_esc(f.get('rule_id'))}, {_esc(f.get('subject'))})")
+        detail = str(f.get("detail") or "").strip()
+        shown, rest, _why = owner_words.for_owner_screen(detail, names=names)
+        if shown is not None:
+            out.append(f"⚠️ Нарушение: {_esc(_clip(shown, limit))}")
+        elif rest:
+            # ОТКАЗ: проза есть, но набрана не словами владельца (остаток назван).
+            out.append("⚠️ Нарушение надзора аллокации есть — названо техническими "
+                       "словами, они в подробностях")
+        else:
+            # НЕ ИЗМЕРЕНО: прозы у находки нет вовсе — это другой исход (инв. #17),
+            # и путать его с отказом значило бы соврать владельцу о причине.
+            out.append("⚠️ Нарушение надзора аллокации есть — словами оно не "
+                       "описано, подробности следующим сообщением")
     if len(viol) > 2:
         out.append(f"⚠️ …и ещё нарушений: {len(viol) - 2}")
     if other:
         # UNCHECKED — третий исход: правило не посчитано, а не «всё хорошо».
-        subjects = ", ".join(str(f.get("subject")) for f in other[:3])
-        out.append(f"❓ Не измерено правил надзора: {len(other)} ({_esc(subjects)})")
+        shown_subjects, hidden = owner_words.owner_safe_subset(
+            [f.get("subject") for f in other[:3]], names=names)
+        tail = ", ".join(_esc(s) for s in shown_subjects)
+        if hidden:
+            # Скрытые НЕ умалчиваются: их столько-то, и они в подробностях.
+            tail = (tail + " · " if tail else "") + f"и ещё {len(hidden)} — в подробностях"
+        out.append(f"❓ Не измерено правил надзора: {len(other)} ({tail})")
     return out
 
 
@@ -957,7 +991,8 @@ def _track_lines(data: dict, ddir: Path) -> list[str]:
 def _changed_lines(ddir: Path, compact: bool = False) -> list[str]:
     diff = _positions_diff(ddir)
     if diff is None:
-        head = [f"📌 <b>Что изменилось</b>: позиции — {_UNMEASURED} (нужны два бара equity_curve)"]
+        # §36: `equity_curve` — имя артефакта; владельцу нужны «два дня трека».
+        head = [f"📌 <b>Что изменилось</b>: позиции — {_UNMEASURED} (нужны два дня трека)"]
     else:
         span, rows = diff
         head = [f"📌 <b>Что изменилось</b> (позиции {span})"]
@@ -1018,7 +1053,13 @@ def build_headline_message(data: dict, ddir: "str | Path") -> str:
         return msg
     except Exception as exc:  # noqa: BLE001 — never raise, never guess
         log.warning("daily digest: headline build failed: %s", exc)
-        return (f"⚪ Система: {_UNMEASURED} (заголовок не собрался: {_esc(_clip(str(exc), 80))})"
+        # §36: текст исключения на экране владельца не ограничен ничем — он несёт
+        # пути, имена полей и значения перечислений. Поэтому он проходит ТУ ЖЕ дверь,
+        # а при отказе владелец получает факт («не собрался») и адрес причины —
+        # журнал агента, куда она уже записана строкой выше.
+        shown, _rest, _why = owner_words.for_owner_screen(_clip(str(exc), 80))
+        tail = shown if shown is not None else "причина в журнале агента"
+        return (f"⚪ Система: {_UNMEASURED} (заголовок не собрался: {_esc(tail)})"
                 f"\n\n{HEADLINE_FOOTER}")
 
 

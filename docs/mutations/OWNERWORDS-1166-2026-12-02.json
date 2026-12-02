@@ -1,0 +1,165 @@
+{
+ "title": "ADR-1166 OWNERWORDS — дельта цикла #1315: основной экран владельца (§36 ТЗ «Portfolio CIO») говорит ЕГО словами; запрещённые классы 3 → 0, четыре ветки «не измерено» перестали печатать имена артефактов, три исхода двери различимы · прогон №2 на ФИНАЛЬНЫХ байтах",
+ "tests": [
+  "spa_core/tests/test_owner_words_main_screen.py",
+  "spa_core/tests/test_daily_headline_message.py"
+ ],
+ "mutations": [
+  {
+   "name": "белый список слов владельца ПУСТ — отказывать будет всему",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    \"APY\", \"USD\", \"USDC\", \"NAV\", \"TVL\", \"SPA\", \"DeFi\",\n    \"T1\", \"T2\", \"T3\", \"L1\", \"L2\",",
+   "new": "    # мутация: словарь владельца пуст"
+  },
+  {
+   "name": "тир-ярлыки убраны из словаря владельца — T1/T2 станут отказом",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    \"APY\", \"USD\", \"USDC\", \"NAV\", \"TVL\", \"SPA\", \"DeFi\",\n    \"T1\", \"T2\", \"T3\", \"L1\", \"L2\",",
+   "new": "    \"APY\", \"USD\", \"USDC\", \"NAV\", \"TVL\", \"SPA\", \"DeFi\","
+  },
+  {
+   "name": "порядок переводов сломан: короткая форма раньше длинной",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    (\"eligible-набора\", \"разрешённых пулов\"),\n    (\"eligible-набор\", \"разрешённые пулы\"),\n    (\"eligible\", \"разрешённых пулов\"),",
+   "new": "    (\"eligible\", \"разрешённых пулов\"),\n    (\"eligible-набора\", \"разрешённых пулов\"),\n    (\"eligible-набор\", \"разрешённые пулы\"),"
+  },
+  {
+   "name": "перевод стал регистрозависимым — Eligible уедет владельцу",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "        text = re.sub(r\"(?<![\\w])\" + re.escape(src) + r\"(?![\\w])\", dst, text,\n                      flags=re.IGNORECASE)",
+   "new": "        text = re.sub(r\"(?<![\\w])\" + re.escape(src) + r\"(?![\\w])\", dst, text)"
+  },
+  {
+   "name": "латинский пробег рвётся на подчёркивании — compound_v3 читается как три слова",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "_RE_LATIN_RUN = re.compile(r\"[A-Za-z][A-Za-z0-9]*(?:[_-][A-Za-z0-9]+)*\")",
+   "new": "_RE_LATIN_RUN = re.compile(r\"[A-Za-z][A-Za-z0-9]*\")"
+  },
+  {
+   "name": "ключи подставляются от КОРОТКОГО к длинному — префикс съедает длинный ключ",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    for key in sorted(names, key=len, reverse=True):",
+   "new": "    for key in sorted(names, key=len):"
+  },
+  {
+   "name": "имя, равное ключу, подставляется — ключ протокола объявлен словом владельца",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "        if not key or not human or human == key:",
+   "new": "        if not key or not human:"
+  },
+  {
+   "name": "разрешение выдаётся без подстановки — чужое имя открывает слово навсегда",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "        if text != before:\n            granted.extend(tok for tok in _RE_LATIN_RUN.findall(human) if \"_\" not in tok)",
+   "new": "        granted.extend(tok for tok in _RE_LATIN_RUN.findall(human) if \"_\" not in tok)"
+  },
+  {
+   "name": "имя-идентификатор (`yearn_v3_vault`) проходит как слово владельца",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "if \"_\" not in tok)",
+   "new": ")"
+  },
+  {
+   "name": "разрешения зова не учитываются — имя протокола станет отказом",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    allowed = set(OWNER_LATIN) | set(also_allowed)",
+   "new": "    allowed = set(OWNER_LATIN)"
+  },
+  {
+   "name": "сверка слов стала регистроНЕзависимой — `apy`/`nav` мимо словаря владельца",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    allowed = set(OWNER_LATIN) | set(also_allowed)\n    return sorted({m.group(0) for m in _RE_LATIN_RUN.finditer(text)\n                   if m.group(0) not in allowed})",
+   "new": "    allowed = {w.casefold() for w in OWNER_LATIN} | {w.casefold() for w in also_allowed}\n    return sorted({m.group(0) for m in _RE_LATIN_RUN.finditer(text)\n                   if m.group(0).casefold() not in allowed})"
+  },
+  {
+   "name": "«строки нет» выдаётся за слова владельца — третий исход схлопнут",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    if text is None or not str(text).strip():\n        return None, [], _NO_TEXT",
+   "new": "    if text is None or not str(text).strip():\n        return \"\", [], None"
+  },
+  {
+   "name": "остаток есть, а текст ВОЗВРАЩАЕТСЯ — ровно авария ADR-1166",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "    if rest:\n        return None, rest, (\"осталось не словами владельца: \" + \", \".join(rest))",
+   "new": "    if rest:\n        return work, rest, (\"осталось не словами владельца: \" + \", \".join(rest))"
+  },
+  {
+   "name": "отказ двери попадает в ПОКАЗЫВАЕМЫЕ подписи",
+   "file": "spa_core/telegram/reports/owner_words.py",
+   "old": "        if shown is None:\n            hidden.append(str(value))\n        else:",
+   "new": "        if shown is None:\n            ok.append(str(value))\n        else:"
+  },
+  {
+   "name": "дверь обойдена: проза находки печатается как есть",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        shown, rest, _why = owner_words.for_owner_screen(detail, names=names)",
+   "new": "        shown, rest, _why = (detail, [], None)"
+  },
+  {
+   "name": "технический хвост (код правила, ключ протокола) возвращён на экран",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "            out.append(f\"⚠️ Нарушение: {_esc(_clip(shown, limit))}\")",
+   "new": "            out.append(f\"⚠️ Нарушение: {_esc(_clip(shown, limit))} \"\n                       f\"({_esc(f.get('rule_id'))}, {_esc(f.get('subject'))})\")"
+  },
+  {
+   "name": "карта имён протоколов не читается — ключ в прозе станет отказом",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "    limit = 90 if compact else 160\n    names = _display_names(ddir)",
+   "new": "    limit = 90 if compact else 160\n    names = {}"
+  },
+  {
+   "name": "отказ двери ГАСИТ находку: владелец о нарушении не узнаёт",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        elif rest:\n            # ОТКАЗ: проза есть, но набрана не словами владельца (остаток назван).\n            out.append(\"⚠️ Нарушение надзора аллокации есть — названо техническими \"\n                       \"словами, они в подробностях\")",
+   "new": "        elif rest:\n            pass  # мутация: находка снята с экрана молча"
+  },
+  {
+   "name": "ОТКАЗ и НЕ ИЗМЕРЕНО схлопнуты в одну фразу — причина соврана",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "            out.append(\"⚠️ Нарушение надзора аллокации есть — словами оно не \"\n                       \"описано, подробности следующим сообщением\")",
+   "new": "            out.append(\"⚠️ Нарушение надзора аллокации есть — названо техническими \"\n                       \"словами, они в подробностях\")"
+  },
+  {
+   "name": "подписи непосчитанных правил печатаются мимо двери",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        shown_subjects, hidden = owner_words.owner_safe_subset(\n            [f.get(\"subject\") for f in other[:3]], names=names)",
+   "new": "        shown_subjects, hidden = [str(f.get(\"subject\")) for f in other[:3]], []"
+  },
+  {
+   "name": "скрытые подписи УМОЛЧАНЫ — их не видно и не сосчитано",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        if hidden:\n            # Скрытые НЕ умалчиваются: их столько-то, и они в подробностях.\n            tail = (tail + \" · \" if tail else \"\") + f\"и ещё {len(hidden)} — в подробностях\"",
+   "new": "        if hidden:\n            pass  # мутация: скрытые умолчаны"
+  },
+  {
+   "name": "имя артефакта состояния вернулось на основной экран",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        return f\"⚪ Система: {_UNMEASURED} (состояние системы не прочитано)\"",
+   "new": "        return f\"⚪ Система: {_UNMEASURED} (system_health.json не прочитан)\""
+  },
+  {
+   "name": "snake_case-идентификатор надзора вернулся на основной экран",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        return [f\"❓ Надзор аллокации: {_UNMEASURED} (надзор не отработал)\"]",
+   "new": "        return [f\"❓ Надзор аллокации: {_UNMEASURED} (allocation_auditor не отработал)\"]"
+  },
+  {
+   "name": "имя артефакта трека вернулось на основной экран",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        head = [f\"📌 <b>Что изменилось</b>: позиции — {_UNMEASURED} (нужны два дня трека)\"]",
+   "new": "        head = [f\"📌 <b>Что изменилось</b>: позиции — {_UNMEASURED} (нужны два бара equity_curve)\"]"
+  },
+  {
+   "name": "текст исключения печатается владельцу мимо двери",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        shown, _rest, _why = owner_words.for_owner_screen(_clip(str(exc), 80))\n        tail = shown if shown is not None else \"причина в журнале агента\"",
+   "new": "        tail = _clip(str(exc), 80)"
+  },
+  {
+   "name": "при отказе двери исчезает и ФАКТ «не собрался»",
+   "file": "spa_core/telegram/reports/daily.py",
+   "old": "        tail = shown if shown is not None else \"причина в журнале агента\"",
+   "new": "        tail = shown if shown is not None else \"\""
+  }
+ ]
+}

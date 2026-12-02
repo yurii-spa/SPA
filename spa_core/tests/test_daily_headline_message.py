@@ -193,11 +193,24 @@ def test_positions_diff_falls_back_to_the_key_without_adapter_status(repo):
     assert "• pendle: $0 → $20,000" in _headline(repo)
 
 
-def test_non_ok_oversight_finding_is_rendered_by_its_detail_sentence(repo):
+def test_non_ok_oversight_finding_speaks_owner_words_on_the_main_screen(repo):
+    """НАМЕРЕННАЯ правка утверждения (инв. #16, ADR-1166), и проверяется БОЛЬШЕ.
+
+    Прежняя редакция требовала на основном экране хвост ``(ECON-10, compound_v3)``
+    и ключ ``pendle`` — то есть ПИНИЛА ровно то, что §36 ТЗ «Portfolio CIO»
+    владельцу запретил (technical IDs). Замер прибора §36 на живом состоянии
+    02.12 нашёл там три запрещённых отрезка; гасить проверку нельзя, «обновить
+    под факт» — тоже, поэтому утверждение ЗАМЕНЕНО: проза находки обязана
+    остаться (информацию о деньгах не теряем), технических имён не должно быть
+    НИ ОДНОГО, а предмет непосчитанного правила назван ИМЕНЕМ ВЛАДЕЛЬЦА.
+    Что техническая личность находки никуда не исчезла, а стои́т во ВТОРОМ
+    сообщении, закреплено отдельно — ``spa_core/tests/test_owner_words_main_screen.py``.
+    """
     head = _headline(repo)
     assert "⚠️ Нарушение: доходность 4.65 % ниже медианы 4.81 %" in head
-    assert "(ECON-10, compound_v3)" in head
-    assert "Не измерено правил надзора: 1 (pendle)" in head  # UNCHECKED — третий исход
+    assert "ECON-10" not in head and "compound_v3" not in head
+    # UNCHECKED — третий исход; предмет назван так, как владелец видит его в позициях.
+    assert "Не измерено правил надзора: 1 (Pendle Finance (PT markets))" in head
     assert "CAP-03" not in head and "норма" not in head        # OK-находки не показываются
 
 
