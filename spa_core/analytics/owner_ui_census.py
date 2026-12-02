@@ -424,29 +424,139 @@ def _phrase_reach(phrases: Sequence[str], text: Optional[str]) -> Optional[bool]
     return any(p.lower() in low for p in phrases)
 
 
-def _reach(spec: Dict[str, Any], value: object, text: Optional[str]) -> Optional[bool]:
+#: Ось, которой вынесен вердикт доходимости вывода §36. Третий исход назван отдельным
+#: значением и нулём не считается (инв. #17): «дверь не спрашивалась» ≠ «не доходит».
+REACH_AXIS_DOOR = "door"
+REACH_AXIS_PHRASE = "phrases"
+REACH_AXIS_LAYER = "layer_hides_key"
+REACH_AXIS_EQUALITY = "equality"
+REACH_AXIS_NONEMPTY = "nonempty"
+REACH_AXIS_UNMEASURED = "unmeasured"
+
+#: Ярлыка пункта у §36 НЕТ ПО ПОСТРОЕНИЮ: имя вывода — ВОПРОС владельца («Сколько это
+#: даст»), а отчёт печатает подпись рендера. Выдумать ярлык значило бы выдумать улику
+#: (`docs/37`), поэтому локальность точной оси честно остаётся `unmeasured` с НАЗВАННОЙ
+#: причиной, а не подставляется.
+NO_LABEL_REASON = ("ярлык пункта §36 не назван: имя вывода — ВОПРОС владельца, а не "
+                   "подпись рендера в отчёте; выдумывать ярлык запрещено (docs/37)")
+
+
+def _no_reach_evidence(reason: str, axis: str = REACH_AXIS_UNMEASURED) -> Dict[str, Any]:
+    """Улика той же ФОРМЫ для исхода, в котором дверь доходимости не спрашивалась.
+
+    Форма одна у всех исходов намеренно: читатель не обязан знать, какой ветвью получен
+    вердикт, чтобы прочитать улику, а «ключа нет» и «ключ есть, значение None»
+    различимы по полю ``axis`` с НАЗВАННОЙ причиной (инв. #17)."""
+    return {"reach": None, "axis": axis, "how": None, "token": None, "reason": reason,
+            "locality": drc.EVIDENCE_UNMEASURED, "locality_reason": reason,
+            "token_fit": None, "reported_locality": drc.EVIDENCE_UNMEASURED,
+            "reported_token_fit": None}
+
+
+def _named_locality(raw: object, raw_reason: object, how: object) -> Tuple[str, str]:
+    """ТРИ различимых ответа о локальности улики (инв. #17): дверь её НАЗВАЛА · дверь
+    локальности не несёт, и это НАЗВАНО родом оси · ярлыка нет по построению.
+
+    Помощнику оставлено только НАЗЫВАНИЕ третьего исхода: ключи двери читаются ТАМ ЖЕ,
+    где дверь позвана (урок G1124 п. 4 — один хоп через помощника прибор класса не
+    видит и честно отвечает `dropped`)."""
+    if isinstance(raw, str):
+        return raw, (str(raw_reason) if raw_reason else NO_LABEL_REASON)
+    return drc.EVIDENCE_UNMEASURED, (
+        f"дверь вынесла вердикт осью «{how}» и локальности не несёт; {NO_LABEL_REASON}")
+
+
+def _reach(spec: Dict[str, Any], value: object, text: Optional[str]) -> Dict[str, Any]:
+    """Доходимость вывода §36 ВМЕСТЕ с уликой, которой вердикт получен.
+
+    Прежде здесь стояла тонкая обёртка ``drc.value_reaches``, которая ПО ПОСТРОЕНИЮ
+    возвращает только ``['reach']``: ось вердикта, напечатанный токен, причина и
+    локальность вычислялись дверью ``reach_evidence`` и ВЫБРАСЫВАЛИСЬ (ADR-1161).
+    Теперь зовётся сама дверь, и её ключи читаются ТУТ ЖЕ.
+
+    **Вердикт не сдвинут ни на байт** — ``value_reaches`` и есть ``reach_evidence(...)
+    ["reach"]``, и это КОНТРОЛЬ, а не рассуждение: ``_former_reach`` в батарее объявляет
+    прежнюю меру НЕЗАВИСИМО и сверяется по значению И по типу в каждой сцене."""
     if text is None:
-        return None
+        return _no_reach_evidence("видимый текст поверхности не собран — доходимость НЕ ИЗМЕРЕНА")
     if spec.get("phrases") and spec.get("value_kind", "phrase") == "phrase":
-        return _phrase_reach(spec["phrases"], text)
-    return drc.value_reaches(value, spec["value_kind"], text)
+        phrases = spec["phrases"]
+        ev = _no_reach_evidence(
+            f"вердикт вынесен осью ФРАЗ владельца (словарь из {len(phrases)} фраз): "
+            f"дверь доходимости ЧИСЛА не спрашивалась, токена и локальности у этой оси нет",
+            axis=REACH_AXIS_PHRASE)
+        ev["reach"] = _phrase_reach(phrases, text)
+        return ev
+    # Ярлык дверью НЕ передаётся (его нет по построению — NO_LABEL_REASON), и подставить
+    # имя вывода вместо него значило бы выдумать улику.
+    ev = drc.reach_evidence(value, spec["value_kind"], text, None)
+    locality, locality_reason = _named_locality(ev.get("locality"), ev.get("locality_reason"),
+                                                ev.get("how"))
+    reported_locality, _ = _named_locality(ev.get("reported_locality"), locality_reason,
+                                           ev.get("how"))
+    return {"reach": ev["reach"], "axis": REACH_AXIS_DOOR, "how": ev.get("how"),
+            "token": ev.get("token"), "reason": ev.get("reason"),
+            "locality": locality, "locality_reason": locality_reason,
+            "token_fit": ev.get("token_fit"), "reported_locality": reported_locality,
+            "reported_token_fit": ev.get("reported_token_fit")}
 
 
 def _brief_reach(spec: Dict[str, Any], value: object, brief: Optional[Dict[str, Any]],
-                 rendered: Optional[List[str]]) -> Optional[bool]:
+                 rendered: Optional[List[str]]) -> Dict[str, Any]:
+    """Доходимость вывода §36 до дашборда ВМЕСТЕ с уликой. Вердикт — тот же, что отдавала
+    прежняя редакция; различие в том, что исходов у этой меры ПЯТЬ, и прежде все пять
+    отдавали ``None``/``False``/``True`` без признака, КАКОЙ из них случился."""
     key = spec.get("brief_key")
-    if key is None or brief is None or not brief.get("available") or rendered is None:
-        return None
+    if key is None:
+        return _no_reach_evidence(f"у слоя дашборда ключа для этого вывода НЕТ "
+                                  f"(brief_key не объявлен в OUTPUT_SPEC)")
+    if brief is None:
+        return _no_reach_evidence("слой дашборда не прочитан — сверять нечем")
+    if not brief.get("available"):
+        return _no_reach_evidence(f"слой дашборда недоступен: "
+                                  f"{brief.get('reason') or 'причина слоем не названа'}")
+    if rendered is None:
+        return _no_reach_evidence("перечень рендеримых ключей страницы НЕ ИЗМЕРЕН")
     if key not in rendered:
-        return False                      # слой несёт, страница не показывает — ADR-488
+        ev = _no_reach_evidence(f"слой несёт ключ «{key}», страница его не рендерит "
+                                f"(ADR-488) — это ИЗМЕРЕННОЕ «не доходит»",
+                                axis=REACH_AXIS_LAYER)
+        ev["reach"] = False
+        return ev
     got = brief.get(key)
     if spec.get("value_kind") == "phrase":
-        return bool(str(got or "").strip())
+        ev = _no_reach_evidence(f"ключ «{key}» рендерится; вердикт вынесен осью НЕПУСТОТЫ "
+                                f"словесного значения, дверь доходимости числа не спрашивалась",
+                                axis=REACH_AXIS_NONEMPTY)
+        ev["reach"] = bool(str(got or "").strip())
+        return ev
     if spec.get("value_kind") in ("rate", "money", "days"):
         if isinstance(got, (int, float)) and not isinstance(got, bool):
-            return got == value if spec.get("field") else True
-        return drc.value_reaches(value, spec["value_kind"], str(got or "")) if _present(value) else None
-    return None
+            ev = _no_reach_evidence(
+                f"ключ «{key}» несёт ЧИСЛО {drc._short(got)}; вердикт вынесен осью РАВЕНСТВА "
+                f"со значением носителя {drc._short(value)}"
+                if spec.get("field") else
+                f"ключ «{key}» несёт ЧИСЛО {drc._short(got)}; у вывода нет поля ленты, "
+                f"поэтому сверять равенство не с чем, и доходимость есть сам факт числа",
+                axis=REACH_AXIS_EQUALITY)
+            ev["reach"] = got == value if spec.get("field") else True
+            return ev
+        if not _present(value):
+            return _no_reach_evidence(f"ключ «{key}» числа не несёт ({drc._short(got)}), а у "
+                                      f"носителя значения нет — сверять нечего")
+        dev = drc.reach_evidence(value, spec["value_kind"], str(got or ""), None)
+        locality, locality_reason = _named_locality(dev.get("locality"),
+                                                    dev.get("locality_reason"), dev.get("how"))
+        reported_locality, _ = _named_locality(dev.get("reported_locality"), locality_reason,
+                                               dev.get("how"))
+        return {"reach": dev["reach"], "axis": REACH_AXIS_DOOR, "how": dev.get("how"),
+                "token": dev.get("token"),
+                "reason": f"ключ «{key}» = {drc._short(got)}; {dev.get('reason')}",
+                "locality": locality, "locality_reason": locality_reason,
+                "token_fit": dev.get("token_fit"), "reported_locality": reported_locality,
+                "reported_token_fit": dev.get("reported_token_fit")}
+    return _no_reach_evidence(f"род значения «{spec.get('value_kind')}» со слоем дашборда "
+                              f"не сверяется — меры для него нет")
 
 
 def measure_outputs(carriers: Dict[str, Any], report_data: Optional[Dict[str, Any]],
@@ -507,18 +617,35 @@ def measure_outputs(carriers: Dict[str, Any], report_data: Optional[Dict[str, An
             r.update({"kind": "absent", "carrier": None, "value": None, "reason": spec["nearest"],
                       "third_outcome": "не применимо — производителя нет"})
         produced = r["kind"] in PRODUCED_KINDS
+        no_producer = _no_reach_evidence("производителя нет и фразы владельца у вывода нет — "
+                                         "доходимость не спрашивалась")
         if produced or spec.get("phrases"):
-            r["main_reach"] = _reach(spec, value, main_text) if (produced or "phrases" in spec) else None
-            r["details_reach"] = _reach(spec, value, details_text) if (produced or "phrases" in spec) else None
+            main_ev = (_reach(spec, value, main_text) if (produced or "phrases" in spec)
+                       else no_producer)
+            details_ev = (_reach(spec, value, details_text) if (produced or "phrases" in spec)
+                          else no_producer)
         else:
-            r["main_reach"] = None
-            r["details_reach"] = None
+            main_ev = no_producer
+            details_ev = no_producer
+        r["main_reach"] = main_ev["reach"]
+        r["details_reach"] = details_ev["reach"]
+        r["main_reach_evidence"] = main_ev
+        r["details_reach_evidence"] = details_ev
         if "phrases" in spec and not produced:
             # фраза есть, производителя нет — доходит ОТВЕТ НА ДРУГОЙ ВОПРОС, и это печатается
             r["phrase_on_main_screen"] = r["main_reach"]
+            r["phrase_on_main_screen_evidence"] = main_ev
             r["main_reach"] = None
             r["details_reach"] = None
-        r["dashboard_reach"] = _brief_reach(spec, value, brief, rendered) if produced else None
+            moved = _no_reach_evidence(
+                "вердикт перенесён в phrase_on_main_screen: фраза владельца есть, "
+                "производителя НЕТ — доходит ответ на ДРУГОЙ вопрос")
+            r["main_reach_evidence"] = moved
+            r["details_reach_evidence"] = moved
+        dash_ev = (_brief_reach(spec, value, brief, rendered) if produced
+                   else _no_reach_evidence("производителя нет — слой дашборда не спрашивался"))
+        r["dashboard_reach"] = dash_ev["reach"]
+        r["dashboard_reach_evidence"] = dash_ev
         out[name] = r
     return _tally(out, main_text)
 
@@ -624,10 +751,15 @@ def _findings(parity_r: Dict[str, Any], surf: Dict[str, Any], outputs: Dict[str,
             continue
         if k == "produced":
             reach = r.get("main_reach")
+            ev = r.get("main_reach_evidence") or {}
+            # Улика ПЕЧАТАЕТСЯ (ADR-1161): ось вердикта, напечатанный токен, локальность
+            # улики и ПРИЧИНА — всё это дверь `reach_evidence` считает и прежде выбрасывала.
+            seal = (f"ось «{ev.get('axis')}»/«{ev.get('how')}», улика {ev.get('token')!r}, "
+                    f"локальность {ev.get('reported_locality')}, посадка {ev.get('reported_token_fit')}")
             if reach is True:
                 add("INFO", f"output_on_main_screen:{name}",
                     f"«{name}»: {r['carrier']} → основной экран; род «{r.get('number_kind')}»; "
-                    f"третий исход: {r.get('third_outcome')}")
+                    f"третий исход: {r.get('third_outcome')}; {seal}; {ev.get('reason')}")
             elif reach is False:
                 where = []
                 if r.get("details_reach"):
@@ -637,10 +769,14 @@ def _findings(parity_r: Dict[str, Any], surf: Dict[str, Any], outputs: Dict[str,
                 add("CRITICAL", f"output_not_on_main_screen:{name}",
                     f"«{name}»: производитель есть ({r['carrier']}, значение {drc._short(r.get('value'))}), "
                     f"до ОСНОВНОГО экрана владельца не доходит"
-                    + (f" ({'; '.join(where)})" if where else "") + f"; род «{r.get('number_kind')}»")
+                    + (f" ({'; '.join(where)})" if where else "") + f"; род «{r.get('number_kind')}»"
+                    + f"; {seal}; {ev.get('reason')}")
             else:
-                unmeasured.append(f"доходимость вывода «{name}»: основной экран не собран либо у значения "
-                                  f"{drc._short(r.get('value'))} нет рендера с ≥{MIN_SIGNIFICANT_DIGITS} значащими цифрами")
+                # Прежде здесь стояла ДИЗЪЮНКЦИЯ («экран не собран ЛИБО рендера нет») —
+                # имя обещало замер, значение было прозой (класс ADR-1155). Дверь знает,
+                # что именно случилось, и теперь её причина печатается дословно.
+                unmeasured.append(f"доходимость вывода «{name}»: {ev.get('reason')} "
+                                  f"(ось «{ev.get('axis')}», значение {drc._short(r.get('value'))})")
             if r.get("qualifier"):
                 add("WARN", f"output_qualifier:{name}", f"«{name}»: {r['qualifier']}")
         elif k == "components_only":
@@ -765,6 +901,13 @@ def _print(doc: Dict[str, Any]) -> None:
     for name, r in (o.get("outputs") or {}).items():
         print(f"      «{name}»: {r['kind']} — носитель {r.get('carrier')}, значение {drc._short(r.get('value'))}, "
               f"экран {r.get('main_reach')}, подробнее {r.get('details_reach')}, дашборд {r.get('dashboard_reach')}")
+        for surface, key in (("экран", "main_reach_evidence"),
+                             ("подробнее", "details_reach_evidence"),
+                             ("дашборд", "dashboard_reach_evidence")):
+            e = r.get(key) or {}
+            print(f"         улика {surface}: ось «{e.get('axis')}»/«{e.get('how')}», токен "
+                  f"{e.get('token')!r}, локальность {e.get('reported_locality')} "
+                  f"(посадка {e.get('reported_token_fit')}) — {e.get('reason')}")
     for fnd in doc["findings"]:
         print(f"   [{fnd['severity']}] {fnd['code']}: {fnd['message']}")
     for u in doc["unmeasured"]:

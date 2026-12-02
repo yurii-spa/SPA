@@ -656,3 +656,433 @@ def test_probe_does_not_pass_by_substring(tmp_path, monkeypatch):
     data = _probe_scene(tmp_path, monkeypatch, _reader_with(names_only))
     status, why = CA.run_probe(PROBE, data_dir=data)
     assert status == CA.NOT_SATISFIED
+
+
+# ────────── улика двери доходимости §36 (ADR-1165, класс ADR-1161, заказ G1124 п. 1) ──────────
+
+#: Прежняя мера §36, объявленная НЕЗАВИСИМО от правки — тонкая обёртка `drc.value_reaches`
+#: в той самой форме, в которой она стояла в `_reach`/`_brief_reach` до ADR-1165. Объявлять
+#: её здесь, а не звать новый код, — НЕСУЩАЯ часть контроля: сверять правку с самой собой
+#: бессмысленно, а «вердикт не сдвинут» есть утверждение, которое надо ИЗМЕРИТЬ.
+def _former_reach(spec: dict, value: object, text: str | None):
+    if text is None:
+        return None
+    if spec.get("phrases") and spec.get("value_kind", "phrase") == "phrase":
+        low = text.lower()
+        return any(p.lower() in low for p in spec["phrases"])
+    return OU.drc.value_reaches(value, spec["value_kind"], text)
+
+
+def _former_brief_reach(spec: dict, value: object, brief: dict | None, rendered: list | None):
+    key = spec.get("brief_key")
+    if key is None or brief is None or not brief.get("available") or rendered is None:
+        return None
+    if key not in rendered:
+        return False
+    got = brief.get(key)
+    if spec.get("value_kind") == "phrase":
+        return bool(str(got or "").strip())
+    if spec.get("value_kind") in ("rate", "money", "days"):
+        if isinstance(got, (int, float)) and not isinstance(got, bool):
+            return got == value if spec.get("field") else True
+        present = value is not None and value != [] and value != {} and value != ""
+        return OU.drc.value_reaches(value, spec["value_kind"], str(got or "")) if present else None
+    return None
+
+
+#: Форма улики ОДНА у всех исходов: читатель не обязан знать, какой ветвью получен вердикт.
+_EVIDENCE_KEYS = frozenset(("reach", "axis", "how", "token", "reason", "locality",
+                            "locality_reason", "token_fit", "reported_locality",
+                            "reported_token_fit"))
+_AXES = frozenset((OU.REACH_AXIS_DOOR, OU.REACH_AXIS_PHRASE, OU.REACH_AXIS_LAYER,
+                   OU.REACH_AXIS_EQUALITY, OU.REACH_AXIS_NONEMPTY, OU.REACH_AXIS_UNMEASURED))
+
+_AVAIL_BRIEF = {"available": True, "yield_gap_pp": 0.104, "how_much": "55,65",
+                "optimal_apy_pp": 4.01, "current_apy_pp": 3.83, "where": "оставить как есть",
+                "why": "", "why_now": "разрыв мал"}
+
+
+def _outcome(fn, *args):
+    """Исход зова как ЗНАЧЕНИЕ либо как ПОДНЯТОЕ исключение — чтобы сверять поведение
+    целиком. Два вывода §36 (`Изменится ли риск`, `Нужна ли моя реакция`) рода значения
+    не объявляют вовсе, и прежняя мера на них поднимала `KeyError`; сузить сцену до
+    «удобных» спеков значило бы не измерить эту половину поведения."""
+    try:
+        return ("ok", fn(*args))
+    except Exception as exc:                 # noqa: BLE001 — предмет сверки, а не ошибка
+        return ("raised", type(exc).__name__, str(exc))
+
+
+def test_owner_ui_evidence_does_not_move_the_verdict():
+    """Вердикт основного экрана и «Подробнее» — ТОТ ЖЕ, по значению И по ТИПУ, включая
+    исход «мера подняла исключение»."""
+    texts = [None, _CLEAN_MAIN, _LIVE_MAIN, _CLEAN_DETAILS, "", "APY сегодня 3,83 %"]
+    rec = _record(0)
+    compared = raised = 0
+    for name, spec in OU.OUTPUT_SPEC.items():
+        value = rec.get(spec["field"]) if "field" in spec else None
+        for text in texts:
+            want = _outcome(_former_reach, spec, value, text)
+            got = _outcome(OU._reach, spec, value, text)
+            if want[0] == "raised":
+                assert got == want, (name, text, got, want)
+                raised += 1
+            else:
+                assert got[0] == "ok", (name, text, got, want)
+                assert got[1]["reach"] == want[1] and type(got[1]["reach"]) is type(want[1]), \
+                    (name, text, got, want)
+            compared += 1
+    assert compared == len(OU.OUTPUT_SPEC) * len(texts) == 9 * 6
+    # сцена ИЗМЕРИЛА обе половины поведения, а не только удобную
+    assert raised > 0 and raised < compared, (raised, compared)
+
+
+def test_owner_ui_dashboard_evidence_does_not_move_the_verdict():
+    """Вердикт дашборда — ТОТ ЖЕ, по значению И по ТИПУ, во всех девяти сочетаниях сцены."""
+    rec = _record(0)
+    briefs = [None, {"available": False, "reason": "сцена закрыла слой"}, dict(_AVAIL_BRIEF)]
+    rendereds = [None, [], list(_PAGE_KEYS)]
+    compared = 0
+    for name, spec in OU.OUTPUT_SPEC.items():
+        value = rec.get(spec["field"]) if "field" in spec else None
+        for brief in briefs:
+            for rendered in rendereds:
+                got = OU._brief_reach(spec, value, brief, rendered)
+                want = _former_brief_reach(spec, value, brief, rendered)
+                assert got["reach"] == want and type(got["reach"]) is type(want), \
+                    (name, brief, rendered, got, want)
+                compared += 1
+    assert compared == len(OU.OUTPUT_SPEC) * 9 == 81
+
+
+def test_evidence_keys_are_transferred_verbatim_from_the_door(monkeypatch):
+    """РАЗЛИЧАЮЩАЯ сцена: дверь отвечает ДРУГИМИ значениями, и каждый ключ улики обязан
+    доехать ДОСЛОВНО.
+
+    Без такой сцены мутация «значение ВЫДУМАНО / ВЫБРОШЕНО» неотличима: у §36 ярлык не
+    назван ПО ПОСТРОЕНИЮ, поэтому у живой двери `locality`, `reported_locality` и
+    `token_fit` постоянны, и подставленная константа совпала бы с измеренной
+    (урок G1124 п. 2). Предпосылка сцены ИЗМЕРЕНА, а не объявлена.
+    """
+    spec = OU.OUTPUT_SPEC["Сколько стоит"]
+    value, text = 55.65, _CLEAN_MAIN
+    live = OU.drc.reach_evidence(value, spec["value_kind"], text, None)
+    planted = {"reach": True, "how": "ПОДСТАВЛЕНО-how", "token": "ПОДСТАВЛЕНО-token",
+               "reason": "ПОДСТАВЛЕНО-reason", "locality": "ПОДСТАВЛЕНО-locality",
+               "locality_reason": "ПОДСТАВЛЕНО-locality_reason",
+               "token_fit": "ПОДСТАВЛЕНО-token_fit",
+               "reported_locality": "ПОДСТАВЛЕНО-reported_locality",
+               "reported_token_fit": "ПОДСТАВЛЕНО-reported_token_fit"}
+    for k, v in planted.items():
+        if k == "reach":
+            continue                      # вердикт сцена НЕ двигает — предмет здесь улика
+        assert live.get(k) != v, (k, live.get(k))
+    monkeypatch.setattr(OU.drc, "reach_evidence", lambda *a, **kw: dict(planted))
+    got = OU._reach(spec, value, text)
+    assert got["axis"] == OU.REACH_AXIS_DOOR and got["reach"] is True
+    for k in ("how", "token", "reason", "locality", "locality_reason", "token_fit",
+              "reported_locality", "reported_token_fit"):
+        assert got[k] == planted[k], (k, got[k], planted[k])
+
+
+def test_dashboard_evidence_keys_are_transferred_verbatim_from_the_door(monkeypatch):
+    """Та же различающая сцена у второй половины меры — дашборда."""
+    spec = OU.OUTPUT_SPEC["Сколько стоит"]
+    brief, rendered = dict(_AVAIL_BRIEF), ["how_much"]
+    live = OU._brief_reach(spec, 55.65, brief, rendered)
+    assert live["axis"] == OU.REACH_AXIS_DOOR, live     # предпосылка: сцена доходит до ДВЕРИ
+    planted = {"reach": False, "how": "ПОДСТАВЛЕНО-how", "token": "ПОДСТАВЛЕНО-token",
+               "reason": "ПОДСТАВЛЕНО-reason", "locality": "ПОДСТАВЛЕНО-locality",
+               "locality_reason": "ПОДСТАВЛЕНО-locality_reason",
+               "token_fit": "ПОДСТАВЛЕНО-token_fit",
+               "reported_locality": "ПОДСТАВЛЕНО-reported_locality",
+               "reported_token_fit": "ПОДСТАВЛЕНО-reported_token_fit"}
+    for k, v in planted.items():
+        if k == "reach":
+            continue
+        assert live.get(k) != v, (k, live.get(k))
+    monkeypatch.setattr(OU.drc, "reach_evidence", lambda *a, **kw: dict(planted))
+    got = OU._brief_reach(spec, 55.65, brief, rendered)
+    assert got["axis"] == OU.REACH_AXIS_DOOR and got["reach"] is False
+    for k in ("how", "token", "locality", "locality_reason", "token_fit",
+              "reported_locality", "reported_token_fit"):
+        assert got[k] == planted[k], (k, got[k], planted[k])
+    # причина обёрнута КЛЮЧОМ слоя — обе половины обязаны быть видны
+    assert planted["reason"] in got["reason"] and "how_much" in got["reason"], got["reason"]
+
+
+def test_every_output_carries_named_reach_evidence_on_all_three_surfaces(tmp_path):
+    """Безымянного `None` нет ни в одном исходе (инв. #17): у КАЖДОГО вывода и КАЖДОЙ из
+    трёх поверхностей улика той же формы, с осью из объявленного словаря и НАЗВАННОЙ
+    причиной, а вердикт в улике совпадает с вердиктом строки."""
+    doc = _run(_scene_dir(tmp_path), tmp_path)
+    rows = _rows(doc)
+    assert len(rows) == OU.OWNER_OUTPUTS_DECLARED
+    axes_seen = set()
+    for name, r in rows.items():
+        for key in ("main_reach_evidence", "details_reach_evidence", "dashboard_reach_evidence"):
+            ev = r[key]
+            assert frozenset(ev) == _EVIDENCE_KEYS, (name, key, sorted(ev))
+            assert ev["axis"] in _AXES, (name, key, ev["axis"])
+            assert isinstance(ev["reason"], str) and ev["reason"].strip(), (name, key, ev)
+            assert isinstance(ev["locality"], str) and isinstance(ev["reported_locality"], str), (name, key, ev)
+            assert isinstance(ev["locality_reason"], str) and ev["locality_reason"].strip(), (name, key, ev)
+            assert ev["reach"] == r[key[: -len("_evidence")]], (name, key, ev["reach"])
+            axes_seen.add(ev["axis"])
+    # сцена не вырождена: осей в ней больше одной
+    assert len(axes_seen) >= 3, axes_seen
+
+
+def test_precise_axis_evidence_names_the_printed_token(tmp_path):
+    """Улика точной оси ДОЕЗЖАЕТ до читателя находки: ось, токен, локальность, причина."""
+    doc = _run(_scene_dir(tmp_path), tmp_path)
+    r = _rows(doc)["Сколько стоит"]
+    assert r["main_reach"] is True
+    ev = r["main_reach_evidence"]
+    assert ev["axis"] == OU.REACH_AXIS_DOOR and ev["how"] == "precise"
+    assert ev["token"] and ev["token"] in _CLEAN_MAIN, ev
+    assert ev["reported_locality"] == OU.drc.EVIDENCE_UNMEASURED
+    msg = next(f["message"] for f in doc["findings"]
+               if f["code"] == "output_on_main_screen:Сколько стоит")
+    # токен обязан стоять В САМОМ СЕАЛЕ, а не только внутри причины: причина несёт его
+    # сама, поэтому «токен в сообщении» снятие токена из сеала НЕ ловит (замер #1313, M26)
+    assert f"улика {ev['token']!r}" in msg, msg
+    assert f"ось «{OU.REACH_AXIS_DOOR}»/«precise»" in msg, msg
+    assert f"локальность {ev['reported_locality']}" in msg, msg
+    assert f"посадка {ev['reported_token_fit']}" in msg, msg
+    assert ev["reason"] in msg, msg
+
+
+def test_unmeasured_reach_prints_the_measured_reason_not_a_disjunction(tmp_path):
+    """Прежде строка «НЕ ИЗМЕРЕНО» печатала ДИЗЪЮНКЦИЮ («экран не собран ЛИБО рендера с
+    достаточной точностью нет») — имя обещало замер, значение было ПРОЗОЙ (класс ADR-1155).
+    Дверь знает, ЧТО именно случилось, и теперь её причина печатается дословно."""
+    main = _CLEAN_MAIN.replace("возможная доходность 4,01 %", "возможная доходность 0,43 %")
+    root = _scene_dir(tmp_path, records=_records(target_apy_pp=0.43))
+    doc = _run(root, tmp_path, reader=_reader_with(main))
+    r = _rows(doc)["Потенциальная доходность"]
+    assert r["main_reach"] is None
+    ev = r["main_reach_evidence"]
+    assert ev["axis"] == OU.REACH_AXIS_DOOR and ev["how"] == "anchored" and ev["reach"] is None
+    assert OU.NO_LABEL_REASON in ev["locality_reason"], ev["locality_reason"]
+    line = next(u for u in doc["unmeasured"] if "Потенциальная доходность" in u)
+    assert "либо" not in line, line
+    assert ev["reason"] in line and f"ось «{OU.REACH_AXIS_DOOR}»" in line, line
+
+
+def test_phrase_axis_says_the_number_door_was_not_asked():
+    """Ось ФРАЗ двери числа не спрашивает — и это НАЗВАНО, а не подано пустым токеном."""
+    spec = OU.OUTPUT_SPEC["Есть ли проблема"]
+    ev = OU._reach(spec, "WARNING", _CLEAN_MAIN)
+    assert ev["reach"] is True and ev["axis"] == OU.REACH_AXIS_PHRASE
+    assert ev["how"] is None and ev["token"] is None and ev["token_fit"] is None
+    assert "дверь доходимости ЧИСЛА не спрашивалась" in ev["reason"]
+    assert str(len(spec["phrases"])) in ev["reason"]
+    assert ev["locality"] == ev["reported_locality"] == OU.drc.EVIDENCE_UNMEASURED
+
+
+def test_surface_not_built_is_named_not_confused_with_a_silent_screen():
+    """`text is None` — САМОСТОЯТЕЛЬНЫЙ исход с названной причиной, а не «не доходит»."""
+    ev = OU._reach(OU.OUTPUT_SPEC["Сколько стоит"], 55.65, None)
+    assert ev["reach"] is None and ev["axis"] == OU.REACH_AXIS_UNMEASURED
+    assert "не собран" in ev["reason"] and ev["how"] is None
+
+
+def test_dashboard_reach_axes_are_distinguishable():
+    """ПЯТЬ исходов меры дашборда названы РАЗДЕЛЬНО: прежде все пять отдавали
+    `None`/`False`/`True` без признака, КАКОЙ случился."""
+    num = OU.OUTPUT_SPEC["Сколько это даст"]            # brief_key yield_gap_pp, род rate
+    phrase = OU.OUTPUT_SPEC["Что система предлагает сделать"]   # brief_key where, род phrase
+    money = OU.OUTPUT_SPEC["Сколько стоит"]             # brief_key how_much, род money
+    payback = OU.OUTPUT_SPEC["Когда окупится"]          # brief_key НЕ объявлен
+    avail = dict(_AVAIL_BRIEF)
+    empty_phrase = dict(avail, where="   ")
+    wrong_number = dict(avail, yield_gap_pp=0.999)
+    # Вердикт у каждой сцены НАЗВАН вместе с осью: ось без вердикта оставила бы мутацию
+    # «ось перестала спрашивать то, чем названа» неотличимой (замер #1313, M18/M19).
+    cases = [
+        (OU.REACH_AXIS_UNMEASURED, None, payback, 196, avail, ["payback_days"], "brief_key не объявлен"),
+        (OU.REACH_AXIS_UNMEASURED, None, num, 0.104, None, ["yield_gap_pp"], "не прочитан"),
+        (OU.REACH_AXIS_UNMEASURED, None, num, 0.104,
+         {"available": False, "reason": "сцена закрыла слой"}, ["yield_gap_pp"], "сцена закрыла слой"),
+        (OU.REACH_AXIS_UNMEASURED, None, num, 0.104, avail, None, "НЕ ИЗМЕРЕН"),
+        (OU.REACH_AXIS_LAYER, False, num, 0.104, avail, ["verdict"], "ADR-488"),
+        (OU.REACH_AXIS_NONEMPTY, True, phrase, "HOLD", avail, ["where"], "НЕПУСТОТЫ"),
+        (OU.REACH_AXIS_NONEMPTY, False, phrase, "HOLD", empty_phrase, ["where"], "НЕПУСТОТЫ"),
+        (OU.REACH_AXIS_EQUALITY, True, num, 0.104, avail, ["yield_gap_pp"], "РАВЕНСТВА"),
+        (OU.REACH_AXIS_EQUALITY, False, num, 0.104, wrong_number, ["yield_gap_pp"], "РАВЕНСТВА"),
+        (OU.REACH_AXIS_DOOR, True, money, 55.65, avail, ["how_much"], "how_much"),
+    ]
+    seen = set()
+    for axis, reach, spec, value, brief, rendered, mark in cases:
+        ev = OU._brief_reach(spec, value, brief, rendered)
+        assert ev["axis"] == axis, (axis, spec.get("brief_key"), ev)
+        assert ev["reach"] is reach, (axis, mark, ev["reach"], reach)
+        assert mark in ev["reason"], (axis, mark, ev["reason"])
+        seen.add(axis)
+    assert seen == _AXES - {OU.REACH_AXIS_PHRASE}, seen
+
+
+def test_dashboard_value_absent_from_the_carrier_is_unmeasured_not_a_verdict():
+    """Ключ рендерится и числа не несёт, а у носителя значения нет — сверять НЕЧЕГО, и это
+    третий исход с названной причиной, а не «не доходит»."""
+    spec = OU.OUTPUT_SPEC["Сколько стоит"]
+    ev = OU._brief_reach(spec, None, {"available": True, "how_much": ""}, ["how_much"])
+    assert ev["reach"] is None and ev["axis"] == OU.REACH_AXIS_UNMEASURED
+    assert "у носителя значения нет" in ev["reason"], ev["reason"]
+
+
+# ─────────── проба приёмки улики §36 — контроль на КАЖДОМ порванном звене ───────────
+
+EV_PROBE = "owner_ui_reach_evidence_is_named"
+
+
+def _corrupt(monkeypatch, mutate):
+    """Подменяет ЕДИНСТВЕННУЮ дверь прибора §36 с возвратом: настоящий `run` зовётся, его
+    выдача портится названным способом. Так рвётся РОВНО одно звено на сцену."""
+    real = OU.run
+
+    def wrapped(*a, **kw):
+        doc = real(*a, **kw)
+        mutate(((doc.get("outputs") or {}).get("outputs") or {}), doc)
+        return doc
+
+    monkeypatch.setattr(OU, "run", wrapped)
+
+
+def test_evidence_probe_is_registered_with_data_dir_as_input():
+    assert EV_PROBE in CA.PROBES
+    assert "data_dir" in CA.probe_tree_inputs(EV_PROBE)
+
+
+def test_evidence_probe_refuses_an_argument():
+    status, why = CA.PROBES[EV_PROBE]("x")
+    assert status == CA.UNMEASURED and "аргумента" in why
+
+
+def test_evidence_probe_is_satisfied_on_the_whole_circuit(tmp_path, monkeypatch):
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.SATISFIED, why
+    # 9 выводов × 3 поверхности, и КАЖДАЯ названа своей осью в самой выдаче пробы
+    assert "у всех 27 вердиктов доходимости" in why, why
+    assert f"{OU.REACH_AXIS_DOOR}/precise" in why and f"{OU.REACH_AXIS_PHRASE}/" in why, why
+    for name in OU.OWNER_OUTPUTS:
+        assert f"{name}/экран" in why, (name, why)
+
+
+def test_evidence_probe_is_unmeasured_without_the_ledger(tmp_path, monkeypatch):
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN), records=None)
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.UNMEASURED and OU.RECORD_REL in why
+
+
+def test_evidence_probe_is_unmeasured_when_a_door_is_missing(tmp_path, monkeypatch):
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    monkeypatch.delattr(OU, "REACH_AXIS_LAYER")
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.UNMEASURED, (status, why)
+    # имя двери попадает и в текст `AttributeError`, поэтому «имя в сообщении» снятие
+    # самой проверки НЕ ловит (замер #1313, M35): требуем СВОЮ формулировку пробы
+    assert "не несёт двери `REACH_AXIS_LAYER`" in why, why
+
+
+def test_evidence_probe_is_unmeasured_without_a_single_output_row(tmp_path, monkeypatch):
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    _corrupt(monkeypatch, lambda rows, doc: doc["outputs"].__setitem__("outputs", {}))
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.UNMEASURED and "ни одной строки вывода" in why
+
+
+def test_evidence_probe_is_unmeasured_when_rows_exist_but_carry_no_verdict(tmp_path, monkeypatch):
+    """«Строк вывода нет» и «строки есть, вердиктов НЕТ» — РАЗНЫЕ исходы, и у второго
+    своей сцены не было вовсе (замер #1313, M33): снятие проверки `if not verdicts`
+    проходило молча."""
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+
+    def every_row_unmeasured(rows, doc):
+        for r in rows.values():
+            r["kind"] = UNMEASURED
+            r["reason"] = "сцена погасила род вывода"
+
+    _corrupt(monkeypatch, every_row_unmeasured)
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.UNMEASURED, (status, why)
+    assert "ни по одному выводу §36 вердикта доходимости нет" in why, why
+    assert "сцена погасила род вывода" in why, why
+
+
+def test_evidence_probe_reddens_on_every_broken_link(tmp_path, monkeypatch):
+    """Каждое звено рвётся ПО ОТДЕЛЬНОСТИ, и у каждого своя НАЗВАННАЯ причина отказа —
+    иначе проба отвечала бы «не исполнено» на что угодно и мерой не была бы."""
+    def drop_evidence(rows, doc):
+        for r in rows.values():
+            r.pop("main_reach_evidence", None)
+
+    def bad_axis(rows, doc):
+        next(iter(rows.values()))["main_reach_evidence"]["axis"] = "ВЫДУМАННАЯ-ОСЬ"
+
+    def empty_reason(rows, doc):
+        next(iter(rows.values()))["details_reach_evidence"]["reason"] = "   "
+
+    def bad_locality(rows, doc):
+        next(iter(rows.values()))["dashboard_reach_evidence"]["locality"] = "ВЫДУМАННАЯ"
+
+    def bad_reported_locality(rows, doc):
+        # ОТДЕЛЬНОЕ звено: доложенная локальность — вторая половина той же проверки, и
+        # без своей сцены половина проверки снимается молча (замер #1313, M31)
+        next(iter(rows.values()))["main_reach_evidence"]["reported_locality"] = "ВЫДУМАННАЯ"
+
+    def empty_locality_reason(rows, doc):
+        next(iter(rows.values()))["main_reach_evidence"]["locality_reason"] = ""
+
+    def другой_вердикт(rows, doc):
+        r = next(iter(rows.values()))
+        ev = r["main_reach_evidence"]
+        ev["reach"] = not ev["reach"] if isinstance(ev["reach"], bool) else True
+
+    links = [
+        (drop_evidence, "улика ВЫБРОШЕНА"),
+        (bad_axis, "ось вердикта не из словаря"),
+        (empty_reason, "названа БЕЗ причины"),
+        (bad_locality, "локальность улики не из словаря"),
+        (bad_reported_locality, "доложенная 'ВЫДУМАННАЯ'"),
+        (empty_locality_reason, "названа без причины"),
+        (другой_вердикт, "улика отвечает о ДРУГОМ вердикте"),
+    ]
+    for mutate, mark in links:
+        mp = monkeypatch.__class__()
+        try:
+            data = _probe_scene(tmp_path, mp, _reader_with(_CLEAN_MAIN))
+            _corrupt(mp, mutate)
+            status, why = CA.run_probe(EV_PROBE, data_dir=data)
+            assert status == CA.NOT_SATISFIED, (mark, status, why)
+            assert mark in why, (mark, why)
+        finally:
+            mp.undo()
+    # и тот же контур БЕЗ порванного звена — исполнен (контроль в обе стороны)
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    status, why = CA.run_probe(EV_PROBE, data_dir=data)
+    assert status == CA.SATISFIED, why
+
+
+def test_moved_phrase_keeps_the_real_evidence_and_names_the_move(tmp_path):
+    """Фраза есть, производителя НЕТ: вердикт переезжает в `phrase_on_main_screen`, и
+    улика обязана переехать ВМЕСТЕ с ним — настоящая, а не заглушка.
+
+    Без этой сцены мутация «улика переноса подменена заглушкой» выживает (замер #1313,
+    M25): поля на месте, формы те же, различает только СОДЕРЖАНИЕ улики — ось ФРАЗ и
+    число фраз словаря.
+    """
+    doc = _run(_scene_dir(tmp_path), tmp_path)
+    r = _rows(doc)["Нужна ли моя реакция"]
+    assert r["kind"] == "absent" and r["phrase_on_main_screen"] is True
+    moved = r["phrase_on_main_screen_evidence"]
+    assert moved["axis"] == OU.REACH_AXIS_PHRASE, moved
+    assert moved["reach"] is True and str(len(OU.REACTION_PHRASES)) in moved["reason"], moved
+    assert "дверь доходимости ЧИСЛА не спрашивалась" in moved["reason"], moved
+    # а у ДВУХ погашенных поверхностей улика НАЗЫВАЕТ перенос, и вердикт в ней тот же
+    for key in ("main_reach_evidence", "details_reach_evidence"):
+        ev = r[key]
+        assert ev["axis"] == OU.REACH_AXIS_UNMEASURED and ev["reach"] is None, (key, ev)
+        assert "перенесён в phrase_on_main_screen" in ev["reason"], (key, ev)

@@ -1,0 +1,218 @@
+{
+  "title": "ADR-1165 — дельта цикла #1313, спецификация A",
+  "tests": [
+    "spa_core/tests/test_owner_ui_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01 третий исход улики стал ВЕРДИКТОМ",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "return {\"reach\": None, \"axis\": axis, \"how\": None, \"token\": None, \"reason\": reason,",
+      "new": "return {\"reach\": False, \"axis\": axis, \"how\": None, \"token\": None, \"reason\": reason,"
+    },
+    {
+      "name": "M02 локальность третьего исхода — безымянный None (инв. #17)",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "\"locality\": drc.EVIDENCE_UNMEASURED, \"locality_reason\": reason,",
+      "new": "\"locality\": None, \"locality_reason\": reason,"
+    },
+    {
+      "name": "M03 доложенная локальность третьего исхода — безымянный None",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "\"token_fit\": None, \"reported_locality\": drc.EVIDENCE_UNMEASURED,\n            \"reported_token_fit\": None}",
+      "new": "\"token_fit\": None, \"reported_locality\": None,\n            \"reported_token_fit\": None}"
+    },
+    {
+      "name": "M04 третий исход назван БЕЗ причины",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "\"locality\": drc.EVIDENCE_UNMEASURED, \"locality_reason\": reason,\n            \"token_fit\": None",
+      "new": "\"locality\": drc.EVIDENCE_UNMEASURED, \"locality_reason\": \"\",\n            \"token_fit\": None"
+    },
+    {
+      "name": "M05 локальность двери ВЫБРОШЕНА и подставлена своей",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "    if isinstance(raw, str):\n        return raw, (str(raw_reason) if raw_reason else NO_LABEL_REASON)",
+      "new": "    if False:\n        return raw, (str(raw_reason) if raw_reason else NO_LABEL_REASON)"
+    },
+    {
+      "name": "M06 причина локальности от двери ВЫБРОШЕНА",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        return raw, (str(raw_reason) if raw_reason else NO_LABEL_REASON)",
+      "new": "        return raw, NO_LABEL_REASON"
+    },
+    {
+      "name": "M07 вердикт оси ФРАЗ потерян",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        ev[\"reach\"] = _phrase_reach(phrases, text)\n        return ev",
+      "new": "        ev[\"reach\"] = None\n        return ev"
+    },
+    {
+      "name": "M08 ось ФРАЗ названа осью ДВЕРИ",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            f\"дверь доходимости ЧИСЛА не спрашивалась, токена и локальности у этой оси нет\",\n            axis=REACH_AXIS_PHRASE)",
+      "new": "            f\"дверь доходимости ЧИСЛА не спрашивалась, токена и локальности у этой оси нет\",\n            axis=REACH_AXIS_DOOR)"
+    },
+    {
+      "name": "M09 регрессия §36 обратно в тонкую обёртку (класс ADR-1161)",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "    ev = drc.reach_evidence(value, spec[\"value_kind\"], text, None)\n    locality, locality_reason",
+      "new": "    ev = {\"reach\": drc.value_reaches(value, spec[\"value_kind\"], text)}\n    locality, locality_reason"
+    },
+    {
+      "name": "M10 токен улики экрана ВЫБРОШЕН",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            \"token\": ev.get(\"token\"), \"reason\": ev.get(\"reason\"),",
+      "new": "            \"token\": None, \"reason\": ev.get(\"reason\"),"
+    },
+    {
+      "name": "M11 причина улики экрана ВЫДУМАНА",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "\"token\": ev.get(\"token\"), \"reason\": ev.get(\"reason\"),",
+      "new": "\"token\": ev.get(\"token\"), \"reason\": \"доходимость измерена\","
+    },
+    {
+      "name": "M12 ось вердикта двери ВЫДУМАНА константой",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "    return {\"reach\": ev[\"reach\"], \"axis\": REACH_AXIS_DOOR, \"how\": ev.get(\"how\"),\n            \"token\": ev.get(\"token\")",
+      "new": "    return {\"reach\": ev[\"reach\"], \"axis\": REACH_AXIS_DOOR, \"how\": \"precise\",\n            \"token\": ev.get(\"token\")"
+    },
+    {
+      "name": "M13 посадка в токен у экрана ВЫБРОШЕНА",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            \"token_fit\": ev.get(\"token_fit\"), \"reported_locality\": reported_locality,\n            \"reported_token_fit\": ev.get(\"reported_token_fit\")}",
+      "new": "            \"token_fit\": None, \"reported_locality\": reported_locality,\n            \"reported_token_fit\": ev.get(\"reported_token_fit\")}"
+    },
+    {
+      "name": "M14 вердикт двери сдвинут: НЕ ИЗМЕРЕНО стало «не доходит»",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "    return {\"reach\": ev[\"reach\"], \"axis\": REACH_AXIS_DOOR,",
+      "new": "    return {\"reach\": ev[\"reach\"] is True, \"axis\": REACH_AXIS_DOOR,"
+    },
+    {
+      "name": "M15 «ключа у слоя нет» перестало быть отдельным исходом",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "    if key is None:\n        return _no_reach_evidence(",
+      "new": "    if False:\n        return _no_reach_evidence("
+    },
+    {
+      "name": "M16 ИЗМЕРЕННОЕ «страница скрыла ключ» стало НЕ ИЗМЕРЕНО",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "                                axis=REACH_AXIS_LAYER)\n        ev[\"reach\"] = False",
+      "new": "                                axis=REACH_AXIS_LAYER)\n        ev[\"reach\"] = None"
+    },
+    {
+      "name": "M17 ось «страница скрыла ключ» названа третьим исходом",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "                                f\"(ADR-488) — это ИЗМЕРЕННОЕ «не доходит»\",\n                                axis=REACH_AXIS_LAYER)",
+      "new": "                                f\"(ADR-488) — это ИЗМЕРЕННОЕ «не доходит»\",\n                                axis=REACH_AXIS_UNMEASURED)"
+    },
+    {
+      "name": "M18 ось РАВЕНСТВА перестала сверять равенство",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            ev[\"reach\"] = got == value if spec.get(\"field\") else True",
+      "new": "            ev[\"reach\"] = True"
+    },
+    {
+      "name": "M19 ось НЕПУСТОТЫ перестала спрашивать непустоту",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        ev[\"reach\"] = bool(str(got or \"\").strip())",
+      "new": "        ev[\"reach\"] = True"
+    },
+    {
+      "name": "M20 регрессия дашборда обратно в тонкую обёртку",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        dev = drc.reach_evidence(value, spec[\"value_kind\"], str(got or \"\"), None)",
+      "new": "        dev = {\"reach\": drc.value_reaches(value, spec[\"value_kind\"], str(got or \"\"))}"
+    },
+    {
+      "name": "M21 причина двери у дашборда ВЫБРОШЕНА",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "                \"reason\": f\"ключ «{key}» = {drc._short(got)}; {dev.get('reason')}\",",
+      "new": "                \"reason\": f\"ключ «{key}»\","
+    },
+    {
+      "name": "M22 «у носителя значения нет» перестало быть отдельным исходом",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        if not _present(value):\n            return _no_reach_evidence(",
+      "new": "        if False:\n            return _no_reach_evidence("
+    },
+    {
+      "name": "M23 улика экрана подменена уликой «Подробнее»",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        r[\"main_reach_evidence\"] = main_ev\n        r[\"details_reach_evidence\"] = details_ev",
+      "new": "        r[\"main_reach_evidence\"] = details_ev\n        r[\"details_reach_evidence\"] = details_ev"
+    },
+    {
+      "name": "M24 вердикт дашборда потерян",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "        r[\"dashboard_reach\"] = dash_ev[\"reach\"]",
+      "new": "        r[\"dashboard_reach\"] = None"
+    },
+    {
+      "name": "M25 улика перенесённой фразы подменена заглушкой",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            r[\"phrase_on_main_screen_evidence\"] = main_ev",
+      "new": "            r[\"phrase_on_main_screen_evidence\"] = _no_reach_evidence(\"перенесено\")"
+    },
+    {
+      "name": "M26 токен улики не доезжает до находки",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "            seal = (f\"ось «{ev.get('axis')}»/«{ev.get('how')}», улика {ev.get('token')!r}, \"",
+      "new": "            seal = (f\"ось «{ev.get('axis')}»/«{ev.get('how')}», \""
+    },
+    {
+      "name": "M27 строка НЕ ИЗМЕРЕНО вернулась к ДИЗЪЮНКЦИИ (класс ADR-1155)",
+      "file": "spa_core/analytics/owner_ui_census.py",
+      "old": "                unmeasured.append(f\"доходимость вывода «{name}»: {ev.get('reason')} \"\n                                  f\"(ось «{ev.get('axis')}», значение {drc._short(r.get('value'))})\")",
+      "new": "                unmeasured.append(f\"доходимость вывода «{name}»: основной экран не собран либо \"\n                                  f\"у значения {drc._short(r.get('value'))} нет рендера \"\n                                  f\"(ось «{ev.get('axis')}»)\")"
+    },
+    {
+      "name": "M28 проба: ось вне словаря больше не ловится",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "            if axis not in axes:\n                dropped[where] = f\"ось вердикта не из словаря {sorted(axes)}: {axis!r}\"",
+      "new": "            if False:\n                dropped[where] = f\"ось вердикта не из словаря {sorted(axes)}: {axis!r}\""
+    },
+    {
+      "name": "M29 проба: улика о ЧУЖОМ вердикте больше не ловится",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "            elif ev.get(\"reach\") != r.get(field):",
+      "new": "            elif False:"
+    },
+    {
+      "name": "M30 проба: ВЫБРОШЕННАЯ улика молча пропускается",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                dropped[where] = \"улика ВЫБРОШЕНА: вердикт есть, поля улики нет\"",
+      "new": "                skipped[where] = \"улика ВЫБРОШЕНА: вердикт есть, поля улики нет\""
+    },
+    {
+      "name": "M31 проба: доложенная локальность вне словаря не ловится",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "            elif loc not in localities or rep not in localities:",
+      "new": "            elif loc not in localities:"
+    },
+    {
+      "name": "M32 проба: пустая причина локальности проходит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "            elif not (isinstance(why, str) and why.strip()):\n                dropped[where] = f\"локальность {loc!r} названа без причины\"",
+      "new": "            elif not isinstance(why, str):\n                dropped[where] = f\"локальность {loc!r} названа без причины\""
+    },
+    {
+      "name": "M33 проба: «вердиктов нет» выдаётся за исполнение",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if not verdicts:\n        return UNMEASURED, (f\"ни по одному выводу §36 вердикта доходимости нет — \"",
+      "new": "    if False:\n        return UNMEASURED, (f\"ни по одному выводу §36 вердикта доходимости нет — \""
+    },
+    {
+      "name": "M34 проба: пустая причина оси проходит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "            elif not (isinstance(reason, str) and reason.strip()):\n                dropped[where] = f\"ось {axis!r} названа БЕЗ причины: {reason!r}\"",
+      "new": "            elif not isinstance(reason, str):\n                dropped[where] = f\"ось {axis!r} названа БЕЗ причины: {reason!r}\""
+    },
+    {
+      "name": "M35 проба: отсутствие двери прибора §36 перестало быть НЕ ИЗМЕРЕНО",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        if not hasattr(ouc, door):\n            return UNMEASURED, f\"прибор §36 не несёт двери `{door}` — НЕ ИЗМЕРЕНО\"",
+      "new": "        if False:\n            return UNMEASURED, f\"прибор §36 не несёт двери `{door}` — НЕ ИЗМЕРЕНО\""
+    }
+  ]
+}

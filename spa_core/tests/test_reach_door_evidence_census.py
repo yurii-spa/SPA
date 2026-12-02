@@ -399,16 +399,43 @@ class LiveMeasurementOnThisTree(unittest.TestCase):
     def test_every_member_drops_evidence_and_asks_no_label(self):
         members = [r for r in self.doc["rows"] if r["evidence"] == RDC.EVIDENCE_DROPPED]
         self.assertEqual(len(members), self.doc["lower_bound"])
-        self.assertTrue(members, "предмет пуст — класс нечем держать")
         for r in members:
             with self.subTest(site=f"{r['file']}:{r['line']}"):
                 self.assertEqual(r["label"], RDC.LABEL_ABSENT)
 
-    def test_the_owner_facing_surface_named_by_the_order_is_inside_the_class(self):
-        """Заказ G1120 п. 6 назвал `owner_ui_census` — он обязан быть членом."""
-        files = {r["file"].replace("\\", "/") for r in self.doc["rows"]
-                 if r["evidence"] == RDC.EVIDENCE_DROPPED}
-        self.assertIn("spa_core/analytics/owner_ui_census.py", files)
+    def test_an_empty_subject_is_a_measured_statement_not_a_shape_of_the_measure(self):
+        """Класс ЗАКРЫТ циклом #1313 (ADR-1165), и предмет ПУСТ.
+
+        Прежде здесь стояло `assertTrue(members, "предмет пуст — класс нечем держать")`.
+        На закрытом классе это краснело бы НА ВЕРНОМ состоянии, а гасить такой тест
+        запрещено (инв. #16) — поэтому утверждение ЗАМЕНЕНО, а не снято: пустота
+        предмета подтверждается ДВУМЯ замерами, а не формой мерки — поверхность непуста
+        И у КАЖДОГО известного члена род воспроизведён. Зелёным от «перепись смотрит не
+        туда» этот тест стать не может.
+        """
+        members = [r for r in self.doc["rows"] if r["evidence"] == RDC.EVIDENCE_DROPPED]
+        self.assertEqual(members, [], f"предмет НЕ пуст: {members}")
+        self.assertGreater(self.doc["surface"], 0, "поверхность пуста — «предмет пуст» ни о чём")
+        self.assertGreater(self.doc["evidence_read"], 0, "улику не читает ни один зов")
+        # род КАЖДОГО известного члена воспроизведён — иначе `measure` вернул бы ОТКАЗ
+        self.assertTrue(self.doc.get("measured"), self.doc.get("reason"))
+        self.assertEqual(len(self.doc["known_sites_inside"]), len(RDC.KNOWN_SITES))
+        self.assertTrue(all(s.endswith("=read") for s in self.doc["known_sites_inside"]),
+                        self.doc["known_sites_inside"])
+
+    def test_the_owner_facing_surface_named_by_the_order_is_inside_the_surface(self):
+        """Заказ G1120 п. 6 назвал `owner_ui_census` — перепись обязана его ВИДЕТЬ.
+
+        Прежде требовалось членство в ПРЕДМЕТЕ; после починки #1313 его зовы читают
+        улику, и требование переехало на ПОВЕРХНОСТЬ — иначе «перепись смотрит не туда»
+        стало бы неотличимо от «класс закрыт» (урок ADR-1074).
+        """
+        rel = "spa_core/analytics/owner_ui_census.py"
+        files = {r["file"].replace("\\", "/") for r in self.doc["rows"]}
+        self.assertIn(rel, files)
+        kinds = {r["evidence"] for r in self.doc["rows"]
+                 if r["file"].replace("\\", "/") == rel}
+        self.assertEqual(kinds, {RDC.EVIDENCE_READ}, kinds)
 
     def test_the_threshold_of_the_second_surface_is_an_alias_not_a_copy(self):
         """Проза заказа мерой не является: «несёт СВОЙ порог» ОПРОВЕРГНУТО замером."""
@@ -475,10 +502,88 @@ class TheAcceptanceProbeBreaksOnEachLinkAlone(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(src)
 
+    def test_an_empty_surface_cannot_coexist_with_a_measured_verdict(self):
+        """ЗАМЕР достижимости, а не рассуждение: при `surface == 0` ПОТЕРЯНЫ все известные
+        члены, и перепись ОТКАЗЫВАЕТ (`measured=False`) — значит ветка пробы
+        «ПОВЕРХНОСТЬ ПУСТА» сегодня НЕДОСТИЖИМА, и мутация «снять её» ЭКВИВАЛЕНТНА.
+
+        Пин нужен ровно затем, чтобы равенство не осталось заявлением: опустей
+        `KNOWN_SITES` или сменись порядок отказов в `measure` — этот тест покраснеет, и
+        эквивалентность придётся перемерить.
+        """
+        import shutil
+        import tempfile
+        root = tempfile.mkdtemp(prefix="spa_rdc_surf0_")
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "spa_core", "analytics"), exist_ok=True)
+        os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+        shutil.copy2(REPO / RDC.DOOR_MODULE_REL,
+                     os.path.join(root, RDC.DOOR_MODULE_REL))
+        self.assertTrue(RDC.KNOWN_SITES, "перечень известных членов ПУСТ — замер не о том")
+        doc = RDC.measure(root)
+        self.assertFalse(doc.get("measured"), doc)
+        self.assertIn("потеряла известные члены", doc.get("reason") or "")
+        self.assertIsNone(doc.get("surface"))
+
+    def test_a_surface_without_the_named_measure_cannot_be_measured_either(self):
+        """ТОТ ЖЕ источник защиты у второй недостижимой ветки пробы
+        (`named_by_order not in on_surface`): убери названную заказом меру — и известные
+        члены ПОТЕРЯНЫ, перепись ОТКАЗЫВАЕТ. Мутация «снять эту ветку» ЭКВИВАЛЕНТНА, и
+        равенство ИЗМЕРЕНО здесь, а не заявлено в отчёте."""
+        import shutil
+        import subprocess
+        import tempfile
+        rel = "spa_core/analytics/owner_ui_census.py"
+        self.assertIn(rel, {f.replace("\\", "/") for f, _d, _s, _e in RDC.KNOWN_SITES})
+        root = tempfile.mkdtemp(prefix="spa_rdc_nonamed_")
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
+        subprocess.run(["cp", "-Rc", str(REPO / "spa_core"),
+                        os.path.join(root, "spa_core")], check=True)
+        os.remove(os.path.join(root, rel))
+        doc = RDC.measure(root)
+        self.assertFalse(doc.get("measured"), doc)
+        self.assertIn("потеряла известные члены", doc.get("reason") or "")
+        self.assertIn(rel, doc.get("reason") or "")
+
     def test_the_probe_is_satisfied_on_an_untouched_tree(self):
+        """Класс ЗАКРЫТ (#1313), поэтому выдача говорит «предмет ПУСТ» — и это ЗАМЕР:
+        рядом обязаны стоять непустая поверхность, вилка и контроль известных членов.
+        Прежде тест искал слово «ПРЕДМЕТ» (ветка непустого предмета); утверждение
+        ЗАМЕНЕНО, а не снято — проверяется БОЛЬШЕ, чем одно слово."""
         st, why = self.probe(None, repo_root=self._scene_tree())
         self.assertEqual(st, self.ca.SATISFIED, why)
-        self.assertIn("ПРЕДМЕТ", why)
+        self.assertIn("предмет ПУСТ", why)
+        self.assertIn("вилка 0 … 0", why)
+        self.assertIn(f"{len(RDC.KNOWN_SITES)} из {len(RDC.KNOWN_SITES)}", why)
+        self.assertIn("spa_core/analytics/owner_ui_census.py", why)
+
+    def test_a_non_empty_subject_is_reported_as_such_and_not_as_an_empty_one(self):
+        """РАЗЛИЧАЮЩАЯ сцена: предмет НЕПУСТ, и проба обязана сказать «ПРЕДМЕТ N» с
+        именем меры, а не «предмет ПУСТ».
+
+        Сцены с непустым предметом не было ВОВСЕ (замер #1313, M39): мутация «считать
+        предмет пустым ВСЕГДА» на закрытом классе неотличима от истины, потому что
+        сегодня он и так пуст. Регрессия класса после такой мутации докладывалась бы
+        словами «предмет ПУСТ» — ложью в сообщении при верном вердикте.
+        """
+        root = self._scene_tree()
+        planted = os.path.join(root, "spa_core", "analytics", "scene_regressed.py")
+        with open(planted, "w", encoding="utf-8") as fh:
+            fh.write("from spa_core.analytics import daily_report_census as drc\n\n\n"
+                     "def measure(v, t):\n"
+                     "    return drc.value_reaches(v, 'rate', t)\n")
+        st, why = self.probe(None, repo_root=root)
+        self.assertEqual(st, self.ca.SATISFIED, why)
+        self.assertIn("ПРЕДМЕТ 1", why)
+        self.assertIn("scene_regressed.py", why)
+        self.assertNotIn("предмет ПУСТ", why)
+        # и та же сцена БЕЗ подсаженной меры — предмет пуст, и это ДРУГОЙ ответ
+        os.remove(planted)
+        st2, why2 = self.probe(None, repo_root=root)
+        self.assertEqual(st2, self.ca.SATISFIED, why2)
+        self.assertIn("предмет ПУСТ", why2)
+        self.assertNotEqual(why, why2)
 
     def test_losing_the_scene_genus_breaks_the_probe(self):
         root = self._scene_tree()

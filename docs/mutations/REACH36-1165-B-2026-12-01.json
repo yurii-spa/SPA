@@ -1,0 +1,32 @@
+{
+  "title": "ADR-1165 — дельта цикла #1313, спецификация B",
+  "tests": [
+    "spa_core/tests/test_reach_door_evidence_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M36 перепись: ожидаемый род известного члена §36 перевёрнут",
+      "file": "scripts/reach_door_evidence_census.py",
+      "old": "    (os.path.join(\"spa_core\", \"analytics\", \"owner_ui_census.py\"),\n     \"reach_evidence\", \"_reach\", \"read\"),",
+      "new": "    (os.path.join(\"spa_core\", \"analytics\", \"owner_ui_census.py\"),\n     \"reach_evidence\", \"_reach\", \"dropped\"),"
+    },
+    {
+      "name": "M37 проба класса: пустая ПОВЕРХНОСТЬ выдаётся за пустой предмет",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        if live[\"surface\"] <= 0:\n            return UNMEASURED, (\"ПОВЕРХНОСТЬ ПУСТА: перепись смотрит не туда, и «предмет \"",
+      "new": "        if False:\n            return UNMEASURED, (\"ПОВЕРХНОСТЬ ПУСТА: перепись смотрит не туда, и «предмет \""
+    },
+    {
+      "name": "M38 проба класса: потерю названной заказом поверхности больше не ловит",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if named_by_order not in on_surface:",
+      "new": "    if False and named_by_order not in on_surface:"
+    },
+    {
+      "name": "M39 проба класса: пустой предмет объявлен исполнением БЕЗ контроля родов",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if not members:\n        # Класс ЗАКРЫТ (#1313, ADR-1165)",
+      "new": "    if True:\n        # Класс ЗАКРЫТ (#1313, ADR-1165)"
+    }
+  ]
+}

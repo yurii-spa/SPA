@@ -113,10 +113,18 @@ SOURCE_DIRS: Tuple[str, ...] = ("spa_core", "scripts")
 #: Разошёлся хоть один ⇒ перепись ОТКАЗЫВАЕТ: форма, ошибающаяся на известном члене,
 #: класс не сужает, а ПОДМЕНЯЕТ (урок ADR-1074).
 KNOWN_SITES: Tuple[Tuple[str, str, str, str], ...] = (
+    # ПОЧИНЕНЫ циклом #1313 (заказ G1124 п. 1) ОДНИМ заходом — они в одном модуле и в
+    # одной мере §36: `_reach` и `_brief_reach` спрашивают улику дверью `reach_evidence`
+    # и ЧИТАЮТ её ключи ТАМ ЖЕ, где позвали (урок G1124 п. 4). Члены ПЕРЕВЕДЕНЫ с
+    # НАЗВАННЫМ родом `read`, а НЕ удалены (G1122 п. 3): удали строку — и регрессия
+    # обратно в `dropped` прошла бы молча (инв. #16, перечень только УТОЧНЯЕТСЯ), а
+    # возврат к `value_reaches` теряет известный член и прибор ОТКАЖЕТ кодом 2.
+    # Вердикт доходимости правкой не сдвинут ни на байт, контроль —
+    # `test_owner_ui_evidence_does_not_move_the_verdict`.
     (os.path.join("spa_core", "analytics", "owner_ui_census.py"),
-     "value_reaches", "_reach", "dropped"),
+     "reach_evidence", "_reach", "read"),
     (os.path.join("spa_core", "analytics", "owner_ui_census.py"),
-     "value_reaches", "_brief_reach", "dropped"),
+     "reach_evidence", "_brief_reach", "read"),
     # ПОЧИНЕН циклом #1311 (заказ G1122 п. 1): мера §34 «существующие части» спрашивает
     # улику дверью `reach_evidence` и ЧИТАЕТ её ключи. Член ПЕРЕВЕДЁН с НАЗВАННЫМ родом
     # `read`, а НЕ удалён (G1122 п. 3): удали строку — и регрессия обратно в `dropped`

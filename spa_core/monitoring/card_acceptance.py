@@ -22379,6 +22379,109 @@ def _probe_kpi_word_reach_evidence_is_named(
                        f"{seen}; пропущено (вопрос не задавался): {skipped}")
 
 
+def _probe_owner_ui_reach_evidence_is_named(
+        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
+    """ADR-1165, заказ G1124 п. 1: у КАЖДОГО вердикта доходимости вывода §36 — на основном
+    экране, в «Подробнее» и на дашборде — НАЗВАНА улика: ось, которой вердикт получен,
+    напечатанный токен, локальность и ПРИЧИНА.
+
+    Зачем отдельная проба. ``owner_main_screen_is_owner_first`` (ADR-982) мерит, доходит ли
+    вывод до глаз владельца. ЧЕМ вердикт получен, она до этой правки не говорила: обе меры
+    §36 (``_reach`` и ``_brief_reach``) звали тонкую обёртку ``value_reaches``, которая ПО
+    ПОСТРОЕНИЮ возвращает только ``['reach']``, и ось, токен, причина и локальность
+    вычислялись дверью ``reach_evidence`` и ВЫБРАСЫВАЛИСЬ (класс ADR-1161, измерен #1308:
+    предмет 6, из них ТРИ — живые поверхности владельца; эти две были последними).
+
+    Меряется ИСХОДОМ по прибору §36 (``owner_ui_census.run``) на живом каталоге данных,
+    ничего не пишется (``write=False``). Проба судит ровно одно — названа ли улика у
+    ВЫНЕСЕННОГО вердикта. Доходит ли вывод и ВЕРНО ли число — другие вопросы, и ответом
+    этой пробы они не становятся; критерий приказа (``apy_name_carries_one_kind``) она не
+    трогает (инв. #14).
+
+    Три исхода (инв. #17):
+
+    * прибор не ввезён · не несёт двери · лента решений не прочитана · ни одной строки
+      вывода с вердиктом ⇒ ``unmeasured`` с названной причиной;
+    * улика ВЫБРОШЕНА (вердикт есть, улики нет) · ось не из объявленного словаря ·
+      причина пуста · локальность не из словаря двери · локальность без причины · улика
+      отвечает о ДРУГОМ вердикте ⇒ ``not_satisfied``, поверхности названы поимённо;
+    * у каждого вынесенного вердикта улика названа ⇒ ``satisfied``.
+
+    ``unmeasured``-локальность пробу НЕ роняет намеренно: ярлыка у §36 нет ПО ПОСТРОЕНИЮ
+    (имя вывода — ВОПРОС владельца, а не подпись рендера), и требовать ``own`` значило бы
+    требовать выдумать ярлык (``docs/37``). Проба мерит, что про улику СКАЗАНО, а не что
+    она своя.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        from spa_core.analytics import owner_ui_census as ouc
+    except Exception as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор §36 не импортирован: {type(exc).__name__}: {exc}"
+    doors = ("run", "_reach", "_brief_reach", "NO_LABEL_REASON", "REACH_AXIS_DOOR",
+             "REACH_AXIS_PHRASE", "REACH_AXIS_LAYER", "REACH_AXIS_EQUALITY",
+             "REACH_AXIS_NONEMPTY", "REACH_AXIS_UNMEASURED")
+    for door in doors:
+        if not hasattr(ouc, door):
+            return UNMEASURED, f"прибор §36 не несёт двери `{door}` — НЕ ИЗМЕРЕНО"
+    # Словари читаются У ДВЕРИ, а не перепечатываются (инв. #16): разойдись они — проба
+    # пускала бы через себя ровно те оси, из-за которых написана.
+    axes = {ouc.REACH_AXIS_DOOR, ouc.REACH_AXIS_PHRASE, ouc.REACH_AXIS_LAYER,
+            ouc.REACH_AXIS_EQUALITY, ouc.REACH_AXIS_NONEMPTY, ouc.REACH_AXIS_UNMEASURED}
+    localities = {ouc.drc.EVIDENCE_OWN, ouc.drc.EVIDENCE_FOREIGN, ouc.drc.EVIDENCE_UNMEASURED}
+    base = data_dir or os.path.join(REPO_ROOT, "data")
+    root = os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT
+    doc = ouc.run(root=root, data_dir=base, card_path=os.path.join(root, ouc.CARD_REL),
+                  write=False)
+    if not doc.get("carriers_read", {}).get("records"):
+        return UNMEASURED, f"лента решений {ouc.RECORD_REL} в {base} не прочитана — НЕ ИЗМЕРЕНО"
+    rows = ((doc.get("outputs") or {}).get("outputs") or {})
+    if not rows:
+        return UNMEASURED, "прибор §36 не вернул ни одной строки вывода — НЕ ИЗМЕРЕНО"
+    surfaces = (("экран", "main_reach"), ("подробнее", "details_reach"),
+                ("дашборд", "dashboard_reach"))
+    verdicts, dropped, seen, skipped = 0, {}, {}, {}
+    for name, r in rows.items():
+        if r.get("kind") == UNMEASURED:
+            # Рода вывода нет ⇒ доходимость не спрашивалась вовсе: требовать улику у
+            # вопроса, который не задавался, значило бы выдумать её.
+            skipped[name] = f"род вывода {UNMEASURED}: {r.get('reason')}"
+            continue
+        for label, field in surfaces:
+            where = f"{name}/{label}"
+            ev = r.get(f"{field}_evidence")
+            if not isinstance(ev, dict):
+                dropped[where] = "улика ВЫБРОШЕНА: вердикт есть, поля улики нет"
+                continue
+            verdicts += 1
+            axis, reason = ev.get("axis"), ev.get("reason")
+            loc, why = ev.get("locality"), ev.get("locality_reason")
+            rep = ev.get("reported_locality")
+            if axis not in axes:
+                dropped[where] = f"ось вердикта не из словаря {sorted(axes)}: {axis!r}"
+            elif not (isinstance(reason, str) and reason.strip()):
+                dropped[where] = f"ось {axis!r} названа БЕЗ причины: {reason!r}"
+            elif loc not in localities or rep not in localities:
+                dropped[where] = (f"локальность улики не из словаря {sorted(localities)}: "
+                                  f"{loc!r} / доложенная {rep!r}")
+            elif not (isinstance(why, str) and why.strip()):
+                dropped[where] = f"локальность {loc!r} названа без причины"
+            elif ev.get("reach") != r.get(field):
+                dropped[where] = (f"улика отвечает о ДРУГОМ вердикте: в улике "
+                                  f"{ev.get('reach')!r}, в строке {r.get(field)!r}")
+            else:
+                seen[where] = f"{axis}/{ev.get('how')}/{rep}"
+    if not verdicts:
+        return UNMEASURED, (f"ни по одному выводу §36 вердикта доходимости нет — "
+                            f"НЕ ИЗМЕРЕНО; пропущено: {skipped}")
+    if dropped:
+        return NOT_SATISFIED, (f"вердиктов доходимости {verdicts}, улика НЕ НАЗВАНА у "
+                               f"{len(dropped)}: {dropped}")
+    return SATISFIED, (f"у всех {verdicts} вердиктов доходимости §36 улика НАЗВАНА: "
+                       f"{seen}; пропущено (вопрос не задавался): {skipped}")
+
+
 def _probe_owner_main_screen_is_owner_first(
         arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
     """Критерий §36 приказа владельца «Portfolio CIO» (ADR-982): на ОСНОВНОМ экране владельца
@@ -27129,16 +27232,42 @@ def _probe_owner_reach_door_evidence_population_named(
         return NOT_SATISFIED, ("вилка не сходится с числом НЕ ИЗМЕРЕНО — неизмеренное "
                                "спрятано внутри вилки")
     members = [r for r in live["rows"] if r["evidence"] == DROPPED]
-    if not members:
-        return NOT_SATISFIED, ("предмет ПУСТ при непустой поверхности — класс нечем "
-                               "держать, а пустота предмета есть утверждение, которое "
-                               "обязан подтвердить замер, а не форма мерки")
-    unlabelled = [r for r in members if r["label"] != rdc.LABEL_ABSENT]
     named_by_order = "spa_core/analytics/owner_ui_census.py"
-    if named_by_order not in {r["file"].replace("\\", "/") for r in members}:
+    on_surface = {r["file"].replace("\\", "/") for r in live["rows"]}
+    if named_by_order not in on_surface:
         return NOT_SATISFIED, (f"поверхность, названную заказом G1120 п. 6 по имени "
-                               f"({named_by_order}), класс не содержит — перепись "
+                               f"({named_by_order}), перепись не видит ВОВСЕ — она "
                                "отвечает не о том предмете, о котором спрашивал заказ")
+    if not members:
+        # Класс ЗАКРЫТ (#1313, ADR-1165): пустой предмет — ВЕРНОЕ состояние, и прежний
+        # отказ на нём краснел бы на правде. Но пустота есть УТВЕРЖДЕНИЕ, и подтверждает
+        # её не форма мерки, а ДВА замера: поверхность непуста И у КАЖДОГО известного
+        # члена род воспроизведён (иначе `measure` вернул бы ОТКАЗ выше, `measured=False`).
+        # Регрессия обратно в `dropped` зелёной не станет: известный член с родом `read`,
+        # вернувшийся в `dropped`, даёт ОТКАЗ переписи, а зов мимо `KNOWN_SITES` —
+        # непустой предмет и ветку ниже.
+        # ⚠️ Эта ветка СЕГОДНЯ НЕДОСТИЖИМА, и это ИЗМЕРЕНО (#1313), а не предположено:
+        # при `surface == 0` ПОТЕРЯНЫ все известные члены, и `measure` отказывает раньше
+        # (`measured=False` ⇒ `unmeasured` выше). Мутация «снять эту проверку» поэтому
+        # ЭКВИВАЛЕНТНА — равенство снято замером (контроль
+        # `test_an_empty_surface_cannot_coexist_with_a_measured_verdict`), а не заявлено.
+        # Оставлена намеренно: опустей `KNOWN_SITES` или сменись порядок отказов в
+        # `measure` — состояние станет достижимым, и «предмет пуст» у переписи, смотрящей
+        # не туда, не должно читаться как исполнение.
+        if live["surface"] <= 0:
+            return UNMEASURED, ("ПОВЕРХНОСТЬ ПУСТА: перепись смотрит не туда, и «предмет "
+                                "пуст» у неё ничего не утверждает")
+        return SATISFIED, (
+            f"население ИЗМЕРЕНО по дереву {root} и предмет ПУСТ: поверхность "
+            f"{live['surface']} зов(ов) двери в {live['files_scanned']} файл(ах) "
+            f"(сцен пробы {live['evidence_scene']}, улику читает {live['evidence_read']}), "
+            f"вилка {live['lower_bound']} … {live['upper_bound']}, НЕ ИЗМЕРЕНО "
+            f"{live['evidence_unmeasured']}, НЕ РАЗОБРАНО {len(live['unparsed'])}; "
+            f"поверхность, названная заказом ({named_by_order}), переписью ВИДНА и её "
+            f"зовы читают улику; контроль: известные члены внутри поверхности И с "
+            f"воспроизведённым РОДОМ {len(rdc.KNOWN_SITES)} из {len(rdc.KNOWN_SITES)}, "
+            f"перевёрнутое ожидание даёт ОТКАЗ")
+    unlabelled = [r for r in members if r["label"] != rdc.LABEL_ABSENT]
     files = sorted({r["file"].replace("\\", "/") for r in members})
     return SATISFIED, (
         f"население ИЗМЕРЕНО по дереву {root}: поверхность {live['surface']} зов(ов) "
@@ -27339,6 +27468,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_paper_apy_reach_evidence_is_named,
     "kpi_word_reach_evidence_is_named":
         _probe_kpi_word_reach_evidence_is_named,
+    "owner_ui_reach_evidence_is_named":
+        _probe_owner_ui_reach_evidence_is_named,
     "owner_main_screen_is_owner_first":
         _probe_owner_main_screen_is_owner_first,
     "owner_scenes_pass_and_discriminate":
