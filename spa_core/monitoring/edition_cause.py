@@ -94,6 +94,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from spa_core.monitoring import artifact_edition as ae  # noqa: E402
+from spa_core.utils.tree_clone import TreeCloneRefused, clone_tree  # noqa: E402
 from spa_core.monitoring import edition_remeasure as er  # noqa: E402
 
 #: Набор сдвинула ПРАВКА производителя: прежний код на сегодняшних данных даёт
@@ -218,10 +219,11 @@ def refresh_sandbox_data(prod_data: Path, sandbox_root: Path) -> Optional[str]:
     у `asset_registry_gap_price`: `both` против `data`. Прод при этом не двигался
     (md5 8 из 8), значит данные подменил сам прибор.
 
-    Клон берётся `cp -Rc` (clonefile APFS: 2,1 ГиБ за 0,27 с, copy-on-write),
-    поэтому «свежая копия на каждый прогон» стоит доли секунды. Флага ``-c`` нет
-    вне macOS ⇒ отход на обычное копирование, и это ПЕЧАТАЕТСЯ причиной, а не
-    молча: на чужой ФС цена замера другая.
+    Копия берётся ЕДИНСТВЕННОЙ дверью `spa_core.utils.tree_clone.clone_tree`
+    (ADR-1171): на APFS это клон copy-on-write (2,1 ГиБ за 0,27 с), вне macOS —
+    обычное копирование, и выбор ПЕЧАТАЕТСЯ дверью, а не угадывается здесь. Своей
+    петли по флагам тут нет: разойдись она с соседними сайтами — вердикт сторожа
+    начал бы зависеть от ХОСТА, и это ровно предмет ADR-1171.
     """
     data = Path(sandbox_root) / "data"
     if not Path(prod_data).is_dir():
@@ -230,14 +232,10 @@ def refresh_sandbox_data(prod_data: Path, sandbox_root: Path) -> Optional[str]:
     for victim in (tmp,):
         if victim.exists():
             subprocess.run(["rm", "-rf", str(victim)], check=False, timeout=600)
-    for flags in (["-Rc"], ["-R"]):
-        proc = subprocess.run(["cp", *flags, str(prod_data), str(tmp)],
-                              capture_output=True, text=True, timeout=1800)
-        if proc.returncode == 0:
-            break
-    else:
-        return (f"свежая копия данных не сделана: cp -R вышел "
-                f"{proc.returncode}: {proc.stderr.strip()[-200:]}")
+    try:
+        clone_tree(prod_data, tmp)
+    except TreeCloneRefused as exc:
+        return f"свежая копия данных не сделана: {exc.reason}"
     old = Path(sandbox_root) / "data.__stale__"
     subprocess.run(["rm", "-rf", str(old)], check=False, timeout=600)
     if data.exists():

@@ -481,13 +481,16 @@ class TheAcceptanceProbeBreaksOnEachLinkAlone(unittest.TestCase):
 
     def _scene_tree(self) -> str:
         import shutil
-        import subprocess
+        from spa_core.utils.tree_clone import clone_tree
         root = tempfile.mkdtemp(prefix="spa_rdc_probe_")
         self.addCleanup(shutil.rmtree, root, True)
         os.makedirs(os.path.join(root, "spa_core"), exist_ok=True)
         os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
-        subprocess.run(["cp", "-Rc", str(REPO / "spa_core" / "analytics"),
-                        os.path.join(root, "spa_core", "analytics")], check=True)
+        # ADR-1171: дверь, а не `cp -Rc` напрямую — флага `-c` у GNU `cp` раннера НЕТ,
+        # и прежний `check=True` убивал сцену ДО её предмета (14 падений прогона
+        # 46798083534). Красный сторож не сторожит ничего.
+        clone_tree(REPO / "spa_core" / "analytics",
+                   os.path.join(root, "spa_core", "analytics"))
         shutil.copy2(REPO / self.CENSUS_REL, os.path.join(root, self.CENSUS_REL))
         return root
 
@@ -531,15 +534,15 @@ class TheAcceptanceProbeBreaksOnEachLinkAlone(unittest.TestCase):
         члены ПОТЕРЯНЫ, перепись ОТКАЗЫВАЕТ. Мутация «снять эту ветку» ЭКВИВАЛЕНТНА, и
         равенство ИЗМЕРЕНО здесь, а не заявлено в отчёте."""
         import shutil
-        import subprocess
         import tempfile
+
+        from spa_core.utils.tree_clone import clone_tree
         rel = "spa_core/analytics/owner_ui_census.py"
         self.assertIn(rel, {f.replace("\\", "/") for f, _d, _s, _e in RDC.KNOWN_SITES})
         root = tempfile.mkdtemp(prefix="spa_rdc_nonamed_")
         self.addCleanup(shutil.rmtree, root, True)
         os.makedirs(os.path.join(root, "scripts"), exist_ok=True)
-        subprocess.run(["cp", "-Rc", str(REPO / "spa_core"),
-                        os.path.join(root, "spa_core")], check=True)
+        clone_tree(REPO / "spa_core", os.path.join(root, "spa_core"))   # ADR-1171
         os.remove(os.path.join(root, rel))
         doc = RDC.measure(root)
         self.assertFalse(doc.get("measured"), doc)

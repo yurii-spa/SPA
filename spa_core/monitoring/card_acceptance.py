@@ -27598,7 +27598,133 @@ def _probe_owner_report_reason_reaches_the_owner(
         f"({'НАЗВАН входом' if data_dir else 'УМОЛЧАНИЕ — дерево кода'})")
 
 
+def _probe_cow_clone_asks_one_door(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: зов `cp` с флагом клона (`-c`) идёт ЕДИНСТВЕННОЙ дверью.
+
+    Предмет — ADR-1171. Один вопрос («сделай копию каталога дёшево») задавали ТРИ
+    реализации, и обращались они с флагом `-c` (clonefile APFS) по-разному; у двух
+    сайтов в `test_reach_door_evidence_census.py` отхода не было вовсе, а GNU `cp`
+    раннера флага `-c` НЕ ЗНАЕТ. Замер: контрольный прогон 46798083534 на `0c5890578`,
+    `failed=110`, КРУПНЕЙШАЯ причина ×14 — `CalledProcessError` ровно на этом зове.
+    Четырнадцать сторожей умирали на ПРЕДПОСЫЛКЕ сцены, то есть своего предмета в CI не
+    мерили ВОВСЕ.
+
+    Контроль в обе стороны, и вердикт выносится из СИНТЕТИЧЕСКИХ сцен, а не только из
+    живого дерева: ветвь, достижимая лишь живым окружением, — дыра покрытия по
+    построению.
+
+    * **флаг клона против флага без клона**: `["cp", "-Rc", …]` обязан найтись, а
+      `["cp", "-R", …]` — нет; ответы обязаны РАЗЛИЧАТЬСЯ, иначе ось не мерит ничего;
+    * **докстринг зовом не является**: тот же текст внутри строки обязан дать НОЛЬ —
+      мерка подстрокой зеленела бы от объяснения рядом (дефект, найденный #1217 у своей
+      же пробы);
+    * **упоминание имени двери против ЗОВА двери**: `clone_tree` как имя обязано дать
+      «не зовёт», а `clone_tree(...)` — «зовёт»;
+    * **нелитеральный список НЕ ОТВЕЧАЕТ**: `["cp", flag, …]` угадать по дереву нечем, и
+      подстановка «не `cp`» была бы ответом о прозе;
+    * **известные члены воспроизводятся**: потерян хоть один ⇒ перепись ОТКАЗЫВАЕТ, и
+      проба отдаёт НЕ ИЗМЕРЕНО — форма, ошибающаяся на известном члене, класс ПОДМЕНЯЕТ
+      (урок ADR-1074);
+    * **живой замер** на НАЗВАННОМ дереве: разобранных файлов не ноль (пустая поверхность
+      совпала бы с чистой), предмет пуст, НЕ РАЗОБРАНО названо.
+
+    Перепись ввозится ИЗ НАЗВАННОГО дерева по пути (класс ADR-1127: ввоз по имени мерил
+    бы дерево ЗАПУЩЕННОГО процесса). Проба только ЧИТАЕТ: ни одного файла не правит,
+    `cp` не запускает, карточек не двигает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население зовов мимо двери, пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_rel = "spa_core/monitoring/cow_clone_census.py"
+    census_path = root / census_rel
+    if not census_path.is_file():
+        return UNMEASURED, f"переписи класса в названном дереве нет: {census_path}"
+    saved = list(_sys.path)
+    _sys.path.insert(0, str(root))
+    try:
+        spec = _ilu.spec_from_file_location("spa_cow_clone_probe", census_path)
+        ccc = _ilu.module_from_spec(spec)              # type: ignore[arg-type]
+        _sys.modules["spa_cow_clone_probe"] = ccc
+        spec.loader.exec_module(ccc)                   # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"перепись класса не импортируется: {type(exc).__name__}: {exc}"
+    finally:
+        _sys.path[:] = saved
+
+    for door in ("measure", "verdict_line", "KNOWN_CALLERS", "DOOR_REL", "DOOR_CALL",
+                 "SOURCE_DIRS", "SUBJECT_EXEMPT", "_is_clone_flag", "_argv_parts", "_clone_calls",
+                 "_unresolved_calls",
+                 "_calls_the_door"):
+        if not hasattr(ccc, door):
+            return UNMEASURED, (f"у переписи класса нет двери `{door}` — спрашивать "
+                                "население нечем")
+
+    def _hits(src: str) -> int:
+        return len(ccc._clone_calls(_ast.parse(src)))
+
+    CLONE = 'subprocess.run(["cp", "-Rc", a, b], check=True)\n'
+    PLAINF = 'subprocess.run(["cp", "-R", a, b], check=True)\n'
+    INDOC = '"""пример: subprocess.run([\'cp\', \'-Rc\', a, b])"""\n'
+    VARFLAG = 'subprocess.run(["cp", flag, a, b], check=True)\n'
+
+    def _unres(src: str) -> int:
+        return len(ccc._unresolved_calls(_ast.parse(src)))
+
+    scenes = {"флаг клона": _hits(CLONE), "флаг без клона": _hits(PLAINF),
+              "тот же текст в докстринге": _hits(INDOC),
+              "нелитеральный флаг (предмет)": _hits(VARFLAG),
+              "нелитеральный флаг (вилка)": _unres(VARFLAG)}
+    if scenes["флаг клона"] != 1:
+        return UNMEASURED, (f"сцена ПОЛОМКИ прибора: зов `cp -Rc` обязан найтись ровно "
+                            f"один раз, найдено {scenes['флаг клона']} — мера слепа, и "
+                            f"её «предмет пуст» отвечал бы о ней, а не о дереве")
+    if scenes["флаг без клона"] != 0:
+        return UNMEASURED, (f"сцена: `cp -R` клоном не является, а мера нашла "
+                            f"{scenes['флаг без клона']} — ось не РАЗЛИЧАЕТ флаги")
+    if scenes["тот же текст в докстринге"] != 0:
+        return UNMEASURED, ("сцена: тот же текст внутри строки зовом не является, а мера "
+                            "его зачла — это мерка подстрокой, а не AST")
+    if scenes["нелитеральный флаг (предмет)"] != 0:
+        return UNMEASURED, ("сцена: нелитеральный флаг в ПРЕДМЕТ попасть не может — "
+                            "подстановка неизвестного находкой")
+    if scenes["нелитеральный флаг (вилка)"] != 1:
+        return UNMEASURED, (f"сцена: нелитеральный флаг обязан дать ТРЕТИЙ исход "
+                            f"(вилка), дано {scenes['нелитеральный флаг (вилка)']} — "
+                            "неизвестное подставлено нулём (инв. #17)")
+
+    calls = _calls = ccc._calls_the_door
+    if not calls(_ast.parse("clone_tree(a, b)\n")):
+        return UNMEASURED, ("сцена: ЗОВ двери не опознан — мера не отвечает на вопрос "
+                            "«идёт ли зов дверью»")
+    if calls(_ast.parse("x = clone_tree\n")):
+        return UNMEASURED, ("сцена: УПОМИНАНИЕ имени двери зачтено за зов — то же, что "
+                            "зачесть докстринг")
+
+    if not ccc.SUBJECT_EXEMPT:
+        return UNMEASURED, ("исключений объявлено НОЛЬ — батарея двери зовёт старую форму "
+                            "намеренно, поэтому пустой словарь означает, что мера "
+                            "перестала различать «мерит флаг» и «идёт мимо двери»")
+
+    doc = ccc.measure(str(root))
+    line = ccc.verdict_line(doc)
+    shown = (f"сцены РАЗЛИЧАЮТ: {scenes}; зов двери опознан, упоминание — нет; "
+             f"дерево {root} (НАЗВАНО входом)")
+    if not doc.get("measured"):
+        return UNMEASURED, f"{line} || {shown}"
+    if doc.get("subject"):
+        return NOT_SATISFIED, f"{line} || {shown}"
+    return SATISFIED, f"{line} || {shown}"
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "cow_clone_asks_one_door": _probe_cow_clone_asks_one_door,
     "owner_report_reason_reaches_the_owner":
         _probe_owner_report_reason_reaches_the_owner,
     "owner_report_evidence_locality_population_named":

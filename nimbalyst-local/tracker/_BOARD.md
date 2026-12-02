@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-02T11:49:59Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-02T15:32:53Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (a89b4c5de) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (3b58905a8) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1740** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1742** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1029)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1031)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -649,6 +649,7 @@
 - Карточки моста находок рождаются в прод-дереве и не доезжают до origin — четыре needs-owner потеряны на последнем метре  ·  `inbox-kartochki-mosta-nahodok-rozhdayutsya-v-p.md` · 2026-08-08
 - Класс «читатель разбирает вывод git по колонке» сосчитан — и первый замер был неверен: дверь переходит границу функции  ·  `inbox-klass-chitatel-razbiraet-vyvod-git-po-ko.md` · 2026-11-06
 - Класс «названный каталог до прибора не дошёл» измерен ТОЛЬКО внутри реестра проб: за одним хопом и у НЕ-проб — не измерено  ·  `inbox-klass-nazvannyi-katalog-do-pribora-ne-do.md` · 2026-11-25
+- Клон дерева спрашивают три разные реализации, и у той, что в тестах, отхода нет: cp -Rc падает на GNU cp раннера — 14 из 110 красных  ·  `inbox-klon-dereva-sprashivayut-tri-raznye-real.md` · 2026-12-02
 - Кнопка «Принято — беру в работу» закрывает карточку-поручение ДО того, как поручение исполнено  ·  `inbox-knopka-prinyato-zakryvaet-poruchenie-do-ego-ispolneniya.md` · 2026-08-22
 - Кнопки действий: вторая половина задания — те же варианты внутри меню бота  ·  `inbox-knopki-deistvii-vtoraya-polovina-zadaniy.md` · 2026-08-07
 - Кнопки решения так и не пришли – пришли заново все открытые вопросы с кнопками  ·  `inbox-knopki-resheniya-tak-i-ne-prishli-prishl.md` · 2026-08-19
@@ -1117,6 +1118,7 @@
 - Доска _BOARD.md наследует слепоту по составу: строится из файлов на диске, в хост-дереве максимум 525 из 714  ·  `inbox-doska-board-md-nasleduet-slepotu-po-sost.md` · 2026-08-27
 - Доска Nimbalyst отстаёт от origin по построению: нужна постоянная доставка карточек и поштучный перемер 156 расходящихся  ·  `inbox-doska-nimbalyst-otstaet-ot-origin-po-pos.md` · 2026-09-17
 - Два артефакта наблюдают РАЗНЫЕ пулы aave_v3 и compound_v3 — TVL расходится в 206 и 80 раз  ·  `inbox-dva-artefakta-nablyudayut-raznye-puly-aa.md` · 2026-09-15
+- Два красных на чистом origin/main (№4 и №5 перечня) — у них не было карточки: в контуре applied=False, прибор не различает рода  ·  `inbox-dva-krasnyh-na-chistom-origin-main-4-i-5.md` · 2026-12-02
 - Два красных на main: население двух переписей разошлось с опубликованным числом и с соседней дорогой  ·  `inbox-dva-krasnyh-na-main-naselenie-perepisei-razoshlos.md` · 2026-09-13
 - Два настоящих сирот храповика: build_acceptance_tree и bounded_countdown_probe (ADR-1035 снял третьего, ложного)  ·  `inbox-dva-nastoyaschih-sirot-hrapovika-build-a.md` · 2026-11-16
 - Два прибора написаны и не позваны: храповики проводки красны на чистой вершине  ·  `inbox-dva-pribora-napisany-i-ne-pozvany-hrapov.md` · 2026-10-02

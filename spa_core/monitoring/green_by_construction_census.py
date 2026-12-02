@@ -89,6 +89,7 @@ if str(_REPO_ROOT) not in sys.path:  # pragma: no cover - путь импорт�
     sys.path.insert(0, str(_REPO_ROOT))
 
 from spa_core.utils import live_paths  # noqa: E402
+from spa_core.utils.tree_clone import clone_tree  # noqa: E402
 from spa_core.utils.atomic import atomic_save  # noqa: E402
 from spa_core.utils.observation import observed  # noqa: E402
 
@@ -384,14 +385,15 @@ def _run_pytest(root: Path, files: Sequence[str], *, module: str,
 
 
 def _make_copy(src: Path, dst: Path) -> None:
+    """Стенд — ЕДИНСТВЕННОЙ дверью клона (ADR-1171).
+
+    Прежде отход на `copytree` шёл при ЛЮБОМ ненулевом коде `cp -Rc`, то есть
+    переполненный диск выглядел здесь как «эта ФС не умеет клонировать». Дверь
+    спрашивает способность ОТДЕЛЬНО, а провал выбранного способа — ОТКАЗ с причиной.
+    """
     if dst.exists():
         shutil.rmtree(dst, ignore_errors=True)
-    # `cp -Rc` на APFS клонирует (CoW) и стоит секунду на 8 000 файлов; на файловой
-    # системе без клонирования флаг не поддержан — тогда обычное копирование.
-    rc = subprocess.run(["cp", "-Rc", str(src), str(dst)],
-                        capture_output=True).returncode
-    if rc != 0:
-        shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
+    clone_tree(src, dst)
 
 
 def discover_test_files(root: Path, module: str, test_dir: str) -> List[str]:
