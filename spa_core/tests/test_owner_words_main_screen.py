@@ -57,7 +57,21 @@ LIVE_SUBJECT = "compound_v3"
 #: через дверь слово, которое владелец употребляет САМ, а список, прочитанный
 #: из самого модуля, по построению краснеть не может — он меняется вместе с ним.
 OWNER_LATIN_DECLARED = ("APY", "USD", "USDC", "NAV", "TVL", "SPA", "DeFi",
-                        "T1", "T2", "T3", "L1", "L2")
+                        "T1", "T2", "T3", "L1", "L2",
+                        # `paper` добавлен ADR-1167 НАМЕРЕННО (инв. #16, запись в
+                        # журнале недели): владелец употребляет его САМ, и в своём
+                        # же дайджесте — «💰 Бумажный трек (paper, капитал
+                        # виртуальный)». Это токен ЧЕСТНОСТИ (инв. #8), и без него
+                        # дверь отказывала бы ровно строке, объявляющей
+                        # виртуальность капитала. Проверка «не запрещённый класс»
+                        # его накрывает так же, как остальные.
+                        "paper")
+
+#: НЕЗАВИСИМОЕ объявление словаря ВЕРДИКТОВ (ADR-1167) — тот же контроль, что у
+#: слов владельца, и по той же причине: список, прочитанный из самого модуля,
+#: краснеть по построению не может. Источник каждого перевода обязан быть
+#: ЗАПРЕЩЁННЫМ классом прибора §36 — иначе перевод переписывает прозу без причины.
+VERDICT_WORDS_DECLARED = (("HOLD", "оставить как есть"), ("ACT", "переложить"))
 #: Момент замера — ВХОД сцены, а не часы машины (`.claude/rules/deployment.md`
 #: § «Время в тестах»): закреплены обе стороны — и момент, и содержимое сцены.
 SCENE_NOW = dt.datetime(2026, 12, 2, 6, 0, tzinfo=dt.timezone.utc)
@@ -147,6 +161,27 @@ class EveryTranslatedTermIsForbidden(unittest.TestCase):
         shown, rest, _why = owner_words.for_owner_screen("медиана Eligible 4,0 %")
         self.assertEqual(rest, [])
         self.assertIn("разрешённых пулов", shown or "")
+
+    def test_each_verdict_source_is_a_forbidden_class(self):
+        """§36 запретил внутренние состояния — переводим РОВНО их (ADR-1167)."""
+        for src, dst in owner_words.VERDICT_WORDS:
+            with self.subTest(verdict=src):
+                self.assertTrue(
+                    _forbidden(f"вердикт {src} принят"),
+                    f"вердикт {src!r} переводится в {dst!r}, но запрещённым классом "
+                    f"прибора §36 не является — перевод без причины")
+
+    def test_no_verdict_translation_brings_a_new_forbidden_class(self):
+        for src, dst in owner_words.VERDICT_WORDS:
+            with self.subTest(verdict=src):
+                hits = _forbidden(f"система советует {dst}")
+                self.assertEqual(hits, {}, f"перевод {dst!r} сам несёт запрещённый "
+                                           f"класс: {hits}")
+
+    def test_the_verdict_vocabulary_matches_its_independent_declaration(self):
+        self.assertEqual(tuple(owner_words.VERDICT_WORDS), VERDICT_WORDS_DECLARED,
+                         "словарь вердиктов изменился: это решение, и оно обязано "
+                         "приехать вместе с правкой ЭТОЙ строки")
 
     def test_no_translation_target_brings_a_new_forbidden_class(self):
         for src, dst in owner_words.TRANSLATIONS:

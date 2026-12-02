@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-02T02:35:54Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-02T04:41:03Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (0fa9bfd53) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (0c5890578) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1737** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1738** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1026)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1027)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1122,6 +1122,7 @@
 - Два сторожа никто не зовёт, а вычет сторожа сторожей перевалил половину — оба красные на чистом origin/main  ·  `inbox-dva-storozha-nikto-ne-zovet-a-vychet-sto.md` · 2026-10-11
 - Два теста краснеют оттого, что владелец ОТВЕТИЛ: очередь CLI судит о главном дереве  ·  `inbox-dva-testa-krasneyut-ottogo-chto-vladelet.md` · 2026-08-19
 - Два теста падают на чистой главной ветке: перепись кодов возврата и три исхода выполнимости сроков  ·  `inbox-dva-testa-padayut-na-chistoi-glavnoi-vet.md` · 2026-10-09
+- Два вывода основного экрана не считает никто — «изменится ли риск» и «нужна ли моя реакция»  ·  `inbox-dva-vyvoda-osnovnogo-ekrana-ne-schitaet.md` · 2026-12-02
 - Два живых TVL по одному пулу спорят в 3,78 раза — и допуск к порогу $5 млн решает порядок чтения  ·  `inbox-dva-zhivyh-tvl-po-odnomu-pulu-sporyat-v.md` · 2026-11-23
 - Две сироты храповика сторожей: shared_read_door_leverage (живой читатель ВОЗМОЖЕН, 1.17 с) и edition_cause (ступенью моста — но бегун мёртв)  ·  `inbox-dve-siroty-hrapovika-storozhei-shared-re.md` · 2026-11-18
 - Две записи о деньгах расходятся каждый день — найти и починить ПРИЧИНУ (решение владельца 10.08, вариант 1)  ·  `inbox-dve-zapisi-o-dengah-rashodyatsya-kazhdyi.md` · 2026-08-10

@@ -80,6 +80,44 @@ from spa_core.analytics import error_class_census as ecc
 from spa_core.analytics import shadow_mode_census as smc
 from spa_core.analytics.transaction_economics import UNMEASURED
 
+#: Ярлыки пунктов основного экрана берутся У ПИСАТЕЛЯ — ОДНОЙ дверью
+#: ``spa_core.telegram.reports.owner_words.screen_label``. Своей копии здесь нет
+#: намеренно: разойдись две копии, и прибор привязывал бы число к ярлыку, которого
+#: владелец не видит, — то есть отвечал бы о СВОЁМ списке, а не об экране.
+#:
+#: Ввоз ПО ИМЕНИ здесь уместен и это НАЗВАННЫЙ выбор: сам видимый текст экрана прибор
+#: тоже берёт ввозом (``live_report_reader`` → ``build_digest_messages``), поэтому
+#: ярлык и текст приходят ИЗ ОДНОГО дерева. Возьми ярлык из названного дерева, а текст
+#: ввозом — и мера сверяла бы подпись одного дерева с экраном другого (класс ADR-1127
+#: наизнанку).
+#:
+#: Ввоз не удался ⇒ ярлыков НЕТ и причина НАЗВАНА (инв. #17): «двери нет» не
+#: превращается в «ярлыка у вывода нет по построению».
+try:  # pragma: no cover — ветка отказа ввоза проверяется подменой в батарее
+    from spa_core.telegram.reports.owner_words import screen_label as _screen_label
+    SCREEN_LABEL_REASON: Optional[str] = None
+except Exception as _exc:  # noqa: BLE001
+    _screen_label = None  # type: ignore[assignment]
+    SCREEN_LABEL_REASON = (f"дверь ярлыков основного экрана не ввезена: "
+                           f"{type(_exc).__name__}: {_exc}")
+
+
+def screen_label(output: str) -> Tuple[Optional[str], Optional[str]]:
+    """(ярлык вывода на основном экране, причина его отсутствия) — три исхода.
+
+    * ``("Стоимость хода", None)`` — ярлык объявлен писателем;
+    * ``(None, None)`` — писатель ярлыка у этого вывода НЕ объявлял (его там и не
+      должно быть: «Есть ли проблема» отвечается словами, у «Изменится ли риск»
+      производителя нет вовсе);
+    * ``(None, "дверь ярлыков … не ввезена: …")`` — НЕ ИЗМЕРЕНО с причиной.
+    """
+    if _screen_label is None:
+        return None, SCREEN_LABEL_REASON
+    try:
+        return _screen_label(output), None
+    except Exception as exc:  # noqa: BLE001 — прибор не вправе падать от чужой двери
+        return None, f"дверь ярлыков отказала: {type(exc).__name__}: {exc}"
+
 REPO_ROOT = smc.REPO_ROOT
 REPORT_REL = "data/owner_ui_census.json"
 CARD_REL = smc.CARD_REL
@@ -433,12 +471,18 @@ REACH_AXIS_EQUALITY = "equality"
 REACH_AXIS_NONEMPTY = "nonempty"
 REACH_AXIS_UNMEASURED = "unmeasured"
 
-#: Ярлыка пункта у §36 НЕТ ПО ПОСТРОЕНИЮ: имя вывода — ВОПРОС владельца («Сколько это
-#: даст»), а отчёт печатает подпись рендера. Выдумать ярлык значило бы выдумать улику
-#: (`docs/37`), поэтому локальность точной оси честно остаётся `unmeasured` с НАЗВАННОЙ
-#: причиной, а не подставляется.
+#: Имя вывода §36 ярлыком НЕ ЯВЛЯЕТСЯ: это ВОПРОС владельца («Сколько это даст»), а
+#: экран печатает подпись пункта. Подставить одно вместо другого значило бы выдумать
+#: улику (`docs/37`), поэтому локальность точной оси остаётся `unmeasured` с НАЗВАННОЙ
+#: причиной.
+#:
+#: С ADR-1167 ярлык у пяти выводов ОБЪЯВЛЕН писателем (``owner_words.SCREEN_LABELS``) и
+#: берётся ввозом, а не набирается здесь. Эта причина осталась для тех выводов и тех
+#: поверхностей, у которых ярлыка нет: ярлык объявлен для ОСНОВНОГО экрана, и спрашивать
+#: его у «Подробнее» (там подписи английские, §34) было бы утверждением о чужой
+#: поверхности.
 NO_LABEL_REASON = ("ярлык пункта §36 не назван: имя вывода — ВОПРОС владельца, а не "
-                   "подпись рендера в отчёте; выдумывать ярлык запрещено (docs/37)")
+                   "подпись пункта на экране; выдумывать ярлык запрещено (docs/37)")
 
 
 def _no_reach_evidence(reason: str, axis: str = REACH_AXIS_UNMEASURED) -> Dict[str, Any]:
@@ -466,7 +510,8 @@ def _named_locality(raw: object, raw_reason: object, how: object) -> Tuple[str, 
         f"дверь вынесла вердикт осью «{how}» и локальности не несёт; {NO_LABEL_REASON}")
 
 
-def _reach(spec: Dict[str, Any], value: object, text: Optional[str]) -> Dict[str, Any]:
+def _reach(spec: Dict[str, Any], value: object, text: Optional[str],
+           label: Optional[str] = None, label_reason: Optional[str] = None) -> Dict[str, Any]:
     """Доходимость вывода §36 ВМЕСТЕ с уликой, которой вердикт получен.
 
     Прежде здесь стояла тонкая обёртка ``drc.value_reaches``, которая ПО ПОСТРОЕНИЮ
@@ -487,9 +532,14 @@ def _reach(spec: Dict[str, Any], value: object, text: Optional[str]) -> Dict[str
             axis=REACH_AXIS_PHRASE)
         ev["reach"] = _phrase_reach(phrases, text)
         return ev
-    # Ярлык дверью НЕ передаётся (его нет по построению — NO_LABEL_REASON), и подставить
-    # имя вывода вместо него значило бы выдумать улику.
-    ev = drc.reach_evidence(value, spec["value_kind"], text, None)
+    # Ярлык — ВХОД, и приходит он от писателя экрана (``screen_label``), а не набран тут.
+    # Порядок осей дверью НЕ сдвинут: точный рендер спрашивается первым, и ярлык работает
+    # ровно там, где рендера с достаточной точностью нет ВОВСЕ (ADR-1167). Ярлыка нет ⇒
+    # прежнее поведение байт-в-байт, а ПРИЧИНА отсутствия печатается, когда она названа.
+    ev = drc.reach_evidence(value, spec["value_kind"], text, label)
+    if label is None and label_reason:
+        ev = dict(ev)
+        ev["reason"] = f"{ev.get('reason')}; {label_reason}"
     locality, locality_reason = _named_locality(ev.get("locality"), ev.get("locality_reason"),
                                                 ev.get("how"))
     reported_locality, _ = _named_locality(ev.get("reported_locality"), locality_reason,
@@ -619,9 +669,15 @@ def measure_outputs(carriers: Dict[str, Any], report_data: Optional[Dict[str, An
         produced = r["kind"] in PRODUCED_KINDS
         no_producer = _no_reach_evidence("производителя нет и фразы владельца у вывода нет — "
                                          "доходимость не спрашивалась")
+        label, label_reason = screen_label(name)
+        r["screen_label"] = label
+        r["screen_label_reason"] = label_reason
         if produced or spec.get("phrases"):
-            main_ev = (_reach(spec, value, main_text) if (produced or "phrases" in spec)
-                       else no_producer)
+            # Ярлык объявлен для ОСНОВНОГО экрана, поэтому «Подробнее» он НЕ подаётся:
+            # там подписи английские (§34), и спрашивать их русским ярлыком значило бы
+            # утверждать о чужой поверхности.
+            main_ev = (_reach(spec, value, main_text, label, label_reason)
+                       if (produced or "phrases" in spec) else no_producer)
             details_ev = (_reach(spec, value, details_text) if (produced or "phrases" in spec)
                           else no_producer)
         else:
