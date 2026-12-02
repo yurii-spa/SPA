@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-02T04:41:03Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-02T06:13:31Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (0c5890578) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (a662e8001) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1738** · ждёт владельца: **19** · занято сессиями: **14**.
 
@@ -766,6 +766,7 @@
 - Номер ADR-067 занят ДВУМЯ разными решениями — реестр показывает две строки  ·  `inbox-nomer-adr-067-zanyat-dvumya-raznymi-resh.md` · 2026-08-07
 - Номер записи реестра берётся АВАНСОМ и протухает вместе с недоставленной работой — дубля ловить нечем  ·  `inbox-nomer-zapisi-reestra-beretsya-avansom-i.md` · 2026-08-15
 - Номера ADR сталкиваются: два раза за день, у нумерации нет распределителя  ·  `inbox-nomera-adr-stalkivayutsya-dva-raza-za-de.md` · 2026-08-08
+- Носитель PORTFOLIO_CIO_AS_IS.md не отвечает на вопросы §5 про Day 65 словарём владельца  ·  `inbox-nositel-portfolio-cio-as-is-md-ne-otvech.md` · 2026-11-29
 - новая задача которую нужно решить мне сейчас в telegram пишется спамится одно и…  ·  `inbox-novaya-zadacha-kotoruyu-nuzhno-reshit-mn.md` · 2026-08-13
 - Обход owner-gate по трейлеру Owner-Approved не работал никогда: опечатка в имени аргумента, спрятанная слепым except  ·  `inbox-obhod-owner-gate-po-treileru-owner-appro.md` · 2026-08-07
 - Оболочка и воркфлоу: 124 места того же вопроса печатались числом с вердиктом «НЕ ИЗМЕРЕНО» — вторая половина класса ADR-875  ·  `inbox-obolochka-i-vorkflou-124-mesta-togo-zhe.md` · 2026-10-31
@@ -1228,7 +1229,6 @@
 - Nimbalyst не видит 13 карточек — заголовок с двоеточием без кавычек ломает разбор frontmatter  ·  `inbox-nimbalyst-ne-vidit-13-kartochek-zagolovo.md` · 2026-09-17
 - Нога py3.11 суточного прогона умирает на 776 случаях из 113 тысяч — вердикт о 0,7 % набора  ·  `inbox-noga-py3-11-sutochnogo-progona-umiraet-n.md` · 2026-11-02
 - Носитель архитектуры CIO не называет карточку своего единственного owner-решения (R2)  ·  `inbox-nositel-arhitektury-cio-ne-nazyvaet-kart.md` · 2026-11-29
-- Носитель PORTFOLIO_CIO_AS_IS.md не отвечает на вопросы §5 про Day 65 словарём владельца  ·  `inbox-nositel-portfolio-cio-as-is-md-ne-otvech.md` · 2026-11-29
 - Новый тест бэктеста покраснил храповик литеральных дат на main — починка это пометка с причиной, а не правка фикстуры  ·  `inbox-novyi-test-bektesta-pokrasnil-hrapovik-l.md` · 2026-10-30
 - Обещанная перепроверка DNS checkup осталась без исполнителя: карточку закрыли, критерий не выполнен  ·  `inbox-obeschannaya-pereproverka-dns-checkup-os.md` · 2026-08-22
 - Общий читатель сроков годности видит один дом из двух — 65 файлов без срока, включая живой трек  ·  `inbox-obschii-chitatel-srokov-godnosti-vidit-o.md` · 2026-09-29

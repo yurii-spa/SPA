@@ -2,11 +2,14 @@
 trackerStatus:
   type: inbox
 title: Носитель PORTFOLIO_CIO_AS_IS.md не отвечает на вопросы §5 про Day 65 словарём владельца
-status: new
+status: done
 source: nimbalyst
 created: 2026-11-29
 acceptance_probe: day65_state_and_share_cause_are_explained
 twin_key: "sha256:ae6e04d82a62e81b5dd42d7e1eb1db4ee4f553c80b94e71d1d1d37276fca7e40"
+status_trail:
+  - "2026-12-02T06:03:01.872125+00:00 new -> in-progress · queue.set_status · cycle-84870"
+  - "2026-12-02T06:13:30.246675+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1317/evidence:прибор day65_state_explanation_census: ось «носитель» incomplete → complete (все 7 пунктов владельца), вердикт not_explained → explained; сводка §50 на живом data/ 5-13-2 → 6-12-2; ADR-1168 · cycle-84870"
 ---
 
 ## Что случилось
