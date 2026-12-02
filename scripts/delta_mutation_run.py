@@ -174,7 +174,11 @@ KILLED = "killed"
 SURVIVED = "survived"
 NOT_APPLIED = "not_applied"
 BROKE_COLLECTION = "broke_collection"
-OUTCOMES = (KILLED, SURVIVED, NOT_APPLIED, BROKE_COLLECTION)
+#: Строку короткой сводки не разобрали — это НЕ «выжил» (инв. #17). Молчаливое
+#: «новых имён нет» на нечитанной строке и есть дефект цикла #1318: живой контроль
+#: под `self.subTest` читался как дыра покрытия.
+SUMMARY_UNPARSED = "summary_unparsed"
+OUTCOMES = (KILLED, SURVIVED, NOT_APPLIED, BROKE_COLLECTION, SUMMARY_UNPARSED)
 
 #: Коды возврата (старшинство 2 > 3 > 1 > 0) — см. шапку модуля.
 RC_MEASURED_CLEAN = 0
@@ -248,19 +252,77 @@ _PYTEST_NOTHING_JUDGED = (2, 3, 5)
 #: 4 — ошибка употребления: это дефект СПЕЦИФИКАЦИИ, а не свойство мутанта.
 _PYTEST_USAGE_ERROR = 4
 
-#: Строка короткой сводки, несущая ИМЯ теста, который НЕ ПРОШЁЛ.
+#: СЛОВО короткой сводки, после которого стои́т имя не прошедшего теста.
 #: `SUBFAILED` здесь не украшение: падение под `self.subTest` приходит ИМЕННО такой
 #: строкой, а сам тест при этом печатается ТОЧКОЙ и попадает в «N passed» (замер цикла
 #: #951 на настоящем pytest 9.0.3). Без этого слова прибор объявлял ДЫРОЙ ПОКРЫТИЯ
 #: любого мутанта, которого убивает утверждение под `subTest`, — за четыре цикла
-#: (#876 ADR-761, #947 ADR-823, #950 ADR-825) так съедено ДЕВЯТЬ находок, и каждый раз
-#: ошибка шла в сторону САМОУСПОКОЕНИЯ («все убиты»), то есть тише красного.
-#: Четыре формы суффикса ИЗМЕРЕНЫ, а не угаданы: `(<subtest>)` (без параметров) ·
-#: `(n=1)` · `(n=1, k='a b')` · `[метка с пробелом]`. В скобках БЫВАЮТ пробелы, поэтому
-#: имя нельзя брать «вторым словом строки»; формы закреплены сценой на настоящем
-#: pytest, и смена их в будущей версии pytest КРАСНИТ набор, а не возвращает слепоту.
-_FAILED_LINE = re.compile(
-    r"^(?:FAILED|ERROR|SUBFAILED(?:\([^)]*\)|\[[^\]]*\]))\s+(\S+)", re.M)
+#: (#876 ADR-761, #947 ADR-823, #950 ADR-825) так съедено ДЕВЯТЬ находок.
+#:
+#: ПОПРАВКА ЦИКЛА #1318 (ADR-1170). ADR-826 закрепил ЧЕТЫРЕ формы суффикса
+#: (`(<subtest>)` · `(n=1)` · `(n=1, k='a b')` · `[метка с пробелом]`) классом символов
+#: «скобка, затем всё кроме закрывающей, затем закрывающая». У всех четырёх внутри
+#: суффикса НЕТ вложенной скобки — и класс остался открыт: параметр `subTest`
+#: печатается через `repr`, поэтому КОРТЕЖ, СЛОВАРЬ и строка со скобкой дают суффикс,
+#: внутри которого есть `)`. Замер на настоящем pytest 9.0.3, дословно:
+#:
+#:     SUBFAILED(bad='OWNER_NUMBER_FIELDS = ()') t/test_s.py::T::test_loop - ...
+#:     SUBFAILED(case=('a', 'b')) t/test_s.py::T::test_tuple_param - ...
+#:
+#: Класс символов закрывается на ПЕРВОЙ внутренней скобке, дальше требует пробела и не
+#: находит его — имя не извлекалось ВОВСЕ, набор упавших имён не менялся, и мутация с
+#: полностью живым контролем числилась ВЫЖИВШЕЙ (замер #1305, мутации 03·04·05).
+#: Поэтому суффикс теперь не ОПИСЫВАЕТСЯ образцом, а ПРОХОДИТСЯ счётом глубины с
+#: пропуском кавычек (:func:`_suffix_end`): форм у `repr` бесконечно много, и
+#: перечислять их образцом значило бы закрывать класс по одному представителю.
+_SUMMARY_HEAD = re.compile(r"^(?:FAILED|ERROR|SUBFAILED)(?=[ \t(\[])")
+
+#: Пары скобок суффикса. Квадратная — форма метки, круглая — форма параметров.
+_SUFFIX_BRACKETS = {"(": ")", "[": "]"}
+
+
+def _suffix_end(line: str, pos: int) -> int | None:
+    """Индекс СРАЗУ ПОСЛЕ закрывающей скобки суффикса; `None` — суффикс не закрылся.
+
+    Счёт глубины, а не образец: `repr` параметра `subTest` может вложить скобки на
+    любую глубину (кортеж в словаре в кортеже), и образец с фиксированной вложенностью
+    закрыл бы класс ровно до первого представителя, которого в нём нет.
+
+    Кавычки ПРОПУСКАЮТСЯ вместе с экранированием: иначе `subTest(s='(')` даёт суффикс
+    с НЕПАРНОЙ скобкой внутри строки, и счёт глубины ушёл бы за имя теста. Это не
+    украшение — `repr` строки со скобкой встречается в этом наборе прямо в предмете
+    замера (`bad='OWNER_NUMBER_FIELDS = ()'`).
+
+    `None` — ТРЕТИЙ ИСХОД, а не «падений нет» (инв. #17): читатель обязан объявить
+    строку НЕРАЗОБРАННОЙ и отказать, а не молча вернуть пустой набор имён. Тихий
+    пустой набор и есть тот дефект, ради которого эта функция написана.
+    """
+    stack: list[str] = []
+    i, n = pos, len(line)
+    while i < n:
+        char = line[i]
+        if char in "'\"":
+            quote, i = char, i + 1
+            while i < n and line[i] != quote:
+                i += 2 if line[i] == "\\" else 1
+            if i >= n:
+                return None                      # кавычка не закрылась
+            i += 1
+            continue
+        if char in _SUFFIX_BRACKETS:
+            stack.append(_SUFFIX_BRACKETS[char])
+            i += 1
+            continue
+        if char in (")", "]"):
+            if not stack or stack[-1] != char:
+                return None                      # скобки не сошлись
+            stack.pop()
+            i += 1
+            if not stack:
+                return i
+            continue
+        i += 1
+    return None
 
 
 class SpecError(Exception):
@@ -331,7 +393,8 @@ class Report:
     def exit_code(self) -> int:
         if self.unmeasured_reason is not None:
             return RC_UNMEASURED
-        if self.by_outcome(NOT_APPLIED) or self.by_outcome(BROKE_COLLECTION):
+        if (self.by_outcome(NOT_APPLIED) or self.by_outcome(BROKE_COLLECTION)
+                or self.by_outcome(SUMMARY_UNPARSED)):
             return RC_PARTIALLY_UNMEASURED
         if self.by_outcome(SURVIVED):
             return RC_MEASURED_SURVIVORS
@@ -1092,18 +1155,50 @@ def render_window(state: dict) -> str:
             f"{state['repo_root']}\n   {state['detail']}")
 
 
-def parse_failures(stdout: str) -> tuple[str, ...]:
-    """Имена НЕ ПРОШЕДШИХ тестов из короткой сводки pytest (`-rfE`).
+def parse_summary(stdout: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Короткая сводка pytest (`-rfE`) → (имена НЕ ПРОШЕДШИХ, НЕРАЗОБРАННЫЕ строки).
 
     Имена, а не код возврата: чужое красное в батарее делает ненулевым КАЖДЫЙ прогон,
     и вердикт по коду объявил бы убитыми всех мутантов разом (урок цикла #810).
 
-    Не прошёл — это ТРИ строки, а не две: `FAILED` (утверждение), `ERROR` (упал сбор
-    файла) и `SUBFAILED` (утверждение под `self.subTest`). Третью прибор не видел до
-    цикла #951, и носитель, живущий ТОЛЬКО под `subTest`, был ему неотличим от
-    отсутствующего (`_FAILED_LINE`).
+    Не прошёл — это ТРИ слова, а не два: `FAILED` (утверждение), `ERROR` (упал сбор
+    файла) и `SUBFAILED` (утверждение под `self.subTest`). Третьего прибор не видел до
+    цикла #951, а СУФФИКС третьего разбирал образцом до цикла #1318 — см. шапку
+    :data:`_SUMMARY_HEAD`.
+
+    **Второй член возврата несущий.** Строка, которая НАЧАЛАСЬ словом сводки и не
+    разобралась, — это «НЕ ИЗМЕРЕНО», и вернуть по ней пустой набор имён значило бы
+    объявить мутанта выжившим, ничего о нём не узнав. Поэтому дверь ОДНА и отдаёт оба
+    числа; у кого хватит только имён, тот повторит дефект на новом месте.
     """
-    return tuple(sorted(set(_FAILED_LINE.findall(stdout or ""))))
+    names: set[str] = set()
+    unparsed: list[str] = []
+    for line in (stdout or "").splitlines():
+        head = _SUMMARY_HEAD.match(line)
+        if head is None:
+            continue
+        rest_at = head.end()
+        if line[rest_at:rest_at + 1] in _SUFFIX_BRACKETS:
+            closed = _suffix_end(line, rest_at)
+            if closed is None:
+                unparsed.append(line)
+                continue
+            rest_at = closed
+        token = line[rest_at:].split()
+        if not token:
+            unparsed.append(line)
+            continue
+        names.add(token[0])
+    return tuple(sorted(names)), tuple(unparsed)
+
+
+def parse_failures(stdout: str) -> tuple[str, ...]:
+    """Только имена. Своего разбора НЕ имеет — зовёт :func:`parse_summary`.
+
+    Вторая копия разбора развела бы вердикт и отказ: один читатель видел бы строку,
+    другой нет.
+    """
+    return parse_summary(stdout)[0]
 
 
 def pytest_runner(tests: Iterable[str], *, repo_root: str) -> tuple[int, str]:
@@ -1145,7 +1240,13 @@ def run(spec: Spec, *, repo_root: str | None = None,
         return Report(spec, (), [], unmeasured_reason=(
             f"КОНТРОЛЬ ШУМА не собрался (код pytest {rc}): ни одно утверждение не "
             f"судило ещё ДО мутаций — «выживших нет» здесь было бы подделкой"))
-    baseline = parse_failures(out)
+    baseline, base_unparsed = parse_summary(out)
+    if base_unparsed:
+        return Report(spec, (), [], unmeasured_reason=(
+            f"КОНТРОЛЬ ШУМА несёт {len(base_unparsed)} строк(у/и) сводки, которые "
+            f"читатель НЕ РАЗОБРАЛ — база имён недостоверна, и вердикт о мутантах "
+            f"брался бы по РАЗНОСТИ с ней: "
+            + "; ".join(repr(line) for line in base_unparsed[:3])))
     _progress(f"[прибор] контроль шума: код pytest {rc}, уже красных имён "
               f"{len(baseline)}")
     report = Report(spec, baseline)
@@ -1199,11 +1300,19 @@ def run(spec: Spec, *, repo_root: str | None = None,
                     detail=(f"прогон не собрался (код pytest {m_rc}) — ни одно "
                             f"утверждение не судило, «убит» сказать НЕ О ЧЕМ")))
                 continue
-            fresh = tuple(n for n in parse_failures(m_out) if n not in baseline)
+            m_names, m_unparsed = parse_summary(m_out)
+            if m_unparsed:
+                _land(MutationResult(
+                    mut, SUMMARY_UNPARSED,
+                    detail=("строку короткой сводки не разобрать, вердикта о мутанте "
+                            "НЕТ (инв. #17 — это не «выжил»): "
+                            + "; ".join(repr(line) for line in m_unparsed[:3]))))
+                continue
+            fresh = tuple(n for n in m_names if n not in baseline)
             if fresh:
                 _land(MutationResult(mut, KILLED, new_failures=fresh))
             else:
-                gone = [n for n in baseline if n not in parse_failures(m_out)]
+                gone = [n for n in baseline if n not in m_names]
                 detail = ("набор упавших имён не изменился — дыра покрытия"
                           if not gone else
                           f"новых падений нет, но ИСЧЕЗЛИ прежние: {', '.join(gone)} — "
@@ -1243,7 +1352,8 @@ def run(spec: Spec, *, repo_root: str | None = None,
 
 
 _MARK = {KILLED: "✅ убит        ", SURVIVED: "❌ ВЫЖИЛ       ",
-         NOT_APPLIED: "⚠️  НЕ ПРИМЕНЕНА", BROKE_COLLECTION: "⚠️  СЛОМАЛ СБОРКУ"}
+         NOT_APPLIED: "⚠️  НЕ ПРИМЕНЕНА", BROKE_COLLECTION: "⚠️  СЛОМАЛ СБОРКУ",
+         SUMMARY_UNPARSED: "🚫 СВОДКА НЕ РАЗОБРАНА"}
 
 
 def render(report: Report) -> str:
@@ -1264,7 +1374,8 @@ def render(report: Report) -> str:
     lines.append(
         f"\nМУТАЦИИ ПО ДЕЛЬТЕ: применено {report.applied} · убито {counts[KILLED]} · "
         f"выжило {counts[SURVIVED]} · НЕ ПРИМЕНЕНО {counts[NOT_APPLIED]} · "
-        f"СЛОМАЛИ СБОРКУ {counts[BROKE_COLLECTION]} (население {len(report.spec.mutations)})")
+        f"СЛОМАЛИ СБОРКУ {counts[BROKE_COLLECTION]} · СВОДКА НЕ РАЗОБРАНА "
+        f"{counts[SUMMARY_UNPARSED]} (население {len(report.spec.mutations)})")
     return "\n".join(lines)
 
 

@@ -13025,6 +13025,190 @@ def _probe_delta_mutation_instrument_is_re_measurable(
         f"побайтово то же")
 
 
+def _probe_mutation_verdict_sees_a_subtest_failure(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: мутация, чей ЕДИНСТВЕННЫЙ контроль лежит под `self.subTest`, объявляется УБИТОЙ.
+
+    Предмет — карточка `inbox-padenie-vnutri-subtest-nevidimo-priboru`. Вердикт
+    мутационного прибора (`scripts/delta_mutation_run.py`) берётся СЛИЧЕНИЕМ НАБОРА
+    УПАВШИХ ИМЁН: появились новые ⇒ `killed`, набор тот же ⇒ `survived`. Падение под
+    `self.subTest` приходит в короткую сводку pytest строкой `SUBFAILED(<параметры>)`,
+    и слово это прибор читает с ADR-826 (#951) — но ЧЕТЫРЕ формы суффикса, которыми
+    тогда закрепили класс, все были БЕЗ вложенной скобки.
+
+    **Замер на настоящем pytest 9.0.3 (цикл #1318), дословно две строки:**
+
+        SUBFAILED(bad='OWNER_NUMBER_FIELDS = ()') t/test_s.py::T::test_loop - ...
+        SUBFAILED(case=('a', 'b')) t/test_s.py::T::test_tuple_param - ...
+
+    Параметр `subTest` печатается через `repr`, поэтому КОРТЕЖ, СЛОВАРЬ и строка со
+    скобкой дают суффикс, внутри которого есть `)`. Разбор суффикса классом символов
+    (класс «скобка, затем всё кроме закрывающей, затем закрывающая») закрывается на ПЕРВОЙ такой скобке, дальше требует пробела и не
+    находит его — имя не извлекается ВОВСЕ, набор упавших имён не меняется, и мутация
+    числится **ВЫЖИВШЕЙ при полностью живом контроле**.
+
+    **Ошибка идёт в сторону НАХОДКИ, и это дороже, чем кажется.** Вывод «выжила ⇒ дыра
+    сцены» в этом проекте несущий: девять циклов подряд по нему чинят сцены. Невидимый
+    мере контроль приглашает два неверных действия — выдумать дыру, которой нет, либо
+    счесть код несторожённым и ослабить его.
+
+    **Проба меряет ИСХОД живого прибора, а не текст регулярного выражения** (ADR-333):
+    исходник прибора она не читает ни одной подстрокой, а поднимает его КОМАНДОЙ на
+    одноразовом дереве в двух сценах, чьи правильные ответы ПРОТИВОПОЛОЖНЫ:
+
+    * мутация, чей единственный контроль — утверждение внутри `self.subTest(bad=…)` со
+      скобкой в параметре, обязана быть `killed` (код 0);
+    * мутация, которой не видит НИ ОДНО утверждение батареи, обязана остаться
+      `survived` (код 1) — правка добавляет зрение, а не красит всё убитым.
+
+    Сцена обязана отличаться от мутанта по ТОЙ ОСИ, которую он двигает: в первой сцене
+    у теста НЕТ ни одного утверждения вне петли `subTest`, иначе падение пришло бы
+    обычной строкой `FAILED`, и слепота суффикса вердикта бы не меняла.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: прибора нет в дереве ⇒ `not_satisfied` (это предмет
+    карточки); прибор есть, но дерево/pytest не отвечают либо машинного вердикта нет ⇒
+    `unmeasured` с названной причиной; `satisfied` — только когда ОБЕ сцены ответили
+    каждая своим исходом.
+    """
+    import hashlib as _hl
+    import json as _json
+    import subprocess as _sp
+    import tempfile as _tf
+
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    root = repo_root or REPO_ROOT
+    tool = os.path.join(root, "scripts", "delta_mutation_run.py")
+    if not os.path.exists(tool):
+        return NOT_SATISFIED, (
+            "прибора мутационного замера нет в дереве (scripts/delta_mutation_run.py) — "
+            "вердикт «убита/выжила» брать неоткуда")
+
+    # Единственный контроль лежит ВНУТРИ петли `subTest`, и параметр петли печатается
+    # со скобкой — ровно форма, измеренная на pytest 9.0.3.
+    _SUBTEST_ONLY = (
+        "import os\n"
+        "import sys\n"
+        "import unittest\n"
+        "\n"
+        "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+        "from pkg.mod import value\n"
+        "\n"
+        "CASES = ((\"OWNER_NUMBER_FIELDS = ()\",), ((\"a\", \"b\"),))\n"
+        "\n"
+        "\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_only_control_is_inside_the_loop(self):\n"
+        "        for (bad,) in CASES:\n"
+        "            with self.subTest(bad=bad):\n"
+        "                self.assertEqual(value(), 1)\n"
+    )
+    # Ни одного утверждения о значении: мутацию подписи батарея не видит ничем.
+    _NO_CONTROL = (
+        "import os\n"
+        "import sys\n"
+        "\n"
+        "sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+        "from pkg.mod import value\n"
+        "\n"
+        "\n"
+        "def test_module_imports():\n"
+        "    assert callable(value)\n"
+    )
+
+    def _scene(tmp: str, name: str, body: str,
+               mutation: dict) -> tuple[int, dict, str]:
+        """Одноразовое дерево + спецификация. Возврат: (код, вердикт, вывод)."""
+        tree = os.path.join(tmp, name)
+        os.makedirs(os.path.join(tree, "pkg"))
+        os.makedirs(os.path.join(tree, "t"))
+        mod = os.path.join(tree, "pkg", "mod.py")
+        with open(mod, "w", encoding="utf-8") as fh:
+            fh.write("def value():\n    return 1\n")
+        with open(os.path.join(tree, "pkg", "__init__.py"), "w", encoding="utf-8") as fh:
+            fh.write("")
+        with open(os.path.join(tree, "t", "test_x.py"), "w", encoding="utf-8") as fh:
+            fh.write(body)
+        spec = os.path.join(tree, "spec.json")
+        with open(spec, "w", encoding="utf-8") as fh:
+            _json.dump({"title": name, "tests": ["t/test_x.py"],
+                        "mutations": [mutation]}, fh, ensure_ascii=False)
+        before = _hl.sha256(open(mod, "rb").read()).hexdigest()
+        proc = _sp.run([sys.executable, tool, "--spec", spec, "--repo-root", tree,
+                        "--json"], capture_output=True, text=True, timeout=900)
+        after = _hl.sha256(open(mod, "rb").read()).hexdigest()
+        if before != after:
+            raise AssertionError(f"сцена {name}: дерево НЕ восстановлено после прогона")
+        try:
+            verdict = _json.loads(proc.stdout)
+        except ValueError:
+            verdict = {}
+        return proc.returncode, verdict, (proc.stdout + proc.stderr)
+
+    try:
+        with _tf.TemporaryDirectory(prefix="probe_c1318_") as tmp:
+            rc_sub, sub, out_sub = _scene(
+                tmp, "subtest", _SUBTEST_ONLY,
+                {"name": "контроль только под subTest", "file": "pkg/mod.py",
+                 "old": "return 1", "new": "return 2"})
+            rc_none, none_doc, out_none = _scene(
+                tmp, "bezkontrolya", _NO_CONTROL,
+                {"name": "контроля нет вовсе", "file": "pkg/mod.py",
+                 "old": "def value()", "new": "def value(_=0)"})
+    except AssertionError as exc:
+        return NOT_SATISFIED, str(exc)
+    except Exception as exc:                          # noqa: BLE001
+        return UNMEASURED, (f"сцену прибора не поднять ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+
+    if not sub or not none_doc:
+        return UNMEASURED, ("прибор не отдал машинного вердикта — измерять нечем "
+                            f"(subTest: {out_sub.strip()[-200:]!r})")
+
+    def _outcomes(doc: dict) -> dict:
+        counts = doc.get("counts")
+        return counts if isinstance(counts, dict) else {}
+
+    sub_counts = _outcomes(sub)
+    # ИМЯ, а не «что-то новое». Найдено СВОЕЙ ЖЕ сценой поломки: слепой читатель
+    # суффикса берёт первым словом строки сам суффикс (`(bad='OWNER_NUMBER_FIELDS`),
+    # это НОВОЕ имя, и мерка «killed == 1» объявляла такого мутанта убитым. Проба
+    # обязана требовать имя ТЕСТА, иначе она зелена у двери, которая не разобрала
+    # ничего.
+    WANT = "t/test_x.py::T::test_only_control_is_inside_the_loop"
+    got_names = tuple(
+        n for r in (sub.get("results") or []) for n in (r.get("new_failures") or []))
+    if sub_counts.get("killed") == 1 and WANT not in got_names:
+        return NOT_SATISFIED, (
+            "мутация объявлена убитой, но НЕ ПО ИМЕНИ теста: новые упавшие "
+            f"{got_names!r}, а ожидалось {WANT!r} — читатель сводки взял за имя сам "
+            "суффикс `SUBFAILED(...)`, то есть не разобрал строку и всё равно дал "
+            f"вердикт (хвост вывода: {out_sub.strip()[-220:]})")
+    if sub_counts.get("killed") != 1:
+        return NOT_SATISFIED, (
+            "мутация, чей ЕДИНСТВЕННЫЙ контроль лежит под `self.subTest` со скобкой в "
+            f"параметре, НЕ объявлена убитой: исходы {sub_counts!r}, код {rc_sub} — "
+            "короткая сводка pytest несёт её падение строкой `SUBFAILED(…)`, прибор "
+            "строку не разобрал, и живой контроль читается как дыра покрытия "
+            f"(хвост вывода: {out_sub.strip()[-220:]})")
+    if rc_sub != 0:
+        return NOT_SATISFIED, (
+            f"убитая мутация дала код {rc_sub}, а не 0 — вердикт и код разошлись: "
+            f"{out_sub.strip()[-200:]}")
+    if _outcomes(none_doc).get("survived") != 1 or rc_none != 1:
+        return NOT_SATISFIED, (
+            "мутация, которой не видит НИ ОДНО утверждение, перестала быть выжившей "
+            f"(исходы {_outcomes(none_doc)!r}, код {rc_none}) — правка обязана ДОБАВИТЬ "
+            "зрение, а не покрасить убитым всё подряд")
+    return SATISFIED, (
+        "прибор видит падение под `self.subTest` со скобкой в параметре: сцена "
+        f"«контроль только в петле» → killed, код {rc_sub}; сцена «контроля нет» → "
+        f"survived, код {rc_none} — ответы ПРОТИВОПОЛОЖНЫ, и ни один не взят из "
+        "исходника прибора подстрокой")
+
+
 def _probe_card_claim_anchored_reports_the_write(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -27702,6 +27886,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_office_absence_guard_not_fooled_by_tracked,
     "delta_mutation_instrument_is_re_measurable":
         _probe_delta_mutation_instrument_is_re_measurable,
+    "mutation_verdict_sees_a_subtest_failure":
+        _probe_mutation_verdict_sees_a_subtest_failure,
     "mutation_window_restore_refuses_a_live_owner":
         _probe_mutation_window_restore_refuses_a_live_owner,
     "tier_guard_judges_code_not_prose": _probe_tier_guard_judges_code_not_prose,

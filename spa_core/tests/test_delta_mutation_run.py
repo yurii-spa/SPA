@@ -506,8 +506,14 @@ def test_the_list_of_outcomes_is_closed(tmp_path):
                                      (0, "1 passed")]))
     counts = {o: len(report.by_outcome(o)) for o in dmr.OUTCOMES}
     assert sum(counts.values()) == len(report.spec.mutations) == 3
+    # НАМЕРЕННАЯ правка цикла #1318 (ADR-1170), обоснование — инв. #16: перечень
+    # исходов вырос на ОДИН (`SUMMARY_UNPARSED`, строка сводки не разобрана), и
+    # ожидание дополнено ровно этим ключом. Проверка от этого НЕ ослабла: она
+    # по-прежнему сличает СЛОВАРЬ ЦЕЛИКОМ с объявленным перечнем, то есть новый исход,
+    # забытый в ожидании, краснит её так же, как краснил бы прежде. Ослаблением было
+    # бы сличать сумму вместо словаря — этого не сделано.
     assert counts == {dmr.KILLED: 1, dmr.SURVIVED: 1, dmr.NOT_APPLIED: 1,
-                      dmr.BROKE_COLLECTION: 0}
+                      dmr.BROKE_COLLECTION: 0, dmr.SUMMARY_UNPARSED: 0}
 
 
 # ───────────────────────── инертность ─────────────────────────

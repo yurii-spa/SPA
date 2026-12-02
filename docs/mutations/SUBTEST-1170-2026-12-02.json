@@ -1,0 +1,149 @@
+{
+  "title": "ADR-1170 (#1318): падение под self.subTest видно прибору; суффикс проходится счётом глубины",
+  "tests": [
+    "spa_core/tests/test_subtest_failure_is_seen.py"
+  ],
+  "mutations": [
+    {
+      "name": "01 кавычки НЕ пропускаются — непарная скобка в строке уводит счёт за имя",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "        if char in \"'\\\"\":\n            quote, i = char, i + 1",
+      "new": "        if False:\n            quote, i = char, i + 1"
+    },
+    {
+      "name": "02 вложенность снята — выход на ПЕРВОЙ закрывающей скобке",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            stack.pop()\n            i += 1\n            if not stack:\n                return i",
+      "new": "            stack.pop()\n            i += 1\n            if True:\n                return i"
+    },
+    {
+      "name": "03 суффикс не закрылся — возвращается позиция вместо None (третий исход схлопнут)",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            stack.pop()\n            i += 1\n            if not stack:\n                return i\n            continue\n        i += 1\n    return None",
+      "new": "            stack.pop()\n            i += 1\n            if not stack:\n                return i\n            continue\n        i += 1\n    return pos"
+    },
+    {
+      "name": "04 скобки не сошлись — принимается любая закрывающая",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            if not stack or stack[-1] != char:\n                return None",
+      "new": "            if False:\n                return None"
+    },
+    {
+      "name": "05 незакрытая кавычка — возврат вместо отказа",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            if i >= n:\n                return None                      # кавычка не закрылась",
+      "new": "            if False:\n                return None                      # кавычка не закрылась"
+    },
+    {
+      "name": "06 суффикс не проходится вовсе — имя берётся из суффикса",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "        if line[rest_at:rest_at + 1] in _SUFFIX_BRACKETS:",
+      "new": "        if False:"
+    },
+    {
+      "name": "07 нечитаемый суффикс МОЛЧА отбрасывается — «не измерено» под видом «падений нет»",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            if closed is None:\n                unparsed.append(line)\n                continue",
+      "new": "            if closed is None:\n                continue"
+    },
+    {
+      "name": "08 строка без имени МОЛЧА отбрасывается",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "        token = line[rest_at:].split()\n        if not token:\n            unparsed.append(line)\n            continue",
+      "new": "        token = line[rest_at:].split()\n        if not token:\n            continue"
+    },
+    {
+      "name": "09 слово сводки без разделителя — `FAILEDX` сходит за падение",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "_SUMMARY_HEAD = re.compile(r\"^(?:FAILED|ERROR|SUBFAILED)(?=[ \\t(\\[])\")",
+      "new": "_SUMMARY_HEAD = re.compile(r\"^(?:FAILED|ERROR|SUBFAILED)\")"
+    },
+    {
+      "name": "10 узкая дверь отдаёт НЕ имена — вердикт и отказ разъезжаются",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "    return parse_summary(stdout)[0]",
+      "new": "    return parse_summary(stdout)[1]"
+    },
+    {
+      "name": "11 нечитаемая строка под мутантом читается как «выжил»",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "            m_names, m_unparsed = parse_summary(m_out)\n            if m_unparsed:",
+      "new": "            m_names, m_unparsed = parse_summary(m_out)\n            if False:"
+    },
+    {
+      "name": "12 нечитаемый КОНТРОЛЬ ШУМА не останавливает прогон",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "    baseline, base_unparsed = parse_summary(out)\n    if base_unparsed:",
+      "new": "    baseline, base_unparsed = parse_summary(out)\n    if False:"
+    },
+    {
+      "name": "13 новый исход не доходит до НЕНУЛЕВОГО кода возврата (инв. #17)",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "                or self.by_outcome(SUMMARY_UNPARSED)):",
+      "new": "                or False):"
+    },
+    {
+      "name": "14 новый исход вошёл в знаменатель «применено»",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "        return len(self.by_outcome(KILLED)) + len(self.by_outcome(SURVIVED))",
+      "new": "        return (len(self.by_outcome(KILLED)) + len(self.by_outcome(SURVIVED))\n                + len(self.by_outcome(SUMMARY_UNPARSED)))"
+    },
+    {
+      "name": "15 исход снят из ЗАКРЫТОГО перечня",
+      "file": "scripts/delta_mutation_run.py",
+      "old": "OUTCOMES = (KILLED, SURVIVED, NOT_APPLIED, BROKE_COLLECTION, SUMMARY_UNPARSED)",
+      "new": "OUTCOMES = (KILLED, SURVIVED, NOT_APPLIED, BROKE_COLLECTION)"
+    },
+    {
+      "name": "16 перепись: утверждение внутри петли не опознаётся — предмет схлопывается в ноль",
+      "file": "spa_core/tests/_subtest_controls.py",
+      "old": "            if isinstance(node, ast.Assert):\n                return True",
+      "new": "            if False:\n                return True"
+    },
+    {
+      "name": "17 перепись: `self.assert*` не считается утверждением",
+      "file": "spa_core/tests/_subtest_controls.py",
+      "old": "                    and (node.func.attr.startswith(\"assert\")\n                         or node.func.attr in (\"fail\", \"raises\"))):\n                return True",
+      "new": "                    and False):\n                return True"
+    },
+    {
+      "name": "18 перепись: `subTest` опознаётся подстрокой имени, а не атрибутом",
+      "file": "spa_core/tests/_subtest_controls.py",
+      "old": "            and node.func.attr == \"subTest\")",
+      "new": "            and \"ubTest\" in node.func.attr)"
+    },
+    {
+      "name": "19 перепись: литерал-кортеж не признан скобкой по построению (нижняя граница вилки = 0)",
+      "file": "spa_core/tests/_subtest_controls.py",
+      "old": "        if isinstance(value, (ast.Tuple, ast.List, ast.Dict, ast.Set)):\n            return True",
+      "new": "        if False:\n            return True"
+    },
+    {
+      "name": "20 перепись: нечитаемый файл идёт нулём, а не третьим исходом",
+      "file": "spa_core/tests/_subtest_controls.py",
+      "old": "            unparsed.append({\"file\": rel, \"why\": f\"{type(exc).__name__}: {exc}\"})\n            continue",
+      "new": "            continue"
+    },
+    {
+      "name": "21 проба: сцена «контроль под subTest» не проверяется на `killed`",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if sub_counts.get(\"killed\") != 1:",
+      "new": "    if False:"
+    },
+    {
+      "name": "22 проба: обратная половина снята — выживший мог бы покраситься убитым",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if _outcomes(none_doc).get(\"survived\") != 1 or rc_none != 1:",
+      "new": "    if False:"
+    },
+    {
+      "name": "23 проба: «убит» принимается БЕЗ сверки ИМЕНИ теста (слепой читатель берёт за имя сам суффикс)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if sub_counts.get(\"killed\") == 1 and WANT not in got_names:",
+      "new": "    if False:"
+    }
+  ],
+  "note_run_1": "прогон №1 на байтах до починки сцен: применено 22 · убито 15 · выжило 7 (04·05·16·18·20·21·22). 05 ЭКВИВАЛЕНТЕН — равенство ИЗМЕРЕНО перебором (177 163 строки, 0 расхождений); остальные шесть — дыры СЦЕН, закрыты. Мутация 23 добавлена после того, как СВОЯ ЖЕ сцена поломки нашла дыру в самой пробе: «killed == 1» зелено у двери, взявшей за имя сам суффикс.",
+  "note_run_2": "прогон №2 снял ЦИКЛ #1319 на ФИНАЛЬНЫХ байтах #1318 (дерево /private/tmp/spa_c1319mut, уникальность всех 23 якорей проверена ДО, md5 целей напечатаны ДО): применено 23 · убито 21 · выжило 2. 05 — ЭКВИВАЛЕНТЕН (равенство измерено перебором в прогоне №1). 21 — НАСТОЯЩАЯ дыра покрытия, которую прогон №1 числил закрытой: ни одна сцена не приводила пробу к ответу killed == 0, а соседняя сцена «слепой СУФФИКС» к нему не ведёт по построению — там прибор мутанта УБИВАЕТ, ошибаясь лишь в ИМЕНИ.",
+  "note_run_3": "прогон №3 — цикл #1319, после починки сцен, дерево /private/tmp/spa_c1319mut3, md5 всех целей И батареи сверены ДО и ПОСЛЕ (дерево восстановлено побайтово): применено 23 · убито 22 · выжило 1 (только эквивалентный 05). Починка в СЦЕНАХ, не в коде: (а) test_a_blind_suffix_reader_… сверяет причину фразой ветви СВЕРКИ ИМЕНИ («НЕ ПО ИМЕНИ теста») — прежнее условие «слово subTest» выполнялось через хвост вывода прибора при ЛЮБОЙ ветви; (б) новая сцена test_an_instrument_blind_to_the_summary_word_makes_the_probe_red снимает SUBFAILED из СЛОВ сводки, прибор видит killed == 0, и проба обязана отказать ветвью killed != 1. Оба изменения УЖЕСТОЧАЮТ (инв. #16)."
+}

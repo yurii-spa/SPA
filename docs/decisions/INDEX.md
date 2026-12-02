@@ -298,6 +298,7 @@
 | ADR-1167 | ADR-1167 — §36 Owner UI: пять выводов с производителем ДОХОДЯТ до основного экрана — CRITICAL 6 → 3, НЕ ИЗМЕРЕНО 2 → 0, на экране 2 → 7 из 7; ярлык объявлен ОДИН раз, у писателя | Accepted | [ADR-1167](ADR-1167-owner-main-screen-carries-the-five-reachable-outputs.md) |
 | ADR-1168 | ADR-1168 — §50: носитель §6 отвечает на §5 приказа СЛОВАРЁМ ВЛАДЕЛЬЦА (день приказа 13.08) | Accepted | [ADR-1168](ADR-1168-s50-day65-carrier-answers-in-owner-words.md) |
 | ADR-1169 | ADR-1169 — адрес-ЛЕНТА (`.jsonl`) у меры §6 читается ОДНОЙ дверью, три исхода целы; и ПОПРАВКА к числам ADR-1168: «5 → 6» было ВЫВОДОМ и было неверно | Accepted | [ADR-1169](ADR-1169-root-cause-address-ledger-is-read-by-one-door.md) |
+| ADR-1170 | ADR-1170 — падение под `self.subTest` видно мутационному прибору: суффикс короткой сводки ПРОХОДИТСЯ счётом глубины, а не описывается образцом | Accepted | [ADR-1170](ADR-1170-subtest-failure-is-visible-to-the-mutation-instrument.md) |
 
 ## Соглашения
 

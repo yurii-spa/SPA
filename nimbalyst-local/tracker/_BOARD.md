@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-02T06:33:40Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-02T11:40:13Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (6c17378fe) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (7a6e37e5a) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1739** · ждёт владельца: **19** · занято сессиями: **14**.
+> Всего карточек: **1740** · ждёт владельца: **19** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -458,7 +458,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1028)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1029)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -801,6 +801,7 @@
 - Owner-gate заводит дубль карточки на каждый заблокированный пуш одних и тех же файлов  ·  `inbox-owner-gate-zavodit-dubl-kartochki-na-kaz.md` · 2026-08-08
 - Оживить девять мёртвых фидов: адаптер есть, живое число не приходит, гейт верно отказывает статике (G1)  ·  `inbox-ozhivit-devyat-mertvyh-fidov-adapter-est.md` · 2026-09-08
 - Оживить фиды вне Ethereum — путь к снятию остатка кэша (решение владельца 08.08)  ·  `inbox-ozhivit-fidy-vne-ethereum-put-k-snyatiyu.md` · 2026-08-08
+- Падение внутри subTest невидимо прибору мутаций — контроль живой, а мутация числится выжившей  ·  `inbox-padenie-vnutri-subtest-nevidimo-priboru.md` · 2026-12-01
 - Pendle: 22 модуля доходности отказывают только для него — локализовано поимённо, причина НЕ измерена (батарея оказалась инертной)  ·  `inbox-pendle-22-modulya-dohodnosti-otkazyvayut.md` · 2026-09-08
 - Переходник снимка не отдаёт 61 путь — страница может напечатать «undefined» молча  ·  `inbox-perehodnik-snimka-ne-otdaet-61-put-stran.md` · 2026-11-26
 - Перенос следа умеет только ДОПИСЫВАТЬ: пустое поле на origin надо заменять на месте (две карточки уже испортили и починили)  ·  `inbox-perenos-sleda-umeet-tolko-dopisyvat-pust.md` · 2026-08-30
@@ -1268,7 +1269,6 @@
 - Отсутствие оценки TVL публикуется НУЛЁМ у 4 записей — инв. #17 на вложенном пути  ·  `inbox-otsutstvie-otsenki-tvl-publikuetsya-nule.md` · 2026-10-12
 - Отсутствие поля в чужом своде читается как измеренный ноль — население класса НЕ ИЗМЕРЕНО  ·  `inbox-otsutstvie-polya-v-chuzhom-svode-chitaet.md` · 2026-11-03
 - Ответ владельца о качелях не исполнен: двери сравнивают ход, а он просил состояние книги  ·  `inbox-otvet-vladeltsa-o-kachelyah-ne-ispolnen.md` · 2026-11-09
-- Падение внутри subTest невидимо прибору мутаций — контроль живой, а мутация числится выжившей  ·  `inbox-padenie-vnutri-subtest-nevidimo-priboru.md` · 2026-12-01
 - Paper-модули #39 CDR и #36 dwell обязаны логировать концентрацию и duty — иначе форвард будет неатрибутируем  ·  `inbox-paper-moduli-39-cdr-i-36-dwell-obyazany.md` · 2026-08-08
 - Печать ступени переписей убивает третий исход прибора: 78 жёстких индексов по counts  ·  `inbox-pechat-stupeni-perepisei-ubivaet-tretii.md` · 2026-09-11
 - Перечень красных на чистом origin/main ведётся прозой заказа, а не замером: названо два, измерено не меньше пяти  ·  `inbox-perechen-krasnyh-na-chistom-origin-main.md` · 2026-11-30
@@ -1334,6 +1334,7 @@
 - Проба приёмки карточек даёт разное число из прода и из worktree, и ни одно дерево не даёт полного — SPA_DATA_DIR её не лечит  ·  `inbox-proba-priemki-kartochek-daet-raznoe-chis.md` · 2026-10-22
 - Проба приёмки мерит соседнюю дверь: прибор ввозится по имени, а не из измеряемого дерева (3 из 51)  ·  `inbox-proba-priemki-merit-sosednyuyu-dver-prib.md` · 2026-10-14
 - Проба приёмки объявляет карточку закрытой, не проверив, что подмена применилась  ·  `inbox-proba-priemki-obyavlyaet-kartochku-zakry.md` · 2026-10-04
+- Проба приёмки спрашивает docs/ у прод-дерева, которое docs/ не получает — НЕ ИЗМЕРЕНО навсегда  ·  `inbox-proba-priemki-sprashivaet-docs-u-prod-de.md` · 2026-12-02
 - Проба провенанса TVL отвечает «не измерено»: население 27 против потолка 26 (красное на origin/main, замер #973)  ·  `inbox-proba-provenansa-tvl-otvechaet-ne-izmere.md` · 2026-10-29
 - Проба санитара трассы на CI отвечает «контур цел» на СЛОМАННОЙ сцене — причина НЕ ИЗМЕРЕНА  ·  `inbox-proba-sanitara-trassy-na-ci-otvechaet-ko.md` · 2026-11-23
 - Прод-копии двух карточек-тетрадей беднее origin на 94 и 6 записей цикла — восстановить объединением  ·  `inbox-prod-kopii-dvuh-kartochek-tetradei-bedne.md` · 2026-10-13

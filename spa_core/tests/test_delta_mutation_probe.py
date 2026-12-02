@@ -104,8 +104,15 @@ def test_a_third_outcome_that_does_not_reach_the_return_code_is_caught(tmp_path)
     """ГЛАВНОЕ ЗВЕНО (инв. #17). Ровно этот дефект был у ВСЕХ 25 одноразовых приборов:
     «не применена» печаталась, а код возврата от неё не зависел."""
     stand = _stand(tmp_path)
+    # НАМЕРЕННАЯ правка цикла #1318 (ADR-1170), обоснование — инв. #16: подменяемый
+    # отрезок переписан ПОД НОВЫЙ ТЕКСТ носителя (ветвь получила третий исход
+    # `SUMMARY_UNPARSED`). Разрыв остался ТЕМ ЖЕ и той же силы — ветвь снимается
+    # целиком, то есть ни одно «не измерено» до кода возврата не доходит; сам `_patch`
+    # отказывает, если отрезок не найден однозначно, поэтому молча устареть эта
+    # подмена не может — она и покраснела.
     _patch(stand,
-           "        if self.by_outcome(NOT_APPLIED) or self.by_outcome(BROKE_COLLECTION):\n"
+           "        if (self.by_outcome(NOT_APPLIED) or self.by_outcome(BROKE_COLLECTION)\n"
+           "                or self.by_outcome(SUMMARY_UNPARSED)):\n"
            "            return RC_PARTIALLY_UNMEASURED",
            "        if False:\n            return RC_PARTIALLY_UNMEASURED")
     verdict, why = _probe()(None, repo_root=stand)
