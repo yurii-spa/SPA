@@ -7728,6 +7728,7 @@ _NO_REGRESSION_MAX_AGE_H = 192.0
 def _probe_no_regression_tests_pass(
         arg: str | None, *, now: "datetime | None" = None,
         repo_root: str | None = None,
+        data_dir: str | None = None,
         report: dict | None = None) -> tuple[str, str]:
     """Критерий §49 `No regression`: проходят ли существующие risk/security/architecture-тесты.
 
@@ -7760,6 +7761,21 @@ def _probe_no_regression_tests_pass(
     Часы, корень дерева и сам отчёт — ВХОДЫ, не окружение: иначе вердикт решала
     бы переменная среды, а положительный контроль не мог бы закрепить обе
     стороны сравнения (`.claude/rules/deployment.md`).
+
+    **Корней ДВА, и они разной природы (ADR-1172).** Население пересчитывается у
+    дерева КОДА (`repo_root`), а запись прогона есть НАБЛЮДЕНИЕ и живёт в
+    каталоге ЧИСЕЛ (`data_dir`). До ADR-1172 вход был один на оба вопроса, и
+    цена этого ИЗМЕРЕНА: из тринадцати проб §49 ровно эта не принимала
+    `data_dir` (замер #1323), поэтому сводка, снятая из одноразового worktree —
+    а `docs/ORCHESTRATOR_PROTOCOL.md` требует именно worktree, — читала запись
+    в САМОМ worktree, не находила её и отвечала «исход тестов не наблюдён».
+    Ответ был о дереве, а читался как долг критерия: ИТОГ числил его классом
+    `по существу` (ADR-810 писался ровно против этого прочтения, но его ось
+    спрашивает «дошли ли все ОБЪЯВЛЕННЫЕ входы», а объявленный был один —
+    то есть ось была слепа по построению к пробе, для которой написана).
+
+    Выбор каждого корня ПЕЧАТАЕТСЯ в пояснении: молча подставить умолчание
+    хуже ошибки — читатель не узнает, о чьей записи ему ответили.
     """
     if (arg or "").strip():
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): "
@@ -7771,18 +7787,33 @@ def _probe_no_regression_tests_pass(
         return UNMEASURED, f"перепись не импортируется: {type(exc).__name__}: {exc}"
 
     root = repo_root or REPO_ROOT
+    numbers = data_dir or os.path.join(root, "data")
+    roots_note = (f"дерево кода {root}; каталог чисел {numbers} "
+                  + ("(НАЗВАН входом `--data-dir`)" if data_dir
+                     else "(умолчание: `data/` дерева кода)"))
     if report is None:
-        path = os.path.join(root, census.REPORT_REL)
+        rel_home, rel_leaf = os.path.split(census.REPORT_REL)
+        if rel_home != "data":
+            return UNMEASURED, (
+                f"запись прогона объявлена производителем по пути "
+                f"{census.REPORT_REL!r}, то есть НЕ прямо в `data/` — куда её "
+                f"класть относительно названного каталога чисел, НЕ ИЗВЕСТНО; "
+                f"угадать значило бы прочитать чужой файл или выдать «записи "
+                f"нет» за ответ ({roots_note})")
+        path = os.path.join(numbers, rel_leaf)
         try:
             with open(path, encoding="utf-8") as fh:
                 report = json.load(fh)
         except BaseException as exc:  # noqa: BLE001
             return UNMEASURED, (f"отчёта переписи нет или он не прочитан "
-                                f"({census.REPORT_REL}): {type(exc).__name__}: {exc} — "
-                                f"исход тестов не наблюдён")
+                                f"({path}): {type(exc).__name__}: {exc} — "
+                                f"исход тестов не наблюдён; {roots_note}")
+    else:
+        roots_note = (f"дерево кода {root}; запись подана входом `report` — "
+                      f"каталог чисел не читался")
     if not isinstance(report, dict) or not report.get("measured"):
         reason = (report or {}).get("reason") if isinstance(report, dict) else "не словарь"
-        return UNMEASURED, f"перепись не измерила: {reason}"
+        return UNMEASURED, f"перепись не измерила: {reason}; {roots_note}"
 
     stamp = report.get("generated_at")
     try:
@@ -7790,29 +7821,32 @@ def _probe_no_regression_tests_pass(
     except (TypeError, ValueError):
         return UNMEASURED, (f"у отчёта переписи нет читаемой отметки времени "
                             f"(generated_at={stamp!r}) — возраст записи НЕ ИЗМЕРЕН, "
-                            f"а старая запись говорит о дереве, которого уже нет")
+                            f"а старая запись говорит о дереве, которого уже нет; "
+                            f"{roots_note}")
     if made.tzinfo is None:
         made = made.replace(tzinfo=timezone.utc)
     age = ((now or datetime.now(timezone.utc)) - made).total_seconds() / 3600.0
     if age > _NO_REGRESSION_MAX_AGE_H:
         return UNMEASURED, (f"запись прогона старше предела: {age:.1f}ч при пределе "
                             f"{_NO_REGRESSION_MAX_AGE_H:.0f}ч — население могло не "
-                            f"измениться, а код под ним измениться")
+                            f"измениться, а код под ним измениться; {roots_note}")
 
     try:
         live = census.population(root)
     except BaseException as exc:  # noqa: BLE001
-        return UNMEASURED, f"население живого дерева не разобрано: {type(exc).__name__}: {exc}"
+        return UNMEASURED, (f"население живого дерева не разобрано: "
+                            f"{type(exc).__name__}: {exc}; {roots_note}")
     if live["unparsed"]:
         return UNMEASURED, (f"{len(live['unparsed'])} тест-файл(ов) живого дерева не "
                             f"разобран(ы) — принадлежность НЕИЗВЕСТНА: "
-                            + ", ".join(u["file"] for u in live["unparsed"][:4]))
+                            + ", ".join(u["file"] for u in live["unparsed"][:4])
+                            + f"; {roots_note}")
 
     surfaces = report.get("surfaces") or {}
     if set(surfaces) != set(live["surfaces"]):
         return UNMEASURED, (f"поверхности отчёта {sorted(surfaces)} разошлись с "
                             f"объявленными {sorted(live['surfaces'])} — отчёт отвечает "
-                            f"на другой вопрос")
+                            f"на другой вопрос; {roots_note}")
 
     failed: list[str] = []
     missing: list[str] = []
@@ -7825,7 +7859,7 @@ def _probe_no_regression_tests_pass(
         if not live_surface["files"]:
             return UNMEASURED, (f"население поверхности {name!r} ПУСТО — сторож без "
                                 f"населения зелен по построению, и эта зелень ничего "
-                                f"не значит")
+                                f"не значит; {roots_note}")
         for rel in live_surface["files"]:
             total += 1
             # Порядок проверок — часть меры: отчёт, назвавший один файл сразу в
@@ -7852,7 +7886,7 @@ def _probe_no_regression_tests_pass(
         f"{m.get('hostname') or 'хост не назван'} {m.get('timestamp') or ''}".strip()
         for m in (report.get("records_meta") or [])) or "происхождение записи не названо"
     tail = (f"население {total} тест-файл(ов), запись о {head}, снята на {where}, "
-            f"возраст {age:.1f}ч")
+            f"возраст {age:.1f}ч; {roots_note}")
 
     if failed:
         return NOT_SATISFIED, (

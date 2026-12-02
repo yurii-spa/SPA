@@ -6,6 +6,7 @@ status: new
 source: nimbalyst
 created: 2026-12-02
 twin_key: "sha256:3779084675cc47ee4df493e22a54f6ab8a27263b0e2f645ea102e904698e00bc"
+intake_kind: task
 ---
 
 ## Что случилось

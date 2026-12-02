@@ -1,0 +1,92 @@
+{
+  "label": "ADR-1172 — запись прогона §49 `No regression` читается в каталоге ЧИСЕЛ",
+  "tests": [
+    "spa_core/tests/test_s49_no_regression_artifact_root.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01_named_numbers_dir_ignored",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    numbers = data_dir or os.path.join(root, \"data\")\n    roots_note = (f\"дерево кода {root}; каталог чисел {numbers} \"",
+      "new": "    numbers = os.path.join(root, \"data\")\n    roots_note = (f\"дерево кода {root}; каталог чисел {numbers} \""
+    },
+    {
+      "name": "M02_record_read_in_the_code_tree",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        path = os.path.join(numbers, rel_leaf)\n        try:\n            with open(path, encoding=\"utf-8\") as fh:",
+      "new": "        path = os.path.join(root, census.REPORT_REL)\n        try:\n            with open(path, encoding=\"utf-8\") as fh:"
+    },
+    {
+      "name": "M03_record_declared_outside_data_is_guessed",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        rel_home, rel_leaf = os.path.split(census.REPORT_REL)\n        if rel_home != \"data\":",
+      "new": "        rel_home, rel_leaf = os.path.split(census.REPORT_REL)\n        if False:"
+    },
+    {
+      "name": "M04_choice_always_printed_as_named",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                  + (\"(НАЗВАН входом `--data-dir`)\" if data_dir\n                     else \"(умолчание: `data/` дерева кода)\"))",
+      "new": "                  + \"(НАЗВАН входом `--data-dir`)\")"
+    },
+    {
+      "name": "M05_injected_record_still_claims_a_numbers_dir",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    else:\n        roots_note = (f\"дерево кода {root}; запись подана входом `report` — \"\n                      f\"каталог чисел не читался\")",
+      "new": "    else:\n        pass"
+    },
+    {
+      "name": "M06_census_measured_nothing_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, f\"перепись не измерила: {reason}; {roots_note}\"",
+      "new": "        return UNMEASURED, f\"перепись не измерила: {reason}\""
+    },
+    {
+      "name": "M07_stale_record_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                            f\"измениться, а код под ним измениться; {roots_note}\")",
+      "new": "                            f\"измениться, а код под ним измениться\")"
+    },
+    {
+      "name": "M08_unreadable_stamp_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                            f\"а старая запись говорит о дереве, которого уже нет; \"\n                            f\"{roots_note}\")",
+      "new": "                            f\"а старая запись говорит о дереве, которого уже нет\")"
+    },
+    {
+      "name": "M09_unparsed_population_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        return UNMEASURED, (f\"население живого дерева не разобрано: \"\n                            f\"{type(exc).__name__}: {exc}; {roots_note}\")",
+      "new": "        return UNMEASURED, (f\"население живого дерева не разобрано: \"\n                            f\"{type(exc).__name__}: {exc}\")"
+    },
+    {
+      "name": "M10_unknown_belonging_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                            + \", \".join(u[\"file\"] for u in live[\"unparsed\"][:4])\n                            + f\"; {roots_note}\")",
+      "new": "                            + \", \".join(u[\"file\"] for u in live[\"unparsed\"][:4]))"
+    },
+    {
+      "name": "M11_diverged_surfaces_drop_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                            f\"на другой вопрос; {roots_note}\")",
+      "new": "                            f\"на другой вопрос\")"
+    },
+    {
+      "name": "M12_empty_surface_drops_the_roots",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "                                f\"не значит; {roots_note}\")",
+      "new": "                                f\"не значит\")"
+    },
+    {
+      "name": "M13_probe_stops_accepting_the_input",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        repo_root: str | None = None,\n        data_dir: str | None = None,\n        report: dict | None = None) -> tuple[str, str]:\n    \"\"\"Критерий §49 `No regression`",
+      "new": "        repo_root: str | None = None,\n        report: dict | None = None) -> tuple[str, str]:\n    data_dir = None\n    \"\"\"Критерий §49 `No regression`"
+    },
+    {
+      "name": "M14_leaf_joined_with_the_whole_rel_path",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "        path = os.path.join(numbers, rel_leaf)",
+      "new": "        path = os.path.join(numbers, census.REPORT_REL)"
+    }
+  ]
+}

@@ -300,6 +300,7 @@
 | ADR-1169 | ADR-1169 — адрес-ЛЕНТА (`.jsonl`) у меры §6 читается ОДНОЙ дверью, три исхода целы; и ПОПРАВКА к числам ADR-1168: «5 → 6» было ВЫВОДОМ и было неверно | Accepted | [ADR-1169](ADR-1169-root-cause-address-ledger-is-read-by-one-door.md) |
 | ADR-1170 | ADR-1170 — падение под `self.subTest` видно мутационному прибору: суффикс короткой сводки ПРОХОДИТСЯ счётом глубины, а не описывается образцом | Accepted | [ADR-1170](ADR-1170-subtest-failure-is-visible-to-the-mutation-instrument.md) |
 | ADR-1171 | ADR-1171 — клон дерева идёт ЕДИНСТВЕННОЙ дверью, а способность машины `cp -c` — ВХОД, а не окружение: 15 из 110 красных контрольного прогона умирали на предпосылке сцены | Accepted | [ADR-1171](ADR-1171-cow-clone-asks-one-door.md) |
+| ADR-1172 | ADR-1172 — запись прогона §49 `No regression` читается в каталоге ЧИСЕЛ, а не в дереве кода: единственная из 13 проб приказа CIO без входа `data_dir` | Accepted | [ADR-1172](ADR-1172-s49-no-regression-artifact-root-is-an-input.md) |
 
 ## Соглашения
 

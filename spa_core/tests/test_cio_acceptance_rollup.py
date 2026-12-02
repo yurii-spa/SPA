@@ -589,7 +589,11 @@ def test_run_probe_passes_a_tree_only_to_probes_that_declared_it(monkeypatch):
 def test_probe_tree_inputs_reports_the_truth_for_the_real_registry():
     assert probe_tree_inputs("portfolio_decision_owner_covers_capital") == (
         "repo_root", "data_dir")
-    assert probe_tree_inputs("no_regression_tests_pass") == ("repo_root",)
+    # ADR-1172: у пробы ДВА корня разной природы — население считается у дерева
+    # кода, запись прогона читается в каталоге чисел. До ADR-1172 вход был один
+    # на оба вопроса, и сводка из worktree читала запись в САМОМ worktree.
+    assert probe_tree_inputs("no_regression_tests_pass") == (
+        "repo_root", "data_dir")
     assert probe_tree_inputs("нет такой пробы") == ()
 
 
