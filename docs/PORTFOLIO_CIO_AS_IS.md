@@ -218,7 +218,8 @@ $5 000 тюнер ХОТЕЛ разместить, а органы отказа 
 `warnings_count`. Поверхность решения отвечает «какой потолок держит долю», а не «кто её
 назначил»; второго носителя у этого вопроса в дереве не найдено.
 
-*Замер: `data/allocation_rationale_history.jsonl` (запись `2026-08-13T23:12:57Z`),
+*Замер: `data/allocation_rationale_history.jsonl` (`current_positions`, `target_positions`,
+`verdict`, `reasons` — запись дня приказа, отметка 2026-08-13T23:12:57Z),
 `data/equity_curve_daily.json`, `spa_core/risk/policy.py` (`max_concentration_t1`,
 `min_cash_pct`), прибор `spa_core/analytics/day65_state_explanation_census.py --repo-root
 <дерево> --data-dir <прод>/data`.*

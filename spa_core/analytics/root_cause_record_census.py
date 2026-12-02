@@ -408,6 +408,36 @@ def _flag_declared(path: Path, flag: str) -> "bool | None":
     return False
 
 
+def _load_state(target: Path):
+    """Артефакт состояния: ОДИН документ либо ЛЕНТА записей (`.jsonl`).
+
+    Лента — не «json с лишними данными», а последовательность документов по
+    строке, и `json.loads` на ней падает `Extra data` НА ВТОРОЙ строке. До
+    ADR-1169 это давало `unmeasured` у КАЖДОГО адреса-ленты, то есть мера
+    отказывала fail-CLOSED о формате, которым в этом дереве записан живой
+    журнал ходов. Исход «не разобрано» ОСТАЁТСЯ: битая строка поднимает
+    `ValueError` и доходит до вызывающего — различимость трёх исходов
+    (инв. #17) не ослаблена, добавлена СПОСОБНОСТЬ читать второй формат.
+
+    Род выбирается СУФФИКСОМ, а не пробой «вышло ли»: проба молча читала бы
+    первую строку ленты как весь документ и отвечала о ОДНОЙ записи вместо
+    всех.
+    """
+    text = _read_text(target)
+    if target.suffix != ".jsonl":
+        return json.loads(text)
+    records = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except ValueError as exc:
+            raise ValueError(f"лента {target.name}, строка {lineno}: {exc}") from None
+    return records
+
+
 def resolve(address: dict, root: Path, data: Path) -> dict:
     """Разрешается ли адрес СЕГОДНЯ. Три исхода, и они различимы (инв. #17)."""
     out = dict(address)
@@ -426,7 +456,7 @@ def resolve(address: dict, root: Path, data: Path) -> dict:
         return out
     if address["kind"] == "state":
         try:
-            doc = json.loads(_read_text(target))
+            doc = _load_state(target)
         except (OSError, ValueError) as exc:
             out["state"] = "unmeasured"
             out["reason"] = f"артефакт не разобран: {type(exc).__name__}: {exc}"
@@ -581,7 +611,7 @@ def second_question(resolved: list, data: Path) -> dict:
     for item in artefacts:
         target = data / item["path"][len("data/"):]
         try:
-            doc = json.loads(_read_text(target))
+            doc = _load_state(target)
         except (OSError, ValueError) as exc:
             unread.append(f"{item['path']}: {type(exc).__name__}")
             continue

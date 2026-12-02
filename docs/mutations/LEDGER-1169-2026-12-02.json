@@ -1,0 +1,44 @@
+{
+ "title": "ADR-1169 LEDGER — дельта цикла #1317: адрес-ЛЕНТА (.jsonl) у меры §6 читается ОДНОЙ дверью; три исхода различимы, причина называет строку",
+ "tests": [
+  "spa_core/tests/test_root_cause_state_ledger_door.py"
+ ],
+ "mutations": [
+  {
+   "name": "лента читается json.loads целиком — исход `unmeasured` о ВЕРНОМ адресе (состояние main до ADR-1169)",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "    if target.suffix != \".jsonl\":\n        return json.loads(text)",
+   "new": "    return json.loads(text)\n    if False:\n        pass"
+  },
+  {
+   "name": "род выбирается ПРОБОЙ, а не суффиксом: первая строка ленты читается как ВЕСЬ документ",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "    records = []\n    for lineno, line in enumerate(text.splitlines(), start=1):",
+   "new": "    records = []\n    for lineno, line in enumerate(text.splitlines()[:1], start=1):"
+  },
+  {
+   "name": "битая строка ГЛОТАЕТСЯ — третий исход сливается с `alive`/`dead` (инв. #17 наизнанку)",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "        except ValueError as exc:\n            raise ValueError(f\"лента {target.name}, строка {lineno}: {exc}\") from None",
+   "new": "        except ValueError:\n            continue"
+  },
+  {
+   "name": "причина НЕ НАЗЫВАЕТ строку — «не разобрано» без адреса перемерить нечем",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "raise ValueError(f\"лента {target.name}, строка {lineno}: {exc}\") from None",
+   "new": "raise ValueError(\"лента не разобрана\") from None"
+  },
+  {
+   "name": "пустая строка объявляется битой — лента с хвостовым \\n всегда `unmeasured`",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "        if not line:\n            continue\n        try:\n            records.append(json.loads(line))",
+   "new": "        try:\n            records.append(json.loads(line))"
+  },
+  {
+   "name": "ВТОРОЙ читатель (полнота) оставлен на json.loads — половина починки, второй сайт открыт",
+   "file": "spa_core/analytics/root_cause_record_census.py",
+   "old": "            doc = _load_state(target)\n        except (OSError, ValueError) as exc:\n            unread.append(f\"{item['path']}: {type(exc).__name__}\")",
+   "new": "            doc = json.loads(_read_text(target))\n        except (OSError, ValueError) as exc:\n            unread.append(f\"{item['path']}: {type(exc).__name__}\")"
+  }
+ ]
+}
