@@ -62,12 +62,12 @@ stdlib only, never raises.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple, TypeGuard
 
 __all__ = [
     "RISK_AXES", "NOT_MEASURED_AXES", "REACTION_TRIGGERS",
-    "RISK_PHRASES", "REACTION_PHRASES",
-    "shares", "risk_shift", "reaction_needed",
+    "RISK_PHRASES", "REACTION_PHRASES", "AXIS_RENDER",
+    "shares", "risk_shift", "reaction_needed", "risk_before_after",
 ]
 
 # ───────────────────────────── объявления ────────────────────────────────────
@@ -328,6 +328,86 @@ def owner_outputs(record: object) -> Dict[str, Any]:
     отчёта: мера риска считается ОДИН раз и подаётся второй двери входом."""
     risk = risk_shift(record)
     return {"risk": risk, "reaction": reaction_needed(record, risk=risk)}
+
+
+# ───────────────────────────── §34: «Risk (before · after)» ──────────────────
+
+#: Ось → (знаков после запятой, единица), которыми ось ПЕЧАТАЕТСЯ владельцу.
+#: Объявление живёт ЗДЕСЬ, у производителя, а не у писателя отчёта: разойдись
+#: две записи — и мера доходимости сверяла бы равенство с числом, напечатанным
+#: в другой точности, то есть отвечала бы «не доходит» про верную строку.
+#: Перечень ЗАМКНУТ по :data:`RISK_AXES`; ось без записи — НЕ ИЗМЕРЕНО с
+#: названной причиной, а не напечатанный по умолчанию ноль знаков (инв. #17).
+AXIS_RENDER: Dict[str, Tuple[int, str]] = {
+    "concentration_pp": (3, " %"),
+    "cash_buffer_pp": (3, " %"),
+    "spread_hhi": (1, ""),
+    "unevidenced_legs": (0, " шт"),
+}
+
+
+def _is_number(value: object) -> TypeGuard[float]:
+    """Число, которое можно НАПЕЧАТАТЬ. ``bool`` числом не считается (он ярлык)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def risk_before_after(record: object) -> Dict[str, Any]:
+    """§34 ТЗ «Portfolio CIO», пункт ``Risk (before · after)`` — ЕДИНСТВЕННАЯ дверь.
+
+    Зачем отдельная дверь, когда есть :func:`risk_shift`. §36 спрашивает у меры
+    СЛОВО («риск выше»), а §34 — ДВА ЧИСЛА у каждой стороны («до · после»).
+    Это разные выдачи одной меры, и собери их писатель отчёта сам — у чисел
+    появилось бы второе место (``.claude/rules/site-numbers.md``), а прибор §34
+    сверял бы доходимость с ВТОРЫМ написанием. Поэтому пары собираются здесь
+    один раз, и отсюда их берут ОБА читателя: писатель CIO-секции отчёта и
+    прибор §34 (``daily_report_census.ITEM_SPEC['Risk']['derived']``).
+
+    Ни одного числа дверь не рождает: все восемь берутся у :func:`risk_shift`,
+    который считает их из долей записи решения. Своего источника нет.
+
+    Три исхода (инв. #17):
+
+    * ``kind == "measured"`` — ``pairs`` несёт по два числа на каждую
+      объявленную ось, ``rows`` — те же числа вместе с точностью печати;
+    * ``kind == "unmeasured"`` — причина НАЗВАНА (мера не посчиталась, либо у
+      объявленной оси нет записи в :data:`AXIS_RENDER` — «напечатать нечем» не
+      есть «риск не измерен», и обе причины печатаются раздельно);
+    * «посчитано и РАВНО нулю» выражено числами (``before == after``) и
+      вердиктом ``same``, а не отсутствием ответа.
+
+    Never raises.
+    """
+    doc = risk_shift(record)
+    base = {"pairs": {}, "rows": [], "verdict": doc.get("verdict"),
+            "phrase": doc.get("phrase"), "not_measured": list(NOT_MEASURED_AXES)}
+    if doc.get("kind") != _MEASURED:
+        return {**base, "kind": _UNMEASURED, "reason": doc.get("reason")}
+    undeclared = [key for key, _, _ in RISK_AXES if key not in AXIS_RENDER]
+    if undeclared:
+        return {**base, "kind": _UNMEASURED,
+                "reason": (f"мера посчитана, а печатать нечем: у объявленных осей "
+                           f"{undeclared} нет записи в AXIS_RENDER — точность печати "
+                           f"выдумывать запрещено")}
+    pairs: Dict[str, float] = {}
+    rows: List[Dict[str, Any]] = []
+    for key, owner_word, _ in RISK_AXES:
+        axis = (doc.get("axes") or {}).get(key) or {}
+        decimals, unit = AXIS_RENDER[key]
+        before, after = axis.get("before"), axis.get("after")
+        # Половина пары, которой нет, НЕ кладётся в `pairs` под видом числа: «до» без
+        # «после» — это не «ноль», а неполное сравнение, и читатель доходимости начал
+        # бы сверять равенство с выдумкой (инв. #17).
+        if not _is_number(before) or not _is_number(after):
+            return {**base, "kind": _UNMEASURED,
+                    "reason": (f"вердикт меры есть, а у оси «{owner_word}» половина пары "
+                               f"не число: до={before!r}, после={after!r} — сравнивать нечем")}
+        rows.append({"key": key, "owner_word": owner_word, "before": float(before),
+                     "after": float(after), "decimals": decimals, "unit": unit,
+                     "worse": axis.get("worse")})
+        pairs[f"{owner_word} · до"] = float(before)
+        pairs[f"{owner_word} · после"] = float(after)
+    return {**base, "kind": _MEASURED, "pairs": pairs, "rows": rows,
+            "reason": doc.get("reason")}
 
 
 def _print(doc: Dict[str, Any]) -> None:

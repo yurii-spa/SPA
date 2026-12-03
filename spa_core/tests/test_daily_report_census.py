@@ -365,15 +365,31 @@ def _items(root: str, text: str | None, brief=None) -> dict:
     return DR.measure_items(carriers, text, brief)
 
 
-def test_eight_items_are_produced_two_components_only_three_absent(tmp_path):
+def test_eight_produced_two_components_only_two_absent_and_risk_unmeasured(tmp_path):
+    """НАМЕРЕННАЯ правка ожидания (ADR-1174, инв. #16 — запись в журнале недели).
+
+    До 03.12 «Risk» был `absent`: меры риска «до/после» не было нигде, и это ожидание
+    было ВЕРНЫМ. ADR-1174 дал пункту ПРОИЗВОДИТЕЛЯ (ADVISORY-модуль, считающий пары из
+    долей записи), и на ЭТОЙ сцене он честно отвечает «не измерено»: у записи сцены нет
+    перечня доказанных ставок (`apy_evidenced_pct`), без которого «ноль недоказанных
+    ног» был бы выдумкой в сторону спокойствия (ADR-1173).
+
+    Сцена НЕ ДОПОЛНЕНА нарочно. Ожидание сдвинуто ровно на один род («absent» →
+    «unmeasured»), а не ослаблено: «производителя нет» и «производитель есть, а на
+    этой записи считать нечем» — разные состояния мира (инв. #17), и прежнее
+    ожидание после доставки производителя стало бы ЛОЖНЫМ. Путь `produced` того же
+    пункта мерит `test_cio_report_item_producer_probe.py` на ПОЛНОЙ записи.
+    """
     it = _items(_scene_dir(tmp_path), _PLAIN_TEXT)
     assert it["declared"] == 13 and it["produced"] == 8
-    assert it["tally"] == {"produced": 8, "components_only": 2, "absent": 3, UNMEASURED: 0}
+    assert it["tally"] == {"produced": 8, "components_only": 2, "absent": 2, UNMEASURED: 1}
     rows = it["items"]
     assert rows["Target allocation"]["kind"] == "components_only"
     assert rows["Expected incremental return"]["kind"] == "components_only"
-    for name in ("Expected persistence", "Risk", "Confidence"):
+    for name in ("Expected persistence", "Confidence"):
         assert rows[name]["kind"] == "absent" and rows[name]["reason"]
+    assert rows["Risk"]["kind"] == UNMEASURED
+    assert "apy_evidenced_pct" in rows["Risk"]["reason"]
     assert rows["Switching cost"]["carrier"] == f"{DR.RECORD_REL}: cost_usd"
     assert rows["Reason"]["value"] == _REASONS
 
@@ -744,7 +760,15 @@ def test_items_that_reach_are_info_and_the_summary_names_only_the_rest(tmp_path)
     assert "cio_section_absent_from_daily_report" not in codes
     s = codes["cio_items_declared_vs_reaching"]
     assert "доходит 8" in s["message"] and "«Yield gap»" not in s["message"]
-    assert "«Risk»→absent" in s["message"]
+    # НАМЕРЕННАЯ правка ожидания (ADR-1174, инв. #16 — запись в журнале недели).
+    # Прежде здесь стояло «Risk»→absent, и сводка его НАЗЫВАЛА. С 03.12 у пункта есть
+    # производитель, а на этой сцене он отвечает «не измерено» — и сводка таких пунктов
+    # НЕ НАЗЫВАЕТ намеренно (Kleene: неизвестный член в перечень измеренных отказов не
+    # идёт). Ожидание сдвинуто в ту же сторону: имени в сводке нет, а причина обязана
+    # лежать в третьем исходе. Ослабления нет — проверок стало ДВЕ вместо одной.
+    assert "«Risk»" not in s["message"]
+    assert any("«Risk»" in u and "apy_evidenced_pct" in u for u in doc["unmeasured"]), \
+        doc["unmeasured"]
 
 
 def test_qualifier_and_vocabulary_are_warn(tmp_path):

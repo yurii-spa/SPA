@@ -22196,6 +22196,96 @@ def _probe_daily_report_carries_every_cio_item(
                        f"утреннего отчёта владельцу: {items.get('reach_report_names')}")
 
 
+#: Ярлык пункта §34 в АРГУМЕНТЕ пробы: пробел ярлыка владельца («Expected persistence»)
+#: в объявление не пролезает — `_ARG_RE` его отвергает, и правильно отвергает. Поэтому
+#: подчёркивание аргумента стои́т за пробел, и перевод объявлен ОДНОЙ строкой: угадай его
+#: читатель карточки по-своему — и проба отвечала бы «такого пункта нет» о пункте,
+#: который есть.
+_CIO_ITEM_ARG_SPACE = "_"
+
+
+def _probe_cio_report_item_has_producer_and_reaches(
+        arg: str | None, *, data_dir: str | None = None) -> tuple[str, str]:
+    """Критерий: ОДИН названный пункт CIO-секции §34 имеет ПРОИЗВОДИТЕЛЯ и ДОХОДИТ
+    до утреннего отчёта, который владелец читает каждое утро.
+
+    Зачем проба на ОДИН пункт, когда есть `daily_report_carries_every_cio_item`.
+    Та — КОНЪЮНКЦИЯ по тринадцати пунктам и остаётся `not_satisfied`, пока хоть у
+    одного нет производителя; объявить её карточке про ОДИН пункт значило бы ложное
+    усиление (`.claude/rules/acceptance.md` п. 3), а объявить карточке «ничего» —
+    вернуться к прозе. Тот же выбор и то же решение, что у соседней
+    `owner_report_reason_reaches_the_owner` (ADR-1157), только ярлык пункта здесь
+    ВХОД, а не вшит: §34 ждёт ещё двух производителей («Expected persistence»,
+    «Confidence»), и писать им по пробе-близнецу значило бы трижды набрать одну меру.
+
+    Аргумент — ярлык пункта из `daily_report_census.OWNER_ITEMS`, пробелы заменены на
+    `_` (`Expected_persistence`). Ярлык не из перечня ⇒ НЕ ИЗМЕРЕНО с напечатанным
+    перечнем, а не «нет»: спрашивать о пункте, которого владелец не называл, значит
+    отвечать не о §34.
+
+    Меряется ИСХОДОМ по прибору §34 на живом каталоге данных: отчёт СОБИРАЕТСЯ
+    настоящим сборщиком (`drain=False`, ничего не пишется) и в его тексте ищется
+    РЕНДЕР значения, а не слово ярлыка. Проба не судит, ВЕРНО ли число и каким ему
+    быть: это money-path и решение владельца — она только ЧИТАЕТ.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввезён · ярлык не назван либо не из перечня · лента решений не
+      прочитана · отчёт не собран · строки пункта в выдаче нет · род пункта
+      `unmeasured` · доходимость НЕ ИЗМЕРЕНА (рендера нужной точности нет и
+      привязать к ярлыку нечем) ⇒ `unmeasured` с НАЗВАННОЙ причиной;
+    * производителя нет (`absent`) либо число владельца никто не складывает
+      (`components_only`) либо значение ИЗМЕРЕННО не доходит ⇒ `not_satisfied`;
+    * производитель есть И значение доходит ⇒ `satisfied`.
+    """
+    try:
+        from spa_core.analytics import daily_report_census as drc
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор §34 не импортирован: {type(exc).__name__}: {exc}"
+    if not arg:
+        return UNMEASURED, ("проба спрашивает ОДИН пункт CIO-секции — его ярлык "
+                            f"обязателен аргументом; перечень: {list(drc.OWNER_ITEMS)}")
+    label = arg.replace(_CIO_ITEM_ARG_SPACE, " ")
+    if label not in drc.OWNER_ITEMS:
+        return UNMEASURED, (f"ярлык {label!r} не из перечня §34 — спрашивать о пункте, "
+                            f"которого владелец не называл, значит отвечать не о §34; "
+                            f"перечень: {list(drc.OWNER_ITEMS)}")
+    base = data_dir or os.path.join(REPO_ROOT, "data")
+    root = os.path.dirname(base.rstrip(os.sep)) or REPO_ROOT
+    doc = drc.run(root=root, data_dir=base, card_path=os.path.join(root, drc.CARD_REL),
+                  write=False)
+    items = doc.get("items") or {}
+    if not doc.get("carriers_read", {}).get("records"):
+        return UNMEASURED, (f"лента решений {drc.RECORD_REL} в {base} не прочитана — "
+                            f"НЕ ИЗМЕРЕНО")
+    if not items.get("report_built"):
+        return UNMEASURED, (f"утренний отчёт владельцу не собран: "
+                            f"{(doc.get('report') or {}).get('reason')} — НЕ ИЗМЕРЕНО")
+    row = (items.get("items") or {}).get(label)
+    if not isinstance(row, dict):
+        return UNMEASURED, (f"прибор §34 строки пункта «{label}» не вернул — "
+                            f"НЕ ИЗМЕРЕНО")
+    kind = row.get("kind")
+    if kind == UNMEASURED:
+        return UNMEASURED, (f"род пункта «{label}» не измерен: {row.get('reason')} — "
+                            f"НЕ ИЗМЕРЕНО")
+    if kind not in drc.PRODUCED_KINDS:
+        return NOT_SATISFIED, (f"у пункта «{label}» производителя нет (род «{kind}»): "
+                               f"{row.get('reason')}")
+    reach = row.get("report_reach")
+    if reach is False:
+        return NOT_SATISFIED, (f"производитель пункта «{label}» есть ({row.get('carrier')}), "
+                               f"а до утреннего отчёта владельцу значение не доходит: "
+                               f"{row.get('reach_reason')}")
+    if reach is not True:
+        return UNMEASURED, (f"доходимость пункта «{label}» НЕ ИЗМЕРЕНА: "
+                            f"{row.get('reach_reason')} — НЕ ИЗМЕРЕНО")
+    return SATISFIED, (f"пункт «{label}»: производитель {row.get('carrier')}, род числа "
+                       f"«{row.get('number_kind')}», значение доходит до утреннего отчёта "
+                       f"({row.get('reach_how')}: {row.get('reach_reason')}); третий исход: "
+                       f"{row.get('third_outcome')}")
+
+
 def _probe_unmeasured_gate_order_population_measured(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Население класса «проба отдаёт НЕ ИЗМЕРЕНО при уже известном ЛОЖНОМ члене» ИЗМЕРЕНО.
@@ -27804,6 +27894,12 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_cio_yield_gap_is_shown_and_intelligible,
     "daily_report_carries_every_cio_item":
         _probe_daily_report_carries_every_cio_item,
+    # Объявления `s50_criterion` у этой пробы НЕТ намеренно: она спрашивает ОДИН пункт
+    # §34, а критерий свода «Daily Report обновлен.» — все тринадцать. «Мерка уже
+    # критерия» и «мерки нет» — разные ответы, и выдать первое за второе было бы
+    # ложным усилением (ADR-1070, тот же порядок, что у ближних промахов ADR-1137).
+    "cio_report_item_has_producer_and_reaches":
+        _probe_cio_report_item_has_producer_and_reaches,
     "unmeasured_gate_order_population_measured":
         _probe_unmeasured_gate_order_population_measured,
     "paper_apy_quantities_defined_and_distinct":

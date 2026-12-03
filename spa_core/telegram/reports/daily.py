@@ -275,6 +275,48 @@ def _cio_num(value: Any, decimals: int, unit: str = "") -> str:
     return f"{ru}{unit}"
 
 
+def _cio_risk_sides(rec: "dict | None") -> str:
+    """Пункт §34 «Risk (before · after)» — СТРОКА из производителя, без своих чисел.
+
+    Производитель — ``owner_risk_and_reaction.risk_before_after`` (ADVISORY: читает
+    запись решения, ничего не двигает). Он отдаёт пары «до/после» по каждой
+    объявленной оси И точность, с которой ось печатается; отчёт подставляет их в
+    русский рендер ``_cio_num`` и не считает ни одного знака.
+
+    Три исхода различимы (инв. #17): пары посчитаны ⇒ они и печатаются · мера
+    ответила «не измерено» ⇒ печатается ЕЁ причина, а не ``_cio_no_producer``
+    («нечем посчитать» и «никто не считает» — разные ответы) · производитель не
+    ввезён ⇒ сказано и это. Стороны риска ВНЕ замера названы поимённо тем же
+    производителем — их число печатается рядом, чтобы вердикт нельзя было
+    прочитать как ответ о риске целиком.
+
+    Never raises: отчёт не вправе падать от чужого ввоза.
+    """
+    if rec is None:
+        return f"{_CIO_NO_PRODUCER} — ленты решений нет"
+    try:
+        from spa_core.analytics import owner_risk_and_reaction as orr
+    except Exception as exc:  # noqa: BLE001 — «нечем прочесть» ≠ «производителя нет»
+        return f"НЕ ИЗМЕРЕН: производитель §34 не ввезён ({_type_name(exc)})"
+    try:
+        doc = orr.risk_before_after(rec)
+    except Exception as exc:  # noqa: BLE001
+        return f"НЕ ИЗМЕРЕН: производитель §34 отказал ({_type_name(exc)})"
+    if doc.get("kind") != "measured":
+        return f"НЕ ИЗМЕРЕН: {doc.get('reason') or 'производитель причины не назвал'}"
+    shown = " · ".join(
+        f"{row['owner_word']} {_cio_num(row['before'], row['decimals'])}"
+        f" → {_cio_num(row['after'], row['decimals'], row['unit'])}"
+        for row in doc.get("rows") or ())
+    outside = len(doc.get("not_measured") or ())
+    return (f"{shown} — осей {len(doc.get('rows') or ())}, "
+            f"сторон риска ВНЕ замера {outside} (названы производителем)")
+
+
+def _type_name(exc: BaseException) -> str:
+    return type(exc).__name__
+
+
 def _build_cio_section(ddir: Path) -> str:
     """Секция «🧠 Portfolio CIO» в утренний отчёт — §34 приказа владельца.
 
@@ -397,8 +439,15 @@ def _build_cio_section(ddir: Path) -> str:
     lines.append(f"• Switching cost: <b>{_esc(_cio_num(rec.get('cost_usd'), 2, ' $'))}</b>")
     lines.append(f"• Break-even: <b>{_esc(_cio_num(rec.get('payback_days'), 2, ' дн'))}</b>")
     lines.append(f"• Expected persistence: {_CIO_NO_PRODUCER}")
-    lines.append(f"• Risk (до · после): {_CIO_NO_PRODUCER} — ближайшее есть вердикт "
-                 "RiskPolicy по урезанному предложению, а не число")
+    # §34, пункт «Risk (before · after)» (ADR-1174). До 03.12 здесь стоял
+    # `_CIO_NO_PRODUCER` — и стоял ВЕРНО: меры риска «до/после» не было нигде. Её
+    # произвёл ADR-1173 для §36, но §36 спрашивает у меры СЛОВО («риск ниже»), а
+    # §34 — ДВА ЧИСЛА у каждой стороны. Пары собирает ЕДИНСТВЕННАЯ дверь
+    # производителя (`risk_before_after`), она же объявляет точность печати: посчитай
+    # отчёт хоть один знак сам — у чисел появилось бы второе место
+    # (`.claude/rules/site-numbers.md`), и прибор §34 сверял бы доходимость со вторым
+    # написанием. Отчёт здесь только ПЕЧАТАЕТ.
+    lines.append(f"• Risk (до · после): {_esc(_cio_risk_sides(rec))}")
     lines.append(f"• Confidence: {_CIO_NO_PRODUCER}")
 
     reasons = [str(r) for r in (rec.get("reasons") or []) if str(r).strip()]

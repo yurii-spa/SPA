@@ -1,0 +1,165 @@
+{
+  "label": "ADR-1174 — пункт §34 «Risk (до · после)» получил ПРОИЗВОДИТЕЛЯ; носитель может быть МОДУЛЕМ",
+  "tests": [
+    "spa_core/tests/test_cio_report_item_producer_probe.py",
+    "spa_core/tests/test_daily_report_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01_producer_ignores_its_own_unmeasured_kind",
+      "file": "spa_core/analytics/owner_risk_and_reaction.py",
+      "old": "    if doc.get(\"kind\") != _MEASURED:\n        return {**base, \"kind\": _UNMEASURED, \"reason\": doc.get(\"reason\")}",
+      "new": "    if False:\n        return {**base, \"kind\": _UNMEASURED, \"reason\": doc.get(\"reason\")}"
+    },
+    {
+      "name": "M02_undeclared_axis_render_is_not_checked",
+      "file": "spa_core/analytics/owner_risk_and_reaction.py",
+      "old": "    undeclared = [key for key, _, _ in RISK_AXES if key not in AXIS_RENDER]\n    if undeclared:",
+      "new": "    undeclared = [key for key, _, _ in RISK_AXES if key not in AXIS_RENDER]\n    if False:"
+    },
+    {
+      "name": "M03_half_a_pair_is_printed_as_a_number",
+      "file": "spa_core/analytics/owner_risk_and_reaction.py",
+      "old": "        if not _is_number(before) or not _is_number(after):\n            return {**base, \"kind\": _UNMEASURED,",
+      "new": "        if False:\n            return {**base, \"kind\": _UNMEASURED,"
+    },
+    {
+      "name": "M04_declared_precision_is_replaced_by_zero",
+      "file": "spa_core/analytics/owner_risk_and_reaction.py",
+      "old": "        decimals, unit = AXIS_RENDER[key]\n        before, after = axis.get(\"before\"), axis.get(\"after\")",
+      "new": "        decimals, unit = 0, AXIS_RENDER[key][1]\n        before, after = axis.get(\"before\"), axis.get(\"after\")"
+    },
+    {
+      "name": "M05_sides_outside_the_measurement_are_dropped",
+      "file": "spa_core/analytics/owner_risk_and_reaction.py",
+      "old": "    base = {\"pairs\": {}, \"rows\": [], \"verdict\": doc.get(\"verdict\"),\n            \"phrase\": doc.get(\"phrase\"), \"not_measured\": list(NOT_MEASURED_AXES)}",
+      "new": "    base = {\"pairs\": {}, \"rows\": [], \"verdict\": doc.get(\"verdict\"),\n            \"phrase\": doc.get(\"phrase\"), \"not_measured\": []}"
+    },
+    {
+      "name": "M06_writer_hides_the_reason_behind_no_producer",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    if doc.get(\"kind\") != \"measured\":\n        return f\"НЕ ИЗМЕРЕН: {doc.get('reason') or 'производитель причины не назвал'}\"",
+      "new": "    if doc.get(\"kind\") != \"measured\":\n        return _CIO_NO_PRODUCER"
+    },
+    {
+      "name": "M07_writer_prints_the_words_without_the_numbers",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "        f\"{row['owner_word']} {_cio_num(row['before'], row['decimals'])}\"\n        f\" → {_cio_num(row['after'], row['decimals'], row['unit'])}\"",
+      "new": "        f\"{row['owner_word']}\"\n        f\"{row['unit']}\""
+    },
+    {
+      "name": "M08_writer_stops_asking_the_producer",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    lines.append(f\"• Risk (до · после): {_esc(_cio_risk_sides(rec))}\")",
+      "new": "    lines.append(f\"• Risk (до · после): {_CIO_NO_PRODUCER}\")"
+    },
+    {
+      "name": "M09_writer_invents_numbers_without_a_ledger",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    if rec is None:\n        return f\"{_CIO_NO_PRODUCER} — ленты решений нет\"",
+      "new": "    if rec is None:\n        return \"0,000 → 0,000\""
+    },
+    {
+      "name": "M10_sides_outside_the_measurement_are_not_printed",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    return (f\"{shown} — осей {len(doc.get('rows') or ())}, \"\n            f\"сторон риска ВНЕ замера {outside} (названы производителем)\")",
+      "new": "    return shown"
+    },
+    {
+      "name": "M11_unimportable_producer_is_reported_as_absent",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «производителя нет»\n        return unmeasured(f\"производитель не ввезён: {type(exc).__name__}: {exc}\")",
+      "new": "    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «производителя нет»\n        return {\"kind\": \"absent\", \"carrier\": carrier, \"value\": None,\n                \"reason\": f\"производитель не ввезён: {exc}\", \"report_reach\": None,\n                \"brief_reach\": None, \"third_outcome\": \"нет\"}"
+    },
+    {
+      "name": "M12_callable_contract_is_not_checked",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not callable(producer):\n        return unmeasured(f\"в {module_name} нет зовомого «{attr}» — контракт не выполнен\")",
+      "new": "    if False:\n        return unmeasured(f\"в {module_name} нет зовомого «{attr}» — контракт не выполнен\")"
+    },
+    {
+      "name": "M13_non_dict_answer_is_accepted",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not isinstance(doc, dict):\n        return unmeasured(f\"производитель вернул {type(doc).__name__}, а не словарь — \"",
+      "new": "    if False:\n        return unmeasured(f\"производитель вернул {type(doc).__name__}, а не словарь — \""
+    },
+    {
+      "name": "M14_producer_kind_is_ignored",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if doc.get(\"kind\") != DERIVED_MEASURED:\n        return unmeasured(f\"производитель ответил «{doc.get('kind')}»: \"",
+      "new": "    if False:\n        return unmeasured(f\"производитель ответил «{doc.get('kind')}»: \""
+    },
+    {
+      "name": "M15_empty_pairs_count_as_produced",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if not isinstance(pairs, dict) or not pairs:\n        return unmeasured(f\"производитель ответил «{DERIVED_MEASURED}», а пар не отдал \"",
+      "new": "    if False:\n        return unmeasured(f\"производитель ответил «{DERIVED_MEASURED}», а пар не отдал \""
+    },
+    {
+      "name": "M16_derived_branch_is_never_taken",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if \"derived\" in spec:\n            # Производный носитель (ADR-1174)",
+      "new": "        if False:\n            # Производный носитель (ADR-1174)"
+    },
+    {
+      "name": "M17_evidence_fields_are_not_carried_over_by_the_derived_carrier",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    out[\"reach_locality\"] = ev.get(\"locality\")\n    out[\"reach_reported_locality\"] = ev.get(\"reported_locality\")",
+      "new": "    out[\"reach_reported_locality\"] = ev.get(\"reported_locality\")"
+    },
+    {
+      "name": "M18_spec_points_at_the_word_door_not_the_pairs_door",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        \"derived\": (\"spa_core.analytics.owner_risk_and_reaction\", \"risk_before_after\"),",
+      "new": "        \"derived\": (\"spa_core.analytics.owner_risk_and_reaction\", \"risk_shift\"),"
+    },
+    {
+      "name": "M19_derived_number_kind_is_conflated_with_an_observation",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        \"value_kind\": \"allocation\", \"number_kind\": NUMBER_DERIVED,\n        \"qualifier\": (\"мера ОБЪЯВЛЕННЫХ осей риска",
+      "new": "        \"value_kind\": \"allocation\", \"number_kind\": NUMBER_EXPECTATION,\n        \"qualifier\": (\"мера ОБЪЯВЛЕННЫХ осей риска"
+    },
+    {
+      "name": "M20_missing_producer_is_called_satisfied",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if kind not in drc.PRODUCED_KINDS:\n        return NOT_SATISFIED, (f\"у пункта «{label}» производителя нет (род «{kind}»): \"",
+      "new": "    if False:\n        return NOT_SATISFIED, (f\"у пункта «{label}» производителя нет (род «{kind}»): \""
+    },
+    {
+      "name": "M21_an_unknown_label_is_accepted",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if label not in drc.OWNER_ITEMS:\n        return UNMEASURED, (f\"ярлык {label!r} не из перечня §34",
+      "new": "    if False:\n        return UNMEASURED, (f\"ярлык {label!r} не из перечня §34"
+    },
+    {
+      "name": "M22_a_missing_label_is_accepted",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if not arg:\n        return UNMEASURED, (\"проба спрашивает ОДИН пункт CIO-секции",
+      "new": "    if False:\n        return UNMEASURED, (\"проба спрашивает ОДИН пункт CIO-секции"
+    },
+    {
+      "name": "M23_a_measured_failure_to_reach_is_called_satisfied",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if reach is False:\n        return NOT_SATISFIED, (f\"производитель пункта «{label}» есть ({row.get('carrier')}), \"",
+      "new": "    if False:\n        return NOT_SATISFIED, (f\"производитель пункта «{label}» есть ({row.get('carrier')}), \""
+    },
+    {
+      "name": "M24_the_narrow_probe_claims_the_wide_s50_criterion",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "_probe_daily_report_carries_every_cio_item.s50_criterion = \\\n    \"Daily Report обновлен.\"",
+      "new": "_probe_daily_report_carries_every_cio_item.s50_criterion = \\\n    \"Daily Report обновлен.\"\n_probe_cio_report_item_has_producer_and_reaches.s50_criterion = \\\n    \"Daily Report обновлен.\""
+    },
+    {
+      "name": "M25_the_underscore_is_not_translated_to_a_space",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    label = arg.replace(_CIO_ITEM_ARG_SPACE, \" \")",
+      "new": "    label = arg"
+    },
+    {
+      "name": "M26_unmeasured_item_kind_is_reported_as_a_finding",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "old": "    if kind == UNMEASURED:\n        return UNMEASURED, (f\"род пункта «{label}» не измерен: {row.get('reason')} — \"",
+      "new": "    if kind == UNMEASURED:\n        return NOT_SATISFIED, (f\"род пункта «{label}» не измерен: {row.get('reason')} — \""
+    }
+  ]
+}

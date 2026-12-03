@@ -131,6 +131,11 @@ ALERT_STATE_REL = "telegram_alert_state.json"   # PRODUCES отправител�
 #: Род ЧИСЛА (ADR-580 §C2): запись советника — ожидание в момент решения.
 NUMBER_EXPECTATION = "ожидание T0 (из evidenced-ставок дня)"
 NUMBER_MODEL = "оценка T0 (модель стоимости ADR-243)"
+#: Род числа, которое ВЫВЕДЕНО из долей записи ADVISORY-модулем, а не лежит в ней полем.
+#: Назван отдельно от ``NUMBER_EXPECTATION`` намеренно: «лежит в записи» и «посчитано из
+#: записи» — разные утверждения о провенансе (ADR-580 §C2), и склеить их значило бы
+#: выдать вывод модуля за наблюдение писателя ленты.
+NUMBER_DERIVED = "выведено из долей записи решения (ADVISORY, ADR-1173)"
 
 #: Сколько значащих цифр обязан нести рендер, чтобы совпадение в тексте отчёта считалось
 #: ДОХОДИМОСТЬЮ значения, а не случайностью («4,0» совпадёт с чем угодно).
@@ -195,9 +200,18 @@ ITEM_SPEC: Dict[str, Dict[str, Any]] = {
         "nearest": ("ни одно поле записи не несёт ожидаемую длительность преимущества; "
                     "ближайшее — apy_as_of (возраст ставок), но это свежесть входа, не "
                     "устойчивость выхода")},
+    # ADR-1174: производитель этого пункта — НЕ поле записи решения, а ADVISORY-модуль,
+    # складывающий «до/после» из долей, которые запись уже несёт (`current_positions`,
+    # `target_positions`, `capital_usd`). Поле сюда дописать было НЕЛЬЗЯ: запись решения
+    # пишет денежный путь (предмет №1 ADR-285), и прибор его не правит. Дверь ОДНА и та
+    # же, что у писателя CIO-секции отчёта, — разойдись они, мера сверяла бы доходимость
+    # со вторым написанием одного числа.
     "Risk": {
-        "nearest": ("меры риска «до/после» нет; ближайшее — admissible_trim.policy.approved "
-                    "(вердикт RiskPolicy по урезанному предложению, да/нет), не число")},
+        "derived": ("spa_core.analytics.owner_risk_and_reaction", "risk_before_after"),
+        "value_kind": "allocation", "number_kind": NUMBER_DERIVED,
+        "qualifier": ("мера ОБЪЯВЛЕННЫХ осей риска, а не риска целиком: четыре стороны "
+                      "риска ВНЕ замера названы производителем поимённо, и вердикт "
+                      "монотонен — ошибается в сторону оклика (ADR-1173)")},
     "Confidence": {
         "nearest": ("уровня уверенности нет; ближайшее — gates.target_fully_evidenced и "
                     "apy_unevidenced (все ли ставки цели доказаны), но слово Confidence и "
@@ -823,6 +837,82 @@ def _brief_reach(spec: Dict[str, Any], value: object, brief: Optional[Dict[str, 
 
 # ───────────────────────────── измерение пунктов ─────────────────────────────
 
+#: Контракт ПРОИЗВОДНОГО носителя (``ITEM_SPEC[...]['derived']``), объявленный ЗДЕСЬ, у
+#: читателя: зовомое ``(модуль, имя)`` принимает ПОСЛЕДНЮЮ запись решения и возвращает
+#: словарь с ``kind`` (``"measured"`` / что угодно иное = не измерено), ``pairs`` (имя →
+#: число) и ``reason``. Исполнять выдачу, чтобы узнать, что она про себя говорит, прибор
+#: не вправе — он СПРАШИВАЕТ ``kind`` и ничего не достраивает за производителя.
+DERIVED_MEASURED = "measured"
+
+def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
+                 label: str) -> Dict[str, Any]:
+    """Пункт, чей ПРОИЗВОДИТЕЛЬ — ADVISORY-модуль, а не поле записи решения.
+
+    Зачем вторая форма носителя. Поле записи решения пишет ДЕНЕЖНЫЙ ПУТЬ (предмет №1
+    ADR-285), и дописать поле ради §34 прибор не вправе; при этом «никто не считает» и
+    «считает ADVISORY-модуль из долей, которые запись уже несёт» — разные состояния
+    мира, и держать второе под ярлыком ``absent`` значило бы отвечать о нём ложью.
+
+    Исходы различимы (инв. #17):
+
+    * производитель не ввезён · не зовом · упал · вернул не словарь · вернул ``kind``
+      не ``measured`` · вернул пустые ``pairs`` ⇒ ``unmeasured``, и причина НАЗВАНА
+      (у последних двух — причина САМОГО производителя, не пересказ);
+    * пары есть ⇒ ``produced``, и доходимость спрашивается ТОЙ ЖЕ дверью
+      ``reach_evidence``, что у полей записи: ось читателя у пункта одна, иначе
+      «доходит» значило бы разное у разных пунктов.
+
+    Доходимость до ДАШБОРДА здесь ``None`` всегда, и это замер, а не пропуск: слой
+    ``cio_brief`` ключа такого пункта не несёт, и выдумать ему ``brief_key`` значило бы
+    спросить несуществующую поверхность.
+    """
+    module_name, attr = spec["derived"]
+    carrier = f"{module_name}: {attr}"
+    def unmeasured(reason: str) -> Dict[str, Any]:
+        return {"kind": UNMEASURED, "carrier": carrier, "value": None, "reason": reason,
+                "third_outcome": "производитель объявляет «не измерено» сам (ключ kind)",
+                "report_reach": None, "brief_reach": None}
+    try:
+        module = __import__(module_name, fromlist=[attr])
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «производителя нет»
+        return unmeasured(f"производитель не ввезён: {type(exc).__name__}: {exc}")
+    producer = getattr(module, attr, None)
+    if not callable(producer):
+        return unmeasured(f"в {module_name} нет зовомого «{attr}» — контракт не выполнен")
+    try:
+        doc = producer(record)
+    except Exception as exc:  # noqa: BLE001
+        return unmeasured(f"производитель отказал: {type(exc).__name__}: {exc}")
+    if not isinstance(doc, dict):
+        return unmeasured(f"производитель вернул {type(doc).__name__}, а не словарь — "
+                          f"контракт не выполнен")
+    pairs = doc.get("pairs")
+    if doc.get("kind") != DERIVED_MEASURED:
+        return unmeasured(f"производитель ответил «{doc.get('kind')}»: "
+                          f"{doc.get('reason') or 'причины не назвал'}")
+    if not isinstance(pairs, dict) or not pairs:
+        return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а пар не отдал "
+                          f"({_short(pairs)}) — числа, о котором отвечать, нет")
+    ev = reach_evidence(pairs, spec["value_kind"], report_text, label=label)
+    out = {"kind": "produced", "carrier": carrier, "value": pairs,
+           "value_present_in_last": True, "reason": doc.get("reason"),
+           "third_outcome": "производитель объявляет «не измерено» сам (ключ kind)",
+           "brief_reach": None}
+    # Поля улики читаются ПОИМЁННО по той же причине, что в `measure_items` (см. там):
+    # перепись класса ADR-1160 судит ключи, взятые НА МЕСТЕ ЗОВА, и перекладка по
+    # таблице для неё неотличима от «улику выбросили».
+    out["report_reach"] = ev["reach"]
+    out["reach_how"] = ev.get("how")
+    out["reach_locality"] = ev.get("locality")
+    out["reach_reported_locality"] = ev.get("reported_locality")
+    out["reach_reported_token_fit"] = ev.get("reported_token_fit")
+    out["reach_token_fit"] = ev.get("token_fit")
+    out["reach_locality_reason"] = ev.get("locality_reason")
+    out["reach_reason"] = ev.get("reason")
+    out["reach_token"] = ev.get("token")
+    return out
+
+
 def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
                   brief: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     recs = carriers.get("records")
@@ -836,7 +926,11 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
     for name in OWNER_ITEMS:
         spec = ITEM_SPEC[name]
         r: Dict[str, Any] = {"number_kind": spec.get("number_kind"), "qualifier": spec.get("qualifier")}
-        if "field" in spec:
+        if "derived" in spec:
+            # Производный носитель (ADR-1174): производитель ЗОВЁТСЯ на той же
+            # последней записи, что читают поля, и ось читателя у него та же дверь.
+            r.update(derived_item(spec, last, report_text, name))
+        elif "field" in spec:
             key = spec["field"]
             shape = _ledger_shape(recs, key)
             value = last.get(key)
@@ -878,6 +972,15 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
                   else {"reach": None, "how": "unmeasured",
                         "reason": ("отчёт не собран" if report_text is None
                                    else "последняя запись ленты значения не несёт")})
+            # ⚠️ ПОЛЯ УЛИКИ ЧИТАЮТСЯ ЗДЕСЬ ПОИМЁННО, И ЭТО РЕШЕНИЕ, А НЕ МНОГОСЛОВИЕ.
+            # ADR-1174 сначала свернул эти девять строк в перекладку по объявленной
+            # таблице — поведение не менялось ни на байт, а перепись класса ADR-1160
+            # (`scripts/reach_door_evidence_census.py`) объявила этот зов `dropped`:
+            # «улика вычислена и выброшена». И объявила ВЕРНО по своей мерке — она
+            # читает, какие ключи выдачи берутся НА МЕСТЕ ЗОВА, а за хоп через таблицу
+            # (ключ-переменная в `ev.get(theirs)`) пройти не может ПО ПОСТРОЕНИЮ.
+            # Свёртка была косметикой; возвращать её — значило бы красить сторожа на
+            # верном состоянии ради своего вкуса.
             r["report_reach"] = ev["reach"]
             r["reach_how"] = ev.get("how")
             r["reach_locality"] = ev.get("locality")

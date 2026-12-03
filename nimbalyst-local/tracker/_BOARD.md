@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-03T01:16:36Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-03T02:54:37Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (53b9a24f1) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (d15a0ce85) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1745** · ждёт владельца: **20** · занято сессиями: **14**.
+> Всего карточек: **1746** · ждёт владельца: **20** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -460,7 +460,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1033)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1034)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1126,6 +1126,7 @@
 - Два красных на main: население двух переписей разошлось с опубликованным числом и с соседней дорогой  ·  `inbox-dva-krasnyh-na-main-naselenie-perepisei-razoshlos.md` · 2026-09-13
 - Два настоящих сирот храповика: build_acceptance_tree и bounded_countdown_probe (ADR-1035 снял третьего, ложного)  ·  `inbox-dva-nastoyaschih-sirot-hrapovika-build-a.md` · 2026-11-16
 - Два прибора написаны и не позваны: храповики проводки красны на чистой вершине  ·  `inbox-dva-pribora-napisany-i-ne-pozvany-hrapov.md` · 2026-10-02
+- Два пункта отчёта CIO никто не считает: уверенность и стойкость преимущества  ·  `inbox-dva-punkta-otcheta-cio-nikto-ne-schitaet.md` · 2026-12-03
 - Два счётных потолка dead-code переросли дерево и не могут назвать пришедшее  ·  `inbox-dva-schetnyh-potolka-dead-code-pererosli.md` · 2026-11-04
 - Два сторожа никто не зовёт, а вычет сторожа сторожей перевалил половину — оба красные на чистом origin/main  ·  `inbox-dva-storozha-nikto-ne-zovet-a-vychet-sto.md` · 2026-10-11
 - Два теста краснеют оттого, что владелец ОТВЕТИЛ: очередь CLI судит о главном дереве  ·  `inbox-dva-testa-krasneyut-ottogo-chto-vladelet.md` · 2026-08-19
