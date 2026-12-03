@@ -96,7 +96,15 @@ from typing import Dict, List, Optional, Set, Tuple, Union
 #: Каталоги поверхности. Пробы приёмки живут в `card_acceptance.py` и уже
 #: измерены своей дверью (`probe_numbers_tree`, ADR-1107) — здесь он участвует
 #: как обычный прибор с CLI.
-SURFACE_DIRS: Tuple[str, ...] = ("scripts", "spa_core/monitoring")
+#: Каталоги поверхности. До ADR-1178 их было ДВА (`scripts`, `spa_core/monitoring`),
+#: и карточка `inbox-klass-nazvannyi-katalog-dannyh-izmeren-v` (п. 2) назвала это
+#: границей ОХВАТА вслух: «`spa_core/` целиком, `research/`, `studio_shell/` не
+#: входят — это граница ОХВАТА, а не замер их пустоты». Замер #1329 показал, что
+#: граница несла ответ: при расширении поверхность 130 → 408, и у класса нашлись
+#: кандидаты в ПЯТИ пакетах, которых двухкаталожная форма не видела ПО ПОСТРОЕНИЮ.
+#: `tests` в охват не входят намеренно: одноразовая сцена, читающая своё дерево,
+#: предметом класса не является, а 2600 файлов утопили бы предмет в шуме.
+SURFACE_DIRS: Tuple[str, ...] = ("scripts", "spa_core", "research", "studio_shell")
 
 #: Флаги, которыми вызывающий НАЗЫВАЕТ каталог данных.
 DATA_FLAGS: Tuple[str, ...] = ("--data-dir", "--data-root", "--datadir")
@@ -467,19 +475,28 @@ def _cli_reach(tree: ast.AST, nameable: Set[str], parents: Dict[int, ast.AST]
     проверяющей засев, числится запаской целиком.
     """
     funcs = _functions(tree)
-    entries: Set[str] = set()
+    entries: Dict[str, Set[str]] = {}
     if "main" in funcs:
-        entries.add("main")
+        entries["main"] = {"plain"}
     for node in ast.walk(tree):
         if isinstance(node, ast.If) and "__name__" in _names_in(node.test):
             for n in ast.walk(node):
                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) \
                         and n.func.id in funcs:
-                    entries.add(n.func.id)
+                    # Охрана МЕСТА ЗОВА — у входа ровно так же, как у всякого
+                    # другого звена (ADR-1178). Прежде вход засеивался `plain`
+                    # безусловно, и охрана его места зова не спрашивалась НИ РАЗУ:
+                    # запаска, вынесенная в отдельного помощника, читалась
+                    # предметом. `stop=node` — чтобы условие самого блока
+                    # (`__name__ == "__main__"`) охраной не числилось.
+                    guarded_site = bool(_guard_names(n, parents, stop=node)
+                                        & nameable)
+                    entries.setdefault(n.func.id, set()).add(
+                        "guarded" if guarded_site else "plain")
     if not entries:
         return None, "CLI-входа (`main` / блок `__main__`) не найдено — судится весь файл"
 
-    states: Dict[str, Set[str]] = {e: {"plain"} for e in entries}
+    states: Dict[str, Set[str]] = {e: set(st) for e, st in entries.items()}
     for _ in range(_SEED_ROUNDS):
         grew = False
         for name in list(states):
@@ -504,6 +521,95 @@ def _cli_reach(tree: ast.AST, nameable: Set[str], parents: Dict[int, ast.AST]
         if not grew:
             break
     return states, ""
+
+
+#: Природы неразрешённого корня — СЛОВАРЬ ПРОИЗВОДИТЕЛЯ (ADR-1178). Причины
+#: собираются ИЗ этих же строк, поэтому словарь и напечатанное слово разойтись не
+#: могут; читатель (проба приёмки) ввозит словарь отсюда, своей копии не держит —
+#: сверять род с самим собой было бы тавтологией.
+NATURE_ONE_HOP = "ОДИН ХОП"
+NATURE_OTHER_INPUT = "ДРУГОЙ вход"
+NATURE_LOCAL_BINDING = "локальная привязка"
+NATURE_NO_NAME = "не разрешился ни параметром, ни помощником, ни привязкой"
+NATURE_NO_ROOT = "корня у чтения нет"
+
+UNRESOLVED_NATURES: Tuple[str, ...] = (
+    NATURE_ONE_HOP, NATURE_OTHER_INPUT, NATURE_LOCAL_BINDING,
+    NATURE_NO_NAME, NATURE_NO_ROOT,
+)
+
+
+def _ordered_names(node: ast.AST) -> List[str]:
+    """Имена выражения в порядке обхода, без повторов."""
+    out: List[str] = []
+    for n in ast.walk(node):
+        nm = ""
+        if isinstance(n, ast.Name):
+            nm = n.id
+        elif isinstance(n, ast.Attribute):
+            nm = n.attr
+        if nm and nm not in out:
+            out.append(nm)
+    return out
+
+
+def _unresolved_cause(root: Optional[ast.AST], owner: str,
+                      owner_scope: Optional[ast.AST],
+                      funcs_by_name: Dict[str, _Func]) -> str:
+    """ПОЧЕМУ корень не разрешился — названной причиной, а не словом «не разрешился».
+
+    Инв. #17 требует различать исходы; но «не измерено» без причины не говорит
+    СЛЕДУЮЩЕМУ циклу, какую дверь открывать. Замер #1329 (ADR-1178) разобрал все
+    пять остатков расширенного охвата и нашёл у них ТРИ разные природы, которые
+    одна пометка склеивала: зов помощника того же файла (ОДИН ХОП — за ним может
+    стоять и дерево модуля, и названный вход), параметр объемлющей функции (ДРУГОЙ
+    вход: засев названного каталога в него не идёт, и `_seed_set` это уже измерил)
+    и локальная привязка (например каталог из `TemporaryDirectory`, который деревом
+    модуля не является вовсе).
+
+    Вердикт от причины НЕ МЕНЯЕТСЯ: он остаётся ``UNMEASURED``. Превратить
+    «параметр» в «вне предмета» значило бы ответить о ЗАМЫСЛЕ параметра, а не о
+    форме — и ошибиться в сторону «чисто», то есть ровно туда, куда ошибаться
+    нельзя.
+    """
+    if root is None:
+        return f"{NATURE_NO_ROOT} — разбирать нечего"
+    names = _ordered_names(root)
+    params: Set[str] = set()
+    if isinstance(owner_scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        a = owner_scope.args
+        params = {x.arg for x in (list(a.args) + list(a.posonlyargs)
+                                  + list(a.kwonlyargs))}
+        if a.vararg:
+            params.add(a.vararg.arg)
+        if a.kwarg:
+            params.add(a.kwarg.arg)
+    local: Set[str] = set()
+    if owner_scope is not None:
+        for n in ast.walk(owner_scope):
+            if isinstance(n, ast.Assign):
+                for tgt in n.targets:
+                    if isinstance(tgt, ast.Name):
+                        local.add(tgt.id)
+            elif isinstance(n, (ast.AnnAssign, ast.AugAssign)):
+                tgt = n.target
+                if isinstance(tgt, ast.Name):
+                    local.add(tgt.id)
+            elif isinstance(n, ast.withitem) \
+                    and isinstance(n.optional_vars, ast.Name):
+                local.add(n.optional_vars.id)
+    for nm in names:
+        if nm in params:
+            return (f"параметр `{nm}` функции {owner or '?'} — "
+                    f"{NATURE_OTHER_INPUT}: засев названного каталога в него "
+                    f"не идёт")
+        if nm in funcs_by_name:
+            return (f"зов помощника `{nm}` того же файла — {NATURE_ONE_HOP}, "
+                    f"и что он вернёт, эта мера не разбирает")
+        if nm in local:
+            return (f"{NATURE_LOCAL_BINDING} `{nm}` в {owner or '?'} — деревом "
+                    f"модуля она может и не быть вовсе")
+    return (f"корень {names[0] if names else '?'} {NATURE_NO_NAME}")
 
 
 def _seed_tested_in(scope: Optional[ast.AST], seeds: Set[str]) -> bool:
@@ -635,7 +741,8 @@ def classify_file(text: str, *, path: str = "<memory>") -> dict:
                 and root.value.startswith("/"):
             origin, detail = MODULE_ALWAYS, "абсолютный литерал в коде"
         else:
-            origin, detail = UNRESOLVED, f"корень {rn or '?'} не разрешился"
+            origin = UNRESOLVED
+            detail = _unresolved_cause(root, owner, owner_scope, funcs_by_name)
         reads.append({"line": getattr(node, "lineno", 0), "form": form,
                       "origin": origin, "detail": detail})
 
@@ -666,8 +773,14 @@ def classify_file(text: str, *, path: str = "<memory>") -> dict:
                          + ", ".join(f"стр. {r['line']}" for r in weak[:4]))
         return rec
     if origins == {UNRESOLVED}:
+        causes: List[str] = []
+        for r in reads:
+            why = f"стр. {r['line']}: {r['detail']}"
+            if why not in causes:
+                causes.append(why)
         rec["reason"] = (f"все {len(reads)} чтен(ия) неразрешимы — "
-                         f"дошёл ли {flag}, измерить нечем")
+                         f"дошёл ли {flag}, измерить нечем; ПРИЧИНЫ: "
+                         + " · ".join(causes[:4]))
         return rec
     rec["verdict"] = REACHES
     rec["reason"] = ("названный вход доходит до каждого чтения"
@@ -740,21 +853,74 @@ def main():
 '''
 
 
+#: Сцена-ЗАПАСКА У ВХОДА: та же запаска, но вынесенная в ОТДЕЛЬНОГО помощника,
+#: которого блок `__main__` зовёт ПОД ОХРАНОЙ засева. Названный каталог доходит —
+#: помощник берётся лишь когда никто ничего не назвал. Форма снята с живого
+#: `spa_core/reporting/auto_promoter.py` (стр. 443–465), который первая редакция
+#: расширенного охвата объявила ЕДИНСТВЕННЫМ предметом класса — ошибочно.
+SCENE_ENTRY_FALLBACK = '''
+import argparse
+from pathlib import Path
+
+def _resolve_data_dir():
+    return Path(__file__).parent.parent / "data"
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default=None)
+    args = ap.parse_args()
+    data_dir = Path(args.data_dir) if args.data_dir else _resolve_data_dir()
+    print((data_dir / "a.json").exists())
+'''
+
+#: Сцена-ЧЛЕН У ВХОДА: тот же помощник, но блок `__main__` зовёт его БЕЗУСЛОВНО —
+#: названный каталог до чтения не дойдёт ни при каком вызове. Отличается от
+#: :data:`SCENE_ENTRY_FALLBACK` РОВНО охраной места зова, то есть той осью, которую
+#: двигает правка: подставь охрану всем входам — и эта сцена замолчит.
+SCENE_ENTRY_MEMBER = '''
+import argparse
+from pathlib import Path
+
+def _resolve_data_dir():
+    return Path(__file__).parent.parent / "data"
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default=None)
+    args = ap.parse_args()
+    data_dir = _resolve_data_dir()
+    print((data_dir / "a.json").exists())
+'''
+
+
 def self_check() -> dict:
     """Различает ли ось член класса от не-члена. `{"ok", "member", "clean"}`.
 
     Сцены отличаются РОВНО охраной одного чтения. Два одинаковых ответа означают,
     что мера до предмета не добралась, и тогда «предмет пуст» не является ответом
     (урок ADR-932 и мутации M10 цикла #1226).
+
+    **Пятая и шестая сцены — про ОХРАНУ МЕСТА ЗОВА У ВХОДА** (ADR-1178). Они
+    отличаются друг от друга РОВНО тем, под охраной ли засева блок ``__main__``
+    зовёт помощника-запаску; снять у оси этот вопрос — и первая станет предметом
+    (ложное срабатывание на верном коде), подставить охрану всем входам — и
+    замолчит вторая (потеря настоящего члена). Одна сцена ни одну из двух ошибок
+    поодиночке не ловит.
     """
     m = classify_file(SCENE_MEMBER, path="<scene:member>")
     c = classify_file(SCENE_CLEAN, path="<scene:clean>")
     f = classify_file(SCENE_FALLBACK, path="<scene:fallback>")
+    ef = classify_file(SCENE_ENTRY_FALLBACK, path="<scene:entry_fallback>")
+    em = classify_file(SCENE_ENTRY_MEMBER, path="<scene:entry_member>")
     ok = (m["verdict"] == PARTIAL and c["verdict"] == REACHES
-          and f["verdict"] == PARTIAL_WEAK)
+          and f["verdict"] == PARTIAL_WEAK
+          and ef["verdict"] == REACHES and em["verdict"] == PARTIAL)
     return {"ok": ok, "member": m["verdict"], "clean": c["verdict"],
-            "fallback": f["verdict"], "member_reason": m["reason"],
-            "clean_reason": c["reason"], "fallback_reason": f["reason"]}
+            "fallback": f["verdict"], "entry_fallback": ef["verdict"],
+            "entry_member": em["verdict"], "member_reason": m["reason"],
+            "clean_reason": c["reason"], "fallback_reason": f["reason"],
+            "entry_fallback_reason": ef["reason"],
+            "entry_member_reason": em["reason"]}
 
 
 # --------------------------------------------------------------------------- #
@@ -796,11 +962,15 @@ def format_report(rep: dict) -> str:
     out: List[str] = []
     sc = rep["self_check"]
     out.append("самоконтроль оси: "
-               + ("✅ РАЗЛИЧАЕТ все три формы (член -> PARTIAL, "
-                  "запаска под охраной -> REACHES, ранний возврат -> PARTIAL_WEAK)"
+               + ("✅ РАЗЛИЧАЕТ все ПЯТЬ форм (член -> PARTIAL, запаска под "
+                  "охраной -> REACHES, ранний возврат -> PARTIAL_WEAK, запаска "
+                  "помощником под охраной МЕСТА ЗОВА -> REACHES, тот же помощник "
+                  "зовом БЕЗ охраны -> PARTIAL)"
                   if sc["ok"] else
                   f"⛔ НЕ РАЗЛИЧАЕТ (член -> {sc['member']}, не-член -> {sc['clean']}, "
-                  f"ранний возврат -> {sc.get('fallback')})"))
+                  f"ранний возврат -> {sc.get('fallback')}, запаска у входа -> "
+                  f"{sc.get('entry_fallback')}, член у входа -> "
+                  f"{sc.get('entry_member')})"))
     if rep["missing_dirs"]:
         out.append("⛔ НЕ ИЗМЕРЕНО: каталог(и) поверхности не прочитан(ы): "
                    + ", ".join(rep["missing_dirs"]))
@@ -843,8 +1013,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.self_check:
         sc = self_check()
         print(json.dumps(sc, ensure_ascii=False, indent=1) if args.json
-              else ("✅ ось РАЗЛИЧАЕТ" if sc["ok"]
-                    else f"⛔ ось НЕ различает: член -> {sc['member']}, не-член -> {sc['clean']}"))
+              else ("✅ ось РАЗЛИЧАЕТ все 5 сцен" if sc["ok"]
+                    else (f"⛔ ось НЕ различает: член -> {sc['member']}, "
+                          f"не-член -> {sc['clean']}, ранний возврат -> "
+                          f"{sc.get('fallback')}, запаска у входа -> "
+                          f"{sc.get('entry_fallback')}, член у входа -> "
+                          f"{sc.get('entry_member')}")))
         return 0 if sc["ok"] else 2
 
     if args.repo_root:

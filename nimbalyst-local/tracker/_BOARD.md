@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-03T10:04:56Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-03T12:26:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (ae397518e) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (8ee05ac77) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1748** · ждёт владельца: **20** · занято сессиями: **14**.
+> Всего карточек: **1750** · ждёт владельца: **20** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -460,7 +460,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1036)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1037)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -653,6 +653,7 @@
 - Карточки без записей цикла теряются молча: сторож видит 2 из 103  ·  `inbox-kartochki-bez-zapisei-tsikla-teryayutsya.md` · 2026-10-15
 - Карточки моста находок рождаются в прод-дереве и не доезжают до origin — четыре needs-owner потеряны на последнем метре  ·  `inbox-kartochki-mosta-nahodok-rozhdayutsya-v-p.md` · 2026-08-08
 - Класс «читатель разбирает вывод git по колонке» сосчитан — и первый замер был неверен: дверь переходит границу функции  ·  `inbox-klass-chitatel-razbiraet-vyvod-git-po-ko.md` · 2026-11-06
+- Класс «названный каталог данных» измерен в ДВУХ каталогах и за ОДИН хоп: охват, один хоп и два неразрешимых корня — НЕ ИЗМЕРЕНО  ·  `inbox-klass-nazvannyi-katalog-dannyh-izmeren-v.md` · 2026-11-25
 - Класс «названный каталог до прибора не дошёл» измерен ТОЛЬКО внутри реестра проб: за одним хопом и у НЕ-проб — не измерено  ·  `inbox-klass-nazvannyi-katalog-do-pribora-ne-do.md` · 2026-11-25
 - Клон дерева спрашивают три разные реализации, и у той, что в тестах, отхода нет: cp -Rc падает на GNU cp раннера — 14 из 110 красных  ·  `inbox-klon-dereva-sprashivayut-tri-raznye-real.md` · 2026-12-02
 - Кнопка «Принято — беру в работу» закрывает карточку-поручение ДО того, как поручение исполнено  ·  `inbox-knopka-prinyato-zakryvaet-poruchenie-do-ego-ispolneniya.md` · 2026-08-22
@@ -1198,7 +1199,6 @@
 - Карточку моста закрыли руками — живая находка осиротела: мост считает её открытой и новую не заведёт  ·  `inbox-kartochku-mosta-zakryli-rukami-zhivaya-n.md` · 2026-08-17
 - Каталог доставки берётся из окружения: 15 зовов git, включая checkout origin/main в прод-дерево  ·  `inbox-katalog-dostavki-beretsya-iz-okruzheniya.md` · 2026-09-12
 - Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
-- Класс «названный каталог данных» измерен в ДВУХ каталогах и за ОДИН хоп: охват, один хоп и два неразрешимых корня — НЕ ИЗМЕРЕНО  ·  `inbox-klass-nazvannyi-katalog-dannyh-izmeren-v.md` · 2026-11-25
 - Класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН: предмет пуст при вилке 0 … 3  ·  `inbox-klass-storozh-zakreplyaet-schetchik-tam.md` · 2026-11-26
 - Книги за прошлый день нет в архиве: дозапись исходов навсегда несёт null в позициях  ·  `inbox-knigi-za-proshlyi-den-net-v-arhive-dozap.md` · 2026-08-17
 - Кольцевой буфер журнала блокировок стирает предмет приказа владельца  ·  `inbox-koltsevoi-bufer-zhurnala-blokirovok-stir.md` · 2026-11-29
@@ -1411,6 +1411,7 @@
 - Спор об ответе владельца НЕ разрешается уборкой: старую сторону держат чужие живые деревья, а у сторожа нет слова «вытеснено ПОЗЖЕ»  ·  `inbox-spor-ob-otvete-vladeltsa-ne-razreshaetsy.md` · 2026-08-31
 - Срок годности четырёх отчётов короче такта агента, который их пишет — порог перестал отличать поломку от нормы  ·  `inbox-srok-godnosti-chetyreh-otchetov-koroche.md` · 2026-09-29
 - Сто тридцать девять брошенных деревьев циклов: 24,6 ГБ, и снимать их вслепую нельзя  ·  `inbox-sto-tridtsat-devyat-broshennyh-derevev-t.md` · 2026-10-03
+- Стойкость выгоды N=3: владелец ответил 27.10, число названо в ADR-836, гейта в коде нет — из-за этого Test 2 владельца не исполнен  ·  `inbox-stoikost-vygody-n-3-vladelets-otvetil-27.md` · 2026-11-28
 - Сторож «артефакт ступени лежит в data/» КРАСЕН с 03.10: приёмник-псевдоним не импортируется как модуль  ·  `inbox-storozh-artefakt-stupeni-lezhit-v-data-k.md` · 2026-10-03
 - Сторож брошенных прогонов слеп к /tmp-дереву: починку относительного пути применили к ОДНОМУ читателю журнала, читателей два  ·  `inbox-storozh-broshennyh-progonov-slep-k-tmp-d.md` · 2026-09-08
 - Сторож брошенных прогонов теряет заказчика, если сессия объявила пути относительно — третий исход прячет настоящую сироту  ·  `inbox-storozh-broshennyh-progonov-teryaet-zaka.md` · 2026-09-10
@@ -1505,7 +1506,7 @@
 - Зазор гейта оправдывает любую ошибку стоимости, когда гейт уже отказывает  ·  `inbox-zazor-geita-opravdyvaet-lyubuyu-oshibku.md` · 2026-10-28
 - Журнал одного агента вырос до 4,85 ГБ и заполнил диск на 100 % — свободное место не меряет никто  ·  `inbox-zhurnal-odnogo-agenta-vyros-do-4-85-gb-i.md` · 2026-10-02
 
-## 🤖 Agent Tasks (что делает агент)  (229)
+## 🤖 Agent Tasks (что делает агент)  (230)
 
 ### · in-progress
 - 🅰🅰🅰 Продуктовый слой агентов (супер-студия)  ·  `agent-aaa-product-layer.md` · 2026-07-16
@@ -1573,6 +1574,7 @@
 - Повторяющийся сбой com.spa.novel_edge_rnd: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-novel-ed-2.md` · 2026-10-20
 - Повторяющийся сбой com.spa.research_factory: malformed_plist  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-research-2.md` · 2026-11-01
 - Повторяющийся сбой com.spa.resource_guard: ресурсы_мака:_измерено_warn_(память/своп  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-resource-4.md` · 2026-10-27
+- Повторяющийся сбой com.spa.rules_watchdog: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-rules-wa.md` · 2026-11-24
 - Повторяющийся сбой com.spa.site_freshness: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-site-fre.md` · 2026-10-06
 - Повторяющийся сбой com.spa.weekly_backup: no_run_since_reboot_(>_)_—_missed_first  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-weekly-b.md` · 2026-11-06
 - Повторяющийся сбой fleet: fleet_parity_drift  ·  `agent-task-povtoryayuschiisya-sboi-fleet-fleet-pari.md` · 2026-10-27

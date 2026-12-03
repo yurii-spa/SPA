@@ -25302,6 +25302,135 @@ def _probe_named_data_dir_class_measurable(
         f"что различает (член/запаска/ранний возврат — три разных вердикта)")
 
 
+def _probe_named_data_dir_axis_sees_the_entry_guard(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: «предмет ПУСТ» есть ответ о ДЕРЕВЕ, а не об охвате и не об оси.
+
+    ADR-1107/ADR-1108 измерили класс «названный каталог данных до читателя НЕ
+    дошёл» и объявили предмет пустым. Карточка
+    `inbox-klass-nazvannyi-katalog-dannyh-izmeren-v` назвала у того ответа ДВЕ
+    границы вслух: охват был ДВА каталога (`scripts`, `spa_core/monitoring`), а
+    остаток «НЕ ИЗМЕРЕНО 2» не разобран поимённо. Замер #1329 показал, что обе
+    границы несли ответ:
+
+    * при расширении охвата поверхность 130 → 416, и первым же прогоном предмет
+      стал НЕ пуст;
+    * единственный «член» (`spa_core/reporting/auto_promoter.py`) оказался ЛОЖНЫМ
+      срабатыванием, и причина — у самой оси: функция, зовомая из блока
+      ``__main__``, засеивалась состоянием ``plain`` БЕЗУСЛОВНО, то есть охрана её
+      МЕСТА ЗОВА не спрашивалась ни разу. Запаска, вынесенная в отдельного
+      помощника (``Path(args.data_dir) if args.data_dir else _resolve()``),
+      читалась предметом — и ложный ответ приглашал ЕДИНСТВЕННОЕ запрещённое
+      действие: правку ВЕРНОГО кода.
+
+    **Проба меряет ИСХОД значением, подстрокой не проходит** (ADR-333): она зовёт
+    настоящую ось прибора на ДВУХ сценах, отличающихся РОВНО охраной места зова, и
+    сверяет ВЕРДИКТЫ. Контроль двусторонний по построению: сними у оси вопрос об
+    охране места зова — и честная сцена станет предметом; подставь охрану ВСЕМ
+    входам — и замолчит сцена настоящего члена. Одна сцена ни одну из двух ошибок
+    поодиночке не ловит, поэтому их две.
+
+    Сверх оси проба спрашивает ещё два утверждения карточки:
+
+    * **охват ОБЪЯВЛЕН шире двух каталогов** — пакет `spa_core` целиком, а не
+      только `spa_core/monitoring`; иначе «предмет пуст» остаётся ответом о выборе
+      каталогов, который никто не произнёс;
+    * **каждый остаток «НЕ ИЗМЕРЕНО» несёт ПРИЧИНУ** одной из природ, объявленных
+      СЛОВАРЁМ САМОГО ПРОИЗВОДИТЕЛЯ (`UNRESOLVED_NATURES`). Своей копии словаря
+      проба не держит намеренно: род, сверенный сам с собой, есть тавтология, а
+      разойдись копия со словами прибора — проба краснела бы на верном состоянии.
+      Пометка без причины — то же «не измерено», только с запиской.
+
+    Три исхода (инв. #17): всё сошлось ⇒ `satisfied` · ось не различает сцены,
+    охват узок либо остаток безымянен ⇒ `not_satisfied` с измеренными значениями ·
+    прибора нет, он не ввозится или у него нет двери ⇒ `unmeasured` с причиной.
+    Дерево — ВХОД (`repo_root`): отвечать о дереве МОДУЛЯ под заголовком про
+    названное и есть предмет ADR-1107.
+    """
+    import importlib.util as _ilu
+
+    root = _pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)
+    tool = root / "scripts" / "named_data_dir_census.py"
+    if not tool.is_file():
+        return UNMEASURED, f"прибора переписи нет в дереве: {tool}"
+    try:
+        spec = _ilu.spec_from_file_location("_ndc_entry_probe", str(tool))
+        if spec is None or spec.loader is None:
+            return UNMEASURED, f"прибор {tool} не загружается"
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор не ввезён: {type(exc).__name__}: {exc}"
+
+    for door in ("classify_file", "surface", "SURFACE_DIRS", "UNRESOLVED_NATURES",
+                 "SCENE_ENTRY_FALLBACK", "SCENE_ENTRY_MEMBER",
+                 "REACHES", "PARTIAL", "UNMEASURED"):
+        if not hasattr(mod, door):
+            return UNMEASURED, f"у прибора нет двери `{door}` — мерить нечем"
+    natures = tuple(mod.UNRESOLVED_NATURES)
+    if not natures:
+        return UNMEASURED, ("словарь природ `UNRESOLVED_NATURES` у прибора ПУСТ — "
+                            "любая пометка сошла бы за названную")
+
+    try:
+        honest = mod.classify_file(mod.SCENE_ENTRY_FALLBACK,
+                                   path="<probe:entry_fallback>")
+        member = mod.classify_file(mod.SCENE_ENTRY_MEMBER,
+                                   path="<probe:entry_member>")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"ось не ответила на сценах: {type(exc).__name__}: {exc}"
+
+    if honest["verdict"] != mod.REACHES:
+        return NOT_SATISFIED, (
+            f"ЛОЖНОЕ СРАБАТЫВАНИЕ: запаска, вынесенная в помощника и зовомая из "
+            f"`__main__` ПОД ОХРАНОЙ засева, получила вердикт "
+            f"{honest['verdict']} вместо {mod.REACHES} — названный каталог до "
+            f"читателя доходит, а ось зовёт это предметом ({honest['reason'][:160]})")
+    if member["verdict"] != mod.PARTIAL:
+        return NOT_SATISFIED, (
+            f"ПОТЕРЯН ЧЛЕН: тот же помощник, зовомый из `__main__` БЕЗ охраны, "
+            f"получил вердикт {member['verdict']} вместо {mod.PARTIAL} — охрана "
+            f"подставлена всем входам, и настоящий член класса замолчал "
+            f"({member['reason'][:160]})")
+
+    dirs = tuple(getattr(mod, "SURFACE_DIRS", ()))
+    if "spa_core" not in dirs:
+        return NOT_SATISFIED, (
+            f"ОХВАТ УЗОК: объявлено {dirs} — пакета `spa_core` целиком в нём нет, "
+            f"поэтому «предмет пуст» остаётся ответом о выборе каталогов; замер "
+            f"#1329: поверхность 130 против 416")
+
+    try:
+        rep = mod.surface(root)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"перепись не ответила: {type(exc).__name__}: {exc}"
+    if rep.get("missing_dirs"):
+        return UNMEASURED, ("каталог(и) поверхности не прочитан(ы): "
+                            + ", ".join(rep["missing_dirs"]))
+
+    nameless = [r["path"] for r in rep.get("records", [])
+                if r["verdict"] == mod.UNMEASURED
+                and "неразрешимы" in (r.get("reason") or "")
+                and not any(n in (r.get("reason") or "") for n in natures)]
+    if nameless:
+        return NOT_SATISFIED, (
+            f"ОСТАТОК БЕЗЫМЯНЕН: {len(nameless)} пометк(а/и) «НЕ ИЗМЕРЕНО» не "
+            f"называют ни одной природы из словаря самого прибора "
+            f"({len(natures)} род(а/ов)) — " + ", ".join(nameless[:4]))
+
+    c = rep.get("counts") or {}
+    strict = int(c.get(mod.PARTIAL, 0))
+    weak = int(c.get(mod.PARTIAL_WEAK, 0))
+    unm = int(c.get(mod.UNMEASURED, 0))
+    total = int(rep.get("surface_total", 0))
+    return SATISFIED, (
+        f"охват ОБЪЯВЛЕН пакетами {dirs}: поверхность {total}, предмет {strict}, "
+        f"вилка {strict}…{strict + weak}, НЕ ИЗМЕРЕНО {unm} — и каждый остаток "
+        f"несёт причину из словаря прибора ({len(natures)} род(а/ов)); ось "
+        f"РАЗЛИЧАЕТ охрану МЕСТА ЗОВА (запаска помощником -> "
+        f"{honest['verdict']}, тот же помощник без охраны -> {member['verdict']})")
+
+
 def _probe_counter_pins_composition_not_only_count(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН.
@@ -28101,6 +28230,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_snapshot_view_exclusions_are_measured,
     "known_member_list_completeness_is_asked":
         _probe_known_member_list_completeness_is_asked,
+    "named_data_dir_axis_sees_the_entry_guard":
+        _probe_named_data_dir_axis_sees_the_entry_guard,
     "named_data_dir_class_measurable":
         _probe_named_data_dir_class_measurable,
     "pat_token_state_is_asked_of_github":

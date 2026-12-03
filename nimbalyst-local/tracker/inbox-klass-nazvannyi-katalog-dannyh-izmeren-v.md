@@ -2,12 +2,16 @@
 trackerStatus:
   type: inbox
 title: "Класс «названный каталог данных» измерен в ДВУХ каталогах и за ОДИН хоп: охват, один хоп и два неразрешимых корня — НЕ ИЗМЕРЕНО"
-status: new
+status: done
 source: nimbalyst
 created: 2026-11-25
 priority: medium
 intake_kind: task
 twin_key: "sha256:c9ff916d14e0130d34d34e1afe43530c5970668fcfcaeaa5d7017d1b37286463"
+acceptance_probe: named_data_dir_axis_sees_the_entry_guard
+status_trail:
+  - "2026-12-03T11:37:10.710948+00:00 new -> in-progress · queue.set_status · cycle-68038"
+  - "2026-12-03T12:14:30.937528+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1329 (orchestrator-68038-3B222685FAC54D95B91471B3587D9FB7)/evidence:ADR-1178. Проба named_data_dir_axis_sees_the_entry_guard: satisfied (поверхность 416, предмет 0, вилка 0…5, НЕ ИЗМЕРЕНО 5 — каждая с ПРИЧИНОЙ из словаря прибора). Исполнены пп. 1 и 3 карточки: охват р · cycle-68038"
 ---
 
 ## Что измерено

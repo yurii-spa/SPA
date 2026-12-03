@@ -306,6 +306,7 @@
 | ADR-1175 | ADR-1175 — пункт §34 «Confidence» получил ПРОИЗВОДИТЕЛЯ: носитель пункта бывает СЛОВОМ, и замкнутый словарь читается У ПРОИЗВОДИТЕЛЯ, а не копируется прибору | Accepted | [ADR-1175](ADR-1175-confidence-34-poluchil-proizvoditelya.md) |
 | ADR-1176 | ADR-1176 — пункт §34 «Expected persistence» получил ПРОИЗВОДИТЕЛЯ: мера поднята у мёртвой сессии, а население носителя есть ЛЕНТА, не одна запись | Accepted | [ADR-1176](ADR-1176-expected-persistence-34-poluchil-proizvoditelya.md) |
 | ADR-1177 | ADR-1177 — ось «из какого дерева взяты ЧИСЛА» спрашивала ОДНУ дверь из трёх, и 19 из 19 пометок «НЕ ИЗМЕРЕНО» были о её собственном вопросе | Accepted | [ADR-1177](ADR-1177-numbers-tree-axis-asks-every-door.md) |
+| ADR-1178 | ADR-1178 — «предмет класса ПУСТ» был ответом об ОХВАТЕ, а охрана МЕСТА ЗОВА у входа не спрашивалась ни разу | Accepted | [ADR-1178](ADR-1178-named-data-dir-coverage-and-the-entry-call-site-guard.md) |
 
 ## Соглашения
 
