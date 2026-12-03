@@ -305,6 +305,7 @@
 | ADR-1174 | ADR-1174 — пункт §34 «Risk (до · после)» получил ПРОИЗВОДИТЕЛЯ: носитель пункта может быть ADVISORY-МОДУЛЕМ, а не полем записи решения | Accepted | [ADR-1174](ADR-1174-risk-do-posle-34-poluchil-proizvoditelya.md) |
 | ADR-1175 | ADR-1175 — пункт §34 «Confidence» получил ПРОИЗВОДИТЕЛЯ: носитель пункта бывает СЛОВОМ, и замкнутый словарь читается У ПРОИЗВОДИТЕЛЯ, а не копируется прибору | Accepted | [ADR-1175](ADR-1175-confidence-34-poluchil-proizvoditelya.md) |
 | ADR-1176 | ADR-1176 — пункт §34 «Expected persistence» получил ПРОИЗВОДИТЕЛЯ: мера поднята у мёртвой сессии, а население носителя есть ЛЕНТА, не одна запись | Accepted | [ADR-1176](ADR-1176-expected-persistence-34-poluchil-proizvoditelya.md) |
+| ADR-1177 | ADR-1177 — ось «из какого дерева взяты ЧИСЛА» спрашивала ОДНУ дверь из трёх, и 19 из 19 пометок «НЕ ИЗМЕРЕНО» были о её собственном вопросе | Accepted | [ADR-1177](ADR-1177-numbers-tree-axis-asks-every-door.md) |
 
 ## Соглашения
 

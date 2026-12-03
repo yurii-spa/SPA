@@ -237,18 +237,58 @@ class ThirdOutcomesAreDistinguishable(unittest.TestCase):
         # Класс ОПУСТЕЛ ⇒ падать ГРОМКО, а не скипать: «не измерено»,
         # выданное за «прошло», — ровно тот fail-OPEN, против которого написан
         # § «ЛИЧНОСТЬ ПРОЦЕССА» в `.claude/rules/deployment.md`.
-        doorless = sorted(n for n in ca.PROBES
-                          if "data_dir" not in ca.probe_tree_inputs(n))
+        # НАМЕРЕННАЯ ПРАВКА ОЖИДАНИЯ, инв. #16 (ADR-1177, цикл #1328).
+        # Здесь стояло `assertEqual(nt["state"], ca.NUMBERS_UNMEASURED)` — то
+        # есть тест закреплял ПОМЕТКУ как верную. Замер 2026-12-03 показал её
+        # ложной у 134 проб из 190: дверей к дереву ТРИ, `run_probe` проводит
+        # все три, а ось спрашивала одну. Теперь «нет ни одной двери» и «есть
+        # другая дверь» — РАЗНЫЕ исходы, и оба ИЗМЕРЕНЫ; остаток `unmeasured`
+        # достижим на незнакомом имени (сверяется ниже). Требование СТРОЖЕ
+        # прежнего: вместо одного слова на два состояния сверяются оба.
+        doorless = sorted(n for n in ca.PROBES if not ca.probe_tree_inputs(n))
         self.assertTrue(
             doorless,
-            "в реестре НЕ ОСТАЛОСЬ проб без двери `data_dir` — у этого теста "
-            "больше нет предмета. Это не повод его чинить: снять его вместе с "
-            "записью в журнал, иначе зелёный вердикт перестанет что-либо "
-            "значить")
+            "в реестре НЕ ОСТАЛОСЬ проб без единой двери к дереву — у этого "
+            "теста больше нет предмета. Это не повод его чинить: снять его "
+            "вместе с записью в журнал, иначе зелёный вердикт перестанет "
+            "что-либо значить")
         nt = ca.probe_numbers_tree(doorless[0], data_dir="/tmp/d")
-        self.assertEqual(nt["state"], ca.NUMBERS_UNMEASURED,
+        self.assertEqual(nt["state"], ca.NUMBERS_NO_DOOR,
                          f"образец {doorless[0]!r}")
+        self.assertIsNone(nt["root"], "подставленное дерево модуля объявило бы "
+                                      "строку собранной из ДВУХ деревьев")
         self.assertTrue(nt["reason"])
+
+    def test_a_probe_taking_the_tree_by_another_door_is_not_unmeasured(self):
+        """Обратная половина того же предмета (ADR-1177).
+
+        Образец берётся ЗАМЕРОМ реестра: проба, объявившая `repo_root` и НЕ
+        объявившая `data_dir`. Таких 67 из 190, и каждая получала «какое дерево
+        она прочтёт, измерить нечем» при НАЗВАННОМ вызывающим дереве.
+        """
+        other = sorted(n for n in ca.PROBES
+                       if "data_dir" not in ca.probe_tree_inputs(n)
+                       and ca.probe_tree_inputs(n))
+        self.assertTrue(other, "у этого теста больше нет предмета — снять его "
+                               "вместе с записью в журнал")
+        nt = ca.probe_numbers_tree(other[0], data_dir="/tmp/d",
+                                   repo_root="/tmp/tree")
+        self.assertEqual(nt["state"], ca.NUMBERS_OTHER_DOOR, f"образец {other[0]!r}")
+        self.assertEqual(nt["root"], "/tmp/tree")
+        self.assertIn("ВТОРОЙ вопрос", nt["reason"],
+                      "граница меры не названа: «дерево дошло» выдаётся за "
+                      "«числа прочитаны из него»")
+
+    def test_the_unmeasured_outcome_stays_reachable(self):
+        """Остаток обязан быть ДОСТИЖИМ, иначе исхода нет вовсе.
+
+        До ADR-1177 «имени нет в реестре» и «дверей у пробы нет» были
+        НЕОТЛИЧИМЫ: `probe_tree_inputs` отдаёт `()` на оба.
+        """
+        nt = ca.probe_numbers_tree("_adr1081_name_never_registered",
+                                   data_dir="/tmp/d", repo_root="/tmp/tree")
+        self.assertEqual(nt["state"], ca.NUMBERS_UNMEASURED, nt)
+        self.assertIn("не зарегистрирована", nt["reason"])
 
     def test_the_numbers_tree_of_a_probe_with_the_door(self):
         nt = ca.probe_numbers_tree("problem_absent", data_dir="/tmp/tree/data")
@@ -284,14 +324,35 @@ class AnUnmeasuredNumbersTreeDoesNotKillTheFinding(unittest.TestCase):
         self.addCleanup(ca.PROBES.pop, "_adr1081_no_door", None)
 
     def test_the_finding_survives_and_the_ignorance_is_named(self):
+        """НАМЕРЕННАЯ ПРАВКА ОЖИДАНИЯ, инв. #16 (ADR-1177, цикл #1328).
+
+        Здесь стояло `satisfied_but_open_tree_unmeasured == 1` и требование
+        слов «дерево ЧИСЕЛ НЕ ИЗМЕРЕНО». Оба утверждения стали ЛОЖНЫМИ после
+        замера: проба сцены (`lambda _a:`) не принимает НИ ОДНОЙ двери к
+        дереву, поэтому названное вызывающим дерево до неё не доходит ни одной
+        дорогой — и это ИЗМЕРЕНО, а не неизвестно. Прежняя фраза приглашала
+        починку, которой не существует: «дать пробе вход-дерево» (ровно та
+        ошибка, что уехала в заказ G1132 п. 6-бис про чужую пробу).
+
+        **Несущее утверждение класса сохранено дословно** — находка ADR-208
+        ОСТАЁТСЯ, и это сверяется ниже тремя строками, а не одной. Требование
+        СТРОЖЕ прежнего: вместо «названо хоть что-нибудь» сверяется, что
+        напечатано ИМЕННО то состояние, которое измерено, и что ложной причины
+        в выводе НЕТ.
+        """
         res = ca.audit(str(self.tracker), data_dir=str(self.tmp / "data"),
                        origin_readthrough=False)
-        self.assertEqual(res["counts"]["satisfied_but_open_tree_unmeasured"], 1)
+        self.assertEqual(res["counts"]["satisfied_but_open"], 1)
+        self.assertEqual(res["counts"]["satisfied_but_open_no_door"], 1)
         self.assertEqual(res["counts"]["satisfied_but_open_split"], 0)
+        self.assertEqual(res["counts"]["satisfied_but_open_tree_unmeasured"], 0)
         text = "\n".join(ca.report_lines(res))
         self.assertIn("🟩", text, "находка ADR-208 снята под видом усиления")
-        self.assertIn("дерево ЧИСЕЛ НЕ ИЗМЕРЕНО", text,
-                      "незнание не названо — молчание неотличимо от ответа")
+        self.assertIn("дверей к дереву у пробы НЕТ", text,
+                      "состояние не названо — молчание неотличимо от ответа")
+        self.assertNotIn("дерево ЧИСЕЛ НЕ ИЗМЕРЕНО", text,
+                         "напечатана ЛОЖНАЯ причина: чинить объявлением входа "
+                         "здесь нечего")
 
     def test_the_exit_code_still_calls_it_a_finding(self):
         rc = ca.main(["--tracker-dir", str(self.tracker),

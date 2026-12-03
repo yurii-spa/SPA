@@ -27847,7 +27847,243 @@ def _probe_cow_clone_asks_one_door(
     return SATISFIED, f"{line} || {shown}"
 
 
+#: Сцены пробы ADR-1177 — по одной на каждое СОСТОЯНИЕ оси «какое дерево дошло».
+#: Каждая несёт `doors` (что объявляет проба сцены), `given` (что НАЗВАЛ
+#: вызывающий) и `want` (ожидаемое состояние). Перечень — ДАННЫЕ, а не ветки:
+#: ветка на каждую сцену расходится с соседней молча.
+_NUMBERS_AXIS_SCENES = (
+    # Предмет аварии: дверь ОДНА из трёх, и `repo_root` оси был невидим.
+    {"key": "repo_root_named", "doors": ("repo_root",), "given": ("repo_root",),
+     "want": "other_door", "root": "scene"},
+    # Обратная половина: та же проба, вызывающий дерева НЕ НАЗВАЛ.
+    {"key": "repo_root_not_named", "doors": ("repo_root",), "given": (),
+     "want": "module_tree", "root": "module"},
+    # Дверей нет вовсе ⇒ названное дерево НЕ ДОХОДИТ, и корня у ответа НЕТ.
+    # Подставь здесь дерево модуля — и строка объявилась бы собранной из ДВУХ
+    # деревьев всякий раз, когда шаг зовут из worktree с чужим трекером, то
+    # есть основной предмет ADR-208 снялся бы под видом усиления.
+    {"key": "no_doors", "doors": (), "given": ("repo_root", "data_dir"),
+     "want": "no_door", "root": None},
+    # Приоритет: объявлены ОБЕ двери, названы ОБЕ ⇒ прямая (`data_dir`) сильнее.
+    {"key": "both_doors_named", "doors": ("repo_root", "data_dir"),
+     "given": ("repo_root", "data_dir"), "want": "named", "root": "scene"},
+    # Косвенная дверь трекера тоже дверь.
+    {"key": "tracker_named", "doors": ("tracker_dir",), "given": ("tracker_dir",),
+     "want": "other_door", "root": "scene"},
+    # Остаток `unmeasured` ДОСТИЖИМ и назван: имени нет в реестре.
+    {"key": "unregistered", "doors": None, "given": ("repo_root", "data_dir"),
+     "want": "unmeasured", "root": None},
+)
+
+
+def _probe_numbers_tree_axis_asks_every_tree_door(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ось «дерево ЧИСЕЛ» спрашивает ВСЕ объявленные двери (ADR-1177).
+
+    Предмет — ответ прибора о СВОЁМ вопросе. Дверей к дереву три
+    (:data:`PROBE_TREE_INPUTS`), `run_probe` проводит все три, а
+    :func:`probe_numbers_tree` до ADR-1177 спрашивала одну (`data_dir`) и на
+    «двери нет» печатала «какое дерево она прочтёт, измерить нечем». Замер
+    2026-12-03 на живом шаге 0-офис: открытых строк 78, помечено `НЕ ИЗМЕРЕНО`
+    **19**, и из 18 проб под пометкой **11 принимают `repo_root`** (названный
+    вызывающим), а **7 не принимают ни одной двери**. По реестру целиком: из
+    **190** проб пометка была ложной у **134**.
+
+    **Цена пометки ИЗМЕРЕНА.** Заказ G1132 п. 6-бис велел следующему циклу
+    «сначала дать пробе вход-дерево» про `reserve_names_what_it_cannot_save`, у
+    которой вход-дерево (`repo_root`) УЖЕ ЕСТЬ. То есть ложный ответ приглашал
+    дописать пробе объявление входа, которого она не использует, — ЛОЖНОЕ
+    объявление (`.claude/rules/deployment.md`, «половина инъекции»).
+
+    **Меряется ИСХОД значением, подстрокой проба не проходит** (ADR-333): она
+    зовёт настоящую ось НАЗВАННОГО дерева на СЦЕНАХ и сверяет ВЕРДИКТЫ и
+    КОРНИ, а не текст причины.
+
+    **Контроль двусторонний, и сцен шесть — по одной на состояние.** Та же
+    проба сцены при НАЗВАННОМ `repo_root` обязана дать «дерево названо», а при
+    НЕНАЗВАННОМ — «дерево МОДУЛЯ»; иначе ось отвечала бы одним словом на два
+    разных вопроса, и сцена её не различала бы ПО ПОСТРОЕНИЮ. Отдельная сцена
+    держит ПРИОРИТЕТ дверей (объявлены обе, названы обе ⇒ сильнее прямая): без
+    неё мутант «брать первую дверь из `PROBE_TREE_INPUTS`» выживает, и это не
+    умозрение — именно так была набрана первая редакция, и замер дал `named` 31
+    вместо 56.
+
+    **Остаток `unmeasured` обязан быть ДОСТИЖИМ.** Сцена `unregistered` требует
+    его на незнакомом имени: ось, у которой этого исхода нет вовсе, отвечала бы
+    «дерево известно» на опечатку в объявлении критерия. До ADR-1177 «имени нет
+    в реестре» и «дверей у пробы нет» были НЕОТЛИЧИМЫ — :func:`probe_tree_inputs`
+    отдаёт `()` на оба.
+
+    **Печать сверяется отдельно** (:func:`row_tree_caveat`): строка с вердиктом
+    `unmeasured` печатала оговорку из словаря, которого ей никто не заполнял, —
+    замер #1328 дал СЕМЬ строк «[дерево ЧИСЕЛ НЕ ИЗМЕРЕНО: None]», где `None` и
+    есть вся причина, причём у одной из них соседнее предложение той же строки
+    говорило «каталог чисел … НАЗВАН входом `--data-dir`».
+
+    **Сцены идут в ОТДЕЛЬНОМ процессе** с `sys.path` названного дерева: сцена
+    дописывает пробу в реестр, а подмена, пережившая сцену, — дефект даже
+    когда она зелена (`.claude/rules/deployment.md`, § «СОСЕД ПО ПРОЦЕССУ»).
+    Отдельный процесс закрывает это по построению, а не обещанием вернуть.
+
+    **Третий исход различим** (инв. #17): дерева нет · модуль не ввозится ·
+    дочерний процесс не ответил · ответ не разбирается — каждый свой
+    `unmeasured` с НАЗВАННОЙ причиной, и ни один не выдаётся за «чисто».
+
+    Чего проба НЕ меряет, и это сказано вслух: **прочтёт ли проба ЧИСЛА из
+    дошедшего дерева**. Это второй вопрос, он требует графа зовов, и строгая
+    форма («ни одного неразрешённого зова в поверхности и одном хопе») даёт
+    предмет 0 из 190, то есть пуста ПО ПОСТРОЕНИЮ. Ось отвечает на разрешимое
+    и называет границу.
+
+    Дерево — ВХОД (`repo_root`). Живое `data/` не читается и не пишется.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ОДНА ось, пофайловой формы у него нет")
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = os.path.abspath(repo_root or REPO_ROOT)
+    target = os.path.join(root, "spa_core", "monitoring", "card_acceptance.py")
+    if not os.path.isfile(target):
+        return UNMEASURED, f"оси нет в названном дереве: {target} отсутствует"
+
+    runner = r'''
+import inspect, json, os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from spa_core.monitoring import card_acceptance as ca
+scenes = json.loads(sys.argv[2])
+scene_root = tempfile.mkdtemp(prefix="numbers_axis_")
+out = {"module_root": ca.REPO_ROOT, "scene_root": scene_root, "scenes": {}}
+given_paths = {"repo_root": scene_root,
+               "data_dir": os.path.join(scene_root, "data"),
+               "tracker_dir": os.path.join(scene_root, "nimbalyst-local", "tracker")}
+for i, sc in enumerate(scenes):
+    if sc["doors"] is None:
+        name = "scene_probe_not_registered_%d" % i
+    else:
+        name = "scene_probe_%d" % i
+        doors = ", ".join("%s=None" % d for d in sc["doors"])
+        ns = {"S": ca.SATISFIED}
+        exec("def f(arg, *, %s):\n    return S, 'сцена'" % doors
+             if doors else "def f(arg):\n    return S, 'сцена'", ns)
+        ca.PROBES[name] = ns["f"]
+    kw = {d: given_paths[d] for d in sc["given"]}
+    # Вход, которого у оси НЕТ, передавать нельзя: падение `TypeError`
+    # доложило бы «НЕ ИЗМЕРЕНО» там, где измерен ровно предмет — ось не
+    # спрашивает эту дверь. Отброшенные имена ПЕЧАТАЮТСЯ, иначе сужение
+    # вопроса стало бы молчаливым.
+    try:
+        _ok = set(inspect.signature(ca.probe_numbers_tree).parameters)
+    except (TypeError, ValueError):
+        _ok = set(kw)
+    dropped = sorted(set(kw) - _ok)
+    nt = ca.probe_numbers_tree(name, **{k: v for k, v in kw.items() if k in _ok})
+    if dropped:
+        nt = dict(nt)
+        nt["dropped_inputs"] = dropped
+    out["scenes"][sc["key"]] = {"state": nt.get("state"), "root": nt.get("root"),
+                                "door": nt.get("door"), "reason": nt.get("reason"),
+                                "dropped_inputs": nt.get("dropped_inputs") or []}
+# Печать оговорки у строки, чей вердикт НЕ `satisfied`: словарь заполнен ⇒
+# причина настоящая, а не слово `None`.
+if hasattr(ca, "row_tree_caveat"):
+    row_u = {"row_trees": ca.row_trees({"numbers_tree": {"state": "unmeasured"}},
+                                       statuses_root=scene_root)}
+    out["caveat_unmeasured"] = ca.row_tree_caveat(row_u)
+    out["caveat_empty_dict"] = ca.row_tree_caveat({})
+else:
+    # Единственной двери печати нет вовсе ⇒ оговорку набирают на месте, и
+    # ответить о ней нечем. Это НАХОДКА, а не «не измерено»: предмет и есть
+    # отсутствие двери.
+    out["caveat_door_absent"] = True
+out["priority_composition_matches"] = (
+    sorted(getattr(ca, "_DOOR_PRIORITY", ())) == sorted(ca.PROBE_TREE_INPUTS))
+print(json.dumps(out, ensure_ascii=False))
+'''
+    tmp = _tf.mkdtemp(prefix="numbers_axis_probe_")
+    try:
+        prog = os.path.join(tmp, "runner.py")
+        with open(prog, "w", encoding="utf-8") as fh:
+            fh.write(runner)
+        payload = json.dumps([{"key": s["key"], "doors": s["doors"],
+                               "given": list(s["given"])}
+                              for s in _NUMBERS_AXIS_SCENES], ensure_ascii=False)
+        try:
+            r = _sp.run([sys.executable, prog, root, payload],
+                        capture_output=True, text=True, timeout=180)
+        except (OSError, _sp.SubprocessError) as exc:
+            return UNMEASURED, f"дочерний процесс не запустился: {exc}"
+        if r.returncode != 0:
+            return UNMEASURED, (f"дочерний процесс ответил код {r.returncode}: "
+                                f"{(r.stderr or '').strip()[-220:]}")
+        try:
+            got = json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError) as exc:
+            return UNMEASURED, (f"ответ сцен не разбирается ({exc}); "
+                                f"stdout {(r.stdout or '')[:160]!r}")
+    finally:
+        import shutil as _shutil
+        _shutil.rmtree(tmp, ignore_errors=True)
+
+    want_root = {"scene": got.get("scene_root"), "module": got.get("module_root"),
+                 None: None}
+    bad = []
+    for sc in _NUMBERS_AXIS_SCENES:
+        seen = (got.get("scenes") or {}).get(sc["key"])
+        if seen is None:
+            bad.append(f"{sc['key']}: сцена не отвечена вовсе")
+            continue
+        if seen.get("dropped_inputs"):
+            # Ось СУЗИЛА вопрос сцены: входы, которые вызывающий назвал, до неё
+            # не доходят ПО ПОДПИСИ. Это и есть предмет ADR-1177, и он обязан
+            # читаться находкой, а не «не измерено»: измерено ровно то, что ось
+            # этих дверей не спрашивает.
+            bad.append(f"{sc['key']}: ось не принимает входов "
+                       f"{seen['dropped_inputs']} — названные двери до неё не "
+                       f"доходят ПО ПОДПИСИ")
+            continue
+        if seen.get("state") != sc["want"]:
+            bad.append(f"{sc['key']}: состояние {seen.get('state')!r} вместо "
+                       f"{sc['want']!r}")
+            continue
+        expect = want_root[sc["root"]]
+        if sc["root"] == "scene" and sc["key"] == "both_doors_named":
+            # `data_dir` указывает на `<дерево>/data`, и ось обязана поднять его
+            # на уровень — иначе «дерево» было бы каталогом чисел.
+            expect = got.get("scene_root")
+        if seen.get("root") != expect:
+            bad.append(f"{sc['key']}: корень {seen.get('root')!r} вместо "
+                       f"{expect!r}")
+    if got.get("caveat_door_absent"):
+        bad.append("печать: единственной двери `row_tree_caveat` нет — оговорку "
+                   "набирают на месте, и исход печати с именем исхода не сверен")
+    if got.get("caveat_unmeasured") and "None" in got["caveat_unmeasured"]:
+        bad.append("печать: оговорка НЕ ИЗМЕРЕНО несёт слово `None` вместо причины")
+    if "None" in (got.get("caveat_empty_dict") or ""):
+        bad.append("печать: оговорка пустой строки несёт слово `None`")
+    if not got.get("priority_composition_matches"):
+        bad.append("порядок дверей разошёлся по СОСТАВУ с `PROBE_TREE_INPUTS` — "
+                   "новая дверь осталась бы неразрешимой молча")
+    shown = (f"сцен {len(_NUMBERS_AXIS_SCENES)} (по одной на состояние оси), "
+             f"дерево {root} (НАЗВАНО входом), сцены в ОТДЕЛЬНОМ процессе")
+    if bad:
+        return NOT_SATISFIED, ("ось спрашивает НЕ все двери либо печатает не свой "
+                               "исход: " + "; ".join(bad[:6]) + f" || {shown}")
+    return SATISFIED, (
+        "ось спрашивает ВСЕ объявленные двери и различает ПЯТЬ состояний: "
+        "дерево названо `data_dir` · названо другой дверью · дверь есть и не "
+        "названа (дерево МОДУЛЯ) · дверей НЕТ (названное дерево не доходит ни "
+        "одной дорогой — ИЗМЕРЕНО, и корня у ответа нет намеренно) · назвать "
+        "нечем (остаток ДОСТИЖИМ на незнакомом имени). Оговорка строки "
+        f"несёт причину, а не слово `None` || {shown}. ВТОРОЙ вопрос — прочтёт "
+        "ли проба ЧИСЛА из дошедшего дерева — этой осью НЕ ИЗМЕРЕН и нулём не "
+        "считается")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "numbers_tree_axis_asks_every_tree_door":
+        _probe_numbers_tree_axis_asks_every_tree_door,
     "cow_clone_asks_one_door": _probe_cow_clone_asks_one_door,
     "owner_report_reason_reaches_the_owner":
         _probe_owner_report_reason_reaches_the_owner,
@@ -28832,11 +29068,16 @@ def audit(tracker_dir: str | None = None, *, data_dir: str | None = None,
                                 if name in local_names else None),
                 # Цена ЭТОЙ пробы в секундах, либо None — «не запускали».
                 "seconds": seconds,
-                # Дерево, из которого взяты ЧИСЛА критерия (ADR-1081). Три
-                # исхода, и ни один из них не «ноль»: строка, не назвавшая свой
+                # Дерево, из которого взяты ЧИСЛА критерия (ADR-1081). Исходов
+                # ПЯТЬ, и ни один из них не «ноль»: строка, не назвавшая свой
                 # второй носитель, читается как собранная из одного дерева.
+                # Двери спрашиваются ВСЕ ТРИ, те же, что проводит `run_probe`
+                # выше (ADR-1177): спросить одну и назвать ответ «не измерено»
+                # значило бы доложить о СВОЁМ вопросе, а не о проводке.
                 "numbers_tree": probe_numbers_tree(spec.split(":", 1)[0],
-                                                   data_dir=data_dir),
+                                                   data_dir=data_dir,
+                                                   repo_root=repo_root,
+                                                   tracker_dir=tracker_dir),
             })
     counts = {
         "declared": len(rows),
@@ -28857,7 +29098,9 @@ def audit(tracker_dir: str | None = None, *, data_dir: str | None = None,
     # запускали, и её дерево чисел никто не читал.
     _open_rows = [r for r in rows if r.get("open")]
     for _state, _key in ((NUMBERS_NAMED, "numbers_named"),
+                         (NUMBERS_OTHER_DOOR, "numbers_other_door"),
                          (NUMBERS_MODULE, "numbers_module"),
+                         (NUMBERS_NO_DOOR, "numbers_no_door"),
                          (NUMBERS_UNMEASURED, "numbers_unmeasured")):
         counts[_key] = sum(1 for r in _open_rows
                            if (r.get("numbers_tree") or {}).get("state") == _state)
@@ -28870,16 +29113,32 @@ def audit(tracker_dir: str | None = None, *, data_dir: str | None = None,
     # `satisfied_but_open` остаётся ИТОГОМ и ничего не теряет — делится он, а не
     # заменяется, иначе «находок стало меньше» читалось бы как улучшение.
     _statuses_root = (result["trees"] or {}).get("statuses")
-    _tally = {ROW_SAME: 0, ROW_SPLIT: 0, ROW_UNMEASURED: 0}
+    _tally = {ROW_SAME: 0, ROW_SPLIT: 0, ROW_UNMEASURED: 0, ROW_NO_DOOR: 0}
     for r in _open_rows:
-        if r.get("verdict") != SATISFIED:
-            continue
+        # Поле заполняется у КАЖДОЙ открытой строки, а не только у находки
+        # (ADR-1177). Прежде его писали лишь для `satisfied`, а ПЕЧАТАЛИ и в
+        # ветке `unmeasured` — и та читала отсутствующий словарь: замер #1328 на
+        # живом шаге 0-офис дал СЕМЬ строк «[дерево ЧИСЕЛ НЕ ИЗМЕРЕНО: None]»,
+        # где `None` и есть вся причина. У одной из них деталь той же строки
+        # говорила «каталог чисел … (НАЗВАН входом `--data-dir`)», то есть
+        # оговорка спорила с соседним предложением о том же дереве. Это ровно
+        # тот дефект, который ветка #1252 чинила: «причина ЛЕЖАЛА и была
+        # верна — её просто никто не печатал», только теперь причина не лежала
+        # вовсе, а печаталось её отсутствие.
         rt = row_trees(r, statuses_root=_statuses_root)
         r["row_trees"] = rt
+        # Знаменатель счётчиков — НАХОДКИ, и он не меняется: делится ось, а не
+        # население (иначе «находок стало больше» читалось бы как ухудшение).
+        if r.get("verdict") != SATISFIED:
+            continue
         _tally[rt["state"]] = _tally.get(rt["state"], 0) + 1
     counts["satisfied_but_open_one_tree"] = _tally[ROW_SAME]
     counts["satisfied_but_open_split"] = _tally[ROW_SPLIT]
     counts["satisfied_but_open_tree_unmeasured"] = _tally[ROW_UNMEASURED]
+    # Четвёртое слагаемое НАЗВАНО отдельно (ADR-1177): «дверей нет» и «назвать
+    # нечем» требуют РАЗНОГО действия — у первой чинить нечего, у второй чинить
+    # есть что, — и одно число на оба состояния отправило бы читателя не туда.
+    counts["satisfied_but_open_no_door"] = _tally[ROW_NO_DOOR]
     return result
 
 
@@ -28963,10 +29222,49 @@ def probe_price_lines(result: dict) -> list[str]:
 # здесь носителей ДВА в ОДНОЙ строке, и вопрос поэтому другой — не «о чьём
 # дереве вердикт», а «из скольких деревьев он собран».
 
+# ── ДВЕРЕЙ К ДЕРЕВУ ТРИ, А ОСЬ СПРАШИВАЛА ОДНУ (ADR-1177) ───────────────────
+# Первая редакция оси (выше) задавала вопрос ОДНОЙ двери — `data_dir`, — и на
+# «двери нет» отвечала `unmeasured` с причиной «какое дерево она прочтёт,
+# измерить нечем». Но дверей к дереву в реестре ТРИ
+# (:data:`PROBE_TREE_INPUTS`), `run_probe` проводит ВСЕ ТРИ, а `audit` звал ось
+# ровно с одной. Замер 2026-12-03 (цикл #1328, прод-трекер, живой прогон шага
+# 0-офис): открытых строк **78**, помечено `НЕ ИЗМЕРЕНО` **19**, и из 18
+# различных проб под этой пометкой **11 принимают `repo_root`** (который
+# вызывающий НАЗВАЛ), а **7 не принимают ни одной двери** — то есть читать
+# могут ТОЛЬКО дерево модуля. Генеральная совокупность того же: из **190**
+# проб реестра `data_dir` объявляют 56, а остальные **134** распадаются на
+# `repo_root`/`tracker_dir` (**67**) и «ни одной двери» (**67**) — пометка была
+# ложной у всех 134, а не у семи.
+#
+# Цена пометки ИЗМЕРЕНА и не риторическая: заказ G1132 п. 6-бис велел следующему
+# циклу «сначала дать пробе вход-дерево, потом судить критерий» — про
+# `reserve_names_what_it_cannot_save`, у которой вход-дерево (`repo_root`) УЖЕ
+# ЕСТЬ и вызывающий его уже называет. То есть ложная пометка приглашала
+# ЕДИНСТВЕННОЕ запрещённое действие: дописать пробе объявление входа, которого
+# она не использует, — ЛОЖНОЕ объявление (`.claude/rules/deployment.md`,
+# «половина инъекции»).
+#
+# «Проба не читает ЧИСЕЛ ВОВСЕ» этой осью НЕ утверждается и утверждаться не
+# может: достижимость чтения из байтов пробы потребовала бы графа зовов (замер
+# #1328: строгая форма «ни одного неразрешённого зова» даёт предмет **0 из
+# 190** — то есть пуста ПО ПОСТРОЕНИЮ, а подстановка «читает» вернула бы
+# прежнюю ложь). Ось отвечает на вопрос, который РАЗРЕШИМ по подписи: **какое
+# дерево до пробы ДОХОДИТ**. Что она из него прочтёт — ВТОРОЙ вопрос, и он
+# назван вслух в причине каждого исхода.
+
 #: Из какого дерева проба возьмёт ЧИСЛА критерия.
-NUMBERS_NAMED = "named"            # вызывающий НАЗВАЛ дерево, и проба принимает его входом
-NUMBERS_MODULE = "module_tree"     # вход принимается, но не назван ⇒ читается дерево МОДУЛЯ
-NUMBERS_UNMEASURED = "unmeasured"  # двери `data_dir` у пробы НЕТ ⇒ какое дерево она прочтёт, НЕ ИЗМЕРЕНО
+NUMBERS_NAMED = "named"            # вызывающий НАЗВАЛ дерево дверью `data_dir`
+NUMBERS_OTHER_DOOR = "other_door"  # `data_dir` нет, но вызывающий НАЗВАЛ дерево ДРУГОЙ дверью
+NUMBERS_MODULE = "module_tree"     # дверь есть, но не названа ⇒ читается дерево МОДУЛЯ
+NUMBERS_NO_DOOR = "no_door"        # дверей к дереву у пробы НЕТ ⇒ названное дерево до неё НЕ ДОХОДИТ (а что читает — второй вопрос)
+NUMBERS_UNMEASURED = "unmeasured"  # спросить нечем: проба не зарегистрирована · подпись не читается · путь не резолвится
+
+#: Исходы, при которых дерево НАЗВАНО (и значит участвует в наборе деревьев
+#: раздела). Перечень ОДИН: разойдись он с перечнем состояний — и ось считала бы
+#: своим членом то, чего в множестве нет, либо теряла бы названное дерево молча.
+#: :data:`NUMBERS_NO_DOOR` сюда НЕ входит: у него корня нет, и записать его в
+#: набор значило бы выдумать член множества.
+NUMBERS_MEASURED_STATES = (NUMBERS_NAMED, NUMBERS_OTHER_DOOR, NUMBERS_MODULE)
 
 #: Сколько деревьев участвует в разделе.
 TREES_SAME = "same"
@@ -28984,40 +29282,137 @@ def _root_of(path: str | None) -> str | None:
         return None
 
 
-def probe_numbers_tree(name: str, *, data_dir: str | None = None) -> dict:
-    """Из какого дерева проба `name` возьмёт ЧИСЛА критерия. Три исхода (инв. #17).
+#: Как дверь к дереву превращается в САМО дерево. `data_dir` указывает на
+#: `<дерево>/data`, поэтому его надо поднять на уровень; `tracker_dir` — на
+#: `<дерево>/nimbalyst-local/tracker`, то есть на два; `repo_root` и есть дерево.
+#: Таблица существует затем, чтобы подъём не был набран в каждой ветке заново:
+#: одно значение, набранное дважды, расходится молча.
+#: Порядок разрешения дверей — от самой УЗКОЙ к самой широкой, и он объявлен
+#: ОТДЕЛЬНО от :data:`PROBE_TREE_INPUTS`. Взять порядок у той таблицы было бы
+#: ошибкой на 25 пробах: она начинается с `repo_root`, и проба, объявившая ОБЕ
+#: двери, получала бы «названо косвенно» при названном прямо каталоге чисел —
+#: то есть ответ слабее имеющегося наблюдения (замер #1328: `named` 31 вместо
+#: 56). Перечень сверяется с :data:`PROBE_TREE_INPUTS` по СОСТАВУ сторожем,
+#: чтобы новая дверь не осталась неразрешимой молча.
+_DOOR_PRIORITY = ("data_dir", "repo_root", "tracker_dir")
 
-    Возврат — `{"state", "root", "reason"}`; `state` одно из :data:`NUMBERS_NAMED`,
-    :data:`NUMBERS_MODULE`, :data:`NUMBERS_UNMEASURED`.
+_DOOR_TO_ROOT = {
+    "data_dir": _root_of,
+    "repo_root": lambda p: (os.path.abspath(str(p)) if p and str(p).strip() else None),
+    "tracker_dir": lambda p: (_repo_root_for(str(p))
+                              if p and str(p).strip() else None),
+}
+
+
+def probe_numbers_tree(name: str, *, data_dir: str | None = None,
+                       repo_root: str | None = None,
+                       tracker_dir: str | None = None) -> dict:
+    """Какое дерево ДОХОДИТ до пробы `name`. Пять исходов (инв. #17).
+
+    Возврат — `{"state", "root", "reason", "door"}`; `state` одно из
+    :data:`NUMBERS_NAMED`, :data:`NUMBERS_OTHER_DOOR`, :data:`NUMBERS_MODULE`,
+    :data:`NUMBERS_NO_DOOR`, :data:`NUMBERS_UNMEASURED`. `door` — ИМЯ двери,
+    которой дерево дошло (пусто, если не дошло ни одной): счётчик без имени
+    двери не даёт перемерить ответ.
 
     Умолчание здесь НЕ подставляется догадкой: «вызывающий не назвал дерево» и
     «у пробы нет двери к числам» — РАЗНЫЕ состояния, и склеить их значило бы
     объявить измеренным то, чего никто не мерил. Урок мутации M10 цикла #1226
     дословно об этом: подстановка дерева ПРИБОРА неотличима от правды, пока
     дерево одно, и выживает именно на этом.
+
+    **Спрашиваются ВСЕ ТРИ двери, а не одна (ADR-1177).** Порядок разрешения —
+    от самой узкой двери к самой широкой, и он не вкус: `data_dir` указывает на
+    каталог ЧИСЕЛ прямо, поэтому у него приоритет; `repo_root` и `tracker_dir`
+    несут дерево целиком, то есть называют его КОСВЕННО, и ответ о них обязан
+    это сказать (:data:`NUMBERS_OTHER_DOOR`), а не выдавать себя за прямое
+    наблюдение чисел.
+
+    **Чего ось НЕ утверждает, и это сказано вслух.** Что проба из дошедшего
+    дерева прочтёт ЧИСЛА — ВТОРОЙ вопрос, и он НЕ ИЗМЕРЕН: достижимость чтения
+    из байтов пробы требует графа зовов, а строгая форма «ни одного
+    неразрешённого зова» даёт предмет 0 из 190 (замер #1328), то есть пуста по
+    построению. Поэтому ось отвечает на то, что РАЗРЕШИМО по подписи, и
+    называет границу; подстановка «читает» вернула бы ложь ADR-1081, а
+    подстановка «не читает» — её зеркало.
+
+    **`unmeasured` остаётся и перестаёт быть умолчанием.** Теперь он достаётся
+    ровно трём состояниям: проба не зарегистрирована (ничьей подписи нет) ·
+    подпись не читается · названный путь не резолвится. Первое до ADR-1177 было
+    НЕОТЛИЧИМО от «дверей нет»: :func:`probe_tree_inputs` отдаёт `()` и на
+    незнакомое имя, и на пробу без дверей, и склейка жила на уровень ниже самой
+    оси.
     """
     name = (name or "").strip()
+    if PROBES.get(name) is None:
+        # «Имени нет в реестре» и «дверей у пробы нет» — РАЗНЫЕ состояния, и
+        # ниже (`probe_tree_inputs`) они оба отдают `()`. Спрашивать реестр
+        # обязан вызывающий: иначе опечатка в объявлении критерия выглядела бы
+        # как честная проба без дверей.
+        return {"state": NUMBERS_UNMEASURED, "root": None, "door": "",
+                "reason": f"проба {name!r} не зарегистрирована — чьё дерево "
+                          f"спрашивать, назвать нечем"}
+    try:
+        inspect.signature(PROBES[name])
+    except (TypeError, ValueError) as exc:
+        return {"state": NUMBERS_UNMEASURED, "root": None, "door": "",
+                "reason": f"подпись пробы {name!r} не читается ({exc}) — какие "
+                          f"двери у неё есть, измерить нечем"}
     accepted = probe_tree_inputs(name)
-    if "data_dir" not in accepted:
-        return {"state": NUMBERS_UNMEASURED, "root": None,
-                "reason": f"проба {name!r} не объявляет `data_dir` входом — какое "
-                          f"дерево она прочтёт, измерить нечем"}
-    if data_dir and str(data_dir).strip():
-        root = _root_of(data_dir)
+    offered = {"data_dir": data_dir, "repo_root": repo_root,
+               "tracker_dir": tracker_dir}
+    if not accepted:
+        # Корня здесь НЕТ намеренно, и это несущая половина (урок ADR-1081).
+        # Подставить `REPO_ROOT` значило бы объявить такую строку собранной из
+        # ДВУХ деревьев всякий раз, когда шаг зовут из worktree с чужим
+        # трекером, — то есть снять основной предмет ADR-208 (открытая карточка
+        # с выполненным критерием) под видом усиления. Проба БЕЗ дверей читает
+        # дерево модуля ЛИБО не читает ничего (структурная сверка), и это
+        # ВТОРОЙ вопрос; измерено же ровно то, что названное вызывающим дерево
+        # до неё НЕ ДОХОДИТ НИ ОДНОЙ ДОРОГОЙ, а значит разойтись по двум
+        # деревьям его вина не может.
+        return {"state": NUMBERS_NO_DOOR, "root": None, "door": "",
+                "reason": "проба не принимает ни одной двери к дереву "
+                          "(`data_dir` · `repo_root` · `tracker_dir`) — "
+                          "НАЗВАННОЕ дерево до неё не доходит ни одной дорогой, "
+                          "поэтому вердикт из ДВУХ деревьев собраться не мог. "
+                          "Читает ли она дерево МОДУЛЯ или не читает ничего — "
+                          "ВТОРОЙ вопрос, и он НЕ ИЗМЕРЕН. Дописывать ей "
+                          "объявление входа НЕ НАДО: объявить вход и не "
+                          "использовать его — ЛОЖНОЕ объявление"}
+    for door in _DOOR_PRIORITY:
+        if door not in accepted:
+            continue
+        given = offered.get(door)
+        if not (given and str(given).strip()):
+            continue
+        root = _DOOR_TO_ROOT[door](given)
         if root is None:
-            return {"state": NUMBERS_UNMEASURED, "root": None,
-                    "reason": f"каталог чисел {data_dir!r} не резолвится — "
-                              f"дерево назвать нечем"}
-        return {"state": NUMBERS_NAMED, "root": root, "reason": ""}
+            return {"state": NUMBERS_UNMEASURED, "root": None, "door": door,
+                    "reason": f"дерево, названное дверью `{door}` ({given!r}), не "
+                              f"резолвится — назвать его нечем"}
+        if door == "data_dir":
+            return {"state": NUMBERS_NAMED, "root": root, "door": door,
+                    "reason": ""}
+        return {"state": NUMBERS_OTHER_DOOR, "root": root, "door": door,
+                "reason": f"дерево НАЗВАНО дверью `{door}` ({root}); читает ли "
+                          f"проба ЧИСЛА именно из него — ВТОРОЙ вопрос, и он "
+                          f"этой осью НЕ ИЗМЕРЕН"}
     return {"state": NUMBERS_MODULE, "root": REPO_ROOT,
-            "reason": "вызывающий дерево чисел НЕ НАЗВАЛ — проба читает дерево "
-                      "МОДУЛЯ (`REPO_ROOT`)"}
+            "door": "",
+            "reason": "вызывающий дерево НЕ НАЗВАЛ ни одной из объявленных "
+                      f"пробой дверей ({' · '.join(accepted)}) — проба читает "
+                      "дерево МОДУЛЯ (`REPO_ROOT`)"}
 
 
 #: Сколько деревьев участвует в ОДНОЙ строке раздела.
 ROW_SAME = "same"
 ROW_SPLIT = "split"
 ROW_UNMEASURED = "unmeasured"
+#: У пробы нет ни одной двери к дереву ⇒ НАЗВАННОЕ дерево до неё не доходит, и
+#: разойтись по двум деревьям вердикт не мог. Находка остаётся, и «не измерено»
+#: тут было бы ЛОЖЬЮ о причине: чинить объявлением входа нечего (ADR-1177).
+ROW_NO_DOOR = "no_door"
 
 
 def row_trees(row: dict, *, statuses_root: str | None) -> dict:
@@ -29042,26 +29437,46 @@ def row_trees(row: dict, *, statuses_root: str | None) -> dict:
 
     * `same` — дерево чисел ИЗМЕРЕНО и совпало с деревом статусов ⇒ находка;
     * `split` — ИЗМЕРЕНО и РАЗОШЛОСЬ ⇒ находки нет, печатается третий исход;
-    * `unmeasured` — дверь `data_dir` у пробы не объявлена, значит какое дерево
-      она прочла, не знает никто ⇒ находка остаётся, но НЕЗНАНИЕ НАЗВАНО прямо
-      в строке. Угадать здесь нельзя ни в одну сторону: «совпало» вернуло бы
-      молчаливую ложь, «разошлось» убило бы предмет ADR-208.
+    * `unmeasured` — дерево строки назвать нечем вовсе ⇒ находка остаётся, но
+      НЕЗНАНИЕ НАЗВАНО прямо в строке. Угадать здесь нельзя ни в одну сторону:
+      «совпало» вернуло бы молчаливую ложь, «разошлось» убило бы предмет
+      ADR-208.
+
+    **С ADR-1177 `unmeasured` перестал быть умолчанием для 134 проб из 190.**
+    Прежде он доставался каждой пробе без двери `data_dir`, и это был ответ о
+    СВОЁМ вопросе: двери к дереву три, `run_probe` проводит все три, а ось
+    спрашивала одну. Теперь дерево названо и для `repo_root`/`tracker_dir`
+    (:data:`NUMBERS_OTHER_DOOR`), и для пробы вовсе без дверей
+    (:data:`NUMBERS_NO_DOOR` — читать она может только дерево МОДУЛЯ).
+    Последствие намеренное и обеим сторонам видно: такая строка больше не
+    прячется за «не измерено», а честно уходит либо в находку (`same`), либо в
+    третий исход (`split`) — у пробы без дверей дерево МОДУЛЯ и дерево статусов
+    РАЗНЫЕ, когда шаг зовут из worktree с `--tracker-dir` прод-дерева, и это
+    ровно тот сбор вердикта из двух деревьев, ради которого написан ADR-1081.
     """
     nt = row.get("numbers_tree") or {}
     state, root = nt.get("state"), nt.get("root")
     if not statuses_root:
         return {"state": ROW_UNMEASURED,
                 "reason": "дерево СТАТУСОВ назвать нечем — сравнивать не с чем"}
+    if state == NUMBERS_NO_DOOR:
+        return {"state": ROW_NO_DOOR, "reason": nt.get("reason") or ""}
     if state == NUMBERS_UNMEASURED or not root:
         return {"state": ROW_UNMEASURED,
                 "reason": nt.get("reason") or "дерево ЧИСЕЛ назвать нечем"}
+    # Дерево, названное КОСВЕННОЙ дверью, в сравнение идёт — но оговорка о
+    # втором вопросе («прочтёт ли проба числа ИЗ него») едет со строкой, а не
+    # теряется: совпадение деревьев не есть наблюдение чисел.
+    _indirect = (f" [дерево названо дверью `{nt.get('door')}`; чтение чисел из "
+                 f"него этой осью НЕ ИЗМЕРЕНО]"
+                 if state == NUMBERS_OTHER_DOOR else "")
     try:
         same = os.path.realpath(root) == os.path.realpath(statuses_root)
     except (OSError, ValueError) as exc:
         return {"state": ROW_UNMEASURED,
                 "reason": f"пути деревьев не резолвятся ({exc})"}
     if same:
-        return {"state": ROW_SAME, "reason": ""}
+        return {"state": ROW_SAME, "reason": _indirect.strip()}
     tail = f" ({nt['reason']})" if nt.get("reason") else ""
     return {"state": ROW_SPLIT,
             "reason": (f"статусы из {statuses_root}, числа из {root}{tail} — "
@@ -29083,10 +29498,12 @@ def section_trees(result: dict) -> dict:
       открытой строки дерево чисел не измерено. Второе — не «чисто»: это значит,
       что о проводке раздела не известно ничего.
 
-    В набор деревьев входят только ИЗМЕРЕННЫЕ: дерево статусов и дерево чисел тех
-    строк, у которых дверь `data_dir` объявлена. Проба без такой двери в набор не
-    попадает ВОВСЕ — у неё дерево неизвестно, и записать его в набор значило бы
-    выдумать член множества.
+    В набор деревьев входят только ИЗМЕРЕННЫЕ (:data:`NUMBERS_MEASURED_STATES`):
+    дерево статусов и дерево тех строк, чьё дерево НАЗВАНО хоть одной дверью —
+    `data_dir`, `repo_root`, `tracker_dir` — либо выведено по отсутствию дверей
+    (дерево МОДУЛЯ). Строка, чьё дерево назвать нечем (`unmeasured`: имени нет в
+    реестре · подпись не читается · путь не резолвится), в набор не попадает
+    ВОВСЕ: записать её дерево значило бы выдумать член множества.
     """
     tracker_dir = result.get("tracker_dir")
     statuses = _repo_root_for(tracker_dir) if tracker_dir else None
@@ -29094,18 +29511,32 @@ def section_trees(result: dict) -> dict:
     known = []
     for r in rows:
         nt = r.get("numbers_tree") or {}
-        if nt.get("state") in (NUMBERS_NAMED, NUMBERS_MODULE) and nt.get("root"):
+        if nt.get("state") in NUMBERS_MEASURED_STATES and nt.get("root"):
             known.append(nt["root"])
     if not statuses:
         return {"state": TREES_UNMEASURED, "statuses": None, "numbers": None,
                 "roots": [], "reason": "каталог карточек не назван — дерево "
                                        "статусов назвать нечем"}
     if rows and not known:
+        # Разложение по ПРИЧИНЕ (ADR-1177): «дверей у пробы нет» и «назвать
+        # нечем» — разные состояния с одинаковым следствием для набора деревьев,
+        # и одно слово на оба отправило бы читателя чинить несуществующее.
+        _no_door = sum(1 for r in rows
+                       if (r.get("numbers_tree") or {}).get("state")
+                       == NUMBERS_NO_DOOR)
+        _blind = len(rows) - _no_door
+        _why = (f"дверей к дереву нет у {_no_door} (чинить нечего: названное "
+                f"дерево до пробы не доходит ни одной дорогой) · назвать дерево "
+                f"нечем у {_blind}")
+        # Фраза «НЕ ИЗВЕСТНО НИЧЕГО» едет ТОЛЬКО когда есть строка, чьё дерево
+        # назвать нечем. У строки без дверей известно ровно обратное — что
+        # названное дерево до пробы не доходит, — и объявить это незнанием
+        # значило бы вернуть ту же ложь о причине с другой стороны.
+        _tailless = " — о проводке раздела НЕ ИЗВЕСТНО НИЧЕГО" if _blind else ""
         return {"state": TREES_UNMEASURED, "statuses": statuses, "numbers": None,
                 "roots": [statuses],
-                "reason": f"ни у одной из {len(rows)} открытых строк дерево ЧИСЕЛ "
-                          f"не измерено (ни одна проба не объявляет `data_dir` "
-                          f"входом) — о проводке раздела НЕ ИЗВЕСТНО НИЧЕГО"}
+                "reason": f"ни одна из {len(rows)} открытых строк своего дерева в "
+                          f"набор не вносит: {_why}{_tailless}"}
     roots = []
     for cand in [statuses] + known:
         try:
@@ -29123,16 +29554,41 @@ def section_trees(result: dict) -> dict:
             "reason": f"деревьев в разделе {len(roots)}: " + " · ".join(roots)}
 
 
+def row_tree_caveat(row: dict) -> str:
+    """Оговорка о деревьях ЭТОЙ строки — ровно по её исходу, без подмены имён.
+
+    Единственная дверь печати: до ADR-1177 каждая не-`same` строка печаталась
+    словами «дерево ЧИСЕЛ НЕ ИЗМЕРЕНО», в том числе РАЗОШЕДШАЯСЯ — то есть
+    ИЗМЕРЕННАЯ. Имя исхода и напечатанное слово обязаны совпадать, иначе
+    читатель чинит не то: «не измерено» он идёт закрывать объявлением входа, а
+    «разошлось» — одним деревом.
+    """
+    rt = row.get("row_trees") or {}
+    state, reason = rt.get("state"), (rt.get("reason") or "")
+    if state == ROW_SAME:
+        return f" {reason}" if reason else ""
+    if state == ROW_SPLIT:
+        return f" [ДВА ДЕРЕВА: {reason}]"
+    if state == ROW_NO_DOOR:
+        return (" [дверей к дереву у пробы НЕТ: названное дерево до неё не "
+                "доходит, вердикт из двух деревьев собраться не мог; что она "
+                "читает — ВТОРОЙ вопрос, НЕ ИЗМЕРЕН]")
+    return f" [дерево ЧИСЕЛ НЕ ИЗМЕРЕНО: {reason}]"
+
+
 def section_tree_lines(result: dict) -> list[str]:
     """Строки раздела о ДЕРЕВЬЯХ. Печатаются ВСЕГДА — и на совпадении тоже."""
     t = result.get("trees") or {}
     state = t.get("state")
     c = result.get("counts") or {}
-    tail = (f" · у строк: дерево НАЗВАНО {c.get('numbers_named', 0)} · "
+    tail = (f" · у строк: дерево НАЗВАНО `data_dir` {c.get('numbers_named', 0)} · "
+            f"НАЗВАНО другой дверью {c.get('numbers_other_door', 0)} · "
             f"дерево МОДУЛЯ {c.get('numbers_module', 0)} · "
+            f"дверей НЕТ, дерево МОДУЛЯ {c.get('numbers_no_door', 0)} · "
             f"НЕ ИЗМЕРЕНО {c.get('numbers_unmeasured', 0)}"
             f" · находки: одно дерево {c.get('satisfied_but_open_one_tree', 0)} · "
             f"ДВА дерева {c.get('satisfied_but_open_split', 0)} · "
+            f"дверей к дереву нет {c.get('satisfied_but_open_no_door', 0)} · "
             f"дерево чисел не измерено {c.get('satisfied_but_open_tree_unmeasured', 0)}")
     if state == TREES_SAME:
         return [f"   деревья: статусы и числа из ОДНОГО дерева "
@@ -29246,8 +29702,7 @@ def report_lines(result: dict) -> list[str]:
                 # Находка остаётся. Если дерево чисел НЕ ИЗМЕРЕНО (проба не
                 # объявляет двери `data_dir`), незнание называется прямо в строке:
                 # глушить находку из-за него значило бы снять предмет ADR-208.
-                _caveat = ("" if _rt.get("state") == ROW_SAME
-                           else f" [дерево ЧИСЕЛ НЕ ИЗМЕРЕНО: {_rt.get('reason')}]")
+                _caveat = row_tree_caveat(r)
                 out.append(f"   🟩 КРИТЕРИЙ ВЫПОЛНЕН, а карточка открыта ({r['status']}): "
                            f"{r['card']}{where_from}{_caveat} — {r['detail']}. "
                            f"Перемерить и закрыть, а не делать заново")
@@ -29265,9 +29720,7 @@ def report_lines(result: dict) -> list[str]:
             # ЛЕЖАЛА и была верна — её просто никто не печатал: раздел
             # докладывал одно ЧИСЛО («НЕ ИЗМЕРЕНО 16»), а какие это 16, не
             # говорил нигде. Счётчик — не имя.
-            _rt = r.get("row_trees") or {}
-            _caveat = ("" if _rt.get("state") == ROW_SAME
-                       else f" [дерево ЧИСЕЛ НЕ ИЗМЕРЕНО: {_rt.get('reason')}]")
+            _caveat = row_tree_caveat(r)
             out.append(f"   [НЕ ИЗМЕРЕНО] {r['card']}{where_from}{_caveat}: "
                        f"{r['detail']}")
     return out
@@ -29294,7 +29747,15 @@ def main(argv=None) -> int:
     # Собранный из двух уходит в код 2 вместе с остальным «не измерено»: это
     # fail-CLOSED, а не ослабление — прежний код 1 утверждал о находке, которой
     # замер не видел.
-    if c.get("satisfied_but_open_one_tree") or c.get("satisfied_but_open_tree_unmeasured"):
+    # Четвёртое слагаемое (ADR-1177) входит в находки, и это НЕ расширение, а
+    # починка fail-OPEN: строка «дверей к дереву у пробы НЕТ» ПЕЧАТАЛАСЬ как
+    # 🟩-находка (её несущая половина — предмет ADR-208), а код возврата о ней
+    # молчал, потому что она не попадала ни в `one_tree`, ни в
+    # `tree_unmeasured`. Напечатанная находка при коде 0 тише красного теста,
+    # поэтому опаснее.
+    if (c.get("satisfied_but_open_one_tree")
+            or c.get("satisfied_but_open_no_door")
+            or c.get("satisfied_but_open_tree_unmeasured")):
         return 1
     if c["unmeasured"] or c.get("satisfied_but_open_split"):
         return 2
