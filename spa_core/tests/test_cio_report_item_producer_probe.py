@@ -183,7 +183,17 @@ def test_the_whole_contour_is_green_and_names_the_producer(tmp_path):
     assert row["carrier"] == "spa_core.analytics.owner_risk_and_reaction: risk_before_after"
     # Пары — ПО ДВЕ на каждую объявленную ось, и ни одной лишней.
     assert len(row["value"]) == 2 * len(ORR.RISK_AXES)
-    assert doc["items"]["tally"]["absent"] == 2, "ушёл только «Risk»; два пункта ещё absent"
+    # ⚠️ ИЗМЕНЕНО циклом #1326 (ADR-1175) С ОБОСНОВАНИЕМ, инв. #16 (а) — запись в
+    # `docs/journal/2026-W49.md`. Здесь стояло `== 2`, то есть ЧИСЛО СТАТУС-КВО:
+    # ADR-1175 дал производителя «Confidence», и ожидание стало ЛОЖНЫМ. Предмет
+    # проверки числом не был — он в том, что ушёл РОВНО этот пункт, а критерий свода
+    # (конъюнкция по 13) при этом НЕ объявлен выполненным. Ожидание теперь выводится
+    # из прибора, и тавтологию сторожит `assert absent`: сцена без ни одного пункта
+    # без производителя обнулила бы смысл проверки.
+    absent = [n for n, r in doc["items"]["items"].items() if r["kind"] == "absent"]
+    assert ITEM not in absent, absent
+    assert absent, "сцена не несёт ни одного пункта без производителя — проверка тавтологична"
+    assert doc["items"]["tally"]["absent"] == len(absent)
 
 
 def test_the_probe_is_satisfied_on_the_live_writer(tmp_path):

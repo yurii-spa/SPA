@@ -1,0 +1,129 @@
+{
+  "label": "ADR-1175 — пункт §34 «Confidence» получил ПРОИЗВОДИТЕЛЯ; носитель пункта бывает СЛОВОМ",
+  "tests": [
+    "spa_core/tests/test_owner_confidence.py",
+    "spa_core/tests/test_daily_report_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01_all_grounds_unmeasured_is_answered_with_a_word",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if len(unknown) == len(CONFIDENCE_GROUNDS):",
+      "new": "    if False:"
+    },
+    {
+      "name": "M02_a_scale_without_a_rule_falls_back_to_the_rosiest_word",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "        if flagged >= min_flagged and unknown >= min_unknown:\n            return word\n    return None",
+      "new": "        if flagged >= min_flagged and unknown >= min_unknown:\n            return word\n    return CONFIDENCE_WORDS[0]"
+    },
+    {
+      "name": "M03_an_unmeasured_ground_is_counted_as_clean",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "        elif state == UNKNOWN:\n            unknown.append(key)",
+      "new": "        elif state == UNKNOWN:\n            pass"
+    },
+    {
+      "name": "M04_the_scale_row_about_unmeasured_grounds_is_dropped",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    (\"MEDIUM\", 0, 1),   # не сработал ни один, но хоть один НЕ ИЗМЕРЕН",
+      "new": "    # строка шкалы снята мутацией"
+    },
+    {
+      "name": "M05_a_non_record_is_read_instead_of_refused",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if not isinstance(record, dict):\n        return {**base, \"kind\": _UNMEASURED,\n                \"reason\": \"записи решения нет — поводов не прочитать\"}",
+      "new": "    if False:\n        return {**base, \"kind\": _UNMEASURED,\n                \"reason\": \"записи решения нет — поводов не прочитать\"}"
+    },
+    {
+      "name": "M06_the_sides_outside_the_measure_are_silently_emptied",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "        \"not_measured\": list(NOT_MEASURED_SIDES),",
+      "new": "        \"not_measured\": [],"
+    },
+    {
+      "name": "M07_a_boolean_flag_is_read_as_a_count_of_warnings",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if not isinstance(count, int) or isinstance(count, bool):",
+      "new": "    if not isinstance(count, int):"
+    },
+    {
+      "name": "M08_a_gate_outside_yes_no_is_guessed_as_clean",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    return UNKNOWN, f\"гейт `target_fully_evidenced` не да/нет: {value!r}\"",
+      "new": "    return CLEAN, f\"гейт `target_fully_evidenced` не да/нет: {value!r}\""
+    },
+    {
+      "name": "M09_a_ground_without_a_reader_is_guessed_as_clean",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "            state, detail = UNKNOWN, \"повод объявлен, а читателя у него нет\"",
+      "new": "            state, detail = CLEAN, \"повод объявлен, а читателя у него нет\""
+    },
+    {
+      "name": "M10_a_non_list_of_unevidenced_rates_is_read_as_a_list",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if not isinstance(unevidenced, list):",
+      "new": "    if False:"
+    },
+    {
+      "name": "M11_a_missing_policy_verdict_is_read_instead_of_named",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if policy is None or \"approved\" not in policy:",
+      "new": "    if False:"
+    },
+    {
+      "name": "M12_any_cost_kind_counts_as_measured",
+      "file": "spa_core/analytics/owner_confidence.py",
+      "old": "    if kind == _MEASURED:\n        return CLEAN, \"стоимость перекладки ИЗМЕРЕНА\"",
+      "new": "    if kind is not None:\n        return CLEAN, \"стоимость перекладки ИЗМЕРЕНА\""
+    },
+    {
+      "name": "M13_the_prober_never_takes_the_word_branch",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "    if spec[\"value_kind\"] == \"word\":\n        value = doc.get(DERIVED_WORD)",
+      "new": "    if False:\n        value = doc.get(DERIVED_WORD)"
+    },
+    {
+      "name": "M14_a_word_outside_the_vocabulary_is_accepted",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if value not in vocabulary:",
+      "new": "        if False:"
+    },
+    {
+      "name": "M15_the_vocabulary_is_taken_from_a_second_copy_in_the_spec",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        vocabulary = getattr(module, attr_name, None) if attr_name else None",
+      "new": "        vocabulary = spec.get(\"vocabulary\")"
+    },
+    {
+      "name": "M16_a_missing_vocabulary_is_not_refused",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if not isinstance(vocabulary, (list, tuple)) or not vocabulary:\n            return unmeasured(f\"словарь словесного пункта не прочитан: у \"",
+      "new": "        if False:\n            return unmeasured(f\"словарь словесного пункта не прочитан: у \""
+    },
+    {
+      "name": "M17_the_writer_prints_a_word_the_producer_did_not_measure",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    if doc.get(\"kind\") != \"measured\":\n        return f\"НЕ ИЗМЕРЕНА: {doc.get('reason') or 'производитель причины не назвал'}\"",
+      "new": "    if False:\n        return f\"НЕ ИЗМЕРЕНА: {doc.get('reason') or 'производитель причины не назвал'}\""
+    },
+    {
+      "name": "M18_the_support_numbers_disappear_from_the_printed_line",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    return (f\"{doc.get('word')} — поводов сработало {len(doc.get('flagged') or ())}, \"\n            f\"НЕ ИЗМЕРЕНО {len(doc.get('unknown') or ())} из \"",
+      "new": "    return (f\"{doc.get('word')} (шкала АГЕНТСКАЯ)\")\n    return (f\"снято мутацией \"\n            f\"НЕ ИЗМЕРЕНО {len(doc.get('unknown') or ())} из \""
+    },
+    {
+      "name": "M19_the_writer_names_the_word_itself_instead_of_asking_the_door",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    return (f\"{doc.get('word')} — поводов сработало",
+      "new": "    return (f\"HIGH — поводов сработало"
+    },
+    {
+      "name": "M20_the_writer_lets_a_producer_failure_break_the_report",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "        doc = oc.confidence_of_the_day(rec)\n    except Exception as exc:  # noqa: BLE001\n        return f\"НЕ ИЗМЕРЕНА: производитель §34 отказал ({_type_name(exc)})\"",
+      "new": "        doc = oc.confidence_of_the_day(rec)\n    except ZeroDivisionError as exc:  # noqa: BLE001\n        return f\"НЕ ИЗМЕРЕНА: производитель §34 отказал ({_type_name(exc)})\""
+    }
+  ]
+}

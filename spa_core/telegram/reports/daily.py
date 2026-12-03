@@ -313,6 +313,43 @@ def _cio_risk_sides(rec: "dict | None") -> str:
             f"сторон риска ВНЕ замера {outside} (названы производителем)")
 
 
+def _cio_confidence(rec: "dict | None") -> str:
+    """Пункт §34 ``Confidence`` — СЛОВО из производителя, со своей опорой рядом.
+
+    Производитель — ``owner_confidence.confidence_of_the_day`` (ADVISORY: читает
+    запись решения, ничего не двигает). Отчёт здесь только ПЕЧАТАЕТ: собери слово
+    писатель сам — у вывода появилось бы второе место, и прибор §34 сверял бы
+    доходимость со ВТОРЫМ написанием одного ответа.
+
+    Рядом со словом печатаются ТРИ числа опоры — сработавших поводов, НЕ
+    ИЗМЕРЕННЫХ и сторон уверенности ВНЕ замера. Без них строку можно прочитать
+    как ответ об уверенности целиком, а она есть ответ о перечисленных поводах;
+    и «HIGH при двух неизмеренных поводах» обязано быть видно, а не угадываться.
+
+    Три исхода различимы (инв. #17): слово · НЕ ИЗМЕРЕНО с причиной САМОГО
+    производителя · ленты решений нет вовсе («нечем прочесть» ≠ «никто не
+    считает»).
+
+    Never raises: отчёт не вправе падать от чужого ввоза.
+    """
+    if rec is None:
+        return f"{_CIO_NO_PRODUCER} — ленты решений нет"
+    try:
+        from spa_core.analytics import owner_confidence as oc
+    except Exception as exc:  # noqa: BLE001 — «нечем прочесть» ≠ «производителя нет»
+        return f"НЕ ИЗМЕРЕНА: производитель §34 не ввезён ({_type_name(exc)})"
+    try:
+        doc = oc.confidence_of_the_day(rec)
+    except Exception as exc:  # noqa: BLE001
+        return f"НЕ ИЗМЕРЕНА: производитель §34 отказал ({_type_name(exc)})"
+    if doc.get("kind") != "measured":
+        return f"НЕ ИЗМЕРЕНА: {doc.get('reason') or 'производитель причины не назвал'}"
+    return (f"{doc.get('word')} — поводов сработало {len(doc.get('flagged') or ())}, "
+            f"НЕ ИЗМЕРЕНО {len(doc.get('unknown') or ())} из "
+            f"{len(doc.get('grounds') or ())}, сторон уверенности ВНЕ замера "
+            f"{len(doc.get('not_measured') or ())} (шкала АГЕНТСКАЯ)")
+
+
 def _type_name(exc: BaseException) -> str:
     return type(exc).__name__
 
@@ -448,7 +485,12 @@ def _build_cio_section(ddir: Path) -> str:
     # (`.claude/rules/site-numbers.md`), и прибор §34 сверял бы доходимость со вторым
     # написанием. Отчёт здесь только ПЕЧАТАЕТ.
     lines.append(f"• Risk (до · после): {_esc(_cio_risk_sides(rec))}")
-    lines.append(f"• Confidence: {_CIO_NO_PRODUCER}")
+    # §34, пункт «Confidence» (ADR-1175). До 03.12 здесь стоял `_CIO_NO_PRODUCER` —
+    # и стоял ВЕРНО: слова уверенности и его шкалы не производил никто, а ближайшее
+    # («все ли ставки цели доказаны») есть ДА/НЕТ про входы, а не уверенность.
+    # Слово собирает ЕДИНСТВЕННАЯ дверь производителя, шкала объявлена там же и
+    # названа АГЕНТСКОЙ; отчёт здесь только ПЕЧАТАЕТ.
+    lines.append(f"• Confidence: {_esc(_cio_confidence(rec))}")
 
     reasons = [str(r) for r in (rec.get("reasons") or []) if str(r).strip()]
     lines.append("• Reason: " + (" · ".join(_esc(r) for r in reasons)

@@ -156,9 +156,15 @@ def _scene_dir(tmp, *, records: Any = "default", track: Any = "default", guard: 
 def _render_all(rec: dict) -> str:
     """Текст, в котором КАЖДОЕ значение записи напечатано так, как мог бы напечатать отчёт."""
     legs = " ".join(f"{lg['protocol']} ${abs(lg['delta_usd']):,.0f}" for lg in rec["legs"])
+    # Слово пункта «Confidence» (ADR-1175) берётся У ТОЙ ЖЕ ДВЕРИ, что у живого
+    # писателя, а не печатается литералом: литерал прошёл бы сцену и в том случае,
+    # когда производитель начал бы отвечать другое — то есть проверял бы себя.
+    from spa_core.analytics import owner_confidence as _OC
+    word = _OC.confidence_of_the_day(rec).get("word")
     return (f"{DR.OWNER_SECTION_TITLE}\nCurrent: {rec['book_apy_pp']:.2f} %\nOptimal: {rec['target_apy_pp']:.3f}\n"
             f"Gap: {rec['gain_pp']:.3f} pp\nDecision: {rec['verdict']}\nMove: {legs}\n"
             f"Cost: ${rec['cost_usd']:,.2f}\nBreak-even: {rec['payback_days']:.1f} days\n"
+            f"Confidence: {word}\n"
             f"Reason: {'; '.join(rec['reasons'])}\n")
 
 
@@ -365,8 +371,21 @@ def _items(root: str, text: str | None, brief=None) -> dict:
     return DR.measure_items(carriers, text, brief)
 
 
-def test_eight_produced_two_components_only_two_absent_and_risk_unmeasured(tmp_path):
-    """НАМЕРЕННАЯ правка ожидания (ADR-1174, инв. #16 — запись в журнале недели).
+def test_nine_produced_two_components_only_one_absent_and_risk_unmeasured(tmp_path):
+    """НАМЕРЕННАЯ правка ожидания ВТОРОЙ раз (ADR-1175, инв. #16 — запись в журнале).
+
+    ADR-1175 дал ПРОИЗВОДИТЕЛЯ пункту «Confidence», и на ЭТОЙ сцене он отвечает
+    словом ``MEDIUM``: три повода чисты, два НЕ ИЗМЕРЕНЫ (у записи сцены нет
+    ``admissible_trim.cost.kind`` и ``warnings_count``) и названы в причине.
+    Сцена НЕ ДОПОЛНЕНА нарочно — именно такая запись и показывает, что слово
+    собирается из ЧАСТИЧНОЙ опоры и говорит это вслух.
+
+    Имя теста переписано вместе с числом: «two_absent» при одном ``absent`` было
+    бы ложью в самом имени. Ожидание сдвинуто ровно на один пункт
+    («Confidence»: ``absent`` → ``produced``), а не ослаблено: `absent` после
+    доставки производителя стало бы ЛОЖНЫМ ожиданием.
+
+    Ниже — обоснование прежней правки того же теста (ADR-1174), оно в силе.
 
     До 03.12 «Risk» был `absent`: меры риска «до/после» не было нигде, и это ожидание
     было ВЕРНЫМ. ADR-1174 дал пункту ПРОИЗВОДИТЕЛЯ (ADVISORY-модуль, считающий пары из
@@ -381,13 +400,17 @@ def test_eight_produced_two_components_only_two_absent_and_risk_unmeasured(tmp_p
     пункта мерит `test_cio_report_item_producer_probe.py` на ПОЛНОЙ записи.
     """
     it = _items(_scene_dir(tmp_path), _PLAIN_TEXT)
-    assert it["declared"] == 13 and it["produced"] == 8
-    assert it["tally"] == {"produced": 8, "components_only": 2, "absent": 2, UNMEASURED: 1}
+    assert it["declared"] == 13 and it["produced"] == 9
+    assert it["tally"] == {"produced": 9, "components_only": 2, "absent": 1, UNMEASURED: 1}
     rows = it["items"]
     assert rows["Target allocation"]["kind"] == "components_only"
     assert rows["Expected incremental return"]["kind"] == "components_only"
-    for name in ("Expected persistence", "Confidence"):
-        assert rows[name]["kind"] == "absent" and rows[name]["reason"]
+    assert rows["Expected persistence"]["kind"] == "absent"
+    assert rows["Expected persistence"]["reason"]
+    # «Confidence» произведён словом из ЧАСТИЧНОЙ опоры, и опора НАЗВАНА: слово
+    # без неё читалось бы как ответ о проверенной уверенности целиком.
+    assert rows["Confidence"]["kind"] == "produced" and rows["Confidence"]["value"] == "MEDIUM"
+    assert "НЕ ИЗМЕРЕНЫ поводы" in rows["Confidence"]["reason"]
     assert rows["Risk"]["kind"] == UNMEASURED
     assert "apy_evidenced_pct" in rows["Risk"]["reason"]
     assert rows["Switching cost"]["carrier"] == f"{DR.RECORD_REL}: cost_usd"
@@ -428,7 +451,7 @@ def test_empty_ledger_makes_every_item_unmeasured(tmp_path):
 def test_values_printed_by_the_reader_reach_the_report(tmp_path):
     rec = _record(0)
     it = _items(_scene_dir(tmp_path), _render_all(rec))
-    assert it["reach_report"] == 8 and it["section_title_in_report"] is True
+    assert it["reach_report"] == 9 and it["section_title_in_report"] is True
     assert all(it["items"][n]["report_reach"] is True
                for n, r in it["items"].items() if r["kind"] == "produced")
 
@@ -746,9 +769,9 @@ def test_section_absent_and_items_not_in_report_are_critical_and_name_the_dashbo
     assert f["severity"] == "CRITICAL" and "форма ADR-808" in f["message"]
     assert "форма ADR-808" not in codes["item_not_in_report:Switching cost"]["message"]
     assert codes["item_components_only:Target allocation"]["severity"] == "CRITICAL"
-    assert codes["item_absent:Confidence"]["severity"] == "CRITICAL"
+    assert codes["item_absent:Expected persistence"]["severity"] == "CRITICAL"
     s = codes["cio_items_declared_vs_reaching"]
-    assert "производится 8" in s["message"] and "доходит 0" in s["message"]
+    assert "производится 9" in s["message"] and "доходит 0" in s["message"]
     assert "«Expected persistence»→absent" in s["message"] and "«Target allocation»→components_only" in s["message"]
     assert "«Yield gap»→produced" in s["message"]
 
@@ -759,7 +782,7 @@ def test_items_that_reach_are_info_and_the_summary_names_only_the_rest(tmp_path)
     assert codes["item_reaches_report:Yield gap"]["severity"] == "INFO"
     assert "cio_section_absent_from_daily_report" not in codes
     s = codes["cio_items_declared_vs_reaching"]
-    assert "доходит 8" in s["message"] and "«Yield gap»" not in s["message"]
+    assert "доходит 9" in s["message"] and "«Yield gap»" not in s["message"]
     # НАМЕРЕННАЯ правка ожидания (ADR-1174, инв. #16 — запись в журнале недели).
     # Прежде здесь стояло «Risk»→absent, и сводка его НАЗЫВАЛА. С 03.12 у пункта есть
     # производитель, а на этой сцене он отвечает «не измерено» — и сводка таких пунктов
@@ -800,7 +823,7 @@ def test_run_writes_the_artifact_atomically_and_reports_the_live_shape(tmp_path)
     root = _scene_dir(tmp_path)
     doc = _run(root, tmp_path, write=True)
     assert doc["overall"] == "CRITICAL" and doc["applied"] is False
-    assert doc["items"]["declared"] == 13 and doc["items"]["produced"] == 8 and doc["items"]["reach_report"] == 0
+    assert doc["items"]["declared"] == 13 and doc["items"]["produced"] == 9 and doc["items"]["reach_report"] == 0
     assert doc["carriers_read"]["records"] is True and doc["carriers_read"]["digest_guard"] is True
     saved = json.loads((tmp_path / "root" / DR.REPORT_REL).read_text(encoding="utf-8"))
     assert saved["schema"] == "daily_report_census/v1" and saved["generated_at"] == _NOW.isoformat()
@@ -815,7 +838,7 @@ def test_main_returns_one_on_critical_with_the_live_reader(tmp_path, capsys):
     rc = DR.main(["--root", _scene_dir(tmp_path), "--card", _card(tmp_path, _GOOD_CARD), "--no-write",
                   "--now", _NOW.isoformat()])
     out = capsys.readouterr().out
-    assert rc == 1 and "производится 8" in out and "паритет с карточкой: СОВПАЛ" in out
+    assert rc == 1 and "производится 9" in out and "паритет с карточкой: СОВПАЛ" in out
     for name in DR.OWNER_ITEMS:
         assert f"«{name}»:" in out
 
@@ -848,7 +871,7 @@ def test_probe_on_the_scene_is_not_satisfied_and_names_the_items(tmp_path):
     # `"доходит 0"` было ЧИСЛОМ СТАТУС-КВО; предмет теста назван его именем —
     # проба НЕ УДОВЛЕТВОРЕНА и НАЗЫВАЕТ пункты. Сама форма «доходит N»
     # проверяется, число — нет: оно обязано расти по приказу владельца.
-    assert "производится 8" in why and "доходит " in why
+    assert "производится 9" in why and "доходит " in why
     # Какие ИМЕННО пункты не исполнены — свойство СЦЕНЫ, не этого теста: литерал
     # «Yield gap» здесь краснел от того, что в сцене разрыв стал доходить.
     # Ожидание выводится из ПРИБОРА, и тавтологию сторожит `assert absent`:
@@ -914,7 +937,7 @@ def test_probe_measured_failure_outranks_an_unmeasured_item(tmp_path, monkeypatc
     monkeypatch.setattr(DR, "live_report_reader", without_the_label)
     verdict, why = CA.run_probe(PROBE, data_dir=os.path.join(root, "data"))
     assert verdict == CA.NOT_SATISFIED, why
-    assert "Confidence" in why, why                 # измеренный ложный член НАЗВАН
+    assert "Expected persistence" in why, why       # измеренный ложный член НАЗВАН
     assert "Yield gap" in why and "НЕ ИЗМЕРЕНА" in why, why   # неизвестный член не потерян
 
 

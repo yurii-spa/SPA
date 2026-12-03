@@ -136,6 +136,13 @@ NUMBER_MODEL = "оценка T0 (модель стоимости ADR-243)"
 #: записи» — разные утверждения о провенансе (ADR-580 §C2), и склеить их значило бы
 #: выдать вывод модуля за наблюдение писателя ленты.
 NUMBER_DERIVED = "выведено из долей записи решения (ADVISORY, ADR-1173)"
+#: Род ОТВЕТА, который вовсе не число: слово из замкнутого словаря владельца,
+#: собранное ADVISORY-модулем по ОБЪЯВЛЕННОЙ шкале. Назван отдельно от
+#: ``NUMBER_DERIVED`` намеренно: «посчитано из записи» и «названо словом по правилу»
+#: — разные утверждения о провенансе (ADR-580 §C2), и правило при этом АГЕНТСКОЕ,
+#: а не владельца, что читатель обязан видеть прямо в роде ответа.
+NUMBER_DERIVED_WORD = ("слово по АГЕНТСКОЙ шкале из поводов записи решения "
+                       "(ADVISORY, ADR-1175)")
 
 #: Сколько значащих цифр обязан нести рендер, чтобы совпадение в тексте отчёта считалось
 #: ДОХОДИМОСТЬЮ значения, а не случайностью («4,0» совпадёт с чем угодно).
@@ -212,10 +219,23 @@ ITEM_SPEC: Dict[str, Dict[str, Any]] = {
         "qualifier": ("мера ОБЪЯВЛЕННЫХ осей риска, а не риска целиком: четыре стороны "
                       "риска ВНЕ замера названы производителем поимённо, и вердикт "
                       "монотонен — ошибается в сторону оклика (ADR-1173)")},
+    # ADR-1175: носитель этого пункта — тоже ADVISORY-модуль, но его значение не
+    # число, а СЛОВО из замкнутого словаря владельца (§34: «Confidence: HIGH»).
+    # Поводы, из которых слово собрано, читаются из долей, которые запись решения
+    # уже несёт; шкала объявлена ОДНИМ перечнем у производителя и названа АГЕНТСКОЙ —
+    # своей шкалы владелец не называл.
     "Confidence": {
-        "nearest": ("уровня уверенности нет; ближайшее — gates.target_fully_evidenced и "
-                    "apy_unevidenced (все ли ставки цели доказаны), но слово Confidence и "
-                    "его шкалу никто не производит")},
+        "derived": ("spa_core.analytics.owner_confidence", "confidence_of_the_day"),
+        "value_kind": "word", "number_kind": NUMBER_DERIVED_WORD,
+        # Словарь берётся У ПРОИЗВОДИТЕЛЯ по ИМЕНИ атрибута, а не копируется сюда
+        # списком: вторая копия замкнутого перечня расходится молча, а ввоз модуля
+        # на уровне самого прибора убил бы его третий исход («производитель не
+        # ввезён ⇒ НЕ ИЗМЕРЕНО») — прибор перестал бы импортироваться вместе с ним.
+        "vocabulary_attr": "CONFIDENCE_WORDS",
+        "qualifier": ("мера ОБЪЯВЛЕННЫХ поводов доверия, а не уверенности целиком: "
+                      "стороны ВНЕ замера названы производителем поимённо, шкала "
+                      "АГЕНТСКАЯ (владелец вправе заменить), и правило монотонно — "
+                      "ошибается в сторону НИЖЕ (ADR-1175)")},
     "Reason": {
         "field": "reasons", "brief_key": "why", "number_kind": "перечень причин",
         "value_kind": "reasons"},
@@ -844,6 +864,14 @@ def _brief_reach(spec: Dict[str, Any], value: object, brief: Optional[Dict[str, 
 #: не вправе — он СПРАШИВАЕТ ``kind`` и ничего не достраивает за производителя.
 DERIVED_MEASURED = "measured"
 
+#: Ключ СЛОВЕСНОЙ половины того же контракта (ADR-1175). Пункт §34 бывает числом и
+#: бывает СЛОВОМ (``Decision``, ``Confidence``), и у слова нет «пар»: выдать его под
+#: ключом ``pairs`` значило бы назвать словарь набором чисел. Какую половину
+#: спрашивать, решает ОБЪЯВЛЕННЫЙ ``value_kind`` пункта, а не угадывание по форме
+#: выдачи: угадай прибор — и производитель, отдавший и то и другое, судился бы по
+#: тому, что первым попалось.
+DERIVED_WORD = "word"
+
 def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
                  label: str) -> Dict[str, Any]:
     """Пункт, чей ПРОИЗВОДИТЕЛЬ — ADVISORY-модуль, а не поле записи решения.
@@ -886,15 +914,32 @@ def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
     if not isinstance(doc, dict):
         return unmeasured(f"производитель вернул {type(doc).__name__}, а не словарь — "
                           f"контракт не выполнен")
-    pairs = doc.get("pairs")
     if doc.get("kind") != DERIVED_MEASURED:
         return unmeasured(f"производитель ответил «{doc.get('kind')}»: "
                           f"{doc.get('reason') or 'причины не назвал'}")
-    if not isinstance(pairs, dict) or not pairs:
-        return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а пар не отдал "
-                          f"({_short(pairs)}) — числа, о котором отвечать, нет")
-    ev = reach_evidence(pairs, spec["value_kind"], report_text, label=label)
-    out = {"kind": "produced", "carrier": carrier, "value": pairs,
+    if spec["value_kind"] == "word":
+        value = doc.get(DERIVED_WORD)
+        attr_name = spec.get("vocabulary_attr")
+        vocabulary = getattr(module, attr_name, None) if attr_name else None
+        if not isinstance(vocabulary, (list, tuple)) or not vocabulary:
+            return unmeasured(f"словарь словесного пункта не прочитан: у "
+                              f"{module_name} нет перечня «{attr_name}» — сверять "
+                              f"ответ {_short(value)} не с чем")
+        if value not in vocabulary:
+            # «Слово вне словаря» и «производителя нет» — РАЗНЫЕ состояния мира, и
+            # зачесть первое за второе значило бы напечатать владельцу вывод,
+            # которого никто не объявлял. Отсюда fail-CLOSED: НЕ ИЗМЕРЕНО с
+            # напечатанным словарём, а не «пункт произведён».
+            return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а слово "
+                              f"{_short(value)} не из объявленного словаря "
+                              f"{list(vocabulary)}")
+    else:
+        value = doc.get("pairs")
+        if not isinstance(value, dict) or not value:
+            return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а пар не "
+                              f"отдал ({_short(value)}) — числа, о котором отвечать, нет")
+    ev = reach_evidence(value, spec["value_kind"], report_text, label=label)
+    out = {"kind": "produced", "carrier": carrier, "value": value,
            "value_present_in_last": True, "reason": doc.get("reason"),
            "third_outcome": "производитель объявляет «не измерено» сам (ключ kind)",
            "brief_reach": None}
