@@ -2,7 +2,7 @@
 trackerStatus:
   type: inbox
 title: "Вердикт «класс ПУСТ» обязан нести ОХВАТ: население класса за пределами одной переписи НЕ ИЗМЕРЕНО"
-status: in-progress
+status: done
 source: nimbalyst
 created: 2026-12-03
 priority: medium
@@ -11,6 +11,7 @@ twin_key: "sha256:ccc9ad9de8c9a0c79baadf5fae6d638a7ffb32ba0f9ac48dedfe2b3bd44e4d
 acceptance_probe: empty_verdict_carries_its_coverage
 status_trail:
   - "2026-12-03T14:16:21.865228+00:00 new -> in-progress · queue.set_status · cycle-43063"
+  - "2026-12-03T15:35:35.054687+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1330 (orchestrator-43063-FAD0C390BA6945B2A4FE7CA6D3DBCA17)/evidence:ADR-1179, коммит 1a39b43f. Проба empty_verdict_carries_its_coverage: satisfied. ЗАМЕР: поверхность 32 - НАЗВАН 5 - ЧАСТИЧНО 1 - ПРЕДМЕТ 5 (вилка 5…6) - НЕ ИЗМЕРЕНО 21, каждый с природой из словаря ПРО · cycle-43063"
 ---
 
 ## Что измерено
