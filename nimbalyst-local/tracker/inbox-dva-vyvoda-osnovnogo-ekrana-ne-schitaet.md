@@ -2,10 +2,15 @@
 trackerStatus:
   type: inbox
 title: Два вывода основного экрана не считает никто — «изменится ли риск» и «нужна ли моя реакция»
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-02
 twin_key: "sha256:4c07838c671e875ab281f028084c69463ae393ef06716285f5d04b98fc9d0715"
+acceptance_probe: owner_main_screen_is_owner_first
+status_trail:
+  - "2026-12-03T00:24:43.911848+00:00 new -> in-progress · queue.set_status · cycle-13480"
+  - "2026-12-03T01:14:47.271204+00:00 in-progress -> done · queue.set_status/closed_by:cycle-13480 (ADR-1173)/evidence:проба owner_main_screen_is_owner_first = satisfied на живом data/; прибор §36: производится 9 из 9, на основном экране 9, critical 3 -> 0; зелёный РАЗЛИЧАЕТ (снять ярлыки у двери => not_satisfied с об · cycle-13480"
+  - "2026-12-03T01:16:35.392880+00:00 done -> done · queue.set_status · cycle-13480"
 ---
 
 ## Что случилось и почему это важно

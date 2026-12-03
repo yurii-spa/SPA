@@ -192,6 +192,11 @@ def build_digest_message(
     # никто, блок рендерился как «Пакеты (3 независимые книги)». Маркер починен
     # ниже; если дыра появится по-настоящему, её назовёт data, а не владелец.
     data["report_standard_gaps"] = _standard_gaps(message)
+    # §36: два ПОСЛЕДНИХ вывода основного экрана («изменится ли риск» · «нужна ли моя
+    # реакция»). Считаются РОВНО ЗДЕСЬ и ровно ОДИН раз, а печатает их `_advice_lines`
+    # из этого же `data` — чтобы носитель, который мерит прибор §36, и строка, которую
+    # читает владелец, говорили об ОДНОМ значении, а не о двух одноимённых (ADR-1173).
+    data.update(_owner_risk_and_reaction_keys(ddir))
     return message, data
 
 
@@ -682,6 +687,17 @@ def _build_office_section(ddir: Path) -> tuple[str, list[str]]:
 # знаков, по-русски, самое важное первым. Каждый источник, которого нет, — «не
 # измерено» (третий исход), никогда догадка.
 #
+# Бюджет поднят 1000 → 1100 циклом #1324 (ADR-1173) — вторая НАМЕРЕННАЯ правка этого
+# числа, по той же причине и тем же порядком (инв. #16, запись в журнале недели).
+# Замер, который её потребовал: §36 приказа владельца требует девять выводов основного
+# экрана, последние ДВА («изменится ли риск» · «нужна ли моя реакция») не производились
+# никем, и с ними компактная форма даёт 989 знаков — запас 11, то есть одно слово в
+# заголовке чужой карточки или одно имя протокола, и _drop_trailing_lines КАЖДОЕ УТРО
+# снимал бы строку трека. Выбор тот же, что у #1316: «подрезать слова владельца под
+# число» либо «назвать число». 1100 знаков телефон читает так же (предел Telegram —
+# 4096). Порог остаётся ЖЁСТКИМ контрактом: усечение и компактная форма не отменены ни
+# одной веткой, и запас сегодня 111 знаков — он ИЗМЕРЕН, а не назначен.
+#
 # Бюджет поднят 900 → 1000 циклом #1316 (ADR-1167), и это НАМЕРЕННАЯ правка чужого
 # числа (инв. #16, запись в журнале недели). Замер, который её потребовал: пять
 # выводов §36 приказа владельца («что советует», расчётный потолок, выигрыш,
@@ -692,7 +708,7 @@ def _build_office_section(ddir: Path) -> tuple[str, list[str]]:
 # терять строку трека каждый день ради 29 знаков бюджета — цена не та. Порог
 # остаётся ЖЁСТКИМ контрактом: усечение и компактная форма не отменены ни одной
 # веткой, и запас сегодня 71 знак — он ИЗМЕРЕН, а не назначен.
-HEADLINE_MAX_CHARS = 1000
+HEADLINE_MAX_CHARS = 1100
 HEADLINE_FOOTER = "📄 Подробности — следующим сообщением."
 _UNMEASURED = "не измерено"
 
@@ -1018,7 +1034,51 @@ def _changed_lines(ddir: Path, compact: bool = False) -> list[str]:
     return head + _oversight_lines(ddir, compact=compact)
 
 
-def _advice_lines(ddir: Path, compact: bool = False) -> list[str]:
+#: Ключи ``data``, которыми сборщик отчёта несёт два ПОСЛЕДНИХ вывода §36. Объявлены
+#: ЗДЕСЬ один раз: прибор §36 (``owner_ui_census.OUTPUT_SPEC``) называет их носителем,
+#: и разойдись два написания — он честно доложил бы «производителя нет».
+OWNER_RISK_KEY = "owner_risk_shift_phrase"
+OWNER_REACTION_KEY = "owner_reaction_phrase"
+#: Причины рядом с фразами: владельцу на экран они не идут (§36 — там только слова
+#: владельца), но в ``data`` лежат, чтобы «почему так» было перемеряемо без запуска
+#: производителя заново.
+OWNER_RISK_WHY_KEY = "owner_risk_shift_why"
+OWNER_REACTION_WHY_KEY = "owner_reaction_why"
+
+
+def _owner_risk_and_reaction_keys(ddir: Path) -> dict:
+    """Два вывода §36 ключами ``data`` — ``None`` означает НЕ ИЗМЕРЕНО с причиной.
+
+    Производитель — ``spa_core.analytics.owner_risk_and_reaction`` (ADVISORY: читает
+    запись решения и ничего не двигает). Ввоз не удался либо ленты нет ⇒ фразы
+    ``None``, а ПРИЧИНА всё равно ложится в ``data``: «ключ есть, значения нет» и
+    «ключа нет вовсе» — разные ответы (инв. #17), и прибор §36 их различает.
+
+    Never raises: отчёт не вправе падать от чужого ввоза.
+    """
+    out: dict[str, "str | None"] = {
+        OWNER_RISK_KEY: None, OWNER_REACTION_KEY: None,
+        OWNER_RISK_WHY_KEY: None, OWNER_REACTION_WHY_KEY: None}
+    try:
+        from spa_core.analytics import owner_risk_and_reaction as orr
+    except Exception as exc:  # noqa: BLE001
+        why = f"производитель §36 не ввезён: {type(exc).__name__}: {exc}"
+        out[OWNER_RISK_WHY_KEY] = out[OWNER_REACTION_WHY_KEY] = why
+        return out
+    try:
+        doc = orr.owner_outputs(_cio_last_record(ddir))
+    except Exception as exc:  # noqa: BLE001
+        why = f"производитель §36 отказал: {type(exc).__name__}: {exc}"
+        out[OWNER_RISK_WHY_KEY] = out[OWNER_REACTION_WHY_KEY] = why
+        return out
+    out[OWNER_RISK_KEY] = doc["risk"].get("phrase")
+    out[OWNER_REACTION_KEY] = doc["reaction"].get("phrase")
+    out[OWNER_RISK_WHY_KEY] = doc["risk"].get("reason")
+    out[OWNER_REACTION_WHY_KEY] = doc["reaction"].get("reason")
+    return out
+
+
+def _advice_lines(ddir: Path, compact: bool = False, data: "dict | None" = None) -> list[str]:
     """«🧠 Что система советует» — ПЯТЬ выводов §36, у которых производитель ЕСТЬ,
     а до ОСНОВНОГО экрана владельца они не доходили.
 
@@ -1086,6 +1146,19 @@ def _advice_lines(ddir: Path, compact: bool = False) -> list[str]:
             continue
         rendered.append(_esc(_owner_prose(f"{mark} {_cio_num(value, decimals, unit)}")))
 
+    # §36, два ПОСЛЕДНИХ вывода (ADR-1173). Числа здесь не рождаются и фразы тоже:
+    # оба значения посчитаны ОДИН раз в `build_digest_message` и взяты из `data` как
+    # они там лежат. `data` не подан (``build_headline_message`` это разрешает) ⇒
+    # «не измерено» СЛОВОМ, а не молчание и не пропуск пункта.
+    for output, key in (("Изменится ли риск", OWNER_RISK_KEY),
+                        ("Нужна ли моя реакция", OWNER_REACTION_KEY)):
+        mark = owner_words.screen_label(output)
+        if mark is None:
+            continue
+        phrase = (data or {}).get(key)
+        said = str(phrase) if isinstance(phrase, str) and phrase.strip() else _UNMEASURED
+        rendered.append(_esc(_owner_prose(f"{mark}: {said}")))
+
     head = "🧠 <b>Что система советует</b> (paper, капитал не двигает)"
     if compact:
         # Схлопывать есть смысл только В ОДНУ строку, и привязка от склейки не
@@ -1108,7 +1181,7 @@ def _compose_headline(data: dict, ddir: Path, compact: bool) -> str:
     blocks = [
         [_system_line(ddir, compact=compact), _fleet_line(ddir, data)],
         _changed_lines(ddir, compact=compact),
-        _advice_lines(ddir, compact=compact),
+        _advice_lines(ddir, compact=compact, data=data),
         [_owner_line(ddir, compact=compact)],
         _track_lines(data, ddir),
         [HEADLINE_FOOTER],

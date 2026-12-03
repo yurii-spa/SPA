@@ -14,6 +14,7 @@ import json
 import os
 import textwrap
 from typing import Any
+from unittest import mock
 
 from spa_core.analytics import owner_ui_census as OU
 from spa_core.analytics.transaction_economics import UNMEASURED
@@ -144,7 +145,28 @@ _CLEAN_MAIN = ("🟠 Система: есть предупреждения · а
                "и окупилось бы за 196 дней; риск не меняется; реакция не нужна.\n"
                "📄 Подробности — следующим сообщением.")
 _CLEAN_DETAILS = "📊 отчёт за день\nПозиции: Compound V3 $40,000\n"
-_CLEAN_DATA = {"apy_today_pct": 3.8286, "equity_usd": 102017.0}
+#: С ADR-1173 у двух ПОСЛЕДНИХ выводов §36 есть производитель, и носитель у них — ключ
+#: ``data`` сборщика отчёта. Сцена объявляет их значения ЗДЕСЬ, потому что текст
+#: ``_CLEAN_MAIN`` эти фразы уже печатал («риск не меняется; реакция не нужна») — то
+#: есть сцена и прежде изображала ПОЛНЫЙ экран, а производителя у двух выводов в мире
+#: не было. Фразы берутся у производителя, а не набираются здесь: разойдись написание —
+#: сцена объявила бы дошедшим то, чего словарь владельца не знает.
+_CLEAN_DATA = {"apy_today_pct": 3.8286, "equity_usd": 102017.0,
+               "owner_risk_shift_phrase": "риск не меняется",
+               "owner_reaction_phrase": "реакция не нужна"}
+
+#: Тот же сборщик, но БЕЗ двух производителей §36 — сцена «производителя не позвали».
+#: Нужна отдельным объявлением, потому что в мире этого состояния больше нет: механика
+#: `absent` обязана остаться проверенной, а опираться на живой дефект она не может.
+_DATA_NO_PRODUCERS = {k: v for k, v in _CLEAN_DATA.items()
+                      if k not in ("owner_risk_shift_phrase", "owner_reaction_phrase")}
+
+
+def _spec_with_phrases(output: str, phrases: tuple) -> dict:
+    """``OUTPUT_SPEC`` с ДРУГИМ словарём фраз у одного вывода — для контроля сужения."""
+    spec = {name: dict(row) for name, row in OU.OUTPUT_SPEC.items()}
+    spec[output]["phrases"] = phrases
+    return spec
 
 #: Живой заголовок 11.11 в сокращении — на нём три запрещённых отрезка и два вывода.
 _LIVE_MAIN = ("🟠 Система: есть предупреждения — предупреждения: данные\n"
@@ -379,16 +401,23 @@ def test_unreadable_page_makes_dashboard_unmeasured_not_clean(tmp_path):
 
 # ───────────────────────────── выводы владельца ──────────────────────────────
 
-def test_clean_scene_puts_seven_produced_outputs_on_the_main_screen(tmp_path):
+def test_clean_scene_puts_all_nine_produced_outputs_on_the_main_screen(tmp_path):
+    """С ADR-1173 производитель есть у ВСЕХ ДЕВЯТИ выводов §36, и чистая сцена обязана
+    донести все девять. Прежняя редакция ждала семи и двух `absent` — она закрепляла
+    положение дел, а не требование владельца."""
     doc = _run(_scene_dir(tmp_path), tmp_path)
     o = doc["outputs"]
-    assert o["declared"] == 9 and o["produced"] == 7 and o["reach_main"] == 7
+    assert o["declared"] == 9 and o["produced"] == 9 and o["reach_main"] == 9, o
     rows = _rows(doc)
-    for name in ("Текущая доходность", "Потенциальная доходность", "Есть ли проблема",
-                 "Что система предлагает сделать", "Сколько это даст", "Сколько стоит", "Когда окупится"):
+    for name in OU.OWNER_OUTPUTS:
         assert rows[name]["kind"] == "produced" and rows[name]["main_reach"] is True, (name, rows[name])
+    # и обратная половина: тот же экран, но сборщик не позвал производителей ⇒ семь и два
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_CLEAN_MAIN, data=_DATA_NO_PRODUCERS))
+    o = doc["outputs"]
+    assert o["produced"] == 7 and o["reach_main"] == 7, o
     for name in ("Изменится ли риск", "Нужна ли моя реакция"):
-        assert rows[name]["kind"] == "absent"
+        assert _rows(doc)[name]["kind"] == "absent"
 
 
 def test_live_shaped_headline_reaches_two_outputs(tmp_path):
@@ -472,12 +501,33 @@ def test_problem_output_comes_from_system_health(tmp_path):
     assert _rows(doc)["Есть ли проблема"]["kind"] == "absent"
 
 
-def test_reaction_phrase_about_the_queue_is_named_as_another_question(tmp_path):
-    doc = _run(_scene_dir(tmp_path), tmp_path, reader=_reader_with(_LIVE_MAIN, _LIVE_DETAILS))
+def test_queue_counter_alone_does_not_make_the_reaction_output_reach(tmp_path):
+    """Счётчик ОЧЕРЕДИ («Ждут тебя: карточек 12») на вопрос владельца НЕ отвечает.
+
+    Прежняя редакция этой сцены закрепляла ПОЛОЖЕНИЕ ДЕЛ до ADR-1173 («производителя
+    нет, а фраза очереди есть») и опиралась на словарь из пяти фраз, в котором «Ждут
+    тебя» стоя́ло. Теперь производитель ЕСТЬ, и сцена закрепляет утверждение СИЛЬНЕЕ:
+    экран, на котором стои́т ТОЛЬКО счётчик очереди, этот вывод НЕ доносит.
+
+    Это и есть положительный контроль сужения словаря (инв. #16): с прежними пятью
+    фразами `phrase_on_main_screen` был бы `True` от чужой строки, и мерка объявила бы
+    дошедшим вывод, которого на экране нет.
+    """
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_LIVE_MAIN, _LIVE_DETAILS, data=_DATA_NO_PRODUCERS))
     r = _rows(doc)["Нужна ли моя реакция"]
-    assert r["kind"] == "absent" and r["phrase_on_main_screen"] is True and r["main_reach"] is None
+    assert r["kind"] == "absent", r
+    assert r["phrase_on_main_screen"] is False, r        # «Ждут тебя» словарём НЕ принято
+    assert r["main_reach"] is None, r
     f = {x["code"]: x for x in doc["findings"]}["output_absent:Нужна ли моя реакция"]
-    assert "другой вопрос" in f["message"]
+    assert "производитель не позван" in f["message"], f
+    # и обратная половина: ТОТ ЖЕ экран с прежним широким словарём дал бы `True` —
+    # то есть сужение несущее, а не косметика
+    with mock.patch.object(OU, "OUTPUT_SPEC", _spec_with_phrases(
+            "Нужна ли моя реакция", ("Ждут тебя",) + OU.REACTION_PHRASES)):
+        wide = _run(_scene_dir(tmp_path), tmp_path,
+                    reader=_reader_with(_LIVE_MAIN, _LIVE_DETAILS, data=_DATA_NO_PRODUCERS))
+    assert _rows(wide)["Нужна ли моя реакция"]["phrase_on_main_screen"] is True
 
 
 def test_qualifiers_are_warns_not_criticals(tmp_path):
@@ -485,7 +535,12 @@ def test_qualifiers_are_warns_not_criticals(tmp_path):
     sev = {f["code"]: f["severity"] for f in doc["findings"]}
     assert sev["output_qualifier:Потенциальная доходность"] == "WARN"
     assert sev["output_qualifier:Что система предлагает сделать"] == "WARN"
-    # а вывод БЕЗ производителя — CRITICAL: владелец заказал его словами §36, и его нечем напечатать
+    # а вывод БЕЗ производителя — CRITICAL: владелец заказал его словами §36, и его нечем
+    # напечатать. С ADR-1173 производитель есть у всех девяти, поэтому это состояние
+    # подаётся СЦЕНОЙ (сборщик без двух ключей), а не берётся из живого дефекта.
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_CLEAN_MAIN, data=_DATA_NO_PRODUCERS))
+    sev = {f["code"]: f["severity"] for f in doc["findings"]}
     assert sev["output_absent:Изменится ли риск"] == "CRITICAL"
     assert sev["output_absent:Нужна ли моя реакция"] == "CRITICAL"
 
@@ -525,8 +580,14 @@ def test_card_mismatch_is_a_warn_not_a_block(tmp_path):
 
 
 def test_overall_and_exit_codes(tmp_path):
+    # чистый экран и ВСЕ ДЕВЯТЬ выводов на месте ⇒ ни одного CRITICAL (ADR-1173);
+    # остаются WARN-оговорки, и прибор обязан отвечать WARNING, а не OK
     doc = _run(_scene_dir(tmp_path), tmp_path)
-    # чистый экран, семь выводов из девяти — два отсутствующих производителя дают CRITICAL
+    assert doc["overall"] == "WARNING", doc["counts"]
+    assert doc["counts"]["critical"] == 0, [f["code"] for f in doc["findings"]]
+    # а сцена без двух производителей — по-прежнему CRITICAL
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_CLEAN_MAIN, data=_DATA_NO_PRODUCERS))
     assert doc["overall"] == "CRITICAL"
     doc = _run(_scene_dir(tmp_path), tmp_path, reader=_reader_failing, page_keys=None)
     assert doc["overall"] in ("CRITICAL", "WARNING", "UNCHECKED")
@@ -610,9 +671,24 @@ def test_probe_is_not_satisfied_on_a_live_shaped_screen(tmp_path, monkeypatch):
 
 
 def test_probe_is_not_satisfied_while_a_producer_is_missing(tmp_path, monkeypatch):
-    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    """Производителя не позвали ⇒ проба КРАСНА и называет вывод по имени.
+
+    Состояние подаётся СЦЕНОЙ (сборщик без двух ключей), а не живым дефектом: с
+    ADR-1173 производители есть, и опора на их отсутствие тихо сняла бы контроль."""
+    data = _probe_scene(tmp_path, monkeypatch,
+                        _reader_with(_CLEAN_MAIN, data=_DATA_NO_PRODUCERS))
     status, why = CA.run_probe(PROBE, data_dir=data)
     assert status == CA.NOT_SATISFIED and "Изменится ли риск" in why and "запрещённых отрезков 0" in why
+
+
+def test_probe_is_satisfied_on_the_clean_scene_with_every_producer_called(tmp_path, monkeypatch):
+    """Обратная половина предыдущей сцены: ПОЛНЫЙ сборщик ⇒ проба зелена без подмены
+    спека. Без неё «красна при недостающем производителе» было бы утверждением об
+    ОДНОЙ стороне (урок: зелёный вердикт обязан быть достижим тем же контуром)."""
+    data = _probe_scene(tmp_path, monkeypatch, _reader_with(_CLEAN_MAIN))
+    status, why = CA.run_probe(PROBE, data_dir=data)
+    assert status == CA.SATISFIED, why
+    assert "Изменится ли риск" in why and "Нужна ли моя реакция" in why
 
 
 def test_probe_is_satisfied_only_when_screen_is_clean_and_every_output_reaches(tmp_path, monkeypatch):
@@ -697,6 +773,11 @@ _EVIDENCE_KEYS = frozenset(("reach", "axis", "how", "token", "reason", "locality
 _AXES = frozenset((OU.REACH_AXIS_DOOR, OU.REACH_AXIS_PHRASE, OU.REACH_AXIS_LAYER,
                    OU.REACH_AXIS_EQUALITY, OU.REACH_AXIS_NONEMPTY, OU.REACH_AXIS_UNMEASURED))
 
+#: Спек БЕЗ объявленного рода значения — ПОЛОЖИТЕЛЬНЫЙ контроль исхода «мера подняла
+#: исключение». До ADR-1173 его давали два вывода §36 без производителя; теперь он
+#: подаётся сценой, а не берётся из живого дефекта.
+_SPEC_WITHOUT_VALUE_KIND: dict = {"data_key": "нет такого ключа"}
+
 _AVAIL_BRIEF = {"available": True, "yield_gap_pp": 0.104, "how_much": "55,65",
                 "optimal_apy_pp": 4.01, "current_apy_pp": 3.83, "where": "оставить как есть",
                 "why": "", "why_now": "разрыв мал"}
@@ -704,9 +785,15 @@ _AVAIL_BRIEF = {"available": True, "yield_gap_pp": 0.104, "how_much": "55,65",
 
 def _outcome(fn, *args):
     """Исход зова как ЗНАЧЕНИЕ либо как ПОДНЯТОЕ исключение — чтобы сверять поведение
-    целиком. Два вывода §36 (`Изменится ли риск`, `Нужна ли моя реакция`) рода значения
-    не объявляют вовсе, и прежняя мера на них поднимала `KeyError`; сузить сцену до
-    «удобных» спеков значило бы не измерить эту половину поведения."""
+    целиком. Спек БЕЗ объявленного рода значения заставляет меру поднять `KeyError`, и
+    сузить сцену до «удобных» спеков значило бы не измерить эту половину поведения.
+
+    ⚠️ До ADR-1173 эту половину давали сами два вывода §36 (`Изменится ли риск`,
+    `Нужна ли моя реакция`): рода значения они не объявляли, потому что производителя у
+    них не было вовсе. Теперь род объявлен у ВСЕХ девяти, и половина «мера подняла
+    исключение» в живом спеке больше не встречается — поэтому она подаётся СЦЕНОЙ
+    (`_SPEC_WITHOUT_VALUE_KIND`). Опереться на живой дефект, которого больше нет, значило
+    бы тихо снять контроль."""
     try:
         return ("ok", fn(*args))
     except Exception as exc:                 # noqa: BLE001 — предмет сверки, а не ошибка
@@ -719,7 +806,9 @@ def test_owner_ui_evidence_does_not_move_the_verdict():
     texts = [None, _CLEAN_MAIN, _LIVE_MAIN, _CLEAN_DETAILS, "", "APY сегодня 3,83 %"]
     rec = _record(0)
     compared = raised = 0
-    for name, spec in OU.OUTPUT_SPEC.items():
+    specs = dict(OU.OUTPUT_SPEC)
+    specs["СЦЕНА: рода значения нет"] = _SPEC_WITHOUT_VALUE_KIND
+    for name, spec in specs.items():
         value = rec.get(spec["field"]) if "field" in spec else None
         for text in texts:
             want = _outcome(_former_reach, spec, value, text)
@@ -732,7 +821,7 @@ def test_owner_ui_evidence_does_not_move_the_verdict():
                 assert got[1]["reach"] == want[1] and type(got[1]["reach"]) is type(want[1]), \
                     (name, text, got, want)
             compared += 1
-    assert compared == len(OU.OUTPUT_SPEC) * len(texts) == 9 * 6
+    assert compared == (len(OU.OUTPUT_SPEC) + 1) * len(texts) == 10 * 6
     # сцена ИЗМЕРИЛА обе половины поведения, а не только удобную
     assert raised > 0 and raised < compared, (raised, compared)
 
@@ -1073,8 +1162,14 @@ def test_moved_phrase_keeps_the_real_evidence_and_names_the_move(tmp_path):
     Без этой сцены мутация «улика переноса подменена заглушкой» выживает (замер #1313,
     M25): поля на месте, формы те же, различает только СОДЕРЖАНИЕ улики — ось ФРАЗ и
     число фраз словаря.
+
+    ⚠️ Состояние «фраза есть, производителя нет» подаётся СЦЕНОЙ (сборщик без ключа
+    производителя при экране, который фразу печатает): с ADR-1173 производитель есть, и
+    в живом мире этого состояния больше нет. Механика переноса от этого не исчезает —
+    исчезает её бесплатный источник.
     """
-    doc = _run(_scene_dir(tmp_path), tmp_path)
+    doc = _run(_scene_dir(tmp_path), tmp_path,
+               reader=_reader_with(_CLEAN_MAIN, data=_DATA_NO_PRODUCERS))
     r = _rows(doc)["Нужна ли моя реакция"]
     assert r["kind"] == "absent" and r["phrase_on_main_screen"] is True
     moved = r["phrase_on_main_screen_evidence"]

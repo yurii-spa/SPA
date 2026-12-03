@@ -77,6 +77,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from spa_core.analytics import daily_report_census as drc
 from spa_core.analytics import error_class_census as ecc
+from spa_core.analytics import owner_risk_and_reaction as orr
 from spa_core.analytics import shadow_mode_census as smc
 from spa_core.analytics.transaction_economics import UNMEASURED
 
@@ -403,9 +404,23 @@ ACTION_PHRASES: Tuple[str, ...] = (
     "предлагает", "оставить как есть", "ничего не менять", "ничего делать не надо", "держать",
     "переложить", "перевести", "перебалансировать", "ход:", "рекоменд",
 )
-REACTION_PHRASES: Tuple[str, ...] = (
-    "Ждут тебя", "реакция не нужна", "нужна твоя реакция", "нужно твоё решение", "ждёт твоего",
-)
+#: Словарь владельца для «Нужна ли моя реакция» — ВВЕЗЁН у производителя, своей копии
+#: здесь нет (ADR-1173): разойдись две копии, и прибор молча перестал бы видеть фразу,
+#: которую экран действительно печатает («одно значение, набранное ДВАЖДЫ, расходится
+#: молча»).
+#:
+#: ⚠️ **НАМЕРЕННОЕ сужение словаря (инв. #16), и это УСИЛЕНИЕ меры.** Прежняя редакция
+#: держала здесь пять фраз, и среди них «Ждут тебя» / «ждёт твоего» — счётчик ОЧЕРЕДИ
+#: карточек, про который сам этот прибор в своём же `nearest` говорит «ответ про
+#: ОЧЕРЕДЬ, не про решение». То есть доходимость вывода объявлялась достигнутой от
+#: строки, которая на вопрос владельца НЕ ОТВЕЧАЕТ, и после появления настоящего
+#: производителя мерка зеленела бы, даже если его строку не напечатать вовсе.
+#: Обоснование — здесь, в `docs/journal/2026-W49.md` и в ADR-1173; контроль в обе
+#: стороны — `spa_core/tests/test_owner_risk_and_reaction.py`.
+REACTION_PHRASES: Tuple[str, ...] = orr.REACTION_PHRASES
+
+#: Словарь владельца для «Изменится ли риск» — так же ввезён у производителя.
+RISK_PHRASES: Tuple[str, ...] = orr.RISK_PHRASES
 
 #: Вывод → производитель и форма ответа. ``field`` — поле записи решения; ``data_key`` —
 #: ключ ``data`` сборщика отчёта; ``health`` — поле здоровья системы; ``brief_key`` — ключ
@@ -441,13 +456,28 @@ OUTPUT_SPEC: Dict[str, Dict[str, Any]] = {
         "field": "payback_days", "brief_key": None, "value_kind": "days",
         "number_kind": drc.NUMBER_EXPECTATION,
         "qualifier": "на дашборде срок окупаемости стоит только КОДОМ причины (payback_too_long:…d) — запрещённый класс"},
+    # Производитель обоих — ``spa_core/analytics/owner_risk_and_reaction.py`` (ADR-1173),
+    # ADVISORY: он только ЧИТАЕТ запись решения и ничего не двигает. Носитель — ключ
+    # ``data`` сборщика отчёта, тот же род носителя, что у «Текущей доходности»: значение
+    # считается ОДИН раз в ``build_digest_message`` и ОТТУДА же печатается на экран, —
+    # поэтому мерка носителя и мерка экрана говорят об одном числе, а не о двух.
     "Изменится ли риск": {
-        "nearest": ("меры риска «до/после» нет (ADR-980); ближайшее — admissible_trim.policy.approved "
-                    "(да/нет RiskPolicy по урезанному предложению), не ответ на вопрос")},
+        "data_key": "owner_risk_shift_phrase", "brief_key": None, "value_kind": "phrase",
+        "phrases": RISK_PHRASES,
+        "number_kind": ("мера риска «до/после» хода по объявленным осям записи решения "
+                        "(ADR-1173); стороны риска ВНЕ замера названы поимённо"),
+        "qualifier": ("слово «риск» здесь означает РОВНО четыре оси записи решения; тир, пол "
+                      "TVL, ликвидность выхода и корреляция в замер НЕ входят и объявлены "
+                      "как не входящие (owner_risk_and_reaction.NOT_MEASURED_AXES)")},
     "Нужна ли моя реакция": {
-        "nearest": ("у записи решения признака «нужна реакция владельца» нет; основной экран несёт "
-                    "очередь карточек («Ждут тебя: карточек N») — это ответ про ОЧЕРЕДЬ, не про решение"),
-        "phrases": REACTION_PHRASES},
+        "data_key": "owner_reaction_phrase", "brief_key": None, "value_kind": "phrase",
+        "phrases": REACTION_PHRASES,
+        "number_kind": ("признак «тут нужен владелец» из вердикта и гейтов записи решения "
+                        "(ADR-1173)"),
+        "qualifier": ("правило оклика — АГЕНТА, а не владельца: он своего не называл и в "
+                      "карточке предложил заменить его своим. Перечень поводов замкнут "
+                      "(owner_risk_and_reaction.REACTION_TRIGGERS), каждый сработавший "
+                      "называется, неизмеримые поводы печатаются рядом")},
 }
 
 
@@ -650,6 +680,14 @@ def measure_outputs(carriers: Dict[str, Any], report_data: Optional[Dict[str, An
                       "third_outcome": ("наблюдён (ключ есть, значения нет)" if key in report_data and not present
                                         else "только отсутствием ключа" if key not in report_data
                                         else "не наблюдён (значение есть)")})
+            if not present:
+                # Причина НАЗЫВАЕТСЯ, а не остаётся `None`: без неё находка `output_absent`
+                # печатала владельцу «вывод: None» — имя находки обещало причину, значение
+                # её не несло. Два состояния различимы и названы РАЗНЫМИ словами (инв. #17):
+                # ключ есть и пуст · ключа у сборщика нет вовсе.
+                r["reason"] = (f"ключ data[{key!r}] у сборщика отчёта ЕСТЬ, но значения не несёт"
+                               if key in report_data else
+                               f"ключа data[{key!r}] у сборщика отчёта НЕТ — производитель не позван")
         elif "health" in spec:
             key = spec["health"]
             if not health:

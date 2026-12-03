@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-02T23:04:10Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-03T01:16:36Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (4439897f1) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (53b9a24f1) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1745** · ждёт владельца: **20** · занято сессиями: **14**.
 
@@ -612,6 +612,7 @@
 - Два отказа пушера спорят за один код возврата, и тест про ворота публикации мерит не свой предмет  ·  `inbox-dva-otkaza-pushera-sporyat-za-odin-kod-v.md` · 2026-10-23
 - Два предписанных прогона рядом морят друг друга: приёмка «мой vs контроль» параллельно почти не движется  ·  `inbox-dva-predpisannyh-progona-ryadom-drug-druga-morya.md` · 2026-08-14
 - Два разных реестра адаптеров носят ОДНО имя ADAPTER_REGISTRY: 36 кортежей против 22-dict, пересечение 13, aave_v3 против aave_usdc  ·  `inbox-dva-raznyh-reestra-adapterov-nosyat-odno.md` · 2026-08-12
+- Два вывода основного экрана не считает никто — «изменится ли риск» и «нужна ли моя реакция»  ·  `inbox-dva-vyvoda-osnovnogo-ekrana-ne-schitaet.md` · 2026-12-02
 - Двенадцать ответов владельца стоят в owner-done и не доехали до канона: шаг 2 по ним не отработал  ·  `inbox-dvenadtsat-otvetov-vladeltsa-stoyat-v-ow.md` · 2026-10-01
 - Дверь цены отдаёт подпороговую дельту БЕСПЛАТНО — комментарий обещает газ, код не берёт ничего (замер #978)  ·  `inbox-dver-tseny-otdaet-podporogovuyu-delt.md` · 2026-10-29
 - Единственный красный тест на main: окно проверки трека стало ПУСТЫМ по построению (55 <= n <= 30)  ·  `inbox-edinstvennyi-krasnyi-test-na-main-okno-p.md` · 2026-08-24
@@ -1129,7 +1130,6 @@
 - Два сторожа никто не зовёт, а вычет сторожа сторожей перевалил половину — оба красные на чистом origin/main  ·  `inbox-dva-storozha-nikto-ne-zovet-a-vychet-sto.md` · 2026-10-11
 - Два теста краснеют оттого, что владелец ОТВЕТИЛ: очередь CLI судит о главном дереве  ·  `inbox-dva-testa-krasneyut-ottogo-chto-vladelet.md` · 2026-08-19
 - Два теста падают на чистой главной ветке: перепись кодов возврата и три исхода выполнимости сроков  ·  `inbox-dva-testa-padayut-na-chistoi-glavnoi-vet.md` · 2026-10-09
-- Два вывода основного экрана не считает никто — «изменится ли риск» и «нужна ли моя реакция»  ·  `inbox-dva-vyvoda-osnovnogo-ekrana-ne-schitaet.md` · 2026-12-02
 - Два живых TVL по одному пулу спорят в 3,78 раза — и допуск к порогу $5 млн решает порядок чтения  ·  `inbox-dva-zhivyh-tvl-po-odnomu-pulu-sporyat-v.md` · 2026-11-23
 - Две сироты храповика сторожей: shared_read_door_leverage (живой читатель ВОЗМОЖЕН, 1.17 с) и edition_cause (ступенью моста — но бегун мёртв)  ·  `inbox-dve-siroty-hrapovika-storozhei-shared-re.md` · 2026-11-18
 - Две записи о деньгах расходятся каждый день — найти и починить ПРИЧИНУ (решение владельца 10.08, вариант 1)  ·  `inbox-dve-zapisi-o-dengah-rashodyatsya-kazhdyi.md` · 2026-08-10
