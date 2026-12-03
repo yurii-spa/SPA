@@ -857,10 +857,24 @@ def measure(root: Path, *, now: Optional[dt.datetime] = None,
 
 
 def report(doc: dict) -> List[str]:
+    """Строки отчёта. ОХВАТ печатается на ОБЕИХ ветках (ADR-1180).
+
+    Ветка «НЕ ИЗМЕРЕНО» выходила РАНЬШЕ и охват не называла, а измеренная —
+    называла; то есть ответ прибора класса о нём зависел от того, лежит ли в
+    дереве чужой артефакт. Замер 03.12 поймал оба состояния у ОДНОГО прибора:
+    «охват назван» в дереве, где артефакт был, и «охват молчит» там, где его
+    не было. Третий исход обязан говорить и о том, ГДЕ не измеряли.
+    """
     status = str(doc.get("status"))
+    coverage = f"[ОХВАТ] набор поиска: {', '.join(SEARCH_GLOBS)}"
     if status != "MEASURED":
+        # ПРИЧИНА — заголовок отказа, охват ВТОРЫМ. Порядок проверяет сосед
+        # `test_refusal_is_an_outcome_not_a_traceback`, и он прав: читатель
+        # отказа сперва узнаёт ПОЧЕМУ, а потом ГДЕ (тот же порядок, что принят
+        # у `rule_second_copy_census` этим же решением).
         return [f"НЕ ИЗМЕРЕНО — "
-                f"{observed(doc, 'reason', kind=str) or 'причина не записана'}"]
+                f"{observed(doc, 'reason', kind=str) or 'причина не записана'}",
+                coverage]
     outcomes = observed(doc, "outcomes", kind=dict) or {}
     routes = observed(doc, "record_routes", kind=dict) or {}
     out = [

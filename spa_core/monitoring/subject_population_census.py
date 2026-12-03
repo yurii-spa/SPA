@@ -88,9 +88,22 @@ from __future__ import annotations
 import ast
 import os
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+
+if __package__ in (None, ""):  # pragma: no cover — прямой запуск файла ПО ПУТИ
+    # Запущенный ПО ПУТИ файл получает `sys.path[0]` = СВОЙ каталог, и `cd` в
+    # корень репозитория этого не меняет (`.claude/rules/deployment.md`, ADR-148
+    # про `com.spa.source_discovery`; ADR-347). Замер 03.12: без этой строки
+    # `python3 spa_core/monitoring/subject_population_census.py` умирал
+    # `ModuleNotFoundError: No module named 'spa_core'` на ЛЕНИВОМ импорте
+    # внутри `run()` — то есть НЕ печатал ни одного байта, и ни охвата, ни
+    # вердикта читатель не видел вовсе. Сторож ADR-347 этого не ловит ПО
+    # ПОСТРОЕНИЮ: он исполняет пролог до ПЕРВОГО импорта пакета на верхнем
+    # уровне, а здесь импорт стои́т в теле функции.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 OUTPUT_FILENAME = "subject_population_census.json"
 
@@ -1251,7 +1264,11 @@ def _residue_reason(root: Path, site: dict) -> Optional[str]:
 
 
 def format_report(doc: dict) -> List[str]:
-    lines = [f"subject_population_census: {doc.get('overall')}"]
+    # ОХВАТ ПЕЧАТАЕТСЯ (ADR-1180): вердикт о населении — утверждение о РОВНО
+    # этих каталогах проверок, и ноль без охвата есть ответ об охвате, а не о
+    # мире. Строка стои́т ДО находок, то есть на КАЖДОЙ ветке вывода.
+    lines = [f"subject_population_census: {doc.get('overall')}",
+             f"охват: {', '.join(_CHECK_DIRS)}"]
     lines.extend(doc.get("findings") or [])
     return lines
 

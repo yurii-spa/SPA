@@ -423,9 +423,22 @@ class ReportIsAnAssertion(unittest.TestCase):
         self.assertFalse(any(ln.startswith("[…]") for ln in lines))
 
     def test_unmeasured_report_names_the_reason(self):
+        """ПРИЧИНА — первой строкой, и рядом ОХВАТ: больше ничего (ADR-1180).
+
+        Прежде проверка требовала РОВНО ОДНУ строку. ADR-1180 добавил на эту
+        ветку строку охвата: «не измерено» обязано говорить и о том, ГДЕ не
+        измеряли (ADR-1179 — ноль без охвата есть ответ об охвате, а не о
+        мире). Утверждение не ослаблено, а СУЖЕНО по составу: причина обязана
+        стоять ПЕРВОЙ, строка охвата обязана БЫТЬ ровно одна, и третьей строки
+        на этой ветке быть не может — набивка посторонним по-прежнему красит
+        проверку. Обоснование здесь и запись в `docs/journal/2026-W49.md`
+        (инв. #16).
+        """
         lines = rsc.report({"status": "UNMEASURED", "reason": "корень не прочитан"})
-        self.assertEqual(len(lines), 1)
         self.assertIn("корень не прочитан", lines[0])
+        coverage = [ln for ln in lines if ln.startswith("[ОХВАТ]")]
+        self.assertEqual(len(coverage), 1, f"охват на ветке отказа: {lines}")
+        self.assertEqual(len(lines), 2, f"посторонние строки на ветке отказа: {lines}")
 
     def test_unmeasured_without_a_reason_does_not_pretend_to_have_one(self):
         """ОБРАТНАЯ СТОРОНА: пустая причина не выдаётся за названную."""

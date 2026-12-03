@@ -913,11 +913,21 @@ def measure(root: Path, subtrees: Tuple[str, ...] = DEFAULT_SUBTREES) -> Census:
     return census
 
 
-def render(census: Census, root: Path) -> str:
-    """Отчёт человеку. Числа печатаются ВСЕ три, и «не измерено» — отдельным."""
+def render(census: Census, root: Path,
+           subtrees: Tuple[str, ...] = DEFAULT_SUBTREES) -> str:
+    """Отчёт человеку. Числа печатаются ВСЕ три, и «не измерено» — отдельным.
+
+    **ОХВАТ ПЕЧАТАЕТСЯ** (ADR-1180). Прежде имя `DEFAULT_SUBTREES` доходило до
+    `print` ТОЛЬКО в ветке раннего отказа «под корнем нет ни одного объявленного
+    подкаталога»; на штатном прогоне эта ветка не берётся, и охват не печатался
+    ни разу. Разбор исходника сказал бы «назван», наблюдение вывода говорило
+    «молчит» — и право наблюдение (замер ADR-1179). Поэтому охват приходит
+    ВХОДОМ: `render` судит то, чем МЕРИЛИ, а не умолчание модуля.
+    """
     lines: List[str] = []
     bombs, safe, unm = census.bombs, census.safe, census.unmeasured
     lines.append(f"Читатели вывода git, разбирающие его ПО КОЛОНКЕ (дерево {root}):")
+    lines.append(f"   охват: {', '.join(subtrees)}")
     lines.append(f"   двери к выводу git: {len(census.doors)} · "
                  f"СТРИГУТ {sum(1 for d in census.doors if d.strips is True)} · "
                  f"не стригут {sum(1 for d in census.doors if d.strips is False)} · "
@@ -997,7 +1007,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.json:
         print(json.dumps(census.as_dict(root), ensure_ascii=False, indent=2))
     else:
-        print(render(census, root))
+        print(render(census, root, subtrees))
     if census.bombs:
         return 3
     # Исчерпанный предел кругов засева есть «НЕ ИЗМЕРЕНО», а не «чисто»: часть

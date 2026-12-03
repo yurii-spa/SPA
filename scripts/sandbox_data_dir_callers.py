@@ -455,7 +455,23 @@ def measure(repo: Path, census=None) -> CallersCensus:
     repo = Path(repo).resolve()
     if census is None:
         mod = load_census_module()
-        census = mod.measure(repo)
+        try:
+            census = mod.measure(repo)
+        except Exception as exc:  # noqa: BLE001 — разбор ниже, глушения нет
+            # ОДНО ИМЯ — ДВА ОБЪЕКТА (ADR-1180). Перепись ADR-998 ввозится
+            # `spec_from_file_location`, поэтому её `NotMeasured` — ДРУГОЙ класс,
+            # чем наш, и `except NotMeasured` в `main()` его не ловит НИКОГДА:
+            # вместо «НЕ ИЗМЕРЕНО: <причина>» с кодом 2 читатель получал
+            # ТРАССИРОВКУ (замер 03.12 на одноразовом дереве без `scripts/`).
+            # Отказ при этом ГРОМКИЙ, то есть fail-OPEN тут не было, — но третий
+            # исход инв. #17 с НАЗВАННОЙ причиной не доезжал до читателя ни разу.
+            # Любое ДРУГОЕ исключение летит дальше: «не измерено» выдавать за
+            # «чисто» запрещено, и глушить незнакомую поломку — тоже.
+            inner = getattr(mod, "NotMeasured", ())
+            if isinstance(inner, type) and isinstance(exc, inner):
+                raise NotMeasured(
+                    f"перепись ADR-998 не измерила дерево: {exc}") from exc
+            raise
     if census.code == 2 and not census.entries:
         raise NotMeasured(f"перепись ADR-998 не измерила дерево: {census.unmeasured_reason}")
     entries = {e.path: asdict(e) for e in census.entries}
@@ -615,6 +631,9 @@ def measure(repo: Path, census=None) -> CallersCensus:
 
 def render(c: CallersCensus) -> str:
     out = [f"ЧИТАТЕЛИ слепых точек входа (ADR-999) · дерево {c.root}",
+           # ОХВАТ ПЕЧАТАЕТСЯ (ADR-1180): «предмет пуст» ниже есть утверждение о
+           # РОВНО этих каталогах, и без строки читатель об этом не узнаёт.
+           f"  охват: {', '.join(PY_DIRS)}",
            f"  слепых точек входа: {len(c.readers)}"]
     for k in ("NAMED_BY_ALL", "DEFAULT_RELIED", "UNCALLED", "UNMEASURED"):
         out.append(f"  {k:<15} {c.counts.get(k, 0)}")
@@ -662,6 +681,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps({"code": 2, "unmeasured_reason": str(exc)}, ensure_ascii=False))
         else:
+            print(f"охват: {', '.join(PY_DIRS)}")
             print(f"⚠️ НЕ ИЗМЕРЕНО: {exc}")
         return 2
     print(json.dumps(to_doc(c), ensure_ascii=False, indent=2) if args.json else render(c))

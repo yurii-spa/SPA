@@ -23957,10 +23957,35 @@ def _reaches_subject_tree(source: str) -> bool:
 
 
 def report(doc: dict, *, max_rows: int = 20) -> List[str]:
-    """Строки отчёта. Единственное место, где перепись превращается в текст."""
+    """Строки отчёта. Единственное место, где перепись превращается в текст.
+
+    **ОХВАТ КАЖДОЙ ОСИ ПЕЧАТАЕТСЯ** (ADR-1180). Замер ADR-1179 застал эту
+    перепись на ЧАСТИЧНОМ ответе: из ШЕСТИ объявленных наборов в выводе стоял
+    ОДИН (`OPEN_COUNTER_DIRS`), то есть читатель видел охват НЕ ЦЕЛИКОМ — и
+    «две копии 0» по оси, чей охват молчит, есть ответ об ОХВАТЕ, а не о мире.
+    Наборов несколько, и каждый — охват СВОЕЙ оси; слить их в объединение
+    значило бы напечатать охват, которого нет ни у одной.
+    """
     status = str(doc.get("status"))
+    coverage = ("[ОХВАТ] сторожа: " + ", ".join(GUARD_DIRS)
+                + " · исполнители: " + ", ".join(EXECUTOR_DIRS)
+                + " · решения: " + ", ".join(ADR_DIRS)
+                + " · открытый счётчик: " + ", ".join(OPEN_COUNTER_DIRS)
+                # Хвостовой `/` снимается НАМЕРЕННО: `scripts/archive/` и
+                # `scripts/archive` — один каталог, и читатель перечня видит
+                # имя, а не продолжение пути (той же нормализацией живёт
+                # прибор класса, `rstrip("/")` в `declared_coverages`).
+                + " · исключено намеренно: "
+                + ", ".join(dict.fromkeys(s.rstrip("/") for s in
+                                           _EXECUTOR_SKIP + OPEN_COUNTER_SKIP)))
     if status == "UNMEASURED":
-        return [f"НЕ ИЗМЕРЕНО — {observed(doc, 'reason', kind=str) or 'причина не записана'}"]
+        # Охват печатается и здесь: «не измерено» обязано говорить и о том, ГДЕ
+        # не измеряли, иначе третий исход теряет половину своего смысла.
+        # ПРИЧИНА — заголовок отказа, охват идёт ВТОРЫМ: порядок проверяется
+        # сторожем `test_unmeasured_report_names_the_reason`, и он прав —
+        # читатель отказа сперва должен узнать ПОЧЕМУ, а потом ГДЕ.
+        return [f"НЕ ИЗМЕРЕНО — {observed(doc, 'reason', kind=str) or 'причина не записана'}",
+                coverage]
     counts = observed(doc, "counts", kind=dict) or {}
     out = [
         f"одно правило — две копии (заказ G41 п. 1): {status} · "
@@ -23973,6 +23998,7 @@ def report(doc: dict, *, max_rows: int = 20) -> List[str]:
         f"[УЧЁТ] осмотрено {doc.get('scanned')} = разобрано {doc.get('classified')} "
         f"+ не разобрано {counts.get('unreadable')} "
         f"(сторожей {doc.get('guards')}, исполнителей {doc.get('executors')})",
+        coverage,
     ]
     remedy = observed(doc, "remedy_counts", kind=dict)
     if remedy is None:

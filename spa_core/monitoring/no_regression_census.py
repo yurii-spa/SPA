@@ -589,9 +589,16 @@ def measure(repo_root: str = REPO_ROOT, junit_paths: list[str] | None = None) ->
 # ─────────────────────────────────── печать ───────────────────────────────────
 
 def _lines(report: dict) -> list[str]:
+    # ОХВАТ ПЕЧАТАЕТСЯ ПЕРВОЙ СТРОКОЙ и на ОБЕИХ ветках (ADR-1180). «Население
+    # N, упало 0» есть утверждение о РОВНО этих каталогах — тех, что гейтит CI;
+    # без строки читатель не узнаёт, что `landing/` или `studio_shell/` не
+    # смотрели вовсе, а ветка «НЕ ИЗМЕРЕНО» молчала бы и о том, ГДЕ не измеряли.
+    coverage = f"охват: {', '.join(TEST_ROOTS)}"
     if not report.get("measured"):
-        return [f"критерий §49 `No regression`: НЕ ИЗМЕРЕНО — {report.get('reason')}"]
+        return [coverage,
+                f"критерий §49 `No regression`: НЕ ИЗМЕРЕНО — {report.get('reason')}"]
     out = [
+        coverage,
         f"критерий §49 `No regression`: {report['verdict']} · население "
         f"{report['population_total']} тест-файл(ов) · упало "
         f"{report['failed_total']} · НЕ ИЗМЕРЕНО {report['unmeasured_total']}",
