@@ -25431,6 +25431,108 @@ def _probe_named_data_dir_axis_sees_the_entry_guard(
         f"{honest['verdict']}, тот же помощник без охраны -> {member['verdict']})")
 
 
+def _probe_empty_verdict_carries_its_coverage(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: вердикт «класс ПУСТ» несёт ОХВАТ, из которого этот ноль получен.
+
+    Заказ G1134 п. 3 (урок ADR-1178) назвал класс и сказал вслух, что население
+    его за пределами одной переписи НЕ ИЗМЕРЕНО: «предмет 0» у
+    `named_data_dir_census.py` было утверждением о ДВУХ каталогах, и в выводе
+    это не стояло. Прибор класса — `scripts/empty_verdict_coverage_census.py`.
+
+    **Проба меряет ИСХОД значением и подстрокой не проходит** (ADR-333):
+
+    * ось обязана РАЗЛИЧАТЬ шесть форм (`self_check`), и каждая из четырёх
+      вердиктных форм обязана встретиться хотя бы раз — иначе «различает» было бы
+      словом о списке, а не замером;
+    * сам прибор обязан НАПЕЧАТАТЬ свой охват. Это проверяется ВЫВОДОМ, а не
+      чтением исходника: прибор, молчащий о собственном охвате, есть первый член
+      своего же класса;
+    * словарь природ «НЕ ИЗМЕРЕНО» берётся У ПРОИЗВОДИТЕЛЯ
+      (`UNMEASURED_NATURES`), своей копии проба не держит — род, сверенный сам с
+      собой, есть тавтология (ADR-1174).
+
+    **Отсутствие двери сверяется СЛОВОМ ВЕРДИКТА, а не подстрокой** (урок G1134
+    п. 5, найден мутацией в #1329): снятие имени из перечня дверей оставляет
+    `AttributeError`, в тексте которого это имя ЕСТЬ, и мерка-подстрока прошла бы
+    по НЕВЕРНОЙ причине.
+
+    Три исхода (инв. #17): всё сошлось ⇒ `satisfied` · ось не различает формы либо
+    прибор молчит о своём охвате ⇒ `not_satisfied` с измеренными значениями ·
+    прибора нет, он не ввозится или у него нет двери ⇒ `unmeasured` с причиной.
+    Дерево — ВХОД (`repo_root`).
+    """
+    import importlib.util as _ilu
+    import io as _io
+    import contextlib as _ctx
+
+    root = _pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)
+    tool = root / "scripts" / "empty_verdict_coverage_census.py"
+    if not tool.is_file():
+        return UNMEASURED, f"прибора переписи нет в дереве: {tool}"
+    try:
+        spec = _ilu.spec_from_file_location("_evc_coverage_probe", str(tool))
+        if spec is None or spec.loader is None:
+            return UNMEASURED, f"прибор {tool} не загружается"
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор не ввезён: {type(exc).__name__}: {exc}"
+
+    for door in ("self_check", "SCENES", "SURFACE_PACKAGES", "UNMEASURED_NATURES",
+                 "VERDICTS", "COVERAGE_NAMED", "COVERAGE_PARTIAL", "COVERAGE_SILENT",
+                 "UNMEASURED", "_print_report", "Row"):
+        if not hasattr(mod, door):
+            return UNMEASURED, f"у прибора нет двери `{door}` — мерить нечем"
+
+    natures = tuple(mod.UNMEASURED_NATURES)
+    if not natures:
+        return UNMEASURED, ("словарь природ `UNMEASURED_NATURES` у прибора ПУСТ — "
+                            "любая пометка сошла бы за названную")
+
+    expected = {name: verdict for name, (_src, verdict) in mod.SCENES.items()}
+    wanted = {mod.COVERAGE_NAMED, mod.COVERAGE_PARTIAL, mod.COVERAGE_SILENT,
+              mod.UNMEASURED}
+    missing_forms = sorted(wanted - set(expected.values()))
+    if missing_forms:
+        return NOT_SATISFIED, (
+            f"СЦЕН НЕ ХВАТАЕТ: ни одна сцена не ждёт форм(у/ы) {missing_forms} — "
+            f"«ось различает» было бы словом о списке сцен, а не замером")
+
+    try:
+        ok, notes = mod.self_check(60.0)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"самоконтроль не ответил: {type(exc).__name__}: {exc}"
+    if not ok:
+        return NOT_SATISFIED, (
+            "ОСЬ НЕ РАЗЛИЧАЕТ формы — «предмет пуст» был бы ответом о себе: "
+            + " · ".join(n for n in notes if "✓" not in n))
+
+    packages = tuple(getattr(mod, "SURFACE_PACKAGES", ()))
+    if not packages:
+        return UNMEASURED, "охват прибора не объявлен — печатать было бы нечего"
+    buffer = _io.StringIO()
+    sample = [mod.Row("scenes/only.py", mod.COVERAGE_NAMED)]
+    try:
+        with _ctx.redirect_stdout(buffer):
+            mod._print_report(root, root, packages, 180.0, sample, list(notes))
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"отчёт прибора не построен: {type(exc).__name__}: {exc}"
+    printed = buffer.getvalue()
+    silent_about_self = [p for p in packages if p not in printed]
+    if silent_about_self:
+        return NOT_SATISFIED, (
+            f"ПРИБОР МОЛЧИТ О СВОЁМ ОХВАТЕ: из {len(packages)} объявленных пакетов "
+            f"вывод не называет {silent_about_self} — такой прибор есть первый член "
+            f"своего же класса")
+
+    return SATISFIED, (
+        f"ось РАЗЛИЧАЕТ все {len(expected)} форм ({' · '.join(notes)}); охват "
+        f"прибора {packages} НАПЕЧАТАН его собственным отчётом; природ "
+        f"«НЕ ИЗМЕРЕНО» у производителя {len(natures)}, и читатель ввозит их "
+        f"оттуда, а не держит копию")
+
+
 def _probe_counter_pins_composition_not_only_count(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН.
@@ -28230,6 +28332,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_snapshot_view_exclusions_are_measured,
     "known_member_list_completeness_is_asked":
         _probe_known_member_list_completeness_is_asked,
+    "empty_verdict_carries_its_coverage":
+        _probe_empty_verdict_carries_its_coverage,
     "named_data_dir_axis_sees_the_entry_guard":
         _probe_named_data_dir_axis_sees_the_entry_guard,
     "named_data_dir_class_measurable":
