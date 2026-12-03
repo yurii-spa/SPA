@@ -143,6 +143,13 @@ NUMBER_DERIVED = "выведено из долей записи решения (
 #: а не владельца, что читатель обязан видеть прямо в роде ответа.
 NUMBER_DERIVED_WORD = ("слово по АГЕНТСКОЙ шкале из поводов записи решения "
                        "(ADVISORY, ADR-1175)")
+#: Род числа, выведенного ADVISORY-модулем не из долей ОДНОЙ записи, а из
+#: ПОСЛЕДОВАТЕЛЬНОСТИ дней ленты. Назван отдельно от ``NUMBER_DERIVED`` намеренно:
+#: «посчитано из сегодняшней записи» и «посчитано из наблюдённого прошлого» —
+#: разные утверждения о провенансе (ADR-580 §C2), и у второго род `modelled`
+#: объявляет САМ производитель, а не этот прибор.
+NUMBER_DERIVED_SERIES = ("выведено из НАБЛЮДЁННОЙ ленты дней ADVISORY-модулем "
+                         "(род числа `modelled`, ADR-1176)")
 
 #: Сколько значащих цифр обязан нести рендер, чтобы совпадение в тексте отчёта считалось
 #: ДОХОДИМОСТЬЮ значения, а не случайностью («4,0» совпадёт с чем угодно).
@@ -203,7 +210,22 @@ ITEM_SPEC: Dict[str, Dict[str, Any]] = {
     "Break-even": {
         "field": "payback_days", "brief_key": None, "number_kind": NUMBER_EXPECTATION,
         "value_kind": "days"},
+    # ADR-1176: носитель этого пункта — тоже ADVISORY-модуль, но его население НЕ
+    # доли одной записи, а ПОСЛЕДОВАТЕЛЬНОСТЬ дней ленты: длительность есть свойство
+    # ряда, и из сегодняшней строки её не вывести ни одним полем. Поэтому спецификация
+    # объявляет ленту входом производителя (`derived_needs_history`) — прибор отдаёт
+    # ему РОВНО те строки, которые прочёл сам, а не второй маршрут к файлу.
+    # Значение — ОДНО число (дни), поэтому читается скалярным ключом, а не парами.
     "Expected persistence": {
+        "derived": ("spa_core.analytics.advantage_persistence",
+                    "expected_persistence_of_the_day"),
+        "derived_needs_history": True,
+        "derived_value_key": "days",
+        "value_kind": "days", "number_kind": NUMBER_DERIVED_SERIES,
+        "qualifier": ("НИЖНИЙ конец вилки (тот же ход остаётся выгодным) — завысив "
+                      "устойчивость, мера склоняла бы к сделке; медиана только по "
+                      "НЕЦЕНЗУРИРОВАННЫМ эпизодам, ингредиент владельца §10/§20 "
+                      "«duration above threshold» (ADR-1176)"),
         "nearest": ("ни одно поле записи не несёт ожидаемую длительность преимущества; "
                     "ближайшее — apy_as_of (возраст ставок), но это свежесть входа, не "
                     "устойчивость выхода")},
@@ -872,8 +894,20 @@ DERIVED_MEASURED = "measured"
 #: тому, что первым попалось.
 DERIVED_WORD = "word"
 
+#: Ключ спецификации: производителю нужна не последняя запись, а ВСЯ лента. Введён
+#: ADR-1176: «Expected persistence» есть свойство ПОСЛЕДОВАТЕЛЬНОСТИ дней, и из одной
+#: строки её не вывести. Прибор отдаёт производителю РОВНО те строки, которые прочёл
+#: сам: своё чтение файла у производителя стало бы третьим маршрутом к ленте.
+DERIVED_HISTORY = "derived_needs_history"
+#: Ключ спецификации: имя, под которым производитель отдаёт ОДНО число. Пары
+#: (`pairs`) и слово (`word`) остаются своими формами — у скаляра форма третья, и
+#: читать её как «пары, которых не отдали» значило бы назвать исправный ответ
+#: отказом.
+DERIVED_VALUE_KEY = "derived_value_key"
+
+
 def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
-                 label: str) -> Dict[str, Any]:
+                 label: str, history: Optional[List[dict]] = None) -> Dict[str, Any]:
     """Пункт, чей ПРОИЗВОДИТЕЛЬ — ADVISORY-модуль, а не поле записи решения.
 
     Зачем вторая форма носителя. Поле записи решения пишет ДЕНЕЖНЫЙ ПУТЬ (предмет №1
@@ -908,7 +942,17 @@ def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
     if not callable(producer):
         return unmeasured(f"в {module_name} нет зовомого «{attr}» — контракт не выполнен")
     try:
-        doc = producer(record)
+        if spec.get(DERIVED_HISTORY):
+            # Лента едет производителю ВХОДОМ (ADR-1176). «Ленты не передали» —
+            # отказ с названной причиной, а не ноль: прибор, зовущий производителя
+            # ряда без ряда, получил бы ответ о пустом мире и напечатал бы его как
+            # ответ о нашем.
+            if history is None:
+                return unmeasured("производителю нужна ВСЯ лента, а прибор её не "
+                                  "передал — это дефект проводки, не ответ о мире")
+            doc = producer(record, history)
+        else:
+            doc = producer(record)
     except Exception as exc:  # noqa: BLE001
         return unmeasured(f"производитель отказал: {type(exc).__name__}: {exc}")
     if not isinstance(doc, dict):
@@ -933,6 +977,18 @@ def derived_item(spec: Dict[str, Any], record: Any, report_text: Optional[str],
             return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а слово "
                               f"{_short(value)} не из объявленного словаря "
                               f"{list(vocabulary)}")
+    elif spec.get(DERIVED_VALUE_KEY):
+        # Третья форма значения — ОДИН скаляр (ADR-1176). Ключ читается из
+        # спецификации, а не угадывается по форме выдачи: угадай прибор — и
+        # производитель, отдавший и пары, и скаляр, судился бы по тому, что первым
+        # попалось (урок ADR-1175). Логическое значение числом здесь не считается:
+        # `True` прошло бы арифметику и напечаталось бы как «1 день».
+        key = spec[DERIVED_VALUE_KEY]
+        value = doc.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return unmeasured(f"производитель ответил «{DERIVED_MEASURED}», а числа "
+                              f"«{key}» не отдал ({_short(value)}) — величины, о "
+                              f"которой отвечать, нет")
     else:
         value = doc.get("pairs")
         if not isinstance(value, dict) or not value:
@@ -974,7 +1030,7 @@ def measure_items(carriers: Dict[str, Any], report_text: Optional[str],
         if "derived" in spec:
             # Производный носитель (ADR-1174): производитель ЗОВЁТСЯ на той же
             # последней записи, что читают поля, и ось читателя у него та же дверь.
-            r.update(derived_item(spec, last, report_text, name))
+            r.update(derived_item(spec, last, report_text, name, history=recs))
         elif "field" in spec:
             key = spec["field"]
             shape = _ledger_shape(recs, key)

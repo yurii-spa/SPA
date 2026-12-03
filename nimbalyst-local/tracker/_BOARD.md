@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-03T05:31:19Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-03T07:46:08Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (d758e532a) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (a6313f841) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1747** · ждёт владельца: **20** · занято сессиями: **14**.
 
@@ -825,6 +825,7 @@
 - Пометка injected-clock — непроверяемая проза: на ней держатся 51 файл, а её никто не сверяет с кодом  ·  `inbox-pometka-injected-clock-neproveryaemaya-p.md` · 2026-09-03
 - Понял, бери все в работу  ·  `inbox-ponyal-beri-vse-v-rabotu.md` · 2026-08-12
 - Пошаговая инструкция в карточке уезжает владельцу как ПЯТЬ кнопок-вариантов  ·  `inbox-poshagovaya-instruktsiya-v-kartochke-uez.md` · 2026-08-26
+- Последний пункт отчёта CIO никто не считает: стойкость преимущества  ·  `inbox-poslednii-punkt-otcheta-cio-nikto-ne-sch.md` · 2026-12-03
 - Правило atomic_writes объявляет пропуск тестов, а мерит ИМЯ файла — 64 помощника в spa_core/tests/ сканируются  ·  `inbox-pravilo-atomic-writes-obyavlyaet-propusk.md` · 2026-11-24
 - Предел модуля аналитики СЛЕП к вычисляющему модулю: статус ok при превышении в 50 раз  ·  `inbox-predel-modulya-analitiki-slep-k-vychisly.md` · 2026-11-15
 - Предписанный приёмочный прогон встаёт на полчаса на одном тесте: он читает ЖИВОЕ прод-дерево (журнал 52 МБ)  ·  `inbox-predpisannyi-priemochnyi-progon-vstaet-n.md` · 2026-10-17
@@ -1311,7 +1312,6 @@
 - Пометка injected-clock без якоря времени: храповик красен на чистом origin/main  ·  `inbox-pometka-injected-clock-bez-yakorya-vreme.md` · 2026-10-16
 - Порог свежести дневного цикла у монитора доступности спорит с его тактом — сторож красен 22 часа из 24 по построению  ·  `inbox-porog-svezhesti-dnevnogo-tsikla-u-monito.md` · 2026-10-08
 - Порог выборки hit_rate считает ПРОГОНЫ, а сосед — ДНИ: после ADR-395 оси разошлись  ·  `inbox-porog-vyborki-hit-rate-schitaet-progony.md` · 2026-09-15
-- Последний пункт отчёта CIO никто не считает: стойкость преимущества  ·  `inbox-poslednii-punkt-otcheta-cio-nikto-ne-sch.md` · 2026-12-03
 - Потерю ТЕЛА записи цикла не ловит ничто — граница класса ADR-714, и население класса НЕ ИЗМЕРЕНО  ·  `inbox-poteryu-tela-zapisi-tsikla-ne-lovit-nich.md` · 2026-10-13
 - Потолок числа позиций объявлен, а у двери КНИГИ читателя нет (max_protocols, замер #973)  ·  `inbox-potolok-chisla-pozitsii-obyavlen-a-u-dve.md` · 2026-10-29
 - Потолок неиспользуемых импортов считает ВЕСЬ репозиторий, а защищает от массового импорта — 2337 против 2284 при 805 файлах с одним  ·  `inbox-potolok-neispolzuemyh-importov-schitaet.md` · 2026-11-17

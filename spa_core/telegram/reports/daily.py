@@ -241,6 +241,35 @@ def _cio_return_horizons() -> "tuple[str, ...]":
     return tuple(OWNER_RETURN_HORIZONS)
 
 
+def _cio_records(ddir: Path) -> "list[dict]":
+    """ВСЯ лента решений CIO, в порядке записи. Пустой список — лента НЕ ПРОЧИТАНА.
+
+    Дверь к ленте внутри отчёта ОДНА (ADR-1176): пункту «Expected persistence»
+    нужна последовательность дней, а не последняя строка, и своё второе чтение
+    того же файла разошлось бы с этим по правилам отбора строк — тогда «сегодня»
+    у двух пунктов одной секции означало бы разные дни. ``_cio_last_record``
+    ПРОИЗВОДНА от этого чтения и своего разбора не имеет.
+
+    Нечитаемая строка ОТБРАСЫВАЕТСЯ, а не обрывает ленту: половина истории лучше,
+    чем «ленты нет», и это тот же порядок, что у прежнего читателя. Never raises.
+    """
+    try:
+        raw = (ddir / _CIO_RECORD_FILENAME).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    out: "list[dict]" = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
 def _cio_last_record(ddir: Path) -> "dict | None":
     """Последняя запись ленты решений CIO. ``None`` — лента НЕ ПРОЧИТАНА.
 
@@ -248,18 +277,8 @@ def _cio_last_record(ddir: Path) -> "dict | None":
     означают, что секцию рендерить нечем, и оба обязаны стать строкой-сигналом,
     а не молчанием. Never raises.
     """
-    try:
-        raw = (ddir / _CIO_RECORD_FILENAME).read_text(encoding="utf-8")
-    except OSError:
-        return None
-    for line in reversed([ln for ln in raw.splitlines() if ln.strip()]):
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(rec, dict):
-            return rec
-    return None
+    recs = _cio_records(ddir)
+    return recs[-1] if recs else None
 
 
 def _cio_num(value: Any, decimals: int, unit: str = "") -> str:
@@ -350,6 +369,57 @@ def _cio_confidence(rec: "dict | None") -> str:
             f"{len(doc.get('not_measured') or ())} (шкала АГЕНТСКАЯ)")
 
 
+def _cio_persistence(rec: "dict | None", history: "list[dict] | None") -> str:
+    """Пункт §34 ``Expected persistence: X days`` — ЧИСЛО из производителя.
+
+    Производитель — ``advantage_persistence.expected_persistence_of_the_day``
+    (ADVISORY: читает переданную ленту, ничего не двигает). Отчёт здесь только
+    ПЕЧАТАЕТ: посчитай он хоть один эпизод сам — у числа появилось бы второе
+    место, и прибор §34 сверял бы доходимость со вторым написанием одного ответа.
+
+    Население этого пункта — ВСЯ лента, а не запись дня, поэтому дверь получает
+    ленту ВХОДОМ от того же читателя (``_cio_records``), которым взята запись:
+    второй маршрут к файлу означал бы, что «сегодня» у двух пунктов одной секции
+    — разные дни.
+
+    Рядом с числом печатается ОПОРА: верхний конец вилки и число
+    нецензурированных эпизодов. Без них строку можно прочитать как «преимущество
+    живёт столько» — а она отвечает «КОГДА оно появляется, держится столько по
+    НИЖНЕМУ концу вилки». Отдельно печатается оговорка, если преимущества сегодня
+    нет вовсе: иначе владелец прочитал бы срок жизни того, чего нет.
+
+    Три исхода различимы (инв. #17): число · НЕ ИЗМЕРЕНО с причиной САМОГО
+    производителя · ленты решений нет вовсе («нечем прочесть» ≠ «никто не
+    считает»).
+
+    Never raises: отчёт не вправе падать от чужого ввоза.
+    """
+    if rec is None or not history:
+        return f"{_CIO_NO_PRODUCER} — ленты решений нет"
+    try:
+        from spa_core.analytics import advantage_persistence as ap
+    except Exception as exc:  # noqa: BLE001 — «нечем прочесть» ≠ «производителя нет»
+        return f"НЕ ИЗМЕРЕНА: производитель §34 не ввезён ({_type_name(exc)})"
+    try:
+        doc = ap.expected_persistence_of_the_day(rec, history)
+    except Exception as exc:  # noqa: BLE001
+        return f"НЕ ИЗМЕРЕНА: производитель §34 отказал ({_type_name(exc)})"
+    if doc.get("kind") != "measured":
+        return f"НЕ ИЗМЕРЕНА: {doc.get('reason') or 'производитель причины не назвал'}"
+    basis = doc.get("basis") or {}
+    fork = basis.get("fork_days") or []
+    upper = fork[1] if len(fork) == 2 and fork[1] is not None else None
+    lower = basis.get("same_legs") or {}
+    shown = _cio_num(doc.get("days"), 2, " дн")
+    tail = (f" (верхний конец вилки {_cio_num(upper, 2, ' дн')})"
+            if upper is not None else " (верхний конец вилки НЕ ИЗМЕРЕН)")
+    note = ("" if basis.get("advantage_today") else
+            f" — {basis.get('advantage_today_note')}")
+    return (f"{shown}{tail} — медиана НЕЦЕНЗУРИРОВАННЫХ эпизодов "
+            f"{lower.get('uncensored')} из {lower.get('episodes')}, род числа "
+            f"«{doc.get('number_kind')}»{note}")
+
+
 def _type_name(exc: BaseException) -> str:
     return type(exc).__name__
 
@@ -379,7 +449,11 @@ def _build_cio_section(ddir: Path) -> str:
 
     Never raises: недоступная лента — честная строка-сигнал, не молчание.
     """
-    rec = _cio_last_record(ddir)
+    # Лента читается ОДИН раз и ОДНОЙ дверью: запись дня есть её последняя строка,
+    # а пункту «Expected persistence» нужна вся последовательность (ADR-1176).
+    # Прочти секция файл дважды — «сегодня» у двух её пунктов могло бы разойтись.
+    history = _cio_records(ddir)
+    rec = history[-1] if history else None
     if rec is None:
         return ("<b>🧠 Portfolio CIO</b>: ленты решений нет — это сигнал "
                 f"(не прочитан data/{_CIO_RECORD_FILENAME})")
@@ -475,7 +549,15 @@ def _build_cio_section(ddir: Path) -> str:
                      "(в записи только слагаемые)")
     lines.append(f"• Switching cost: <b>{_esc(_cio_num(rec.get('cost_usd'), 2, ' $'))}</b>")
     lines.append(f"• Break-even: <b>{_esc(_cio_num(rec.get('payback_days'), 2, ' дн'))}</b>")
-    lines.append(f"• Expected persistence: {_CIO_NO_PRODUCER}")
+    # §34, пункт «Expected persistence» (ADR-1176). До 03.12 здесь стоял
+    # `_CIO_NO_PRODUCER` — и стоял ВЕРНО: длительность преимущества не считал никто,
+    # а ближайшее в записи (`apy_as_of`) есть свежесть ВХОДА, не устойчивость ВЫХОДА.
+    # Меру построила мёртвая сессия #1322 и довезти не успела: её вариант правил
+    # писателя денежной записи (предмет №1 ADR-285) — здесь мера та же, а форма
+    # носителя переведена на ADVISORY-модуль по precedent ADR-1174/1175.
+    # Население пункта — ВСЯ лента, поэтому она едет производителю ВХОДОМ от того
+    # же читателя, которым взята запись дня.
+    lines.append(f"• Expected persistence: {_esc(_cio_persistence(rec, history))}")
     # §34, пункт «Risk (before · after)» (ADR-1174). До 03.12 здесь стоял
     # `_CIO_NO_PRODUCER` — и стоял ВЕРНО: меры риска «до/после» не было нигде. Её
     # произвёл ADR-1173 для §36, но §36 спрашивает у меры СЛОВО («риск ниже»), а

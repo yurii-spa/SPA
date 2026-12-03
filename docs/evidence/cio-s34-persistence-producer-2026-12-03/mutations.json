@@ -1,0 +1,154 @@
+{
+  "label": "ADR-1176 — пункт §34 «Expected persistence» получил ПРОИЗВОДИТЕЛЯ; население носителя есть ЛЕНТА, не одна запись",
+  "tests": [
+    "spa_core/tests/test_advantage_persistence.py",
+    "spa_core/tests/test_daily_report_census.py",
+    "spa_core/tests/test_cio_report_item_producer_probe.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01_no_ledger_is_answered_with_zero_days",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    if history is None:\n        return refuse(\"ленту решений двери не передали",
+      "new": "    if history is None:\n        return {\"kind\": DOOR_MEASURED, DOOR_VALUE_KEY: 0.0, \"reason\": None,\n                \"number_kind\": NUMBER_KIND, \"basis\": None}\n    if False:\n        return refuse(\"ленту решений двери не передали"
+    },
+    {
+      "name": "M02_an_empty_ledger_falls_through_to_the_measure",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    if not rows:\n        return refuse(\"лента решений пуста — эпизодов нет ни одного\")",
+      "new": "    if False:\n        return refuse(\"лента решений пуста — эпизодов нет ни одного\")"
+    },
+    {
+      "name": "M03_two_readers_disagreeing_about_today_is_fixed_quietly",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    if record is not None and rows[-1] != record:",
+      "new": "    if False:"
+    },
+    {
+      "name": "M04_an_unmeasured_measure_is_published_as_zero",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    if days is None:\n        return refuse(str(verdict.get(\"unmeasured\")",
+      "new": "    if days is None:\n        return {\"kind\": DOOR_MEASURED, DOOR_VALUE_KEY: 0.0, \"reason\": None,\n                \"number_kind\": NUMBER_KIND, \"basis\": basis(verdict)}\n    if False:\n        return refuse(str(verdict.get(\"unmeasured\")"
+    },
+    {
+      "name": "M05_the_derived_number_is_declared_an_observation",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "NUMBER_KIND = \"modelled\"",
+      "new": "NUMBER_KIND = \"measurement\""
+    },
+    {
+      "name": "M06_the_door_speaks_a_word_the_census_does_not_wait_for",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "DOOR_MEASURED = \"measured\"",
+      "new": "DOOR_MEASURED = \"ok\""
+    },
+    {
+      "name": "M07_the_published_end_becomes_the_longer_one",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "PUBLISHED_AXIS = \"same_legs\"",
+      "new": "PUBLISHED_AXIS = \"any_advantage\""
+    },
+    {
+      "name": "M08_a_single_case_is_enough_for_a_median",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "MIN_EPISODES = 3",
+      "new": "MIN_EPISODES = 1"
+    },
+    {
+      "name": "M09_a_censored_episode_is_counted_as_a_true_length",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "        ep[\"uncensored\"] = not (ep[\"left_censored\"] or ep[\"right_censored\"]\n                                or ep[\"gap_bounded\"])",
+      "new": "        ep[\"uncensored\"] = True"
+    },
+    {
+      "name": "M10_the_median_becomes_the_maximum",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    row.update({\"days\": float(statistics.median(unc)),",
+      "new": "    row.update({\"days\": float(max(unc)),"
+    },
+    {
+      "name": "M11_leg_order_in_the_record_becomes_part_of_the_move_identity",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "    return tuple(sorted(f\"{lg.get('direction')}:{lg.get('protocol')}\"",
+      "new": "    return tuple((f\"{lg.get('direction')}:{lg.get('protocol')}\""
+    },
+    {
+      "name": "M12_a_hole_in_the_record_becomes_a_day_without_advantage",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "        if not (_is_num(row.get(\"gain_pp\")) and _is_num(row.get(\"required_gain_pp\"))):\n            skipped.append(f\"{day.isoformat()}: gain_pp/required_gain_pp не числа\")\n            continue",
+      "new": "        if not (_is_num(row.get(\"gain_pp\")) and _is_num(row.get(\"required_gain_pp\"))):\n            row = dict(row, gain_pp=0.0, required_gain_pp=1.0)"
+    },
+    {
+      "name": "M13_the_band_is_read_from_the_code_not_from_the_row",
+      "file": "spa_core/analytics/advantage_persistence.py",
+      "old": "                    \"advantage\": float(row[\"gain_pp\"]) >= float(row[\"required_gain_pp\"]),",
+      "new": "                    \"advantage\": float(row[\"gain_pp\"]) >= 0.5,"
+    },
+    {
+      "name": "M14_the_census_calls_the_producer_without_the_ledger",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if spec.get(DERIVED_HISTORY):",
+      "new": "        if False:"
+    },
+    {
+      "name": "M15_a_forgotten_ledger_is_answered_with_an_empty_one",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "            if history is None:\n                return unmeasured(\"производителю нужна ВСЯ лента, а прибор её не \"\n                                  \"передал — это дефект проводки, не ответ о мире\")",
+      "new": "            if history is None:\n                history = []"
+    },
+    {
+      "name": "M16_a_boolean_passes_as_a_number_of_days",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        if isinstance(value, bool) or not isinstance(value, (int, float)):\n            return unmeasured(f\"производитель ответил «{DERIVED_MEASURED}», а числа \"",
+      "new": "        if not isinstance(value, (int, float)):\n            return unmeasured(f\"производитель ответил «{DERIVED_MEASURED}», а числа \""
+    },
+    {
+      "name": "M17_the_scalar_key_is_guessed_instead_of_read_from_the_spec",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        key = spec[DERIVED_VALUE_KEY]\n        value = doc.get(key)",
+      "new": "        key = next(iter(k for k in doc if k not in (\"kind\", \"reason\")), \"days\")\n        value = doc.get(key)"
+    },
+    {
+      "name": "M18_the_prober_stops_handing_the_ledger_to_the_item",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "            r.update(derived_item(spec, last, report_text, name, history=recs))",
+      "new": "            r.update(derived_item(spec, last, report_text, name, history=recs[-1:]))"
+    },
+    {
+      "name": "M19_the_items_number_kind_claims_an_observation",
+      "file": "spa_core/analytics/daily_report_census.py",
+      "old": "        \"value_kind\": \"days\", \"number_kind\": NUMBER_DERIVED_SERIES,",
+      "new": "        \"value_kind\": \"days\", \"number_kind\": NUMBER_EXPECTATION,"
+    },
+    {
+      "name": "M20_the_report_reads_only_the_last_line_as_the_whole_ledger",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    history = _cio_records(ddir)\n    rec = history[-1] if history else None",
+      "new": "    history = _cio_records(ddir)[-1:]\n    rec = history[-1] if history else None"
+    },
+    {
+      "name": "M21_an_unmeasured_answer_is_printed_as_no_producer",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    if doc.get(\"kind\") != \"measured\":\n        return f\"НЕ ИЗМЕРЕНА: {doc.get('reason') or 'производитель причины не назвал'}\"\n    basis = doc.get(\"basis\") or {}",
+      "new": "    if doc.get(\"kind\") != \"measured\":\n        return _CIO_NO_PRODUCER\n    basis = doc.get(\"basis\") or {}"
+    },
+    {
+      "name": "M22_the_report_prints_the_upper_end_as_the_value",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    shown = _cio_num(doc.get(\"days\"), 2, \" дн\")",
+      "new": "    shown = _cio_num(upper if upper is not None else doc.get(\"days\"), 2, \" дн\")"
+    },
+    {
+      "name": "M23_no_advantage_today_is_printed_silently",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    note = (\"\" if basis.get(\"advantage_today\") else\n            f\" — {basis.get('advantage_today_note')}\")",
+      "new": "    note = \"\""
+    },
+    {
+      "name": "M24_the_report_grows_a_second_door_to_the_ledger",
+      "file": "spa_core/telegram/reports/daily.py",
+      "old": "    recs = _cio_records(ddir)\n    return recs[-1] if recs else None",
+      "new": "    try:\n        raw = (ddir / _CIO_RECORD_FILENAME).read_text(encoding=\"utf-8\")\n    except OSError:\n        return None\n    for line in reversed([ln for ln in raw.splitlines() if ln.strip()]):\n        try:\n            rec = json.loads(line)\n        except ValueError:\n            continue\n        if isinstance(rec, dict):\n            return rec\n    return None"
+    }
+  ]
+}

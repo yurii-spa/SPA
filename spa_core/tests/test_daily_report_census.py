@@ -371,7 +371,7 @@ def _items(root: str, text: str | None, brief=None) -> dict:
     return DR.measure_items(carriers, text, brief)
 
 
-def test_nine_produced_two_components_only_one_absent_and_risk_unmeasured(tmp_path):
+def test_nine_produced_two_components_only_none_absent_and_two_unmeasured(tmp_path):
     """НАМЕРЕННАЯ правка ожидания ВТОРОЙ раз (ADR-1175, инв. #16 — запись в журнале).
 
     ADR-1175 дал ПРОИЗВОДИТЕЛЯ пункту «Confidence», и на ЭТОЙ сцене он отвечает
@@ -401,12 +401,23 @@ def test_nine_produced_two_components_only_one_absent_and_risk_unmeasured(tmp_pa
     """
     it = _items(_scene_dir(tmp_path), _PLAIN_TEXT)
     assert it["declared"] == 13 and it["produced"] == 9
-    assert it["tally"] == {"produced": 9, "components_only": 2, "absent": 1, UNMEASURED: 1}
+    # ⚠️ НАМЕРЕННАЯ ПРАВКА ОЖИДАНИЯ ТРЕТИЙ раз (ADR-1176, инв. #16 — запись в
+    # `docs/journal/2026-W49.md`). ADR-1176 дал производителя ПОСЛЕДНЕМУ пункту §34
+    # («Expected persistence»), и на ЭТОЙ сцене лента короче двух дней — поэтому
+    # производитель честно отвечает «не измерено». Сдвиг — РОВНО один пункт из
+    # `absent` в `unmeasured`, и имя теста переписано вместе с числом: «one_absent»
+    # при нуле было бы ложью в самом имени (урок #1325).
+    # Сцена НЕ ДОПОЛНЕНА нарочно: «производителя нет» и «производитель есть, а на
+    # этой ленте считать нечем» — разные состояния мира (инв. #17), и вторая форма
+    # обязана быть видна отдельным родом. Путь `produced` того же пункта мерит
+    # `test_advantage_persistence.py` на ПОЛНОЙ ленте.
+    assert it["tally"] == {"produced": 9, "components_only": 2, "absent": 0, UNMEASURED: 2}
     rows = it["items"]
     assert rows["Target allocation"]["kind"] == "components_only"
     assert rows["Expected incremental return"]["kind"] == "components_only"
-    assert rows["Expected persistence"]["kind"] == "absent"
-    assert rows["Expected persistence"]["reason"]
+    assert rows["Expected persistence"]["kind"] == UNMEASURED
+    assert "дней ленты" in (rows["Expected persistence"]["reason"] or ""), \
+        "причина обязана быть ПРОИЗВОДИТЕЛЯ, а не пересказом прибора"
     # «Confidence» произведён словом из ЧАСТИЧНОЙ опоры, и опора НАЗВАНА: слово
     # без неё читалось бы как ответ о проверенной уверенности целиком.
     assert rows["Confidence"]["kind"] == "produced" and rows["Confidence"]["value"] == "MEDIUM"
@@ -769,10 +780,30 @@ def test_section_absent_and_items_not_in_report_are_critical_and_name_the_dashbo
     assert f["severity"] == "CRITICAL" and "форма ADR-808" in f["message"]
     assert "форма ADR-808" not in codes["item_not_in_report:Switching cost"]["message"]
     assert codes["item_components_only:Target allocation"]["severity"] == "CRITICAL"
-    assert codes["item_absent:Expected persistence"]["severity"] == "CRITICAL"
+    # ⚠️ ИЗМЕНЕНО циклом #1327 (ADR-1176) С ОБОСНОВАНИЕМ, инв. #16 (а) — запись в
+    # `docs/journal/2026-W49.md`. Здесь стояло `codes["item_absent:Expected
+    # persistence"]`, то есть ИМЯ СТАТУС-КВО: пункт был последним §34 без
+    # производителя, и находка о нём была ВЕРНОЙ. ADR-1176 дал производителя, и на
+    # этой короткой ленте он отвечает «не измерено» — находки `item_absent` больше
+    # нет НИ ОДНОЙ, а «не измерено» прибор по построению кладёт в свой список, а не
+    # в CRITICAL (инв. #17: третий исход не есть находка). Ожидание переведено на то
+    # состояние, которое в мире ЕСТЬ, и причина обязана быть названа — иначе
+    # «не измерено» стало бы молчанием.
+    unm = " | ".join(doc["unmeasured"])
+    assert "пункт «Expected persistence»" in unm, unm
+    assert "дней ленты" in unm, "третий исход без НАЗВАННОЙ причины есть молчание"
+    assert not [c for c in codes if c.startswith("item_absent:")], \
+        "пункт §34 без производителя снова появился — это регрессия приказа владельца"
     s = codes["cio_items_declared_vs_reaching"]
     assert "производится 9" in s["message"] and "доходит 0" in s["message"]
-    assert "«Expected persistence»→absent" in s["message"] and "«Target allocation»→components_only" in s["message"]
+    # Той же правкой #1327 из этой строки УБРАН клауз про «Expected persistence»: сводка
+    # «не доходят» ПО ПОСТРОЕНИЮ не перечисляет род `unmeasured` (строка 1293: третий
+    # исход не есть находка), поэтому ждать пункт здесь значило бы требовать от прибора
+    # смешать «не измерено» с «не доходит» — ровно то, что инв. #17 запрещает. Состояние
+    # пункта проверено ВЫШЕ, по списку `doc["unmeasured"]`, где ему и место.
+    assert "«Target allocation»→components_only" in s["message"]
+    assert "«Expected persistence»" not in s["message"], \
+        "род «не измерено» попал в перечень «не доходят» — два исхода слиты (инв. #17)"
     assert "«Yield gap»→produced" in s["message"]
 
 
@@ -874,13 +905,23 @@ def test_probe_on_the_scene_is_not_satisfied_and_names_the_items(tmp_path):
     assert "производится 9" in why and "доходит " in why
     # Какие ИМЕННО пункты не исполнены — свойство СЦЕНЫ, не этого теста: литерал
     # «Yield gap» здесь краснел от того, что в сцене разрыв стал доходить.
-    # Ожидание выводится из ПРИБОРА, и тавтологию сторожит `assert absent`:
-    # сцена без ни одного пункта без производителя проверку бы обнулила.
+    # Ожидание выводится из ПРИБОРА, и тавтологию сторожит непустота перечня:
+    # сцена без ни одного НЕИСПОЛНЕННОГО пункта проверку бы обнулила.
+    # ⚠️ ИЗМЕНЕНО циклом #1327 (ADR-1176) С ОБОСНОВАНИЕМ, инв. #16 (а) — запись в
+    # `docs/journal/2026-W49.md`. Перечень брался по РОДУ `absent`, и это было верно,
+    # пока хоть один пункт §34 оставался без производителя. ADR-1176 дал последнего,
+    # `absent` стал пуст, и дописать сцене пункт-сироту ради непустого списка значило
+    # бы держать статус-кво, которого больше нет.
+    # ПРЕДМЕТ строки — «проба НАЗЫВАЕТ то, что не исполнено», и от рода `absent` он
+    # не зависел никогда. Перечень берётся по «не produced»: он ШИРЕ прежнего (ловит
+    # `unmeasured` и `components_only` тоже), поэтому требование к пробе СТРОЖЕ, а не
+    # слабее — она обязана назвать КАЖДЫЙ неисполненный пункт, какого бы рода он ни был.
     doc = DR.run(root=root, card_path=_card(tmp_path, _GOOD_CARD), write=False, now=_NOW)
-    absent = [n for n, r in doc["items"]["items"].items() if r["kind"] == "absent"]
-    assert absent, "сцена не несёт ни одного пункта без производителя — проверка тавтологична"
-    for name in absent:
-        assert name in why, f"проба не НАЗЫВАЕТ пункт без производителя: {name}"
+    not_produced = [n for n, r in doc["items"]["items"].items() if r["kind"] != "produced"]
+    assert not_produced, ("сцена не несёт ни одного неисполненного пункта — "
+                          "проверка тавтологична")
+    for name in not_produced:
+        assert name in why, f"проба не НАЗЫВАЕТ неисполненный пункт: {name}"
 
 
 def test_probe_satisfied_only_when_every_item_is_produced_and_reaches(tmp_path, monkeypatch):

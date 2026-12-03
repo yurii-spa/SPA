@@ -192,7 +192,22 @@ def test_the_whole_contour_is_green_and_names_the_producer(tmp_path):
     # без производителя обнулила бы смысл проверки.
     absent = [n for n, r in doc["items"]["items"].items() if r["kind"] == "absent"]
     assert ITEM not in absent, absent
-    assert absent, "сцена не несёт ни одного пункта без производителя — проверка тавтологична"
+    # ⚠️ ИЗМЕНЕНО циклом #1327 (ADR-1176) С ОБОСНОВАНИЕМ, инв. #16 (а) — запись в
+    # `docs/journal/2026-W49.md`. Здесь стоял `assert absent`, и он был ВЕРЕН, пока
+    # хоть у одного пункта §34 производителя не было. ADR-1176 дал ПОСЛЕДНЕГО — и
+    # список стал пуст не от ослабления сцены, а от исполнения приказа владельца;
+    # дописать сцене искусственный пункт-сироту ради непустого списка значило бы
+    # держать статус-кво, которого в мире больше нет.
+    # ПРЕДМЕТ строки — АНТИТАВТОЛОГИЯ: прибор обязан уметь ответить о пункте что-то
+    # КРОМЕ «produced», иначе «produced» у «Risk» не доказывает ничего. От РОДА
+    # `absent` этот вопрос не зависел никогда, поэтому мерка переведена на «не
+    # produced» — она ШИРЕ прежней (ловит и `unmeasured`, и `components_only`), а не
+    # слабее. Различителем на этой сцене служит «Expected persistence»: лента в один
+    # день короче двух, и его производитель честно отвечает «не измерено».
+    not_produced = [n for n, r in doc["items"]["items"].items() if r["kind"] != "produced"]
+    assert ITEM not in not_produced, not_produced
+    assert not_produced, ("сцена не несёт ни одного пункта, о котором прибор ответил бы "
+                          "НЕ «produced» — проверка тавтологична")
     assert doc["items"]["tally"]["absent"] == len(absent)
 
 
@@ -405,8 +420,19 @@ def test_the_underscore_stands_for_the_space_of_the_owner_label(tmp_path):
     root, _ = _scene(tmp_path)
     verdict, why = CA.run_probe(f"{PROBE}:Expected_persistence",
                                 data_dir=str(tmp_path / "root" / "data"))
-    assert verdict == CA.NOT_SATISFIED, why
-    assert "«Expected persistence»" in why and "производителя нет" in why
+    # ⚠️ ИЗМЕНЕНО циклом #1327 (ADR-1176) С ОБОСНОВАНИЕМ, инв. #16 (а) — запись в
+    # `docs/journal/2026-W49.md`. Здесь стояло `NOT_SATISFIED` + «производителя нет»,
+    # то есть ИМЯ СТАТУС-КВО: ADR-1176 дал этому пункту производителя, и обе половины
+    # стали ЛОЖНЫМИ. Предмет теста вердиктом не был НИКОГДА — он в том, что `_`
+    # прочитан как ПРОБЕЛ и проба НАШЛА пункт владельца.
+    # Поэтому мерка переведена на то, что предметом и является: ответ обязан называть
+    # ярлык С ПРОБЕЛОМ и НЕ быть отказом «ярлык не из перечня». Проверять здесь
+    # `unmeasured` было бы ХУЖЕ прежнего: ровно этим словом отвечает и ветка
+    # неизвестного ярлыка (`test_an_unknown_label_is_unmeasured_and_prints_the_owner_list`),
+    # то есть тест перестал бы различать «нашла пункт» и «не нашла».
+    assert "«Expected persistence»" in why, why
+    assert "не из перечня" not in why, ("пробел прочитан не как пробел — проба отвечает "
+                                        f"«такого пункта нет» о пункте, который есть: {why}")
 
 
 def test_the_probe_declares_the_data_dir_as_an_input():
