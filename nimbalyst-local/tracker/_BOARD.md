@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-03T05:05:53Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-03T05:31:19Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (8cc399466) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (d758e532a) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1746** · ждёт владельца: **20** · занято сессиями: **14**.
+> Всего карточек: **1747** · ждёт владельца: **20** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -460,7 +460,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1034)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1035)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -469,7 +469,6 @@
 - CI на main красный 12 прогонов подряд: measure() переписи идёт 335 с при пороге 180 с на тест  ·  `inbox-ci-na-main-krasnyi-12-progonov-podryad-m.md` · 2026-09-24
 - CI на main: вердикт впервые измерен — tests/ зелено, scripts/tests/ красно ОДНИМ названным (lsof), spa_core/tests/ НЕ ИЗМЕРЕНО (клин 120 мин на 80 %)  ·  `inbox-ci-na-main-verdikt-vpervye-izmeren-tests.md` · 2026-09-25
 - CRITICAL сторожа фидов мигает: aave_v3 разошёлся на 1.69 пп в 01:14Z и сошёлся к 05:27Z — истории расхождений нет  ·  `inbox-critical-storozha-fidov-migaet-aave-v3-r.md` · 2026-08-27 · 🔒 `cycle-63347`
-- Два пункта отчёта CIO никто не считает: уверенность и стойкость преимущества  ·  `inbox-dva-punkta-otcheta-cio-nikto-ne-schitaet.md` · 2026-12-03
 - earn-defi: свой расчёт realized price вместо лицензии Coin Metrics (ADR-286 §6, решение 09.09 без задачи)  ·  `inbox-earn-defi-svoi-raschet-realized-price-vm.md` · 2026-09-16
 - Храповик считает упоминание в докстринге за проводку — и это лишь одна из трёх слепот  ·  `inbox-hrapovik-schitaet-upominanie-v-dokstring.md` · 2026-08-14 · 🔒 `pid66130`
 - Храповик STATE.md снова красный на main: 164 строки при собственном пределе 150 — разовое сокращение классом не лечится  ·  `inbox-hrapovik-state-md-snova-krasnyi-na-main.md` · 2026-08-28
@@ -612,6 +611,7 @@
 - Два объявления команд бота расходятся: прибор органов владельца считает 13, Telegram показывает 16  ·  `inbox-dva-obyavleniya-komand-bota-rashodyatsya.md` · 2026-10-13
 - Два отказа пушера спорят за один код возврата, и тест про ворота публикации мерит не свой предмет  ·  `inbox-dva-otkaza-pushera-sporyat-za-odin-kod-v.md` · 2026-10-23
 - Два предписанных прогона рядом морят друг друга: приёмка «мой vs контроль» параллельно почти не движется  ·  `inbox-dva-predpisannyh-progona-ryadom-drug-druga-morya.md` · 2026-08-14
+- Два пункта отчёта CIO никто не считает: уверенность и стойкость преимущества  ·  `inbox-dva-punkta-otcheta-cio-nikto-ne-schitaet.md` · 2026-12-03
 - Два разных реестра адаптеров носят ОДНО имя ADAPTER_REGISTRY: 36 кортежей против 22-dict, пересечение 13, aave_v3 против aave_usdc  ·  `inbox-dva-raznyh-reestra-adapterov-nosyat-odno.md` · 2026-08-12
 - Два вывода основного экрана не считает никто — «изменится ли риск» и «нужна ли моя реакция»  ·  `inbox-dva-vyvoda-osnovnogo-ekrana-ne-schitaet.md` · 2026-12-02
 - Двенадцать ответов владельца стоят в owner-done и не доехали до канона: шаг 2 по ним не отработал  ·  `inbox-dvenadtsat-otvetov-vladeltsa-stoyat-v-ow.md` · 2026-10-01
@@ -1311,6 +1311,7 @@
 - Пометка injected-clock без якоря времени: храповик красен на чистом origin/main  ·  `inbox-pometka-injected-clock-bez-yakorya-vreme.md` · 2026-10-16
 - Порог свежести дневного цикла у монитора доступности спорит с его тактом — сторож красен 22 часа из 24 по построению  ·  `inbox-porog-svezhesti-dnevnogo-tsikla-u-monito.md` · 2026-10-08
 - Порог выборки hit_rate считает ПРОГОНЫ, а сосед — ДНИ: после ADR-395 оси разошлись  ·  `inbox-porog-vyborki-hit-rate-schitaet-progony.md` · 2026-09-15
+- Последний пункт отчёта CIO никто не считает: стойкость преимущества  ·  `inbox-poslednii-punkt-otcheta-cio-nikto-ne-sch.md` · 2026-12-03
 - Потерю ТЕЛА записи цикла не ловит ничто — граница класса ADR-714, и население класса НЕ ИЗМЕРЕНО  ·  `inbox-poteryu-tela-zapisi-tsikla-ne-lovit-nich.md` · 2026-10-13
 - Потолок числа позиций объявлен, а у двери КНИГИ читателя нет (max_protocols, замер #973)  ·  `inbox-potolok-chisla-pozitsii-obyavlen-a-u-dve.md` · 2026-10-29
 - Потолок неиспользуемых импортов считает ВЕСЬ репозиторий, а защищает от массового импорта — 2337 против 2284 при 805 файлах с одним  ·  `inbox-potolok-neispolzuemyh-importov-schitaet.md` · 2026-11-17

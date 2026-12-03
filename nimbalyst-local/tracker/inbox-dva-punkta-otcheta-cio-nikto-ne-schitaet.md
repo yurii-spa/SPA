@@ -2,7 +2,7 @@
 trackerStatus:
   type: inbox
 title: "Два пункта отчёта CIO никто не считает: уверенность и стойкость преимущества"
-status: in-progress
+status: done
 source: nimbalyst
 created: 2026-12-03
 priority: high
@@ -10,6 +10,7 @@ acceptance_probe: "cio_report_item_has_producer_and_reaches:Confidence"
 twin_key: "sha256:9e5940215772f86cc60fdffbe9d8cf9815eb7378e66726ea8e6d0c082e7ce2b6"
 status_trail:
   - "2026-12-03T04:44:49.942553+00:00 new -> in-progress · queue.set_status · cycle-33021"
+  - "2026-12-03T05:28:34.357042+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1326 (ADR-1175)/evidence:объявленная карточкой проба cio_report_item_has_producer_and_reaches:Confidence = satisfied на живом data/ (рендер «HIGH» найден в видимом тексте собранного отчёта); прибор §34 производится и доходит  · cycle-33021"
 ---
 
 ## Что случилось и почему это важно
@@ -69,5 +70,9 @@ status_trail:
 `LOW` и «НЕ ИЗМЕРЕНО» различимы: при полностью нечитаемой записи слова НЕТ вовсе.
 
 Свод §50 НЕ сдвинулся (6 · 12 · 2) — критерий есть конъюнкция по тринадцати пунктам, и
-без производителя остался один: `Expected persistence`. Карточка остаётся открытой под
-него.
+без производителя остался один: `Expected persistence`. Он взят **ОТДЕЛЬНОЙ карточкой**
+`inbox-poslednii-punkt-otcheta-cio-nikto-ne-sch` (проба объявлена там же, тем же именем с
+аргументом `:Expected_persistence`) — ровно так, как эта карточка и обещала в разделе «Что
+будет после». Держать её открытой с ЗЕЛЁНОЙ объявленной пробой нельзя: это ровно тот
+дефект очереди, из-за которого приказ CIO пятнадцать циклов печатался «возьми первым»
+(замер #1250).
