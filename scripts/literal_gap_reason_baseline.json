@@ -1,0 +1,77 @@
+{
+  "_why": "Объявление класса «ПРИЧИНА ПРОБЕЛА НАБРАНА ЛИТЕРАЛОМ» (ADR-1185, заказ G1142 п. 5 приказа владельца «Portfolio CIO»). База может ТОЛЬКО УМЕНЬШАТЬСЯ; дописывать строку, чтобы погасить падение, ЗАПРЕЩЕНО (инв. #16) — тот же порядок, что у frozen_date_baseline.json, design_status_baseline.json, site_numbers_baseline.json.",
+  "measured_at": "2026-12-04",
+  "measured_on": "origin/main f626233c82c9158662201fca7662bf6e42f7f1ef",
+  "prober": "scripts/literal_gap_reason_census.py",
+  "roots": [
+    "spa_core",
+    "scripts"
+  ],
+  "files_read": 2661,
+  "carriers_with_a_population_claim": 470,
+  "by_kind": {
+    "gated": 425,
+    "quotation": 1,
+    "cut_subject": 2,
+    "fallthrough": 8,
+    "typed_unconditional": 34,
+    "unmeasured": 0
+  },
+  "subject": 34,
+  "subject_bracket": [
+    32,
+    34
+  ],
+  "subject_bracket_why": "ВЕРХ 34 — замер прибора. НИЗ 32 — тот же замер МИНУС род ложного срабатывания, измеренный РУКАМИ и механически сегодня не снимаемый: `scripts/mutation_gate.py:203` и `:221` несут `why=` СПЕЦИФИКАЦИИ МУТАЦИИ («never fires» — предсказание о поведении мутанта), а не причину пробела. Одно число вместо вилки выдало бы неизвестное за находку.",
+  "named_false_positive_forms": {
+    "fallthrough": "достижим только ПОСЛЕ возвращающего сторожа того же тела — снимается ПРИБОРОМ (8)",
+    "cut_subject": "сегмент обрывается на маркере, подлежащее приезжает чтением — ПРИБОРОМ (2)",
+    "quotation": "маркер внутри ЧУЖИХ слов (цитата карточки) — ПРИБОРОМ (1)",
+    "mutation_spec": "`why=` спецификации мутации — измерен РУКАМИ, прибором НЕ снимается (2, это и есть вилка)"
+  },
+  "known_member": {
+    "adr": "ADR-1184",
+    "commit_before_fix": "5cfd7e94a^",
+    "carrier": "spa_core/paper_trading/rebalance_trigger.py gaps[\"rt02\"]",
+    "kind": "typed_unconditional",
+    "why_it_matters": "строка «истории режимов не пишет никто» была ВЕРНА в день написания и устарела бы МОЛЧА: заведи журнал — и триггер продолжал бы её утверждать"
+  },
+  "second_question_not_measured": "у 425 носителей наблюдение ЕСТЬ («gated»), но ТОТ ли это предмет, о котором говорит утверждение, механически не разрешается. Нулём это не считается: ось СТРУКТУРНАЯ, и она отвечает «гейт есть», а не «гейт верный».",
+  "coverage_boundary": "охват — spa_core/** и scripts/**, тесты ВНЕ охвата: причина пробела в тесте есть часть СЦЕНЫ, а не слово системы о мире. Это граница ОХВАТА, а не замер их пустоты. `tests/`, `studio_shell/`, `research/cards/` в охват НЕ входят — их население НЕ ИЗМЕРЕНО.",
+  "subject_members": [
+    "scripts/bounded_countdown_probe.py:637",
+    "scripts/mutation_gate.py:203",
+    "scripts/mutation_gate.py:221",
+    "scripts/rebuildable_declaration_census.py:164",
+    "spa_core/analytics/anti_churn_census.py:633",
+    "spa_core/analytics/apy_expectation.py:147",
+    "spa_core/analytics/apy_expectation.py:157",
+    "spa_core/analytics/cadence_census.py:592",
+    "spa_core/analytics/correlated_dependency_census.py:208",
+    "spa_core/analytics/correlated_dependency_census.py:213",
+    "spa_core/analytics/daily_report_census.py:613",
+    "spa_core/analytics/daily_report_census.py:707",
+    "spa_core/analytics/day65_state_explanation_census.py:646",
+    "spa_core/analytics/decision_type_census.py:605",
+    "spa_core/analytics/error_class_census.py:346",
+    "spa_core/analytics/error_class_census.py:379",
+    "spa_core/analytics/objective_penalties.py:203",
+    "spa_core/analytics/portfolio_kpi_census.py:1059",
+    "spa_core/analytics/portfolio_kpi_census.py:1084",
+    "spa_core/analytics/portfolio_kpi_census.py:1152",
+    "spa_core/analytics/pre_trade_check_census.py:265",
+    "spa_core/analytics/transaction_economics.py:274",
+    "spa_core/monitoring/card_acceptance.py:29784",
+    "spa_core/monitoring/cio_failure_modes.py:542",
+    "spa_core/monitoring/heir_all_rows_price.py:882",
+    "spa_core/monitoring/ledger_parse_census.py:643",
+    "spa_core/monitoring/ledger_parse_census.py:767",
+    "spa_core/monitoring/orphan_sweep.py:588",
+    "spa_core/monitoring/probe_absence_cause_census.py:376",
+    "spa_core/monitoring/three_outcome_reader_census.py:505",
+    "spa_core/paper_trading/admissible_trim.py:418",
+    "spa_core/research_factory/onchain.py:472",
+    "spa_core/research_factory/scanners/basis.py:349",
+    "spa_core/studio_os/owner_view.py:1849"
+  ]
+}

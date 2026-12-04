@@ -23583,6 +23583,200 @@ def _probe_cio_as_is_deliverable_is_whole(arg: str | None = None) -> tuple[str, 
 DERIVED_ARTIFACT_NEEDS = ("delivery_gate", "live_guard")
 
 
+def _probe_literal_gap_reason_class_population_named(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «ПРИЧИНА ПРОБЕЛА НАБРАНА ЛИТЕРАЛОМ» НАЗВАНО.
+
+    Предмет — карточка `inbox-prichina-probela-nabrana-literalom-izmerit`,
+    заказ G1142 п. 5 приказа владельца «Portfolio CIO»: «Население класса НЕ
+    ИЗМЕРЕНО и нулём не считается: закрыта ОДНА строка (`gaps["rt02"]`).
+    Сколько ещё причин пробелов в дереве набраны литералом — отдельный замер,
+    и он НЕ НАЧАТ.»
+
+    **Меряется ИСХОД, а не структура** (ADR-333). Проба не ищет в приборе ни
+    строки `--surface`, ни слова «литерал»: она зовёт
+    `scripts/literal_gap_reason_census.py` и спрашивает ВЕРДИКТ ЗНАЧЕНИЕМ на
+    одноразовых сценах. Подстрокой она не проходит — сцена, где слова лежат в
+    комментарии, критерия не выполняет.
+
+    Контроль в обе стороны — внутри самой проверки, и центральная сцена
+    воспроизводит НАСТОЯЩУЮ находку ADR-1184 (байты `5cfd7e94a^`):
+
+    * **известный член обязан быть НАЙДЕН** и отнесён к `typed_unconditional`.
+      Мера, его потерявшая, отвечает на СВОЙ вопрос: первая редакция признака
+      «подлежащее приезжает вычисляемым» спрашивала «читает ли выражение хоть
+      что-нибудь» — и известного члена ОТВЕРГЛА, потому что маркер стои́т в
+      конце выражения, а чтение раньше;
+    * **ослеплённая мера обязана ОТКАЗАТЬ.** Со пустым словарём маркеров
+      `known_member_found()` возвращает `False` с названной причиной — иначе
+      «предмет пуст» было бы неотличимо от «мера ничего не умеет»;
+    * **пять родов обязаны быть РАЗЛИЧИМЫ** на пяти сценах: утверждение вне
+      ветки → `typed_unconditional`; то же под `if` → `gated`; то же в ветви
+      тернарного выражения → `gated`; то же ниже возвращающего сторожа →
+      `fallthrough`; то же в кавычках-ёлочках → `quotation`. Совпали любые
+      два — прибор мерит не то, что объявляет;
+    * **третий исход обязан быть НЕНУЛЕВЫМ кодом** (инв. #17): неразобранный
+      файл даёт `unmeasured` с причиной и код 2, а нечитаемое названное дерево
+      — тоже 2. Ноль на неизмеренном и есть тот дефект, против которого
+      написан класс;
+    * **объявление несёт СВОЙ контракт и СВЕРЯЕТСЯ С ЖИВЫМ ЗАМЕРОМ.** Числа
+      лежат в `scripts/literal_gap_reason_baseline.json`, и проба перемеряет
+      живое дерево: предмет ВЫРОС ⇒ `not_satisfied`, а не молчание. Верх вилки
+      обязан быть замером прибора, а не округлением.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живое `data/`, часы, pid,
+    git-окружение и сеть она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса, пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import json as _json
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "literal_gap_reason_census.py"
+    baseline_path = root / "scripts" / "literal_gap_reason_baseline.json"
+    if not census_path.is_file():
+        return NOT_SATISFIED, (f"переписи населения нет: {census_path} отсутствует — "
+                               "население класса НЕ ИЗМЕРЕНО")
+    if not baseline_path.is_file():
+        return NOT_SATISFIED, (f"объявления нет: {baseline_path} отсутствует — "
+                               "замер без объявления перемерить нечем")
+    try:
+        spec = _ilu.spec_from_file_location("spa_lgr_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_lgr_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"перепись не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("measure_surface", "summarise", "carriers", "classify",
+                 "gating_chain", "guard_chain_fallthroughs", "known_member_found",
+                 "KNOWN_MEMBER_SOURCE", "GATED", "TYPED_UNCONDITIONAL",
+                 "FALLTHROUGH", "QUOTATION", "CUT_SUBJECT", "SUBJECT_KINDS"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у переписи нет двери `{door}` — спрашивать вердикт "
+                                "значением нечем")
+
+    def kinds(source: str) -> list[str]:
+        tree = _ast.parse(source)
+        chains = mod.gating_chain(tree)
+        tails = mod.guard_chain_fallthroughs(tree)
+        return [mod.classify(expr, chains.get(id(stmt), []), id(stmt) in tails)[0]
+                for _, _, expr, stmt in mod.carriers(tree)]
+
+    # ── 1. известный член (НАСТОЯЩАЯ находка ADR-1184) ───────────────────────
+    try:
+        got = kinds(mod.KNOWN_MEMBER_SOURCE)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена известного члена не разобрана: {type(exc).__name__}: {exc}"
+    if got != [mod.TYPED_UNCONDITIONAL]:
+        return NOT_SATISFIED, (f"мера потеряла известного члена ADR-1184: род {got} "
+                               f"вместо `{mod.TYPED_UNCONDITIONAL}` — она отвечает на "
+                               "СВОЙ вопрос, а не на нужный")
+
+    # ── 2. ослеплённая мера обязана ОТКАЗАТЬ ────────────────────────────────
+    saved = mod.UNIVERSAL_NEGATIVE_MARKERS
+    try:
+        mod.UNIVERSAL_NEGATIVE_MARKERS = ()
+        blinded_ok, blinded_why = mod.known_member_found()
+    finally:
+        mod.UNIVERSAL_NEGATIVE_MARKERS = saved
+    if blinded_ok:
+        return NOT_SATISFIED, ("ослеплённая мера доложила, что известный член найден — "
+                               "«предмет пуст» неотличимо от «мера ничего не умеет»")
+    if not (blinded_why or "").strip():
+        return NOT_SATISFIED, "отказ ослеплённой меры не НАЗЫВАЕТ причину (инв. #17)"
+
+    # ── 3. пять родов обязаны быть РАЗЛИЧИМЫ ────────────────────────────────
+    SCENES = {
+        mod.TYPED_UNCONDITIONAL: 'def f(x):\n    reason = f"метка {x}; ряда не пишет никто"\n',
+        mod.GATED: ('def f(rows):\n    if not rows:\n'
+                    '        reason = "ни одной записи — не измерено"\n'),
+        "ternary": ('def f(c):\n    o = {}\n'
+                    '    o.update(reason=("" if c else "ни один пул не прошёл"))\n'),
+        mod.FALLTHROUGH: ('def f(n, b):\n    if n not in b:\n        return "A", "нет"\n'
+                          '    reason = "ни одна из причин не наблюдена"\n'),
+        mod.QUOTATION: ('def f():\n'
+                        '    why = "текст карточки: «у ADR его нет вовсе»"\n'),
+        mod.CUT_SUBJECT: 'def f(ns):\n    reason = f"ни один из {ns} не подошёл"\n',
+    }
+    verdicts: dict[str, list[str]] = {}
+    for name, source in SCENES.items():
+        try:
+            verdicts[name] = kinds(source)
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, f"сцена `{name}` не разобрана: {type(exc).__name__}: {exc}"
+    expected = {
+        mod.TYPED_UNCONDITIONAL: [mod.TYPED_UNCONDITIONAL],
+        mod.GATED: [mod.GATED],
+        "ternary": [mod.GATED],
+        mod.FALLTHROUGH: [mod.FALLTHROUGH],
+        mod.QUOTATION: [mod.QUOTATION],
+        mod.CUT_SUBJECT: [mod.CUT_SUBJECT],
+    }
+    wrong = {n: verdicts[n] for n in expected if verdicts[n] != expected[n]}
+    if wrong:
+        return NOT_SATISFIED, (f"роды НЕ РАЗЛИЧИМЫ: {wrong} против ожидаемых "
+                               f"{ {n: expected[n] for n in wrong} } — прибор мерит не "
+                               "то, что объявляет")
+
+    # ── 4. третий исход — НЕНУЛЕВОЙ код и названная причина ─────────────────
+    try:
+        with _tempfile.TemporaryDirectory(prefix="lgr_probe_") as d:
+            scene = _pathlib.Path(d)
+            (scene / "spa_core").mkdir()
+            (scene / "spa_core" / "broken.py").write_text("def f(:\n", encoding="utf-8")
+            census = mod.measure_surface(scene, ("spa_core",))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена третьего исхода не снята: {type(exc).__name__}: {exc}"
+    if len(census["unmeasured"]) != 1 or not census["unmeasured"][0]["reason"].strip():
+        return NOT_SATISFIED, ("неразобранный файл не стал ОТДЕЛЬНЫМ исходом с названной "
+                               f"причиной: {census['unmeasured']}")
+
+    # ── 5. объявление несёт контракт и СВЕРЯЕТСЯ с живым замером ────────────
+    try:
+        declared = _json.loads(baseline_path.read_text(encoding="utf-8"))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"объявление не читается: {type(exc).__name__}: {exc}"
+    for key in ("subject", "subject_bracket", "by_kind", "known_member",
+                "coverage_boundary", "second_question_not_measured",
+                "named_false_positive_forms", "subject_members", "roots"):
+        if key not in declared:
+            return NOT_SATISFIED, f"объявление без `{key}` есть проза, а не объявление"
+    low, high = declared["subject_bracket"]
+    if not (low <= high) or high != declared["subject"]:
+        return NOT_SATISFIED, (f"вилка {declared['subject_bracket']} не согласна с "
+                               f"замером {declared['subject']}: верх вилки обязан быть "
+                               "ЗАМЕРОМ прибора")
+    try:
+        live = mod.measure_surface(root, tuple(declared["roots"]))
+        stats = mod.summarise(live)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живое дерево не перемерено: {type(exc).__name__}: {exc}"
+    if live["unmeasured"]:
+        return UNMEASURED, (f"в живом дереве {len(live['unmeasured'])} файл(ов) не "
+                            f"разобрано: {live['unmeasured'][:2]}")
+    if stats["subject"] > declared["subject"]:
+        return NOT_SATISFIED, (f"класс ВЫРОС: {stats['subject']} против объявленных "
+                               f"{declared['subject']} — дописывать строку в объявление "
+                               "ЗАПРЕЩЕНО (инв. #16)")
+    return SATISFIED, (
+        f"население класса НАЗВАНО: предмет {stats['subject']} при объявленных "
+        f"{declared['subject']}, вилка {low}…{high} (верх — замер прибора, низ — он же "
+        f"минус род ложного срабатывания, снимаемый только руками); носителей с "
+        f"утверждением о популяции {len(live['entries'])} в {live['files_read']} "
+        f"файл(ах), под наблюдением {stats['by_kind'][mod.GATED]}; известный член "
+        f"ADR-1184 НАЙДЕН, ослеплённая мера ОТКАЗЫВАЕТ, шесть родов различимы, третий "
+        f"исход ненулевой; охват {declared['roots']} — тесты ВНЕ охвата, и это граница "
+        f"ОХВАТА, а не замер их пустоты; второй вопрос («тот ли это гейт») НЕ ИЗМЕРЕН "
+        f"и нулём не считается")
+
+
 def _probe_derived_artifact_class_population_named(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: население класса «производный артефакт уехал без перемера» НАЗВАНО.
@@ -28715,6 +28909,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_reach_census_boundary_stops_at_nested_repos,
     "orphan_sweep_names_an_unregistered_copy":
         _probe_orphan_sweep_names_an_unregistered_copy,
+    "literal_gap_reason_class_population_named":
+        _probe_literal_gap_reason_class_population_named,
     "derived_artifact_class_population_named":
         _probe_derived_artifact_class_population_named,
     "counter_pins_composition_not_only_count":
