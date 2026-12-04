@@ -159,6 +159,15 @@ PRODUCES = (
     # потолок Head-of-Investment не строже. Роли согласны.
     "data/emergency_status.json",
     "data/market_regime.json",
+    # ADR-1184 (цикл #1337). Снимок режима ПЕРЕЗАПИСЫВАЕТСЯ, поэтому «режим
+    # сменился» — утверждение о ДВУХ отметках, и второй в системе не было:
+    # триггер RT-02 стоял `measured=false` с причиной «истории режимов не пишет
+    # никто». Журнал наполняется ВПЕРЁД, по одной отметке за прогон, поэтому
+    # ПОСЛЕ доставки и ДО первого прогона цикла артефакта на диске нет — и
+    # «объявлен, отсутствует» в этот день есть ВЕРНЫЙ ответ сторожа отсутствия,
+    # а не ложная тревога. Срок годности 26 ч — тот же, что у соседей (такт
+    # 24 ч + запас на один пропуск).
+    "data/market_regime_journal.json",
     "data/track_persist_status.json",
     # Добавлен 29.08 по последней находке B7 (`different_artifact`): `uptime_monitor`
     # судит живость этого агента ИМЕННО по этому файлу, а контракт о нём молчал —
@@ -1235,6 +1244,30 @@ def run_cycle(
                 _regime_name,
                 _regime_t1_avg_apy,
             )
+            # ADR-1184: ТО ЖЕ наблюдение уходит ещё и в ЖУРНАЛ (append-only,
+            # ВПЕРЁД). Наблюдение передаётся ВХОДОМ, а не перечитывается с
+            # диска: перечитать значило бы задать второй вопрос о том же
+            # событии и получить ответ о файле, который к тому моменту мог
+            # переписать уже кто-то другой. Писатель АДДИТИВЕН и цикла не
+            # ронял бы даже упав — тот же порядок, что у MP-534 выше.
+            try:
+                from spa_core.paper_trading.regime_journal import (
+                    record_observation as _record_regime_mark,
+                )
+                _rj = _record_regime_mark(str(ddir), observation={
+                    "regime": _regime_name,
+                    "as_of": _regime_result.get("detected_at"),
+                })
+                log.info(
+                    "ADR-1184 regime journal: %s (отметок %s) %s",
+                    _rj.get("state"), _rj.get("marks_total"),
+                    _rj.get("reason") or "",
+                )
+            except Exception as _rj_exc:  # never crash the cycle
+                log.warning(
+                    "ADR-1184 regime journal failed (%s) — cycle continues",
+                    _rj_exc,
+                )
         except Exception as _rd_exc:  # never crash the cycle
             log.warning("MP-534 regime detection failed (%s) — cycle continues", _rd_exc)
 

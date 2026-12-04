@@ -960,17 +960,36 @@ def evaluate_from_state(data_dir: str = "data") -> dict:
 
     # ── режим рынка (RT-02) ──────────────────────────────────────────────
     # `market_regime.json` несёт ОДНУ метку. Смена режима — это ДВЕ метки, и
-    # второй в системе нет: истории режимов никто не пишет. Поэтому здесь
-    # честный пробел, а не выдуманное «режим не менялся».
+    # второй в системе НЕ БЫЛО: до ADR-1184 истории режимов не писал никто, и
+    # здесь стояла ровно эта строка — ЛИТЕРАЛОМ. Строка была верна в день
+    # написания и устарела бы МОЛЧА: заведи журнал — и триггер продолжал бы
+    # утверждать, что писателя нет. Поэтому причина теперь СЧИТАЕТСЯ у журнала
+    # наблюдений (`regime_journal`), а не набрана здесь.
+    #
+    # Пробел при этом ОСТАЁТСЯ: вход у RT-02 появился, а взвод триггера —
+    # отдельное решение. §22 ТЗ «persistence и anti-churn gates» на замер
+    # 04.12 отвечает `НЕ ВЫПОЛНЕНО`, то есть тормоза у перекладки нет, и
+    # включать новый срабатывающий триггер без тормоза — предмет владельца
+    # (ADR-285 №1), а не правка цикла. Fail-CLOSED: `measured=false`.
     regime_doc = _read_json(base, "market_regime.json")
     regime_now = regime_doc.get("regime") if isinstance(regime_doc, dict) else None
     if regime_now:
         inputs["regime"] = "market_regime.json (одна метка)"
-    gaps["rt02"] = (
-        "смена режима требует ДВУХ отметок; `market_regime.json` несёт одну"
-        + (f" ({regime_now})" if regime_now else " и её тоже нет")
-        + " — истории режимов не пишет никто"
-    )
+    try:
+        from spa_core.paper_trading.regime_journal import (
+            REGIME_JOURNAL_FILENAME as _RJ_NAME,
+            rt02_regime_reason as _rt02_reason,
+        )
+        gaps["rt02"] = _rt02_reason(base)
+        inputs["regime_history"] = _RJ_NAME
+    except BaseException as _rj_exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        # Третий исход назван отдельно: «журнала нет» и «читателя журнала не
+        # ввезли» — РАЗНЫЕ утверждения (инв. #17), и подставить первое вторым
+        # значило бы доложить о мире то, что случилось с кодом.
+        gaps["rt02"] = (
+            f"смена режима требует ДВУХ отметок; читатель журнала режимов НЕ "
+            f"ВВЕЗЁН ({type(_rj_exc).__name__}: {_rj_exc}) — измерять нечем"
+        )
 
     verdict = smart_rebalance_check(
         current_positions=current_positions,

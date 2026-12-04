@@ -1,0 +1,158 @@
+{
+ "title": "ADR-1184 REGIMEJRN — СВОЙ набор мутаций цикла #1337: журнал наблюдений режима (писатель · читатель · проводка RT-02 · проба приёмки). Якорь КАЖДОЙ мутации УНИКАЛЕН (сверено src.count(old)==1): «не применена» ≠ «убита».",
+ "tests": [
+  "spa_core/tests/test_regime_journal.py"
+ ],
+ "mutations": [
+  {
+   "name": "идемпотентность СНЯТА: повторный прогон того же наблюдения становится ВТОРОЙ отметкой и фабрикует смену режима",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    if any(m[MARK_AS_OF_KEY] == observation[MARK_AS_OF_KEY] for m in marks):",
+   "new": "    if False:"
+  },
+  {
+   "name": "идемпотентность спрашивается у ЯРЛЫКА, а не у момента наблюдения",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    if any(m[MARK_AS_OF_KEY] == observation[MARK_AS_OF_KEY] for m in marks):",
+   "new": "    if any(m[MARK_LABEL_KEY] == observation[MARK_LABEL_KEY] for m in marks):"
+  },
+  {
+   "name": "ярлык ЧУЖОЙ шкалы принимается из снимка (шкалы смешиваются внутри журнала)",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "\n    if label.strip() not in labels:",
+   "new": "\n    if False:"
+  },
+  {
+   "name": "ярлык чужой шкалы принимается из ПЕРЕДАННОГО наблюдения",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "\n        if label.strip() not in labels:",
+   "new": "\n        if False:"
+  },
+  {
+   "name": "битый журнал читается как ПУСТОЙ (fail-OPEN: потеря истории = её отсутствие)",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        return None, (f\"журнал режимов не разбирается \"\n                      f\"({REGIME_JOURNAL_FILENAME}): {exc}\")",
+   "new": "        return {MARKS_KEY: []}, None"
+  },
+  {
+   "name": "журнал-не-документ читается как пустой",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        return None, (f\"журнал режимов несёт {type(doc).__name__}, а не \"\n                      f\"документ — отметки взять неоткуда\")",
+   "new": "        return {MARKS_KEY: []}, None"
+  },
+  {
+   "name": "неразобранные строки докладываются НУЛЁМ",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    out[\"rows_unparsed\"] = unparsed",
+   "new": "    out[\"rows_unparsed\"] = 0"
+  },
+  {
+   "name": "порог смены опущен до ОДНОЙ отметки",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    if len(marks) < 2:",
+   "new": "    if len(marks) < 1:"
+  },
+  {
+   "name": "смена считается по ПЕРВОЙ и последней отметке, а не по двум последним",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    prev, last = marks[-2], marks[-1]",
+   "new": "    prev, last = marks[0], marks[-1]"
+  },
+  {
+   "name": "вердикт смены ПЕРЕВЁРНУТ",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        \"changed\": prev[MARK_LABEL_KEY] != last[MARK_LABEL_KEY],",
+   "new": "        \"changed\": prev[MARK_LABEL_KEY] == last[MARK_LABEL_KEY],"
+  },
+  {
+   "name": "кольцо роняет старые отметки МОЛЧА",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        result[\"dropped_oldest\"] = dropped",
+   "new": "        pass"
+  },
+  {
+   "name": "момент записи берётся у СТЕННЫХ ЧАСОВ, вход игнорируется",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    stamp = (now or _utc_now_iso)()",
+   "new": "    stamp = _utc_now_iso()"
+  },
+  {
+   "name": "маркер пропал в ветке СМЕНЫ — проба объявила бы читателя сломанным",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "    return (f\"{RT02_REASON_MARKER}: отметок {marks['marks_total']}, последние \"",
+   "new": "    return (f\"отметок {marks['marks_total']}, последние \""
+  },
+  {
+   "name": "маркер пропал в ветке НЕ ИЗМЕРЕНО",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        return (f\"{RT02_REASON_MARKER}: НЕ ИЗМЕРЕН — \"",
+   "new": "        return (f\"НЕ ИЗМЕРЕН — \""
+  },
+  {
+   "name": "«не измерено» выдаётся за «отметок мало»: два исхода слиты в один",
+   "file": "spa_core/paper_trading/regime_journal.py",
+   "old": "        out[\"unmeasured_reason\"] = why",
+   "new": "        out[\"shortfall_reason\"] = why"
+  },
+  {
+   "name": "причина RT-02 снова ЛИТЕРАЛ — перестаёт перемеряться",
+   "file": "spa_core/paper_trading/rebalance_trigger.py",
+   "old": "        gaps[\"rt02\"] = _rt02_reason(base)",
+   "new": "        gaps[\"rt02\"] = \"смена режима требует ДВУХ отметок — истории режимов не пишет никто\""
+  },
+  {
+   "name": "триггер ВЗВЕДЁН молча: пробел RT-02 снят без решения",
+   "file": "spa_core/paper_trading/rebalance_trigger.py",
+   "old": "        gaps[\"rt02\"] = _rt02_reason(base)",
+   "new": "        inputs[\"rt02_note\"] = _rt02_reason(base)"
+  },
+  {
+   "name": "«читателя не ввезли» подменяется утверждением о МИРЕ",
+   "file": "spa_core/paper_trading/rebalance_trigger.py",
+   "old": "        gaps[\"rt02\"] = (\n            f\"смена режима требует ДВУХ отметок; читатель журнала режимов НЕ \"\n            f\"ВВЕЗЁН ({type(_rj_exc).__name__}: {_rj_exc}) — измерять нечем\"\n        )",
+   "new": "        gaps[\"rt02\"] = \"смена режима требует ДВУХ отметок; журнала нет\""
+  },
+  {
+   "name": "цикл писателя не ввозит вовсе",
+   "file": "spa_core/paper_trading/cycle_runner.py",
+   "old": "                from spa_core.paper_trading.regime_journal import (\n                    record_observation as _record_regime_mark,\n                )",
+   "new": "                _record_regime_mark = lambda *a, **k: {}"
+  },
+  {
+   "name": "наблюдение не передаётся входом — писатель перечитывает диск",
+   "file": "spa_core/paper_trading/cycle_runner.py",
+   "old": "                _rj = _record_regime_mark(str(ddir), observation={\n                    \"regime\": _regime_name,\n                    \"as_of\": _regime_result.get(\"detected_at\"),\n                })",
+   "new": "                _rj = _record_regime_mark(str(ddir))"
+  },
+  {
+   "name": "половина «читатель» снята: конъюнкция стала одной половиной",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if not reader_names_journal:",
+   "new": "    if False:"
+  },
+  {
+   "name": "проба зеленеет при НЕРАЗРЕШИМОЙ смене",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if transition is None:\n        return NOT_SATISFIED, (",
+   "new": "    if False:\n        return NOT_SATISFIED, ("
+  },
+  {
+   "name": "маркер набран ЛИТЕРАЛОМ у пробы — вторая копия фразы",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    marker = str(getattr(mod, \"RT02_REASON_MARKER\") or \"\").strip()",
+   "new": "    marker = \"журнал режимов\""
+  },
+  {
+   "name": "исход «журнал НЕ ИЗМЕРЕН» у пробы снят",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    if marks.get(\"unmeasured_reason\"):",
+   "new": "    if False:"
+  },
+  {
+   "name": "проверка дверей прибора снята",
+   "file": "spa_core/monitoring/card_acceptance.py",
+   "old": "    for door in (\"journal_marks\", \"RT02_REASON_MARKER\"):",
+   "new": "    for door in ():"
+  }
+ ]
+}

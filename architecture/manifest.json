@@ -684,6 +684,10 @@
           "slo_hours": 26
         },
         {
+          "artifact": "data/market_regime_journal.json",
+          "slo_hours": 26
+        },
+        {
           "artifact": "data/track_persist_status.json",
           "slo_hours": 26
         },

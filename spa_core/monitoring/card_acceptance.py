@@ -28312,6 +28312,148 @@ print(json.dumps(out, ensure_ascii=False))
         "считается")
 
 
+#: Единственная дверь к журналу наблюдений режима (ADR-1184). Имя модуля —
+#: строкой, чтобы ввоз был СОБЫТИЕМ пробы («прибора нет» это `unmeasured`), а
+#: не отказом ввоза самого реестра проб.
+REGIME_JOURNAL_MODULE = "spa_core.paper_trading.regime_journal"
+#: Живой артефакт триггеров перекладки — ЧИТАТЕЛЬ журнала. Половина «читатель»
+#: спрашивается у НЕГО, а не у исходника: «код умеет» и «вывод это говорит» —
+#: разные утверждения, и зелёный ответ на первое ничего не говорит о втором.
+REBALANCE_TRIGGER_ARTEFACT = "rebalance_trigger.json"
+
+
+def _regime_journal_module():
+    import importlib
+    return importlib.import_module(REGIME_JOURNAL_MODULE)
+
+
+def _probe_regime_observation_history_is_recorded(
+        arg: str | None = None, *, data_dir: str | None = None
+) -> tuple[str, str]:
+    """Критерий: наблюдения режима НАКОПЛЕНЫ, и читатель RT-02 их НАЗЫВАЕТ.
+
+    Предмет — пробел, названный самим кодом
+    ---------------------------------------------------------------------------
+    `market_regime.json` перезаписывается каждым прогоном, поэтому в системе
+    всегда ОДНА отметка, а «режим сменился» есть утверждение о ДВУХ. До
+    ADR-1184 у триггера RT-02 стояла строка «истории режимов не пишет никто»,
+    и она была ВЕРНА: журнала не было. Замер #1337 показал цену — 29.11 снимок
+    несёл `STABLE`, 04.12 `VOLATILE`; режим сменился, и наблюдения смены не
+    осталось ни одного.
+
+    Мера — КОНЪЮНКЦИЯ, и половины отвечают на РАЗНЫЕ вопросы
+    ---------------------------------------------------------------------------
+    * **ЖУРНАЛ** — отметок не меньше ДВУХ, и смена режима РАЗРЕШИМА
+      (`journal_marks(...)["transition"] is not None`).
+    * **ЧИТАТЕЛЬ** — живой артефакт `rebalance_trigger.json` в причине RT-02
+      НАЗЫВАЕТ журнал, то есть причина СЧИТАНА, а не набрана литералом.
+
+    Одна половина была бы меркой УЖЕ критерия (урок ADR-1070 и ADR-526):
+    журнал без читателя есть «находка без читателя» — ровно та форма, в которой
+    отчёт тир-куратора три месяца писался в никуда; а читатель без отметок
+    отвечал бы о пустоте.
+
+    Маркер читателя берётся У МОДУЛЯ (`RT02_REASON_MARKER`), а не набирается
+    здесь фразой: вторая копия фразы разошлась бы с первой и сделала бы меру
+    зелёной на сломанном читателе (ADR-333 — проба не проходит подстрокой,
+    которую сама же и придумала).
+
+    Чего проба НЕ докладывает (назвать слепоту — часть замера)
+    ---------------------------------------------------------------------------
+    * **Взведён ли RT-02.** Он намеренно НЕ взведён: §22 ТЗ («persistence и
+      anti-churn gates») на замер 04.12 отвечает `НЕ ВЫПОЛНЕНО`, и включать
+      новый срабатывающий триггер без тормоза — предмет владельца (ADR-285
+      №1), а не правка цикла. `measured=False` у RT-02 в вердикт пробы НЕ
+      входит ни одним исходом.
+    * **Верен ли сам детектор режима** и полон ли его словарь.
+    * **Сколько РАЗНЫХ режимов накопится** — это §50 и его собственный прибор
+      (ADR-1147), трогать который запрещено (инв. #16).
+    """
+    try:
+        mod = _regime_journal_module()
+    except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, (f"журнал наблюдений режима {REGIME_JOURNAL_MODULE!r} "
+                            f"не ввозится: {type(exc).__name__}: {exc} — "
+                            f"измерять нечем")
+    for door in ("journal_marks", "RT02_REASON_MARKER"):
+        if getattr(mod, door, None) is None:
+            return UNMEASURED, (f"журнал наблюдений режима не несёт двери "
+                                f"{door!r}: имя модуля есть, вердикта взять "
+                                f"неоткуда")
+    marker = str(getattr(mod, "RT02_REASON_MARKER") or "").strip()
+    if not marker:
+        return UNMEASURED, ("маркер причины RT-02 у модуля пуст — признака "
+                            "«причина считана» взять неоткуда")
+
+    root = data_dir or os.path.join(str(REPO_ROOT), "data")
+    try:
+        marks = mod.journal_marks(root)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"читатель журнала режимов упал: "
+                            f"{type(exc).__name__}: {exc}")
+    if not isinstance(marks, dict):
+        return UNMEASURED, (f"читатель журнала режимов вернул "
+                            f"{type(marks).__name__}, а не отчёт")
+    if marks.get("unmeasured_reason"):
+        return UNMEASURED, (f"журнал режимов НЕ ИЗМЕРЕН: "
+                            f"{marks['unmeasured_reason']} (каталог {root})")
+
+    # ── половина «читатель»: что ГОВОРИТ живой артефакт ──────────────────
+    trig_path = os.path.join(root, REBALANCE_TRIGGER_ARTEFACT)
+    try:
+        with open(trig_path, encoding="utf-8") as fh:
+            trig = json.load(fh)
+    except FileNotFoundError:
+        return UNMEASURED, (f"артефакт триггеров {REBALANCE_TRIGGER_ARTEFACT} в "
+                            f"{root} отсутствует — что говорит читатель, "
+                            f"измерить нечем")
+    except (OSError, ValueError) as exc:
+        return UNMEASURED, (f"артефакт триггеров {REBALANCE_TRIGGER_ARTEFACT} не "
+                            f"прочитан: {type(exc).__name__}: {exc}")
+    rt02 = ((trig.get("checks") or {}).get("rt02")
+            if isinstance(trig, dict) else None)
+    if not isinstance(rt02, dict):
+        return UNMEASURED, (f"в {REBALANCE_TRIGGER_ARTEFACT} нет раздела "
+                            f"`checks.rt02` — причину читателя взять неоткуда")
+    reason = rt02.get("unmeasured_reason")
+    # Маркер проверяется ПОЛОЖЕНИЕМ (`startswith`), а не вхождением: мутация
+    # #1337 «маркер пропал в ветке НЕ ИЗМЕРЕНО» ВЫЖИЛА при проверке `in` —
+    # вложенная причина сама содержит слова «журнал режимов», и признак
+    # срабатывал СЛУЧАЙНО, на тексте соседней строки. Признак обязан стоять на
+    # СТРУКТУРЕ ответа, а не на совпадении где-нибудь внутри.
+    reader_names_journal = isinstance(reason, str) and reason.startswith(marker)
+
+    total = marks.get("marks_total")
+    transition = marks.get("transition")
+    unparsed = marks.get("rows_unparsed") or 0
+    shown = (f"отметок {total}"
+             + (f", неразобранных строк {unparsed}" if unparsed else "")
+             + f" || читатель {REBALANCE_TRIGGER_ARTEFACT}: "
+             + (f"НАЗЫВАЕТ журнал" if reader_names_journal
+                else f"журнал НЕ НАЗЫВАЕТ ({str(reason)[:90]!r})"))
+
+    if transition is None and not reader_names_journal:
+        return NOT_SATISFIED, (
+            f"не исполнены ОБЕ половины: {marks.get('shortfall_reason')} "
+            f"и читатель RT-02 журнал не называет || {shown}")
+    if transition is None:
+        return NOT_SATISFIED, (
+            f"половина «журнал»: {marks.get('shortfall_reason')} — журнал "
+            f"наполняется ВПЕРЁД, задним числом отметки не дописываются "
+            f"(ADR-580 C2) || {shown}")
+    if not reader_names_journal:
+        return NOT_SATISFIED, (
+            f"половина «читатель»: причина RT-02 журнал не называет — она "
+            f"либо осталась замороженной претензией, либо артефакт снят до "
+            f"доставки читателя || {shown}")
+    return SATISFIED, (
+        f"наблюдения режима НАКОПЛЕНЫ и читатель их называет: "
+        f"{transition.get('from')} → {transition.get('to')} "
+        f"(смена {'ЕСТЬ' if transition.get('changed') else 'НЕТ'}) || {shown}. "
+        f"ВТОРОЙ вопрос — взведён ли RT-02 — этой мерой НЕ ИЗМЕРЯЕТСЯ: §22 "
+        f"anti-churn НЕ ВЫПОЛНЕНО, взвод есть решение владельца")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "numbers_tree_axis_asks_every_tree_door":
         _probe_numbers_tree_axis_asks_every_tree_door,
@@ -28519,6 +28661,10 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     #: market conditions» (ADR-1147).
     "cio_work_is_proven_across_market_conditions":
         _probe_cio_work_is_proven_across_market_conditions,
+    #: Мера карточки «истории режимов не пишет никто» (ADR-1184): КОНЪЮНКЦИЯ
+    #: «отметок ≥2 и смена разрешима» И «читатель RT-02 журнал НАЗЫВАЕТ».
+    "regime_observation_history_is_recorded":
+        _probe_regime_observation_history_is_recorded,
     "root_cause_is_recorded_remeasurably":
         _probe_root_cause_is_recorded_remeasurably,
     "paper_apy_formula_is_verified":
