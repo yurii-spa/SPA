@@ -314,6 +314,7 @@
 | ADR-1183 | ADR-1183 — сцена роста есть НАБОР (у шага СВОЯ сцена, форма у ЕГО материала): ряд накрыт 12 из 15, «рост не доходит» 0, и «покраснела» ≠ «покраснела ПО НАСЕЛЕНИЮ» | Accepted | [ADR-1183](ADR-1183-the-growth-scene-is-a-set-and-reddening-names-the-population.md) |
 | ADR-1184 | ADR-1184 — Наблюдения режима рынка ложатся в ЖУРНАЛ (ВПЕРЁД), и причина RT-02 становится ИЗМЕРЕННОЙ | Accepted | [ADR-1184](ADR-1184-regime-observations-are-journalled-forward.md) |
 | ADR-1185 | ADR-1185 — причина пробела обязана СЧИТАТЬСЯ, а не быть набранной: население класса ИЗМЕРЕНО (34, вилка 32…34) | Accepted | [ADR-1185](ADR-1185-the-reason-for-a-gap-must-be-computed-not-typed.md) |
+| ADR-1186 | ADR-1186 — сторож параллельных прогонов спрашивал ТЕКСТОВЫЙ ФОРМАТ, а не мир: опознание прогона pytest по ТОКЕНАМ argv | Accepted | [ADR-1186](ADR-1186-the-collision-guard-asked-a-text-format-not-the-world.md) |
 
 ## Соглашения
 

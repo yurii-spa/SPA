@@ -11,6 +11,17 @@ practice.**
    the process's ``cwd``, not its command line (``python3 -m pytest
    spa_core/tests/ …`` never mentions the tree). Identify by ``lsof -d cwd``.
 
+   **«Сколько прогонов в дереве» — вопрос ДВУХ осей, и опознание идёт по
+   ТОКЕНАМ argv** (`classify_command`, ADR-1186). Подстрока `"pytest" in
+   command` опознанием НЕ является: argv обёртки оркестратора несёт весь
+   промпт протокола, который ЦИТИРУЕТ предписанную команду прогона, и 04.12
+   проверка объявила столкновением СОБСТВЕННУЮ обёртку цикла при НУЛЕ
+   настоящих прогонов. Исходов опознания три (`PYTEST_RUN` / `WORD_ONLY` /
+   `UNRECOGNISED`), и второй печатается своей секцией, а не отсеивается молча.
+   Столкновение считается по ЧИСЛУ прогонов в дереве: **≥2 — находка всегда**
+   (они портят `data/` друг другу, и своё родство этого не меняет), ровно
+   один и он СВОЙ — чисто, ровно один и он ЧУЖОЙ — находка.
+
 2. **A run whose requester is dead** — the session that ordered the run died,
    its ``pytest`` did not: the process reparents to ``init`` (``ppid == 1``)
    and keeps burning a core for hours on a result **nobody will ever read**.
@@ -94,6 +105,165 @@ UNMEASURED = "unmeasured"
 #: оболочка завершилась, и такие прогоны ждут.
 INIT_PPID = 1
 
+#: Три исхода вопроса «а это вообще прогон pytest?». Третий существует потому,
+#: что «argv не разобрался» и «это не pytest» — РАЗНЫЕ утверждения (инв. #17), и
+#: подставить первое вторым значило бы ответить «чисто» там, где не измерено
+#: ничего.
+PYTEST_RUN = "pytest_run"
+WORD_ONLY = "word_only"
+UNRECOGNISED = "unrecognised"
+
+#: Флаги интерпретатора, берущие значение ОТДЕЛЬНЫМ токеном. Без них
+#: `python3 -X faulthandler -m pytest` читался бы как «запускает скрипт
+#: faulthandler» — то есть настоящий прогон терялся бы, а это fail-OPEN.
+_PY_VALUE_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+
+#: Имена, под которыми pytest сам является argv[0].
+_PYTEST_ARGV0 = frozenset({"pytest", "py.test"})
+
+
+def classify_command(command: str) -> tuple[str, str]:
+    """«Это процесс pytest?» — по ТОКЕНАМ argv, а не по подстроке всей строки.
+
+    Предмет (замер 2026-12-04, цикл #1339, живой хост). Опознание стояло на
+    `if "pytest" not in command`, и argv обёртки оркестратора
+    (`claude_run_with_timeout.py … -- claude -p <ВЕСЬ ПРОМПТ ПРОТОКОЛА>`) несёт
+    слово `pytest` в ТЕКСТЕ промпта — на символе 3780 из 10996. Настоящих
+    прогонов на машине не было НИ ОДНОГО (`pgrep -f '-m pytest'` → 0), а сторож
+    печатал «🛑 СТОЛКНОВЕНИЕ: ещё 2 pytest в ТОМ ЖЕ дереве», предлагал
+    `kill -TERM` на СОБСТВЕННУЮ обёртку цикла и велел не верить числу приёмки.
+    Это тот же класс, что § «ЛИЧНОСТЬ ПРОЦЕССА» и § ОКНО МУТАЦИОННОГО ПРИБОРА
+    п. 6 в `.claude/rules/deployment.md`: вопрос задан ТЕКСТОВОМУ ФОРМАТУ, а не
+    миру, — только здесь он ошибается не в «мёртв», а в «есть прогон».
+
+    Карточка `inbox-storozh-parallelnyh-progonov-krichit-sto` назвала эту
+    причину второй из двух ещё 30.08; замер 04.12 нашёл случай ХУЖЕ записанного
+    в ней: там слово лежало в argv оболочки, КОТОРАЯ прогон запускала, здесь —
+    в прозе, и прогона нет вовсе.
+
+    Оболочка (`/bin/zsh -c '… python3 -m pytest …'`) процессом pytest НЕ
+    является и получает `WORD_ONLY`: её дочерний настоящий pytest стоит в `ps`
+    отдельной строкой и опознаётся сам.
+    """
+    tokens = command.split()
+    if not tokens:
+        return UNRECOGNISED, "командная строка пуста — опознать нечем"
+
+    i = 0
+    if os.path.basename(tokens[0]) == "env":
+        # `env VAR=value python3 -m pytest …` — перепрыгнуть присваивания.
+        i = 1
+        while i < len(tokens) and ("=" in tokens[i] or tokens[i].startswith("-")):
+            i += 1
+        if i >= len(tokens):
+            return UNRECOGNISED, "`env` без команды — опознать нечем"
+
+    head = os.path.basename(tokens[i])
+    if head in _PYTEST_ARGV0:
+        return PYTEST_RUN, f"argv[0] = `{head}`"
+    if not head.startswith("python"):
+        return WORD_ONLY, (f"argv[0] = `{head}` — ни `pytest`, ни интерпретатор "
+                           f"Python: слово лежит в АРГУМЕНТЕ, а не в имени "
+                           f"исполняемого")
+
+    j = i + 1
+    while j < len(tokens):
+        tok = tokens[j]
+        if tok == "-m":
+            nxt = tokens[j + 1] if j + 1 < len(tokens) else None
+            if nxt == "pytest":
+                return PYTEST_RUN, "`-m pytest` в списке флагов интерпретатора"
+            return WORD_ONLY, (f"интерпретатор запускает модуль `{nxt or '—'}`, "
+                               f"а не `pytest`")
+        if tok.startswith("-m") and len(tok) > 2:
+            mod = tok[2:]
+            if mod == "pytest":
+                return PYTEST_RUN, "`-mpytest` (слитная форма) в флагах интерпретатора"
+            return WORD_ONLY, f"интерпретатор запускает модуль `{mod}`, а не `pytest`"
+        if tok == "-c":
+            return WORD_ONLY, ("интерпретатор исполняет `-c «строку»` — модуль "
+                               "`pytest` не запускается")
+        if tok in _PY_VALUE_FLAGS:
+            j += 2
+            continue
+        if tok.startswith("-"):
+            j += 1
+            continue
+        return WORD_ONLY, (f"первый неопциональный токен — `{os.path.basename(tok)}`: "
+                           f"интерпретатор запускает СКРИПТ, а не модуль `pytest`")
+    return WORD_ONLY, ("у интерпретатора нет ни `-m pytest`, ни скрипта — "
+                       "прогоном pytest не является")
+
+
+def process_ppid_map() -> dict[int, int] | None:
+    """pid → ppid для ВСЕХ процессов. ``None`` = не измерено.
+
+    Отдельным зовом, а не внутри `list_pytest_processes`: родство считается по
+    ПОЛНОМУ дереву процессов, а тот зов отдаёт только кандидатов.
+    """
+    raw = _run(["ps", "-ax", "-o", "pid=,ppid="])
+    if raw is None:
+        return None
+    out: dict[int, int] = {}
+    for line in raw.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        try:
+            out[int(parts[0])] = int(parts[1])
+        except ValueError:
+            continue
+    return out or None
+
+
+def process_family(pid_to_ppid: dict[int, int] | None,
+                   self_pid: int) -> tuple[set[int], str | None]:
+    """Своё дерево процессов: предки и потомки ``self_pid`` (вместе с ним).
+
+    Зачем: обёртка и её дочерний pytest — ОДИН прогон, а не два (замер цикла
+    #426: `78862` родной сын `78860`). Исключался же РОВНО свой pid, поэтому
+    любой штатный фоновый прогон опознавался как «ещё 2 pytest в том же дереве».
+
+    СОСЕДИ в родство НЕ входят намеренно: прогон, запущенный моим же родителем
+    отдельной ветвью, — чужой прогон, и ошибаться здесь надо в сторону находки.
+
+    ``None`` вместо карты — тоже измерение: родство сводится к одному своему
+    pid, и причина НАЗЫВАЕТСЯ (инв. #17), а не выдаётся за «родни нет».
+    """
+    if pid_to_ppid is None:
+        return {self_pid}, ("карта pid→ppid не прочитана — родство НЕ ИЗМЕРЕНО, "
+                            "своим считается только собственный pid")
+    family = {self_pid}
+    note = None
+
+    cur = self_pid
+    seen = {cur}
+    while True:
+        parent = pid_to_ppid.get(cur)
+        if parent is None:
+            if cur not in (INIT_PPID, 0):
+                note = (f"цепь предков обрывается на pid{cur}: его родителя `ps` "
+                        f"не назвал — родство НЕПОЛНОЕ")
+            break
+        if parent <= 0 or parent in seen:
+            break
+        family.add(parent)
+        seen.add(parent)
+        cur = parent
+
+    children: dict[int, list[int]] = {}
+    for pid, ppid in pid_to_ppid.items():
+        children.setdefault(ppid, []).append(pid)
+    stack = [self_pid]
+    while stack:
+        pid = stack.pop()
+        for kid in children.get(pid, ()):
+            if kid not in family:
+                family.add(kid)
+                stack.append(kid)
+    return family, note
+
+
 _SIBLING = Path(__file__).resolve().parent / "check_undelivered_work.py"
 _SIBLING_MOD = ...
 
@@ -132,6 +302,9 @@ class PytestProc:
     orphan_why: str | None = None
     verdict: str | None = None      # READABLE / UNREADABLE / UNMEASURED
     verdict_why: str | None = None
+    identity: str | None = None     # PYTEST_RUN / WORD_ONLY / UNRECOGNISED
+    identity_why: str | None = None
+    own: bool | None = None         # в СВОЁМ дереве процессов (None = не спрашивали)
 
 
 def _run(cmd: list[str]) -> str | None:
@@ -144,14 +317,26 @@ def _run(cmd: list[str]) -> str | None:
     return out.stdout
 
 
-def list_pytest_processes(*, self_pid: int | None = None) -> list[PytestProc] | None:
-    """Enumerate running pytest processes system-wide. ``None`` = unmeasured."""
+def scan_candidates(*, self_pid: int | None = None,
+                    ps_output: str | None = None) -> list[PytestProc] | None:
+    """ВСЕ процессы, чей argv несёт слово `pytest`, с ОПОЗНАНИЕМ у каждого.
+
+    Один обход `ps` на оба вопроса — «какие прогоны идут» и «у кого слово есть,
+    а прогона нет». ``None`` = не измерено.
+
+    `ps_output` — ТАБЛИЦА ПРОЦЕССОВ ВХОДОМ, а не окружением. Та же дисциплина,
+    что `now=` у судящих о свежести и `pid_alive=` у судящих о держателе
+    (`.claude/rules/deployment.md`): сцена, которая судит о прогонах, обязана
+    их ОБЪЯВЛЯТЬ, иначе вердикт зависит от того, что сегодня запущено на хосте.
+    Умолчание ``None`` ⇒ спрашивается живой `ps` (боевой путь).
+    """
     # `-ww`: предмет ADR-1032. GNU-`ps` без терминала режет строку по 80 колонок, а
     # здесь перед командой стоя́т ещё три колонки (≈37 знаков) — слово `pytest` у
     # настоящих прогонов этой машины стоит на колонках 596…8527 и обрезанием теряется
     # ЦЕЛИКОМ. Замер: вердикт двери (28279,) на полной строке против () на обрезанной,
     # то есть сторож параллельных прогонов СЛЕПНЕТ, и это fail-OPEN.
-    raw = _run(["ps", "-ww", "-ax", "-o", "pid=,ppid=,lstart=,command="])
+    raw = ps_output if ps_output is not None else _run(
+        ["ps", "-ww", "-ax", "-o", "pid=,ppid=,lstart=,command="])
     if raw is None:
         return None
     procs = []
@@ -181,8 +366,28 @@ def list_pytest_processes(*, self_pid: int | None = None) -> list[PytestProc] | 
             continue
         if "check_concurrent_pytest" in command:
             continue  # never report ourselves or a sibling invocation of this tool
-        procs.append(PytestProc(pid=pid, ppid=ppid, lstart=lstart, command=command))
+        # Подстрока выше — только ДЕШЁВЫЙ отсев кандидатов; опознание делает
+        # дверь по токенам. До цикла #1339 подстрока БЫЛА опознанием, и этим
+        # сторож объявлял столкновением собственную обёртку цикла.
+        identity, identity_why = classify_command(command)
+        procs.append(PytestProc(pid=pid, ppid=ppid, lstart=lstart, command=command,
+                                identity=identity, identity_why=identity_why))
     return procs
+
+
+def list_pytest_processes(*, self_pid: int | None = None,
+                          keep: tuple[str, ...] = (PYTEST_RUN,),
+                          ps_output: str | None = None,
+                          ) -> list[PytestProc] | None:
+    """Прогоны pytest, идущие на машине. ``None`` = не измерено.
+
+    `keep` — какие исходы двери опознания оставить. Умолчание отдаёт только
+    НАСТОЯЩИЕ прогоны.
+    """
+    procs = scan_candidates(self_pid=self_pid, ps_output=ps_output)
+    if procs is None:
+        return None
+    return [p for p in procs if p.identity in keep]
 
 
 def resolve_cwd(pid: int) -> str | None:
@@ -443,18 +648,61 @@ def classify_orphan(proc: PytestProc, *, owner=..., entries=None) -> tuple[str, 
                         f"долгоживущего процесса она не назвала — живость не измерима")
 
 
-def check(target_cwd: str, *, self_pid: int | None = None) -> dict:
-    """Return a report dict. ``status`` is one of: clear / collision / unmeasured."""
+def scan_word_only(*, self_pid: int | None = None,
+                   ps_output: str | None = None) -> list[PytestProc]:
+    """Кандидаты, у которых СЛОВО `pytest` есть, а прогона нет.
+
+    СВОЁ имя и СВОЙ обход, а не второй зов `list_pytest_processes` с другим
+    `keep`: тот зов сцены подменяют, и второй вопрос, заданный через
+    подменённую дверь, получил бы ответ о первом (а сцена с узкой подписью
+    просто падала бы — замерено на трёх сценах `TestVerdictAxis…`). Одно
+    имя — один объект, как `ADAPTER_REGISTRY`/`POLLED_ADAPTERS` в
+    `.claude/rules/adapters.md`.
+    """
+    procs = scan_candidates(self_pid=self_pid, ps_output=ps_output)
+    return [p for p in (procs or []) if p.identity in (WORD_ONLY, UNRECOGNISED)]
+
+
+def check(target_cwd: str, *, self_pid: int | None = None,
+          family: set[int] | None = None,
+          named_only: list[PytestProc] | None = None,
+          ps_output: str | None = None,
+          cwd_of=None) -> dict:
+    """Return a report dict. ``status`` is one of: clear / collision / unmeasured.
+
+    `family` — СВОЁ дерево процессов ВХОДОМ, а не окружением. Та же дисциплина,
+    что у `pid_alive=` в соседях (`.claude/rules/deployment.md`, § «ЛИЧНОСТЬ
+    ПРОЦЕССА»): сцена, которая судит о родстве, обязана его ОБЪЯВЛЯТЬ, иначе
+    вердикт зависит от того, какие номера сегодня занял хост. ``None`` ⇒
+    родство МЕРИТСЯ (боевой путь).
+    """
     target_cwd = os.path.realpath(target_cwd)
-    procs = list_pytest_processes(self_pid=self_pid)
+    cwd_of = cwd_of if cwd_of is not None else resolve_cwd
+    # Таблица НЕ объявлена ⇒ зов идёт ровно в прежней форме. Иначе сцена,
+    # подменившая эту дверь более узкой подписью, падала бы на новом
+    # именованном аргументе — то есть правка краснила бы соседей не по предмету.
+    procs = (list_pytest_processes(self_pid=self_pid) if ps_output is None
+             else list_pytest_processes(self_pid=self_pid, ps_output=ps_output))
     if procs is None:
         return {"status": "unmeasured", "reason": "ps enumeration failed", "target_cwd": target_cwd}
+
+    # Кандидаты, у которых слово есть, а прогона нет, — НАЗЫВАЮТСЯ. Отдельным
+    # зовом, потому что `list_pytest_processes` выше мог быть подменён сценой.
+    if named_only is None:
+        named_only = scan_word_only(self_pid=self_pid, ps_output=ps_output)
+    if family is None:
+        family, family_note = process_family(process_ppid_map(),
+                                             self_pid if self_pid is not None else os.getpid())
+    else:
+        family_note = None
+    for p in procs:
+        p.own = p.pid in family
 
     same_cwd = []
     other_cwd = []
     unresolved = []
     for p in procs:
-        p.cwd = resolve_cwd(p.pid)
+        p.cwd = cwd_of(p.pid)
         if p.cwd is None:
             unresolved.append(p)
         elif os.path.realpath(p.cwd) == target_cwd:
@@ -478,9 +726,60 @@ def check(target_cwd: str, *, self_pid: int | None = None) -> dict:
         # «сирота», значило бы сделать вторую ось следствием первой.
         p.verdict, p.verdict_why = verdict_readable(p.pid)
 
-    status = "collision" if same_cwd else "clear"
+    # ── правило столкновения ────────────────────────────────────────────────
+    # Опасность #1 — «в ОДНОМ дереве несколько pytest», а не «чужой pytest»:
+    # они портят `data/` ДРУГ ДРУГУ. Поэтому ДВА и больше в целевом дереве —
+    # столкновение ВСЕГДА, своё родство их не оправдывает (иначе сессия, сама
+    # запустившая два прогона, получила бы «чисто» на подтверждённой порче —
+    # fail-OPEN ровно в том классе, ради которого сторож написан).
+    # ОДИН прогон и он МОЙ — не столкновение: своему прогону не с чем
+    # сталкиваться, и ровно это требует критерий приёмки карточки.
+    # ОДИН прогон и он ЧУЖОЙ — столкновение: начни я свой, их станет два.
+    own_same = [p for p in same_cwd if p.own]
+    if len(same_cwd) >= 2:
+        status = "collision"
+        collision_why = (f"в целевом дереве {len(same_cwd)} прогон(ов) pytest — они "
+                         f"переписывают `data/` друг другу, и родство тут ничего "
+                         f"не меняет")
+    elif len(same_cwd) == 1 and not own_same:
+        status = "collision"
+        collision_why = ("в целевом дереве ЧУЖОЙ прогон pytest: начни свой — их "
+                         "станет два")
+    elif len(same_cwd) == 1:
+        status = "clear"
+        collision_why = (f"в целевом дереве ровно ОДИН прогон pytest, и он МОЙ "
+                         f"(pid{same_cwd[0].pid} в своём дереве процессов) — "
+                         f"сталкиваться не с чем")
+    else:
+        status = "clear"
+        collision_why = "в целевом дереве прогонов pytest нет"
+
+    # Нераспознанный argv В ЦЕЛЕВОМ дереве — это «не измерено», а не «чисто»:
+    # неизвестно, прогон это или нет. В ЧУЖОМ дереве он на вопрос о МОЁМ числе
+    # не влияет и остаётся названной строкой.
+    unrecognised_here = []
+    for p in named_only:
+        if p.identity != UNRECOGNISED:
+            continue
+        p.cwd = cwd_of(p.pid)
+        if p.cwd is not None and os.path.realpath(p.cwd) == target_cwd:
+            unrecognised_here.append(p)
+    if unrecognised_here and status == "clear":
+        return {
+            "status": "unmeasured",
+            "reason": (f"{len(unrecognised_here)} процесс(ов) в целевом дереве "
+                       f"несут слово `pytest`, но их argv не разобран — прогон "
+                       f"это или нет, НЕ ИЗМЕРЕНО"),
+            "target_cwd": target_cwd,
+            "unrecognised": [vars(p) for p in unrecognised_here],
+        }
+
     return {
         "status": status,
+        "collision_why": collision_why,
+        "family_note": family_note,
+        "word_only": [vars(p) for p in named_only if p.identity == WORD_ONLY],
+        "unrecognised": [vars(p) for p in named_only if p.identity == UNRECOGNISED],
         "target_cwd": target_cwd,
         "same_cwd": [vars(p) for p in same_cwd],
         "other_cwd": [vars(p) for p in other_cwd],
@@ -505,11 +804,40 @@ def _print_human(report: dict) -> None:
     if status == "collision":
         print(f"🛑 СТОЛКНОВЕНИЕ: ещё {len(report['same_cwd'])} pytest в ТОМ ЖЕ дереве ({report['target_cwd']}):")
         for p in report["same_cwd"]:
-            print(f"   pid={p['pid']}  start={p['lstart']}  {p['command']}")
+            own = "СВОЙ" if p.get("own") else "чужой"
+            print(f"   pid={p['pid']}  start={p['lstart']}  [{own}]  {p['command']}")
+            if p.get("identity_why"):
+                print(f"      опознан как прогон: {p['identity_why']}")
+        print(f"   {report.get('collision_why') or ''}")
         print("   Любой прогон здесь сейчас переписывает data/ вместе с другим — числу верить нельзя.")
         print("   Опознан по lsof -d cwd (командная строка путь дерева не содержит).")
     else:
-        print(f"✅ В своём дереве ({report['target_cwd']}) других pytest нет.")
+        print(f"✅ В своём дереве ({report['target_cwd']}): "
+              f"{report.get('collision_why') or 'других pytest нет'}.")
+
+    # Кандидаты, у которых СЛОВО есть, а прогона нет. Печатаются ВСЛУХ: до
+    # цикла #1339 ровно они и были «столкновением», а молчаливый отсев сделал
+    # бы ошибку двери опознания невидимой.
+    word_only = report.get("word_only") or []
+    if word_only:
+        print(f"\n🔤 СЛОВО `pytest` ЕСТЬ, ПРОГОНА НЕТ: {len(word_only)} процесс(ов) — "
+              f"это НЕ столкновение:")
+        for p in word_only:
+            cmd = p["command"]
+            at = cmd.find("pytest")
+            print(f"   pid={p['pid']}  {p['identity_why']}")
+            print(f"      argv {len(cmd)} символов, слово на символе {at}: "
+                  f"{cmd[:110]}…")
+
+    unrec = report.get("unrecognised") or []
+    if unrec:
+        print(f"\n❔ ARGV НЕ РАЗОБРАН: {len(unrec)} процесс(ов) — прогон это или "
+              f"нет, НЕ ИЗМЕРЕНО (не «чисто»):")
+        for p in unrec:
+            print(f"   pid={p['pid']}  cwd={p.get('cwd')}  — {p['identity_why']}")
+
+    if report.get("family_note"):
+        print(f"\n⚠️  родство процессов: {report['family_note']}")
 
     if report["other_cwd"]:
         print(f"\nℹ️  {len(report['other_cwd'])} pytest в ДРУГИХ деревьях (может замедлить, а может и нет — см. журнал):")

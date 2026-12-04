@@ -28648,7 +28648,186 @@ def _probe_regime_observation_history_is_recorded(
         f"anti-churn НЕ ВЫПОЛНЕНО, взвод есть решение владельца")
 
 
+#: Сцены пробы ниже. Таблица процессов — ВХОД прибора (`ps_output`), поэтому
+#: вердикт не зависит от того, что сегодня запущено на хосте.
+_CGUARD_LSTART = "Thu Dec  4 10:00:00 2026"
+
+#: Дословная форма argv обёртки оркестратора, снятая с живого хоста 04.12
+#: (pid 49434): слово `pytest` лежит в ПРОЗЕ промпта, прогона нет.
+_CGUARD_WRAPPER = (
+    "/Users/yuriikulieshov/miniconda3/bin/python3 "
+    "/Users/yuriikulieshov/Documents/SPA_Claude/scripts/claude_run_with_timeout.py "
+    "--label orchestrator -- /Users/yuriikulieshov/.local/bin/claude -p "
+    "ШАГ 0a-ГОЛОД ... SPA_ENV=ci python3 -m pytest tests/ spa_core/tests/ -q ...")
+
+#: Настоящий предписанный прогон (`CLAUDE.md`, «Все тесты»).
+_CGUARD_REAL_RUN = ("/Users/yuriikulieshov/miniconda3/bin/python3 -m pytest tests/ "
+                    "spa_core/tests/ scripts/tests/ -q --tb=short -p no:randomly")
+
+
+def _probe_collision_guard_names_pytest_by_token(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: пред-полётный сторож опознаёт прогон pytest по ТОКЕНАМ argv.
+
+    Предмет — карточка `inbox-storozh-parallelnyh-progonov-krichit-sto`
+    (30.08, причина 2 из двух) и замер цикла #1339 (04.12, живой хост), нашедший
+    случай ХУЖЕ записанного в ней. Опознание стояло на подстроке
+    `if "pytest" not in command`, а argv обёртки оркестратора несёт слово
+    `pytest` в ПРОЗЕ промпта (символ 3780 из 10996, потому что промпт цитирует
+    предписанную команду). Настоящих прогонов на машине не было НИ ОДНОГО
+    (`pgrep -f '-m pytest'` → 0), а обязательная проверка печатала
+    «🛑 СТОЛКНОВЕНИЕ: ещё 2 pytest в ТОМ ЖЕ дереве», велела не верить числу
+    приёмки и предлагала `kill -TERM` на СОБСТВЕННУЮ обёртку цикла.
+
+    **Меряется ИСХОД — вердикт живого прибора, а не наличие функции.** Прибор
+    ввозится ИЗ НАЗВАННОГО дерева по пути (класс ADR-1127: ввоз по имени мерил
+    бы дерево ЗАПУЩЕННОГО процесса), и гоняется БЕЗ ЕДИНОЙ подмены: таблица
+    процессов и разрешение `cwd` у него теперь ВХОДЫ.
+
+    Контроль в обе стороны — у каждой отвечающей сцены есть обратная половина,
+    иначе починка, ГАСЯЩАЯ аварию #1 (подтверждённая порча `data/`, цикл #352:
+    три прогона в одном дереве), прошла бы за починку:
+
+    * **сцена инцидента**: обёртка + её `claude` в целевом дереве ⇒ `clear`;
+    * **обратная**: настоящий ЧУЖОЙ прогон там же ⇒ `collision`;
+    * **обратная, главная**: ДВА прогона в одном дереве ⇒ `collision`, даже
+      когда ОБА свои (родство порчу безопасной не делает);
+    * **свой одиночный прогон** ⇒ `clear` (критерий приёмки 1 карточки);
+    * **чужое дерево** ⇒ `clear`, и прогон назван «может замедлить»
+      (критерий 3: контрольная половина работала верно, её трогать нельзя);
+    * **fail-OPEN у флагов со значением**: `python3 -X faulthandler -m pytest`
+      обязан остаться ПРОГОНОМ — потеря настоящего прогона опаснее ложной
+      тревоги;
+    * **третий исход**: неразобранный argv в целевом дереве ⇒ `unmeasured`,
+      а НЕ `clear` (инв. #17).
+
+    Проба только ЧИТАЕТ: ни одного процесса не запускает и не снимает, ни
+    одного файла не правит, карточек не двигает (инв. #14).
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            f"вердикт одного прибора, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    rel = "scripts/check_concurrent_pytest.py"
+    path = root / rel
+    if not path.is_file():
+        return UNMEASURED, (f"прибора {rel} нет в дереве {root} — вердикт мерить "
+                            f"нечем")
+    try:
+        spec = _ilu.spec_from_file_location("_cguard_probe", path)
+        if spec is None or spec.loader is None:
+            return UNMEASURED, f"{rel} не ввозится: спецификация не построена"
+        mod = _ilu.module_from_spec(spec)
+        _sys.modules["_cguard_probe"] = mod
+        spec.loader.exec_module(mod)
+    except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+        return UNMEASURED, f"{rel} не ввозится: {type(exc).__name__}: {exc}"
+
+    for name in ("check", "classify_command", "PYTEST_RUN", "WORD_ONLY",
+                 "UNRECOGNISED"):
+        if not hasattr(mod, name):
+            return UNMEASURED, (f"у прибора {rel} нет двери `{name}` — опознание "
+                                f"по токенам в этом дереве не ввезено, и судить "
+                                f"его вердикт как меру этого критерия нельзя")
+
+    tree = "/tmp/spa_cguard_probe_scene"
+    other = "/tmp/spa_cguard_probe_other"
+
+    def _line(pid: int, ppid: int, cmd: str) -> str:
+        return f"{pid} {ppid} {_CGUARD_LSTART} {cmd}"
+
+    def _verdict(ps_text: str, *, family: set[int], cwd_map: dict[int, str]):
+        try:
+            return mod.check(tree, self_pid=20, family=family, ps_output=ps_text,
+                             cwd_of=lambda pid: cwd_map.get(pid)), None
+        except BaseException as exc:  # noqa: BLE001
+            return None, f"{type(exc).__name__}: {exc}"
+
+    scenes: list[tuple[str, str, set[int], dict[int, str], str]] = [
+        ("инцидент 04.12 (слово в ПРОЗЕ, прогона нет)",
+         _line(49434, 45686, _CGUARD_WRAPPER) + "\n"
+         + _line(49435, 49434, "/Users/yuriikulieshov/.local/bin/claude -p "
+                               "ШАГ 0a ... python3 -m pytest tests/ ..."),
+         {20}, {49434: tree, 49435: tree}, "clear"),
+        ("ЧУЖОЙ настоящий прогон в моём дереве",
+         _line(777, 1, _CGUARD_REAL_RUN), {20}, {777: tree}, "collision"),
+        ("ДВА прогона в одном дереве, ОБА свои",
+         _line(30, 20, _CGUARD_REAL_RUN) + "\n" + _line(31, 20, _CGUARD_REAL_RUN),
+         {20, 30, 31}, {30: tree, 31: tree}, "collision"),
+        ("ОДИН свой прогон",
+         _line(30, 20, _CGUARD_REAL_RUN), {20, 30}, {30: tree}, "clear"),
+        ("настоящий прогон в ДРУГОМ дереве",
+         _line(888, 1, _CGUARD_REAL_RUN), {20}, {888: other}, "clear"),
+        # `env` без команды: слово в ЗНАЧЕНИИ переменной, а что именно
+        # запускается — не названо вовсе. Это и есть третий исход.
+        ("argv НЕ РАЗОБРАН в моём дереве",
+         f"909 1 {_CGUARD_LSTART} /usr/bin/env SPA_SUITE=pytest",
+         {20}, {909: tree}, "unmeasured"),
+    ]
+
+    seen: list[str] = []
+    for title, ps_text, family, cwd_map, want in scenes:
+        rep, why = _verdict(ps_text, family=family, cwd_map=cwd_map)
+        if rep is None:
+            return UNMEASURED, f"сцена «{title}» не прогналась: {why}"
+        got = rep.get("status")
+        if got != want:
+            return NOT_SATISFIED, (
+                f"сцена «{title}»: вердикт `{got}`, а обязан быть `{want}` — "
+                f"{rep.get('collision_why') or rep.get('reason')}")
+        seen.append(f"{title} → {got}")
+
+    # Контроль сцены «другое дерево»: прогон обязан быть НАЗВАН, а не потерян.
+    rep, why = _verdict(_line(888, 1, _CGUARD_REAL_RUN), family={20},
+                        cwd_map={888: other})
+    if rep is None or [p["pid"] for p in (rep.get("other_cwd") or [])] != [888]:
+        return NOT_SATISFIED, ("прогон в ДРУГОМ дереве не назван разделом "
+                               "«может замедлить» — контрольная половина "
+                               "сторожа работала верно, и гасить её нельзя")
+
+    # fail-OPEN: флаг интерпретатора со ЗНАЧЕНИЕМ не имеет права спрятать прогон.
+    for cmd in ("/usr/bin/python3 -X faulthandler -m pytest tests/",
+                "/usr/bin/python3 -u -m pytest tests/",
+                "/usr/bin/python3 -mpytest tests/",
+                "/usr/bin/env SPA_ENV=ci python3 -m pytest tests/",
+                "/tmp/x/.venv/bin/pytest -q"):
+        kind, kwhy = mod.classify_command(cmd)
+        if kind != mod.PYTEST_RUN:
+            return NOT_SATISFIED, (f"настоящий прогон `{cmd}` опознан как "
+                                   f"`{kind}` ({kwhy}) — потеря прогона есть "
+                                   f"fail-OPEN, он опаснее ложной тревоги")
+
+    # Обратная половина той же двери: оболочка, ЗАПУСКАЮЩАЯ pytest, прогоном
+    # не является (причина 1 карточки, цикл #426).
+    for cmd in ("/bin/zsh -c cd /tmp/spa_c426 && python3 -m pytest tests/ -q",
+                # Свидетель РАННЕЙ проверки argv[0]: `-m pytest` стои́т в
+                # собственных флагах НЕ-интерпретатора. Без неё этот вход
+                # читается как прогон (замер мутацией, цикл #1339: `word_only`
+                # против `pytest_run`) — то есть любая оболочка, которой
+                # достался флаг `-m`, снова становилась бы «столкновением».
+                "/bin/zsh -m pytest tests/",
+                "/bin/sh -m pytest"):
+        kind, kwhy = mod.classify_command(cmd)
+        if kind != mod.WORD_ONLY:
+            return NOT_SATISFIED, (f"`{cmd}` опознан как `{kind}` ({kwhy}) — "
+                                   f"оболочка прогоном не является, её дочерний "
+                                   f"pytest опознаётся сам отдельной строкой `ps`")
+
+    return SATISFIED, (
+        "сторож опознаёт прогон по ТОКЕНАМ argv, и вердикт измерен на живом "
+        "приборе в шести сценах: " + " · ".join(seen)
+        + " || авария #1 цела (два прогона в одном дереве — находка, даже когда "
+        "оба свои), настоящий прогон не теряется ни на одном из пяти видов "
+        "запуска, оболочка прогоном не считается")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "collision_guard_names_pytest_by_token":
+        _probe_collision_guard_names_pytest_by_token,
     "numbers_tree_axis_asks_every_tree_door":
         _probe_numbers_tree_axis_asks_every_tree_door,
     "cow_clone_asks_one_door": _probe_cow_clone_asks_one_door,

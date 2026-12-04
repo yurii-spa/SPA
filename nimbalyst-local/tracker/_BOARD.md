@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-04T11:25:45Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-04T17:47:38Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (4d2a28a53) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (34a5b56c1) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1756** · ждёт владельца: **21** · занято сессиями: **14**.
 
@@ -940,6 +940,7 @@
 - Сторож очереди владельца верит прод-копии карточки: три карточки, ЗАКРЫТЫЕ на origin, предъявлены как поручение агенту и как живой вопрос владельцу  ·  `inbox-storozh-ocheredi-vladeltsa-verit-prod-ko.md` · 2026-09-03
 - Сторож «офис НЕ ИЗМЕРЕН» обойдён git-tracked артефактом — 140 ложных находок из любого worktree  ·  `inbox-storozh-ofisa-obmanut-git-tracked-artefa.md` · 2026-10-31
 - Сторож ответа владельца не знает слова «расхождение уже разобрано» — кричит «нужен человек» на закрытом вопросе  ·  `inbox-storozh-otveta-vladeltsa-ne-znaet-slova.md` · 2026-08-29
+- Сторож параллельных прогонов кричит «СТОЛКНОВЕНИЕ» на ОДИН правильный прогон: обёртка и её же дочерний pytest считаются двумя  ·  `inbox-storozh-parallelnyh-progonov-krichit-sto.md` · 2026-08-30
 - Сторож приёмки карточек читает только своё дерево — в проде он видит 583 карточки из 865  ·  `inbox-storozh-priemki-kartochek-chitaet-tolko.md` · 2026-09-02
 - Сторож R&D-исключения упёрся в порог: любой новый edge-скрипт краснит main  ·  `inbox-storozh-r-d-isklyucheniya-upersya-v-poro.md` · 2026-10-02
 - Сторож расхождений судит по СТАРОМУ снимку постуры: кричит CRITICAL, когда офис уже YELLOW  ·  `inbox-storozh-rashozhdenii-sudit-po-staromu-sn.md` · 2026-08-12
@@ -1430,7 +1431,6 @@
 - Сторож номеров ADR: читать все три папки (решение владельца, вариант 1)  ·  `inbox-storozh-nomerov-adr-chitat-vse-tri-papki.md` · 2026-09-07
 - Сторож отсутствующего артефакта сравнивает не с тем файлом — карточки на исправную проводку  ·  `inbox-storozh-otsutstvuyuschego-artefakta-srav.md` · 2026-09-27
 - Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md` · 2026-08-30 · 🔒 `cycle-84821`
-- Сторож параллельных прогонов кричит «СТОЛКНОВЕНИЕ» на ОДИН правильный прогон: обёртка и её же дочерний pytest считаются двумя  ·  `inbox-storozh-parallelnyh-progonov-krichit-sto.md` · 2026-08-30
 - Сторож переходов зовёт неатрибутированным переход, записанный ПОСЛЕДНЕЙ строкой следа  ·  `inbox-storozh-perehodov-zovet-neatributirovann.md` · 2026-10-24
 - Сторож публичной цепи ПОДСТАВЛЯЕТ фикстуру вместо настоящего журнала — оба исхода passed  ·  `inbox-storozh-publichnoi-tsepi-podstavlyaet-fi.md` · 2026-09-19
 - Сторож сети называет невиновного: urlopen выбивает ИМПОРТ чужого файла, а в отчёте стоит имя первого теста  ·  `inbox-storozh-seti-nazyvaet-nevinovnogo-urlope.md` · 2026-10-31
