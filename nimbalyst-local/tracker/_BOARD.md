@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-04T00:06:32Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-04T04:05:25Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (be9bd5540) · у **4** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (705997244) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1754** · ждёт владельца: **21** · занято сессиями: **14**.
 
@@ -48,7 +48,7 @@
 - **Прогон тестов переписывает СОРОК git-tracked файлов в data/ (карточка #225/#226 считает, что их три) — среди них журнал исполнения** — держит `cycle-352` · с 2026-08-23T03:25:59Z  ·  `inbox-progon-testov-perepisyvaet-sorok-otslezhivaemyh-failov-data.md`
 - **Производители устаревших чисел сайта: дата go-live из API, сверка NAV до цикла, протухшие артефакты, молчащие стражи сайта** — держит `pid20023` · с 2026-09-08T21:15:05Z  ·  `inbox-proizvoditeli-ustarevshih-chisel-saita-d.md`
 - **Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты** — держит `cycle-84821` · с 2026-08-30T00:50:53Z  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md`
-- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-81082` · с 2026-12-03T23:41:33Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-73049` · с 2026-12-04T02:49:16Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
 ## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (404)
@@ -477,6 +477,7 @@
 - Измерить население класса: проба отдаёт НЕ ИЗМЕРЕНО при уже известном ложном члене конъюнкции  ·  `inbox-izmerit-naselenie-klassa-proba-otdaet-ne.md` · 2026-11-30
 - Измерить население класса «производный артефакт уехал без перемера»  ·  `inbox-izmerit-naselenie-klassa-proizvodnyi-art.md` · 2026-11-23
 - Измерить население поверхностей ГЛАЗ владельца, где печатаются числа Yield Gap  ·  `inbox-izmerit-naselenie-poverhnostei-glaz-vlad.md` · 2026-11-30
+- Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
 - Критерий §49 «Architecture»: существует ли владелец решения на уровне ВСЕГО портфеля — не мерил никто  ·  `inbox-kriterii-49-architecture-suschestvuet-li.md` · 2026-09-28
 - Ось «из какого дерева взяты числа» спрашивала одну дверь из трёх, и каждая вторая пометка «не измерено» была о её собственном вопросе  ·  `inbox-os-dereva-chisel-sprashivala-odnu-dver.md` · 2026-12-03
 - Перепись платит за вложенные worktree: 88,7 % прод-дерева — чужие клоны  ·  `inbox-perepis-platit-za-vlozhennye-worktree-88.md` · 2026-11-05
@@ -490,7 +491,7 @@
 - Сторож переходов статусов ждёт первого улова: назвать немого писателя и встроить прогон в агента  ·  `inbox-storozh-perehodov-statusov-zhdet-pervogo.md` · 2026-08-09
 - Сторож тира судит подстрокой: имя куратора в ДАННЫХ читается как потребление отчёта  ·  `inbox-storozh-tira-sudit-podstrokoi-imya-kurat.md` · 2026-11-25
 - Сторож срока ключа следит за ЗАПИСАННОЙ датой и не спрашивает GitHub, жив ли ключ  ·  `inbox-strazh-sroka-klyucha-ne-sprashivaet-github.md` · 2026-11-24
-- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-81082`
+- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-73049`
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
@@ -1205,7 +1206,6 @@
 - Карточка, рождённая через 4 ч 54 мин ПОСЛЕ починки ADR-866, ключа близнеца не несёт — и три дешёвые гипотезы опровергнуты  ·  `inbox-kartochka-rozhdennaya-cherez-4-ch-54-min.md` · 2026-10-30
 - Карточку моста закрыли руками — живая находка осиротела: мост считает её открытой и новую не заведёт  ·  `inbox-kartochku-mosta-zakryli-rukami-zhivaya-n.md` · 2026-08-17
 - Каталог доставки берётся из окружения: 15 зовов git, включая checkout origin/main в прод-дерево  ·  `inbox-katalog-dostavki-beretsya-iz-okruzheniya.md` · 2026-09-12
-- Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
 - Класс «одно имя — два объекта» у КЛАССА ИСКЛЮЧЕНИЯ прячет третий исход: население НЕ ИЗМЕРЕНО  ·  `inbox-klass-odno-imya-dva-obekta-u-klassa-iskl.md` · 2026-12-03
 - Книги за прошлый день нет в архиве: дозапись исходов навсегда несёт null в позициях  ·  `inbox-knigi-za-proshlyi-den-net-v-arhive-dozap.md` · 2026-08-17
 - Кольцевой буфер журнала блокировок стирает предмет приказа владельца  ·  `inbox-koltsevoi-bufer-zhurnala-blokirovok-stir.md` · 2026-11-29

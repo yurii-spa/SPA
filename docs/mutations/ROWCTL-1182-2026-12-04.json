@@ -1,0 +1,116 @@
+{
+  "title": "ADR-1182 (#1335): положительный контроль класса «литерал соседа на ЖИВОМ корне» накрывает КАЖДЫЙ шаг ряда UNMEASURED_*_POPULATION, а перечень шагов, соседские двери и цепочка читаются У ПРОИЗВОДИТЕЛЯ",
+  "tests": [
+    "spa_core/tests/test_literal_neighbour_row_control.py"
+  ],
+  "mutations": [
+    {
+      "name": "НЕ покрасневший шаг зачтён накрытым — сводное число прячет его",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "covered = sorted(c for c, s in steps.items() if s[\"status\"] == ROW_RED)",
+      "new": "covered = sorted(c for c, s in steps.items() if s[\"status\"] != ROW_UNMEASURED)"
+    },
+    {
+      "name": "«бомба не была зелёной» слито с «рост не доходит» — ложная причина",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        elif before != \"PASSED\":",
+      "new": "        elif False:"
+    },
+    {
+      "name": "вердикта нет вовсе — читается как «рост не доходит»",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        if before is None:",
+      "new": "        if False:"
+    },
+    {
+      "name": "SKIPPED зачтён покраснением (урок #465: тест ИСЧЕЗАЕТ, а не падает)",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "if ch[\"base\"] == \"PASSED\" and ch[\"grown\"] in (\"FAILED\", \"ERROR\"):",
+      "new": "if ch[\"base\"] == \"PASSED\" and ch[\"grown\"] != \"PASSED\":"
+    },
+    {
+      "name": "ни одной бомбы не собрано — объявлено «накрыто 0», а не НЕ ИЗМЕРЕНО",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    if not planted:\n        return {\"status\": \"UNMEASURED\", \"chain_s\": row.get(\"chain_s\"),",
+      "new": "    if not planted:\n        return {\"status\": \"MEASURED\", \"steps_covered\": [], \"counts\": {},\n                \"chain_s\": row.get(\"chain_s\"),"
+    },
+    {
+      "name": "снятие бомб вынесено из finally — байты переживают смерть прогона",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    try:\n        res = (differential_fn or differential)(\n            tree_root, sorted(planted.values()), timeout_s=timeout_s)\n    finally:\n        for rel in planted.values():\n            (tree_root / rel).unlink(missing_ok=True)",
+      "new": "    res = (differential_fn or differential)(\n        tree_root, sorted(planted.values()), timeout_s=timeout_s)\n    for rel in planted.values():\n        (tree_root / rel).unlink(missing_ok=True)"
+    },
+    {
+      "name": "чужая бомба в дереве ПЕРЕЗАПИСЫВАЕТСЯ вместо отказа",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        if bomb.exists():\n            steps[const] = {\"status\": ROW_UNMEASURED, \"func\": rec.get(\"func\"),\n                            \"reason\": f\"бомба уже лежит в дереве: {bomb}\"}\n            continue",
+      "new": "        if False:\n            continue"
+    },
+    {
+      "name": "пустой ряд объявлен ПУСТЫМ КЛАССОМ, а не НЕ ПРОЧИТАННЫМ",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    if not out.get(\"row\"):\n        return {\"status\": \"UNMEASURED\",\n                \"reason\": (\"у производителя нет ни одного шага ряда \"",
+      "new": "    if False:\n        return {\"status\": \"UNMEASURED\",\n                \"reason\": (\"у производителя нет ни одного шага ряда \""
+    },
+    {
+      "name": "подпроцессу разбора ряда верят при НЕНУЛЕВОМ коде возврата",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    if proc.returncode != 0:\n        return {\"status\": \"UNMEASURED\",\n                \"reason\": (f\"разбор ряда не ответил, код {proc.returncode}: \"\n                           f\"{proc.stderr[-400:]}\")}",
+      "new": "    if False:\n        return {\"status\": \"UNMEASURED\", \"reason\": \"не бывает\"}"
+    },
+    {
+      "name": "сосед `population=` подан ПОЗИЦИОННО — бомба падала бы от своей формы",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        call = (f\"{rec['kwonly']}={names[0]}\" if rec.get(\"kwonly\")\n                else \", \".join(names))",
+      "new": "        call = \", \".join(names)"
+    },
+    {
+      "name": "круговая сверка литерала снята — живой объект AST зачтён «данными»",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        r = repr(v)\n        try:\n            back = ast.literal_eval(r)",
+      "new": "        r = repr(v)\n        try:\n            back = v"
+    },
+    {
+      "name": "ряд взят ЛИТЕРАЛОМ вместо перечня производителя",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "ROW = sorted(n for n in dir(census)\n             if n.startswith(\"UNMEASURED_\") and n.endswith(\"_POPULATION\"))",
+      "new": "ROW = [\"UNMEASURED_FIELD_POPULATION\"]"
+    },
+    {
+      "name": "дверь по умолчанию берёт ЛЮБОЙ IfExp, не глядя на `<параметр> is None`",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "                and isinstance(t.left, ast.Name) and t.left.id in kwonly",
+      "new": "                and isinstance(t.left, ast.Name)"
+    },
+    {
+      "name": "НЕ ИЗМЕРЕННЫЙ контроль ряда всё равно записывается в объявление",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    if pcr.get(\"status\") != \"MEASURED\":\n        # Записать «накрыто 0» от НЕ ИЗМЕРЕННОГО прогона значило бы выдать\n        # слепоту прибора за свойство ряда.",
+      "new": "    if False:"
+    },
+    {
+      "name": "режим ряда идёт БЕЗ одноразового дерева — бомбы легли бы в дерево доставки",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        if not args.tree_root:\n            print(\"❌ НЕ ИЗМЕРЕНО: контроль ряда требует --tree-root \"",
+      "new": "        if False:\n            print(\"❌ НЕ ИЗМЕРЕНО: контроль ряда требует --tree-root \""
+    },
+    {
+      "name": "прежняя половина объявления ПЕРЕЗАПИСАНА числами этого прогона",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "        \"status\": old.get(\"status\"),\n        \"declared\": old.get(\"declared\"),\n        \"flipped\": list(old.get(\"flipped\") or []),",
+      "new": "        \"status\": pcr.get(\"status\"),\n        \"declared\": len(pcr.get(\"steps_covered\") or []),\n        \"flipped\": [],"
+    },
+    {
+      "name": "у шага в объявлении снята ПРИЧИНА — сумма прячет ненакрытый шаг",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "                      if k in (\"status\", \"func\", \"reason\", \"flipped\",\n                               \"base_verdict\", \"grown_verdict\")}",
+      "new": "                      if k in (\"status\", \"func\")}"
+    },
+    {
+      "name": "файл без `members` принимается за объявление класса",
+      "file": "spa_core/tests/_literal_neighbour_door.py",
+      "old": "    if \"members\" not in doc:\n        # Та же причина, что у --declare-surface: создавать объявление с нуля\n        # этот режим права не имеет.",
+      "new": "    if False:"
+    }
+  ]
+}

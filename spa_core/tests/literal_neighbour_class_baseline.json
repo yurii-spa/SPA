@@ -14,7 +14,161 @@
     "declared": 104,
     "flipped": [
       "spa_core/tests/test_literal_neighbour_positive_control.py::test_the_bomb_is_green_until_the_tree_grows"
-    ]
+    ],
+    "steps_covered": [
+      "UNMEASURED_DOC_POPULATION",
+      "UNMEASURED_FIELD_POPULATION",
+      "UNMEASURED_MEMBER_POPULATION",
+      "UNMEASURED_READER_POPULATION",
+      "UNMEASURED_STEP_POPULATION",
+      "UNMEASURED_WRITER_POPULATION"
+    ],
+    "row": [
+      "UNMEASURED_BOUND_POPULATION",
+      "UNMEASURED_DOC_POPULATION",
+      "UNMEASURED_FIELD_POPULATION",
+      "UNMEASURED_HANDOVER_POPULATION",
+      "UNMEASURED_KIND_POPULATION",
+      "UNMEASURED_LOOP_POPULATION",
+      "UNMEASURED_MEMBER_POPULATION",
+      "UNMEASURED_OUT_POPULATION",
+      "UNMEASURED_REACH_POPULATION",
+      "UNMEASURED_READER_POPULATION",
+      "UNMEASURED_RELOC_POPULATION",
+      "UNMEASURED_ROAD_POPULATION",
+      "UNMEASURED_STEP_POPULATION",
+      "UNMEASURED_TAIL_POPULATION",
+      "UNMEASURED_WRITER_POPULATION"
+    ],
+    "steps": {
+      "UNMEASURED_BOUND_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "bound_name_read_in_this_scope",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_DOC_POPULATION": {
+        "status": "MEASURED",
+        "func": "document_field_reader_in_file",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_doc.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      },
+      "UNMEASURED_FIELD_POPULATION": {
+        "status": "MEASURED",
+        "func": "container_counter_field_step",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_field.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      },
+      "UNMEASURED_HANDOVER_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "splits_handed_to_the_reachability_judge",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_KIND_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "accumulator_kind_at_the_binding",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_LOOP_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "loop_key_over_a_declared_list",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_MEMBER_POPULATION": {
+        "status": "MEASURED",
+        "func": "sequence_members_of_the_whole_population",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_member.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      },
+      "UNMEASURED_OUT_POPULATION": {
+        "status": "UNMEASURED",
+        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1312337 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x10b2e50d0>` (SyntaxError) — заморозить его нечем",
+        "func": "the_verdict_form_outside_the_closed_list"
+      },
+      "UNMEASURED_REACH_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "split_reachability_at_the_writer",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_READER_POPULATION": {
+        "status": "MEASURED",
+        "func": "open_counter_reader_harm",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_reader.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      },
+      "UNMEASURED_RELOC_POPULATION": {
+        "status": "UNMEASURED",
+        "func": "key_origin_before_the_short_circuit",
+        "reason": "бомба НЕ БЫЛА ЗЕЛЁНОЙ на базовом дереве (FAILED): шаг не принял замороженного соседа ещё до всякого роста, и о росте этот контроль не говорит ничего — это НЕ «рост не доходит»",
+        "base_verdict": "FAILED",
+        "grown_verdict": "FAILED"
+      },
+      "UNMEASURED_ROAD_POPULATION": {
+        "status": "UNMEASURED",
+        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1321896 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x10db42810>` (SyntaxError) — заморозить его нечем",
+        "func": "the_other_road_of_a_named_class"
+      },
+      "UNMEASURED_STEP_POPULATION": {
+        "status": "MEASURED",
+        "func": "escaped_counter_one_step",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_step.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      },
+      "UNMEASURED_TAIL_POPULATION": {
+        "status": "NOT_SATISFIED",
+        "func": "defensive_tail_binding",
+        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "base_verdict": "PASSED",
+        "grown_verdict": "PASSED"
+      },
+      "UNMEASURED_WRITER_POPULATION": {
+        "status": "MEASURED",
+        "func": "writer_harm_form",
+        "reason": null,
+        "base_verdict": "PASSED",
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_writer.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
+      }
+    },
+    "row_measured_at": "2026-12-04T03:51:36Z",
+    "row_tree_root": "/private/tmp/spa_c1335fin",
+    "row_chain_s": 210.9,
+    "row_canary": {
+      "base_sites": 328,
+      "grown_sites": 329,
+      "delta": 1
+    }
   },
   "surface_files": [
     "spa_core/tests/test_counter_field_step.py",

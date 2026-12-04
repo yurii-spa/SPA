@@ -310,6 +310,7 @@
 | ADR-1179 | ADR-1179 — вердикт «класс ПУСТ» обязан нести ОХВАТ, и у этого класса теперь есть прибор | Accepted | [ADR-1179](ADR-1179-empty-verdict-must-carry-its-coverage.md) |
 | ADR-1180 | ADR-1180 — предмет ADR-1179 ПОЧИНЕН ЦЕЛИКОМ (5 → 0): семь приборов печатают свой ОХВАТ, и замер нашёл ещё двух дефектов, которых чтением не видно | Accepted | [ADR-1180](ADR-1180-coverage-is-printed-by-the-six-named-probers.md) |
 | ADR-1181 | ADR-1181 — запись решения CIO НАЗЫВАЕТ рыночное условие дня: писатель наблюдения (§50), аддитивно и ВПЕРЁД, три исхода | Accepted | [ADR-1181](ADR-1181-decision-record-names-the-market-condition.md) |
+| ADR-1182 | ADR-1182 — положительный контроль накрывает КАЖДЫЙ шаг ряда `UNMEASURED_*_POPULATION`: 0 → 6 из 15, перечень шагов у ПРОИЗВОДИТЕЛЯ, «не была зелёной» ≠ «рост не доходит» | Accepted | [ADR-1182](ADR-1182-positive-control-covers-every-step-of-the-row.md) |
 
 ## Соглашения
 

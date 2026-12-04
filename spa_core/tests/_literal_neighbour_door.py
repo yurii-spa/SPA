@@ -169,6 +169,45 @@ _VERDICTS = ("PASSED", "FAILED", "ERROR", "SKIPPED", "XFAIL", "XPASS")
 #: Первый шаг цепочки — им же меряется канарейка.
 CANARY_STEP = "open_class_counter_census"
 
+#: Куда прибор кладёт БОМБЫ РЯДА — по одной на шаг ``UNMEASURED_*_POPULATION``.
+#: Имя несёт шаг, чтобы падение называло шаг само, без сверки с отчётом.
+ROW_BOMB_FMT = "spa_core/tests/test_literal_neighbour_row_{slug}.py"
+
+#: Бомба РЯДА: сосед заморожен ЦЕЛИКОМ тем значением, которое дала цепочка
+#: производителя на БАЗОВОМ дереве. Минимальную форму («только число
+#: населения») прибор НЕ синтезирует: у двух шагов ряда из пятнадцати
+#: население читается не ``observed(<сосед>, '<ключ>')``, а целым соседом
+#: (`the_other_road_of_a_named_class`, `the_verdict_form_outside_the_closed_list`),
+#: и своё правило «где лежит население» было бы ШЕСТНАДЦАТОЙ копией вопроса,
+#: на который у каждого шага уже есть свой ответ.
+ROW_BOMB_SOURCE = '''"""Бомба РЯДА прибора `_literal_neighbour_door` — шаг {const}.
+
+Файл существует только внутри прогона контроля и снимается за ним. Сосед
+заморожен ЛИТЕРАЛОМ, снятым у производителя на БАЗОВОМ дереве ({measured}),
+а корень — ЖИВОЙ: это ровно та форма, которой покраснели четыре имени
+`test_document_field_reader.py` в цикле #1029.
+"""
+
+from pathlib import Path
+
+from spa_core.monitoring.rule_second_copy_census import {func}
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: Сосед(и) шага, замороженный(е) на базовом дереве.
+FROZEN = {frozen}
+
+
+def test_the_row_bomb_is_green_until_the_tree_grows():
+    out = {func}(REPO_ROOT, {call})
+    assert out["status"] == "MEASURED", out.get("reason")
+'''
+
+#: Исходы контроля ряда у ОДНОГО шага. Три, и они различимы (инв. #17).
+ROW_RED = "MEASURED"           # бомба зелена на базовом и КРАСНА на выросшем
+ROW_NOT_RED = "NOT_SATISFIED"  # бомба собрана, но рост до шага НЕ ДОХОДИТ
+ROW_UNMEASURED = "UNMEASURED"  # бомбу собрать не удалось — причина НАЗВАНА
+
 
 # --------------------------------------------------------------------------- #
 # Поверхность: разбор AST
@@ -668,6 +707,364 @@ def live_declared_population(tree_root: Path, *, timeout_s: int = 900) -> dict:
     return out
 
 
+#: Разбор РЯДА и съём соседей — ОДНИМ подпроцессом в УКАЗАННОМ дереве.
+#:
+#: Почему подпроцессом: перепись надо ввезти из ТОГО дерева, о котором идёт
+#: вопрос, а не из того, где лежит прибор (класс ADR-796 — «дерево, из
+#: которого читаются байты»). Своего обхода и своего перечня шагов прибор не
+#: держит: и ряд, и шаг-владелец, и цепочка, и соседские двери читаются У
+#: ПРОИЗВОДИТЕЛЯ — ряд `dir(census)`, владелец и двери разбором AST, цепочка
+#: из тела `measure()`. Любая своя копия здесь была бы меркой, которой сторож
+#: мерит сам себя (дословный урок ADR-913).
+_ROW_SOURCE = r"""
+import ast, json, sys, time
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+from spa_core.monitoring import rule_second_copy_census as census
+
+src = Path(census.__file__).read_text(encoding="utf-8")
+tree = ast.parse(src)
+
+# --- РЯД: перечень шагов читается у производителя, не литералом -------------
+ROW = sorted(n for n in dir(census)
+             if n.startswith("UNMEASURED_") and n.endswith("_POPULATION"))
+
+funcs = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+
+# --- ВЛАДЕЛЕЦ шага: функция, в теле которой названа константа ряда ----------
+owner = {}
+for c in ROW:
+    for f in funcs:
+        if any(isinstance(s, ast.Name) and s.id == c for s in ast.walk(f)):
+            owner[c] = f
+            break
+
+# --- ЦЕПОЧКА: присваивания тела measure(), а не свой порядок ----------------
+measure = next((f for f in funcs if f.name == "measure"), None)
+assigns, order = {}, []
+if measure is not None:
+    for st in measure.body:
+        if (isinstance(st, ast.Assign) and len(st.targets) == 1
+                and isinstance(st.targets[0], ast.Name)
+                and isinstance(st.value, ast.Call)
+                and isinstance(st.value.func, ast.Name)):
+            assigns[st.targets[0].id] = st.value
+            order.append(st.targets[0].id)
+
+by_func = {}
+for nm in order:
+    by_func.setdefault(assigns[nm].func.id, nm)
+
+# --- что надо посчитать: только локали, нужные шагам ряда -------------------
+need = set()
+
+
+def deps(name, seen=()):
+    if name in seen or name not in assigns:
+        return
+    need.add(name)
+    for n in ast.walk(assigns[name]):
+        if isinstance(n, ast.Name) and n.id in assigns:
+            deps(n.id, seen + (name,))
+
+
+for c, f in owner.items():
+    nm = by_func.get(f.name)
+    if nm:
+        deps(nm)
+
+ns = dict(vars(census))
+ns["root"] = root
+ns["data_dir"] = None
+chain_errors = {}
+t0 = time.time()
+for nm in order:
+    if nm not in need:
+        continue
+    try:
+        ns[nm] = eval(compile(ast.Expression(assigns[nm]), "<chain>", "eval"), ns)
+    except Exception as exc:
+        chain_errors[nm] = "%s: %s" % (type(exc).__name__, exc)
+        ns[nm] = None
+chain_s = time.time() - t0
+
+
+# --- СОСЕД шага: аргументы его зова в measure(), кроме корня ----------------
+# У шага, которому цепочка соседа НЕ ПЕРЕДАЁТ (зов только с корнем), сосед
+# берётся у двери по умолчанию, объявленной В ТЕЛЕ ШАГА формой
+# `<producer>(root) if <param> is None else <param>`: производитель назван
+# самим шагом, и выдумывать его взамен запрещено.
+def default_door(f):
+    kwonly = [a.arg for a in f.args.kwonlyargs]
+    for node in ast.walk(f):
+        if not isinstance(node, ast.IfExp):
+            continue
+        t = node.test
+        if (isinstance(t, ast.Compare) and len(t.ops) == 1
+                and isinstance(t.ops[0], ast.Is)
+                and isinstance(t.left, ast.Name) and t.left.id in kwonly
+                and len(t.comparators) == 1
+                and isinstance(t.comparators[0], ast.Constant)
+                and t.comparators[0].value is None
+                and isinstance(node.body, ast.Call)):
+            return t.left.id, ast.unparse(node.body)
+    return None, None
+
+
+out = {"chain_s": round(chain_s, 1), "chain_errors": chain_errors,
+       "row": ROW, "steps": {}}
+for c in ROW:
+    f = owner.get(c)
+    if f is None:
+        out["steps"][c] = {"unmeasured":
+                           "константа ряда не названа ни в одной функции"}
+        continue
+    nm = by_func.get(f.name)
+    rec = {"func": f.name, "local": nm}
+    if nm is None:
+        rec["unmeasured"] = ("шаг не вызван в measure() — цепочки соседа у "
+                             "него нет")
+        out["steps"][c] = rec
+        continue
+    if nm in chain_errors:
+        rec["unmeasured"] = "цепочка не посчитана: %s" % chain_errors[nm]
+        out["steps"][c] = rec
+        continue
+    exprs = [ast.unparse(a) for a in assigns[nm].args[1:]]
+    kw = None
+    if not exprs:
+        kw, producer = default_door(f)
+        if kw is None:
+            rec["unmeasured"] = ("зов в measure() не передаёт соседа, и в теле "
+                                 "шага нет двери `<производитель>(root) if "
+                                 "<параметр> is None else <параметр>` — "
+                                 "литерал соседа подать нечем")
+            out["steps"][c] = rec
+            continue
+        exprs = [producer]
+    rec["kwonly"] = kw
+    rec["neighbour_exprs"] = exprs
+    frozen, bad = [], None
+    for e in exprs:
+        try:
+            v = eval(e, ns)
+        except Exception as exc:
+            bad = "сосед `%s` не посчитан: %s: %s" % (e, type(exc).__name__, exc)
+            break
+        r = repr(v)
+        try:
+            back = ast.literal_eval(r)
+        except Exception as exc:
+            # Имя исключения о соседе не говорит НИЧЕГО: `SyntaxError` одинаков
+            # и у живого объекта, и у битой строки. Поэтому называется ПЕРВЫЙ
+            # нелитеральный кусок самого repr — по нему претензия
+            # перемеряется, а не принимается на слово.
+            import re as _re
+            m = _re.search(r"<[^>]{0,120}>", r)
+            frag = m.group(0) if m else None
+            if frag is None:
+                m = _re.search(r"[A-Za-z_][A-Za-z_0-9.]*\(", r)
+                frag = m.group(0) if m else "форма не названа"
+            bad = ("сосед `%s` не выражается литералом: его repr (%d симв.) "
+                   "несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный "
+                   "кусок `%s` (%s) — заморозить его нечем"
+                   % (e, len(r), frag, type(exc).__name__))
+            break
+        if back != v:
+            bad = ("литерал соседа `%s` не совпал с самим собой после разбора "
+                   "— заморозка молча потеряла бы содержимое" % e)
+            break
+        frozen.append(r)
+    if bad:
+        rec["unmeasured"] = bad
+        out["steps"][c] = rec
+        continue
+    rec["frozen"] = frozen
+    rec["frozen_chars"] = [len(x) for x in frozen]
+    step_out = ns.get(nm)
+    rec["step_status"] = ((step_out or {}).get("status")
+                          if isinstance(step_out, dict) else None)
+    out["steps"][c] = rec
+print(json.dumps(out, ensure_ascii=False))
+"""
+
+
+def row_neighbours(tree_root: Path, *, timeout_s: int = 3600) -> dict:
+    """Ряд, его шаги и ЗАМОРОЖЕННЫЕ соседи — снятые у производителя.
+
+    Три исхода различимы (инв. #17): разобрано · не разобрано у ОТДЕЛЬНОГО
+    шага (у него своя причина, остальные при этом мерятся) · подпроцесс не
+    ответил вовсе.
+    """
+    tree_root = tree_root.resolve()
+    drop_scene(tree_root)
+    proc = subprocess.run(
+        [sys.executable, "-u", "-c", _ROW_SOURCE, str(tree_root)],
+        cwd=str(tree_root), capture_output=True, text=True, timeout=timeout_s,
+        env={**os.environ, "SPA_ENV": "ci", "PYTHONHASHSEED": "0"})
+    if proc.returncode != 0:
+        return {"status": "UNMEASURED",
+                "reason": (f"разбор ряда не ответил, код {proc.returncode}: "
+                           f"{proc.stderr[-400:]}")}
+    lines = (proc.stdout or "").strip().splitlines()
+    if not lines:
+        return {"status": "UNMEASURED",
+                "reason": "разбор ряда не напечатал ничего"}
+    try:
+        out = json.loads(lines[-1])
+    except json.JSONDecodeError as exc:
+        return {"status": "UNMEASURED",
+                "reason": f"ответ разбора ряда не разобран: {exc}"}
+    if not out.get("row"):
+        return {"status": "UNMEASURED",
+                "reason": ("у производителя нет ни одного шага ряда "
+                           "`UNMEASURED_*_POPULATION` — перечень НЕ ПРОЧИТАН, "
+                           "а не пуст")}
+    out["status"] = "MEASURED"
+    return out
+
+
+def _row_slug(const: str) -> str:
+    """``UNMEASURED_FIELD_POPULATION`` -> ``field``. Имя бомбы несёт шаг."""
+    return const[len("UNMEASURED_"):-len("_POPULATION")].lower()
+
+
+def positive_control_row(tree_root: Path, *, timeout_s: int = 7200,
+                         row_fn=None, differential_fn=None) -> dict:
+    """Положительный контроль у КАЖДОГО шага ряда, а не у одного.
+
+    Карточка `inbox-klass-literal-soseda-v-teste-zhivogo-zam` п. 2: бомба,
+    собранная у ОДНОГО шага воронки, доказывает, что рост дерева доходит до
+    ЭТОГО шага. У шага, чьё население рост не меняет, та же литеральная
+    площадка осталась бы невидимой — и «членов 0» о нём было бы НЕ ИЗМЕРЕНО,
+    а не ответом.
+
+    Бомбы ставятся ВСЕ СРАЗУ и мерятся ОДНИМ дифференциалом: сцена роста у
+    них общая, и два прогона на пятнадцать шагов стоят столько же, сколько
+    два прогона на один. Разделять их значило бы заплатить за одну и ту же
+    сцену пятнадцать раз.
+
+    Исход у каждого шага свой (:data:`ROW_RED` / :data:`ROW_NOT_RED` /
+    :data:`ROW_UNMEASURED`), и шаг, у которого бомба не покраснела, НАЗЫВАЕТСЯ
+    поимённо: общий вердикт, прячущий его в сумме, и есть тот ноль, который
+    выдаёт свойство прибора за свойство набора.
+    """
+    tree_root = tree_root.resolve()
+    row = (row_fn or row_neighbours)(tree_root, timeout_s=timeout_s)
+    if row.get("status") != "MEASURED":
+        return {"status": "UNMEASURED", "reason": row.get("reason")}
+
+    steps: dict = {}
+    planted: dict = {}
+    for const, rec in sorted((row.get("steps") or {}).items()):
+        if rec.get("unmeasured"):
+            steps[const] = {"status": ROW_UNMEASURED,
+                            "reason": rec["unmeasured"],
+                            "func": rec.get("func")}
+            continue
+        rel = ROW_BOMB_FMT.format(slug=_row_slug(const))
+        bomb = tree_root / rel
+        if bomb.exists():
+            steps[const] = {"status": ROW_UNMEASURED, "func": rec.get("func"),
+                            "reason": f"бомба уже лежит в дереве: {bomb}"}
+            continue
+        frozen = rec["frozen"]
+        names = [f"FROZEN[{i}]" for i in range(len(frozen))]
+        call = (f"{rec['kwonly']}={names[0]}" if rec.get("kwonly")
+                else ", ".join(names))
+        bomb.parent.mkdir(parents=True, exist_ok=True)
+        bomb.write_text(ROW_BOMB_SOURCE.format(
+            const=const, func=rec["func"], call=call,
+            measured=", ".join(rec["neighbour_exprs"]),
+            frozen="[\n" + ",\n".join(frozen) + ",\n]"), encoding="utf-8")
+        planted[const] = rel
+        steps[const] = {"status": ROW_UNMEASURED, "func": rec["func"],
+                        "bomb": rel, "step_status": rec.get("step_status"),
+                        "frozen_chars": rec.get("frozen_chars"),
+                        "reason": "дифференциал бомбы не снят"}
+    if not planted:
+        return {"status": "UNMEASURED", "chain_s": row.get("chain_s"),
+                "steps": steps, "row": row.get("row"),
+                "reason": ("ни одной бомбы ряда собрать не удалось — причина "
+                           "названа у каждого шага отдельно")}
+    try:
+        res = (differential_fn or differential)(
+            tree_root, sorted(planted.values()), timeout_s=timeout_s)
+    finally:
+        for rel in planted.values():
+            (tree_root / rel).unlink(missing_ok=True)
+    if res.get("status") != "MEASURED":
+        for const in planted:
+            steps[const]["reason"] = (f"дифференциал бомб ряда не измерен: "
+                                      f"{res.get('reason')}")
+        return {"status": "UNMEASURED", "steps": steps, "row": row.get("row"),
+                "chain_s": row.get("chain_s"),
+                "reason": (f"дифференциал бомб ряда не измерен: "
+                           f"{res.get('reason')}")}
+    flips: dict = {}
+    for ch in res.get("changed") or []:
+        if ch["base"] == "PASSED" and ch["grown"] in ("FAILED", "ERROR"):
+            flips.setdefault(ch["nodeid"].split("::")[0], []).append(ch)
+    # Вердикты бомбы ПОИМЁННО: «не покраснела» и «не была зелёной» — разные
+    # утверждения, и слить их значило бы объявить свойство ПРИБОРА свойством
+    # набора. Замер #1335: из семи «не покрасневших» шагов ОДИН
+    # (`key_origin_before_the_short_circuit`) не был зелен и на базовом
+    # дереве — его шаг отвечает UNMEASURED ещё до всякого роста.
+    base_v = {k.split("::")[0]: v
+              for k, v in (res.get("base_verdicts") or {}).items()}
+    grown_v = {k.split("::")[0]: v
+               for k, v in (res.get("grown_verdicts") or {}).items()}
+    for const, rel in planted.items():
+        got = flips.get(rel) or []
+        if got:
+            steps[const] = {**steps[const], "status": ROW_RED, "reason": None,
+                            "base_verdict": base_v.get(rel),
+                            "grown_verdict": grown_v.get(rel),
+                            "flipped": [c["nodeid"] for c in got]}
+            continue
+        before, after = base_v.get(rel), grown_v.get(rel)
+        common = {**steps[const], "base_verdict": before,
+                  "grown_verdict": after}
+        if before is None:
+            steps[const] = {
+                **common, "status": ROW_UNMEASURED,
+                "reason": ("о бомбе этого шага вердикта НЕТ ВОВСЕ (ни на "
+                           "базовом дереве, ни на выросшем) — ни «зелена», "
+                           "ни «красна» о ней сказать нечем")}
+        elif before != "PASSED":
+            steps[const] = {
+                **common, "status": ROW_UNMEASURED,
+                "reason": (f"бомба НЕ БЫЛА ЗЕЛЁНОЙ на базовом дереве "
+                           f"({before}): шаг не принял замороженного соседа "
+                           f"ещё до всякого роста, и о росте этот контроль не "
+                           f"говорит ничего — это НЕ «рост не доходит»")}
+        else:
+            steps[const] = {
+                **common, "status": ROW_NOT_RED,
+                "reason": ("бомба зелена на базовом дереве и НЕ покраснела на "
+                           "выросшем: рост до ЭТОГО шага не доходит, и "
+                           "«членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ")}
+    covered = sorted(c for c, s in steps.items() if s["status"] == ROW_RED)
+    return {
+        "status": "MEASURED",
+        "row": row.get("row"),
+        "chain_s": row.get("chain_s"),
+        "canary": res.get("canary"),
+        "steps": steps,
+        "steps_covered": covered,
+        "counts": {
+            "row": len(row.get("row") or []),
+            "covered": len(covered),
+            "not_red": sum(1 for s in steps.values()
+                           if s["status"] == ROW_NOT_RED),
+            "unmeasured": sum(1 for s in steps.values()
+                              if s["status"] == ROW_UNMEASURED),
+        },
+    }
+
+
 def positive_control(tree_root: Path, *, timeout_s: int = 7200) -> dict:
     """Пайплайн обязан НАХОДИТЬ члена — иначе «членов 0» есть ответ о приборе.
 
@@ -791,6 +1188,11 @@ def differential(tree_root: Path, files: list[str], *, timeout_s: int,
         "status": "MEASURED",
         "base": {"verdicts": len(base), "rc": base_rc, "tail": base_tail},
         "grown": {"verdicts": len(grown), "rc": grown_rc, "tail": grown_tail},
+        # ПОИМЁННЫЕ вердикты обеих сторон. Без них «вердикт не менялся»
+        # неотличимо от «бомба не была зелёной ни на одной стороне», а это
+        # РАЗНЫЕ утверждения: первое — о дереве, второе — о приборе.
+        "base_verdicts": dict(base),
+        "grown_verdicts": dict(grown),
         "changed": changed,
         "member_files": members,
         "counts": {"names_seen": len(names), "changed": len(changed),
@@ -1183,6 +1585,104 @@ def _print_tact(target: Path, tact: dict) -> None:
             print(f"    [{label}] {row}")
 
 
+def row_half(doc: dict, pcr: dict, *, tree_root: Path) -> dict:
+    """Половина объявления про контроль — СОБРАННАЯ, а не дописанная.
+
+    Прежняя половина (`status` / `declared` / `flipped`) переносится как
+    есть: её мерил ДРУГОЙ прогон, и перезаписать её числами этого значило бы
+    выдать один замер за другой. Новое здесь только ряд.
+    """
+    old = doc.get("positive_control") or {}
+    return {
+        "status": old.get("status"),
+        "declared": old.get("declared"),
+        "flipped": list(old.get("flipped") or []),
+        "steps_covered": list(pcr.get("steps_covered") or []),
+        "row": list(pcr.get("row") or []),
+        # У каждого шага остаётся ПРИЧИНА: сводное число без имён и есть та
+        # форма, в которой «накрыто 6 из 15» читается как успех.
+        "steps": {c: {k: v for k, v in s.items()
+                      if k in ("status", "func", "reason", "flipped",
+                               "base_verdict", "grown_verdict")}
+                  for c, s in (pcr.get("steps") or {}).items()},
+        "row_measured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "row_tree_root": str(tree_root.resolve()),
+        "row_chain_s": pcr.get("chain_s"),
+        "row_canary": {k: v for k, v in (pcr.get("canary") or {}).items()
+                       if k in ("base_sites", "grown_sites", "delta")},
+    }
+
+
+def row_write_back(target: Path, pcr: dict, *,
+                   tree_root: Path) -> tuple[int, str]:
+    """Запись половины в СУЩЕСТВУЮЩЕЕ объявление — с тремя своими отказами.
+
+    Отказы живут ЗДЕСЬ, а не в ``main()``, нарочно: в ``main()`` их прикрывал
+    более ранний возврат по НЕ ИЗМЕРЕННОМУ ряду, и сцена, спрашивающая только
+    код возврата, зеленела бы при любом из них снятом. Замер #1335: ровно так
+    выжили две мутации из восемнадцати — дыра СЦЕНЫ, не кода.
+
+    Возвращает ``(код, строка)``; код 0 — записано.
+    """
+    try:
+        doc = json.loads(target.read_text(encoding="utf-8"))
+    except Exception as exc:                        # noqa: BLE001
+        return 2, (f"❌ объявление не прочитано: {type(exc).__name__}: {exc}")
+    if "members" not in doc:
+        # Та же причина, что у --declare-surface: создавать объявление с нуля
+        # этот режим права не имеет.
+        return 2, ("❌ контроль ряда НЕ записан: это не объявление класса "
+                   "(нет поля 'members')")
+    if pcr.get("status") != "MEASURED":
+        # Записать «накрыто 0» от НЕ ИЗМЕРЕННОГО прогона значило бы выдать
+        # слепоту прибора за свойство ряда.
+        return 2, (f"❌ контроль ряда НЕ записан: не измерен "
+                   f"({pcr.get('reason')})")
+    half = row_half(doc, pcr, tree_root=tree_root)
+    doc["positive_control"] = half
+    target.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
+                      encoding="utf-8")
+    return 0, (f"контроль ряда записан: {target} (накрыто "
+               f"{len(half['steps_covered'])} из {len(half['row'])})")
+
+
+def _print_row_control(pcr: dict) -> None:
+    """Контроль РЯДА словами. Ненакрытый шаг называется ПОИМЁННО.
+
+    Сводное число без имён и есть та форма, в которой «накрыто 13 из 15»
+    читается как успех: два невидимых шага прячутся в сумме, а «членов 0»
+    о них — НЕ ИЗМЕРЕНО, не ответ.
+    """
+    if pcr.get("status") != "MEASURED":
+        print(f"❌ НЕ ИЗМЕРЕНО: контроль ряда — {pcr.get('reason')}")
+        for const, st in sorted((pcr.get("steps") or {}).items()):
+            print(f"    [{st.get('status')}] {const}: {st.get('reason')}")
+        return
+    c = pcr.get("counts") or {}
+    print(f"ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ РЯДА `UNMEASURED_*_POPULATION` "
+          f"(перечень шагов — у производителя, не литералом)")
+    print(f"  шагов ряда: {c.get('row')}  ·  бомба КРАСНЕЕТ: "
+          f"{c.get('covered')}  ·  НЕ краснеет: {c.get('not_red')}  ·  "
+          f"НЕ ИЗМЕРЕНО: {c.get('unmeasured')}")
+    print(f"  цепочка соседей снята за {pcr.get('chain_s')} с; канарейка "
+          f"сцены сдвинула население на "
+          f"{(pcr.get('canary') or {}).get('delta')}")
+    for const, st in sorted((pcr.get("steps") or {}).items()):
+        if st.get("status") == ROW_RED:
+            print(f"  ✅ {const} [{st.get('func')}]")
+    for const, st in sorted((pcr.get("steps") or {}).items()):
+        if st.get("status") == ROW_NOT_RED:
+            print(f"  🔎 НЕ КРАСНЕЕТ {const} [{st.get('func')}]: "
+                  f"{st.get('reason')}")
+    for const, st in sorted((pcr.get("steps") or {}).items()):
+        if st.get("status") == ROW_UNMEASURED:
+            print(f"  ❌ НЕ ИЗМЕРЕНО {const} [{st.get('func')}]: "
+                  f"{st.get('reason')}")
+    if c.get("covered") != c.get("row"):
+        print(f"  🔎 НАХОДКА: ряд накрыт НЕ ЦЕЛИКОМ — у ненакрытых шагов "
+              f"«членов 0» есть НЕ ИЗМЕРЕНО, а не ответ")
+
+
 def declaration_from_measurement(surface: dict, diff: dict, *, sha: str,
                                  measured_at: str,
                                  positive_control: Optional[dict] = None) -> dict:
@@ -1249,6 +1749,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap.add_argument("--positive-control", action="store_true",
                     help="собрать БОМБУ с населением дерева и потребовать, "
                          "чтобы дифференциал её НАШЁЛ")
+    ap.add_argument("--positive-control-row", action="store_true",
+                    help="собрать бомбу у КАЖДОГО шага ряда "
+                         "UNMEASURED_*_POPULATION и потребовать, чтобы "
+                         "дифференциал нашёл её у каждого")
+    ap.add_argument("--declare-row", default=None, metavar="ОБЪЯВЛЕНИЕ",
+                    help="перемерить контроль РЯДА у существующего "
+                         "объявления и записать `positive_control."
+                         "steps_covered` обратно; дорогая половина (члены) "
+                         "не трогается")
     ap.add_argument("--repo-root", default=None,
                     help="дерево, у которого спрашивается ПОВЕРХНОСТЬ")
     ap.add_argument("--tree-root", default=None,
@@ -1373,6 +1882,32 @@ def main(argv: Optional[list[str]] = None) -> int:
               f"(файлов {doc['surface_count']}, площадок "
               f"{doc['surface_site_count']})")
 
+    if args.positive_control_row or args.declare_row:
+        if not args.tree_root:
+            print("❌ НЕ ИЗМЕРЕНО: контроль ряда требует --tree-root "
+                  "(ОДНОРАЗОВОЕ дерево: прибор ставит в него бомбы и сцену)")
+            return 2
+        pcr = positive_control_row(Path(args.tree_root),
+                                   timeout_s=args.timeout_s)
+        out["positive_control_row"] = pcr
+        if not args.as_json:
+            _print_row_control(pcr)
+        if pcr.get("status") != "MEASURED":
+            rc = 2
+        elif (pcr.get("counts") or {}).get("covered") != (
+                pcr.get("counts") or {}).get("row"):
+            # Накрыт НЕ ВЕСЬ ряд — это находка, а не согласие: у ненакрытого
+            # шага «членов 0» есть НЕ ИЗМЕРЕНО (инв. #17).
+            rc = 1
+
+    if args.declare_row:
+        rc_w, line = row_write_back(
+            Path(args.declare_row), out.get("positive_control_row") or {},
+            tree_root=Path(args.tree_root))
+        print(line)
+        if rc_w:
+            return rc_w
+
     if args.declare:
         diff = out.get("differential") or {}
         if diff.get("status") != "MEASURED":
@@ -1400,7 +1935,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2))
     if not (args.surface or args.canary or args.differential or args.declare
             or args.positive_control or args.surface_tact
-            or args.declare_surface):
+            or args.declare_surface or args.positive_control_row
+            or args.declare_row):
         ap.print_help()
         return 2
     return rc
