@@ -2,13 +2,14 @@
 trackerStatus:
   type: inbox
 title: "Причина пробела набрана литералом: измерить население класса (заказ G1142 п. 5)"
-status: in-progress
+status: done
 source: cycle
 created: 2026-12-04
 finding_adr: ADR-1185
 acceptance_probe: literal_gap_reason_class_population_named
 status_trail:
   - "2026-12-04T10:28:39.215070+00:00 new -> in-progress · queue.set_status · cycle-94750"
+  - "2026-12-04T11:25:44.483673+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1338/evidence:проба literal_gap_reason_class_population_named = satisfied (предмет 34 при объявленных 34, вилка 32…34, носителей 470 в 2661 файле, известный член ADR-1184 найден, ослеплённая мера отказывает); замер · cycle-94750"
 ---
 
 ## Что случилось и почему это важно
