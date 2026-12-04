@@ -8,6 +8,7 @@ created: 2026-11-25
 priority: critical
 subject: IRREVERSIBLE
 finding_adr: ADR-1103
+s49_criteria: Determinism, Auditability, Shadow verification, No regression
 ---
 
 ## Что случилось и почему это важно

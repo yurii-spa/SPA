@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-04T17:47:38Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-04T19:59:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (34a5b56c1) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (a77d10100) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1756** · ждёт владельца: **21** · занято сессиями: **14**.
+> Всего карточек: **1758** · ждёт владельца: **21** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -462,7 +462,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1042)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1043)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1276,6 +1276,7 @@
 - Ось достижимости вердикта СЛЕПА на Linux: lsof есть и выходит нулём, а разбор не отдаёт ни одной записи — три красных есть ОДНА работа  ·  `inbox-os-dostizhimosti-verdikta-slepa-na-linux.md` · 2026-11-02
 - Ось «голое слово в чужой строке» у отношения «упоминает» НЕ ИЗМЕРЕНА — и нулём это не считается  ·  `inbox-os-goloe-slovo-v-chuzhoi-stroke-u-otnosh.md` · 2026-11-16
 - Ось «НЕ О ТОМ ДЕРЕВЕ» сводки §49 красна на main после ADR-1149 — спор о классе, а не о зелени  ·  `inbox-os-ne-o-tom-dereve-svodki-49-krasna-na-m.md` · 2026-12-02
+- Ось «вердикт недоступен из-за протухшего артефакта» — привязка адресата §49 держится на потолке, а не на равенстве  ·  `inbox-os-verdikt-nedostupen-iz-za-protuhshego.md` · 2026-12-04
 - Осиротевшая работа cycle-74714 (05.09): наблюдение есть, но не в том артефакте, куда смотрит гейт — $14 210 снято с цели  ·  `inbox-osirotevshaya-rabota-cycle-74714-05-09-n.md` · 2026-09-05
 - Объявление владения называет ПРОД-пути, поэтому привязать прогон к его дереву нечем даже при абсолютных путях  ·  `inbox-osirotevshii-polnyi-progon-est-yadra-a-e.md` · 2026-09-18
 - Остатки инжеста 21.08: гейт доказанности APY в аварийной книге и якорь архива исходов — сначала ЗАМЕР  ·  `inbox-ostatki-inzhesta-21-08-geit-dokazannosti.md` · 2026-08-21
@@ -1513,7 +1514,7 @@
 - Зазор гейта оправдывает любую ошибку стоимости, когда гейт уже отказывает  ·  `inbox-zazor-geita-opravdyvaet-lyubuyu-oshibku.md` · 2026-10-28
 - Журнал одного агента вырос до 4,85 ГБ и заполнил диск на 100 % — свободное место не меряет никто  ·  `inbox-zhurnal-odnogo-agenta-vyros-do-4-85-gb-i.md` · 2026-10-02
 
-## 🤖 Agent Tasks (что делает агент)  (230)
+## 🤖 Agent Tasks (что делает агент)  (231)
 
 ### · in-progress
 - 🅰🅰🅰 Продуктовый слой агентов (супер-студия)  ·  `agent-aaa-product-layer.md` · 2026-07-16
@@ -1579,6 +1580,7 @@
 - Повторяющийся сбой com.spa.director_build: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-director.md` · 2026-11-13
 - Повторяющийся сбой com.spa.monthly_statement: no_run_since_reboot_(>_)_—_missed_first  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-monthly-2.md` · 2026-11-06
 - Повторяющийся сбой com.spa.novel_edge_rnd: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-novel-ed-2.md` · 2026-10-20
+- Повторяющийся сбой com.spa.orchestrator: exit_nonzero:137  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-orchestr-4.md` · 2026-12-03
 - Повторяющийся сбой com.spa.research_factory: malformed_plist  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-research-2.md` · 2026-11-01
 - Повторяющийся сбой com.spa.resource_guard: ресурсы_мака:_измерено_warn_(память/своп  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-resource-4.md` · 2026-10-27
 - Повторяющийся сбой com.spa.rules_watchdog: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-rules-wa.md` · 2026-11-24

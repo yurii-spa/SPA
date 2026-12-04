@@ -315,6 +315,7 @@
 | ADR-1184 | ADR-1184 — Наблюдения режима рынка ложатся в ЖУРНАЛ (ВПЕРЁД), и причина RT-02 становится ИЗМЕРЕННОЙ | Accepted | [ADR-1184](ADR-1184-regime-observations-are-journalled-forward.md) |
 | ADR-1185 | ADR-1185 — причина пробела обязана СЧИТАТЬСЯ, а не быть набранной: население класса ИЗМЕРЕНО (34, вилка 32…34) | Accepted | [ADR-1185](ADR-1185-the-reason-for-a-gap-must-be-computed-not-typed.md) |
 | ADR-1186 | ADR-1186 — сторож параллельных прогонов спрашивал ТЕКСТОВЫЙ ФОРМАТ, а не мир: опознание прогона pytest по ТОКЕНАМ argv | Accepted | [ADR-1186](ADR-1186-the-collision-guard-asked-a-text-format-not-the-world.md) |
+| ADR-1187 | ADR-1187 — рычаг владельца, названный ПОЛЕМ: четыре критерия §49 перестали читаться как долг агента (адресат NONE → OWNER_OPEN) | Accepted | [ADR-1187](ADR-1187-s49-addressee-owner-lever.md) |
 
 ## Соглашения
 
