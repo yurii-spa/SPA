@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-03T18:50:51Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-04T00:06:32Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (13486ed27) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (be9bd5540) · у **4** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1752** · ждёт владельца: **20** · занято сессиями: **14**.
+> Всего карточек: **1754** · ждёт владельца: **21** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -30,6 +30,7 @@
 - **Три вклада в одном риске считаются тремя разными — включить ли защиту, которая уже написана**  ·  `owner-decision-tri-vklada-v-odnom-riske-schitayutsya-tr.md`
 - **Включить сторожа находок: проверка перед установкой отказывала ошибочно, и 143 находки в день теряются** · _high_  ·  `owner-decision-vklyuchit-storozha-nahodok-proverka-pere.md`
 - **Влить ли готовую правку про потолок 8 позиций (ADR-902): ты решил «да» 2 ноября, доставка ждёт твоего слова** · _high_  ·  `owner-decision-vlit-li-gotovuyu-pravku-pro-potolok-8-po.md`
+- **Второй выключенный агент: включить com.spa.mission_tick, объявить его отставным — или оставить как есть** · _high_  ·  `owner-decision-vtoroi-vyklyuchennyi-agent-vklyuchit-com.md`
 
 ## 🔒 ЗАНЯТЫ СЕССИЯМИ (claimed_by)
 
@@ -47,10 +48,10 @@
 - **Прогон тестов переписывает СОРОК git-tracked файлов в data/ (карточка #225/#226 считает, что их три) — среди них журнал исполнения** — держит `cycle-352` · с 2026-08-23T03:25:59Z  ·  `inbox-progon-testov-perepisyvaet-sorok-otslezhivaemyh-failov-data.md`
 - **Производители устаревших чисел сайта: дата go-live из API, сверка NAV до цикла, протухшие артефакты, молчащие стражи сайта** — держит `pid20023` · с 2026-09-08T21:15:05Z  ·  `inbox-proizvoditeli-ustarevshih-chisel-saita-d.md`
 - **Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты** — держит `cycle-84821` · с 2026-08-30T00:50:53Z  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md`
-- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-42422` · с 2026-12-02T01:54:06Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-81082` · с 2026-12-03T23:41:33Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (403)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (404)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
@@ -73,6 +74,7 @@
 - Три вклада в одном риске считаются тремя разными — включить ли защиту, которая уже написана  ·  `owner-decision-tri-vklada-v-odnom-riske-schitayutsya-tr.md` · 2026-11-09
 - Включить сторожа находок: проверка перед установкой отказывала ошибочно, и 143 находки в день теряются  ·  `owner-decision-vklyuchit-storozha-nahodok-proverka-pere.md` · 2026-11-19
 - Влить ли готовую правку про потолок 8 позиций (ADR-902): ты решил «да» 2 ноября, доставка ждёт твоего слова  ·  `owner-decision-vlit-li-gotovuyu-pravku-pro-potolok-8-po.md` · 2026-11-04
+- Второй выключенный агент: включить com.spa.mission_tick, объявить его отставным — или оставить как есть  ·  `owner-decision-vtoroi-vyklyuchennyi-agent-vklyuchit-com.md` · 2026-12-03
 ### · ingested
 - Ключ Etherscan уже работает — задача была «фантомной» (петля исправлена)  ·  `own-06-etherscan-prod-key.md` · 2026-07-15
 - Включить письма-подтверждения для подписки — добавить два ключа на сервер  ·  `own-07-retention-secrets.md` · 2026-07-15
@@ -460,7 +462,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1039)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1040)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -488,11 +490,12 @@
 - Сторож переходов статусов ждёт первого улова: назвать немого писателя и встроить прогон в агента  ·  `inbox-storozh-perehodov-statusov-zhdet-pervogo.md` · 2026-08-09
 - Сторож тира судит подстрокой: имя куратора в ДАННЫХ читается как потребление отчёта  ·  `inbox-storozh-tira-sudit-podstrokoi-imya-kurat.md` · 2026-11-25
 - Сторож срока ключа следит за ЗАПИСАННОЙ датой и не спрашивает GitHub, жив ли ключ  ·  `inbox-strazh-sroka-klyucha-ne-sprashivaet-github.md` · 2026-11-24
-- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-42422`
+- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-81082`
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
+- Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -655,6 +658,7 @@
 - Класс «читатель разбирает вывод git по колонке» сосчитан — и первый замер был неверен: дверь переходит границу функции  ·  `inbox-klass-chitatel-razbiraet-vyvod-git-po-ko.md` · 2026-11-06
 - Класс «названный каталог данных» измерен в ДВУХ каталогах и за ОДИН хоп: охват, один хоп и два неразрешимых корня — НЕ ИЗМЕРЕНО  ·  `inbox-klass-nazvannyi-katalog-dannyh-izmeren-v.md` · 2026-11-25
 - Класс «названный каталог до прибора не дошёл» измерен ТОЛЬКО внутри реестра проб: за одним хопом и у НЕ-проб — не измерено  ·  `inbox-klass-nazvannyi-katalog-do-pribora-ne-do.md` · 2026-11-25
+- Класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН: предмет пуст при вилке 0 … 3  ·  `inbox-klass-storozh-zakreplyaet-schetchik-tam.md` · 2026-11-26
 - Клон дерева спрашивают три разные реализации, и у той, что в тестах, отхода нет: cp -Rc падает на GNU cp раннера — 14 из 110 красных  ·  `inbox-klon-dereva-sprashivayut-tri-raznye-real.md` · 2026-12-02
 - Кнопка «Принято — беру в работу» закрывает карточку-поручение ДО того, как поручение исполнено  ·  `inbox-knopka-prinyato-zakryvaet-poruchenie-do-ego-ispolneniya.md` · 2026-08-22
 - Кнопки действий: вторая половина задания — те же варианты внутри меню бота  ·  `inbox-knopki-deistvii-vtoraya-polovina-zadaniy.md` · 2026-08-07
@@ -881,6 +885,7 @@
 - Ремонт кнопок не спрашивает источник правды: лекарство от отставшей живой копии есть, но до УЖЕ доставленного вопроса не доедет никогда  ·  `inbox-remont-knopok-ne-sprashivaet-istochnik-p.md` · 2026-08-22
 - Рецидив 4 находок из ОДНОГО класса: карточки моста закрываются по «источник промолчал», а причина простоя так и не названа  ·  `inbox-retsidiv-4-nahodok-iz-odnogo-klassa-kart.md` · 2026-08-28
 - Рецидив: сетевой страж снова краснеет ТОЛЬКО в полном прогоне (3 теста, чистый origin)  ·  `inbox-retsidiv-setevoi-strazh-snova-krasneet-t.md` · 2026-08-08
+- Резерв молчал о том, что сохранить не может: незакоммиченная работа в связку не попадает по построению  ·  `inbox-rezerv-molchal-o-tom-chto-sohranit-ne-mo.md` · 2026-11-26
 - Сигнал ребаланса каждый день требует переложиться в пул, который система финансировать не может  ·  `inbox-rt05-sravnivaet-knigu-s-neprohodimym-pulom.md` · 2026-09-09
 - Ряд дней offsite-бэкапа ключуется ЛОКАЛЬНОЙ датой, а читается по UTC — между 00 и 02 UTC серия рвётся  ·  `inbox-ryad-dnei-offsite-bekapa-klyuchuetsya-lo.md` · 2026-08-09
 - Сбалансированный трек: ноль профинансированных дней из 40 при 920 отработанных циклах  ·  `inbox-sbalansirovannyi-trek-nol-profinansirova.md` · 2026-08-08
@@ -1181,6 +1186,7 @@
 - Исчерпание лимитов Claude невидимо: цех молча стоит, владелец гадает «работает ли» — нужен явный сигнал «нет топлива»  ·  `inbox-ischerpanie-limitov-claude-nevidimo-tsehu.md` · 2026-08-22
 - Исполнить §29 приказа «Portfolio CIO»: аварийный выход капитала ВЫШЕ раннего выхода EmergencyBreakers — порядок Step 2b/2c/3 (money-path, ADR-973)  ·  `inbox-ispolnit-29-prikaza-portfolio-cio-avarii.md` · 2026-11-10
 - Исполнить Вариант 2 владельца: дописать 38 ставок и подключить их к hit_rate со СМЕШАННОЙ пробой  ·  `inbox-ispolnit-variant-2-vladeltsa-dopisat-38.md` · 2026-09-10
+- Измерить класс: число в прозе решения расходится с байтами своего же предмета  ·  `inbox-izmerit-klass-chislo-v-proze-resheniya-r.md` · 2026-12-03
 - Измерить население класса «число существует только слагаемыми, суммы не складывает никто»  ·  `inbox-izmerit-naselenie-klassa-chislo-suschest.md` · 2026-11-30
 - Измерить население класса «имя-данные, дошедшее до диска» за ОБЪЕКТОМ и за бюджетом хопов  ·  `inbox-izmerit-naselenie-klassa-imya-dannye-dos.md` · 2026-11-25
 - Измерить население класса «измеренный ноль печатается как пустота» за пределами утренней сводки  ·  `inbox-izmerit-naselenie-klassa-izmerennyi-nol.md` · 2026-11-25
@@ -1201,7 +1207,6 @@
 - Каталог доставки берётся из окружения: 15 зовов git, включая checkout origin/main в прод-дерево  ·  `inbox-katalog-dostavki-beretsya-iz-okruzheniya.md` · 2026-09-12
 - Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
 - Класс «одно имя — два объекта» у КЛАССА ИСКЛЮЧЕНИЯ прячет третий исход: население НЕ ИЗМЕРЕНО  ·  `inbox-klass-odno-imya-dva-obekta-u-klassa-iskl.md` · 2026-12-03
-- Класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН: предмет пуст при вилке 0 … 3  ·  `inbox-klass-storozh-zakreplyaet-schetchik-tam.md` · 2026-11-26
 - Книги за прошлый день нет в архиве: дозапись исходов навсегда несёт null в позициях  ·  `inbox-knigi-za-proshlyi-den-net-v-arhive-dozap.md` · 2026-08-17
 - Кольцевой буфер журнала блокировок стирает предмет приказа владельца  ·  `inbox-koltsevoi-bufer-zhurnala-blokirovok-stir.md` · 2026-11-29
 - Консолидация четырёх стресс-движков + дрейф порога в stress_engine v1  ·  `inbox-konsolidatsiya-chetyreh-stress-dvizhkov.md` · 2026-08-22
@@ -1370,7 +1375,6 @@
 - Ремонт карточек-фантомов применяется наполовину: запрет на закрытие решения срабатывает после записи  ·  `inbox-remont-kartochek-fantomov-primenyaetsya.md` · 2026-10-18
 - РЕШЕНИЕ АГЕНТА (не вопрос владельцу): верный отказ по правилам допуска перестаёт быть неисправностью флота — исполнить  ·  `inbox-reshenie-politicheskii-otkaz-ne-neispravnost.md` · 2026-10-08
 - resource_health.json объявлен consumer_required, а шаг 0-офис не упоминает его ни разу (ADR-858)  ·  `inbox-resource-health-json-obyavlen-consumer-r.md` · 2026-10-29
-- Резерв молчал о том, что сохранить не может: незакоммиченная работа в связку не попадает по построению  ·  `inbox-rezerv-molchal-o-tom-chto-sohranit-ne-mo.md` · 2026-11-26
 - Резерв неотправленной работы зовётся рукой цикла — ступени у него нет  ·  `inbox-rezerv-neotpravlennoi-raboty-zovetsya-ru.md` · 2026-11-25
 - Род «больше» несёт два смысла: шум отчёта и прорыв защитной отсечки — население подрода не измерено  ·  `inbox-rod-bolshe-neset-dva-smysla-shum-otcheta.md` · 2026-11-07
 - «Род записи НЕ ОБЪЯВЛЕН у 4» — утверждение о дрейфе прод-копии очереди, а не о сессиях: 668 карточек из 1569 в проде нет вовсе  ·  `inbox-rod-zapisi-obyavlyaetsya-polem-kind-a-ch.md` · 2026-11-03
@@ -1476,7 +1480,6 @@
 - У журналов агентов в /tmp нет предела размера — один снова вырос до 2,3 ГБ  ·  `inbox-u-zhurnalov-agentov-v-tmp-net-predela-ra.md` · 2026-10-08
 - Убитый прогон переписи оставляет МУТАНТ чужого модуля в рабочем дереве: форсированный исходник пишется сквозь символическую ссылку  ·  `inbox-ubityi-progon-perepisi-ostavlyaet-mutant.md` · 2026-10-09
 - Убрать два пустых артефакта из корня прод-дерева после починки контракта переписей  ·  `inbox-ubrat-dva-pustyh-artefakta-iz-kornya-pro.md` · 2026-09-11
-- Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
 - Утренние претензии «CI control RED N» не называют прогон — перемерить нечем у 9 из 71  ·  `inbox-utrennie-pretenzii-ci-control-red-n-ne-n.md` · 2026-11-30
 - Утренняя сводка читает журнал из дерева, куда журнал не доезжает — 12 дней из 14 пустой первый источник  ·  `inbox-utrennyaya-svodka-chitaet-zhurnal-iz-der.md` · 2026-11-26
 - Вердикт деска по sUSDS стоит на СНЯТОЙ причине — а книга этот актив держит  ·  `inbox-verdikt-deska-po-susds-stoit-na-snyatoi.md` · 2026-08-25

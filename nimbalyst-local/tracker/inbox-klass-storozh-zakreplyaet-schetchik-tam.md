@@ -2,11 +2,13 @@
 trackerStatus:
   type: inbox
 title: "Класс «сторож закрепляет СЧЁТЧИК там, где предмет — СОСТАВ» ИЗМЕРЕН: предмет пуст при вилке 0 … 3"
-status: new
+status: done
 source: nimbalyst
 created: 2026-11-26
 acceptance_probe: counter_pins_composition_not_only_count
 twin_key: "sha256:97dede77945e05274836704daead8ddfa05a83ac71cbd2aef5cd102e52419e22"
+status_trail:
+  - "2026-12-03T20:27:49.165453+00:00 new -> done · queue.set_status/closed_by:cycle-29900/evidence:проба counter_pins_composition_not_only_count перемерена ЖИВЫМ card_acceptance 2026-12-03: satisfied — класс ИЗМЕРЕН, предмет ПУСТ при вилке 0…3 (файлов поверхности 2670, НЕ РАЗОБРАНО 0), двусторонний · cycle-29900"
 ---
 
 ## Что случилось и почему это важно

@@ -1,0 +1,116 @@
+{
+  "title": "ADR-1181 MARKETCOND — СВОЙ набор мутаций цикла #1332 на писателя рыночного условия дня (G1136 п. 7: мутации брать НЕ из чужого списка; у каждой сцены обязана быть ось, которую мутант ДВИГАЕТ)",
+  "tests": [
+    "spa_core/tests/test_decision_record_market_condition.py"
+  ],
+  "mutations": [
+    {
+      "name": "ось ДНЯ снята: наблюдение ЛЮБОГО дня приписывается записи (ярлык чужого дня уезжает молча)",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if as_of[:10] != day:",
+      "new": "    if False:"
+    },
+    {
+      "name": "ось дня ПЕРЕВЁРНУТА: принимается наблюдение ТОЛЬКО другого дня",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if as_of[:10] != day:",
+      "new": "    if as_of[:10] == day:"
+    },
+    {
+      "name": "ось дня огрублена до МЕСЯЦА: снимок месячной давности читается как условие дня",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if as_of[:10] != day:",
+      "new": "    if as_of[:7] != day[:7]:"
+    },
+    {
+      "name": "ось СЛОВАРЯ снята: ярлык чужой шкалы (GREEN/YELLOW/RED) принимается за режим — ровно находка ADR-1147",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if label not in labels:",
+      "new": "    if False:"
+    },
+    {
+      "name": "словарь набран ЛИТЕРАЛОМ в писателе — второе место для словаря (класс трёх ADAPTER_REGISTRY)",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    labels = set()\n    for name in dir(detector):",
+      "new": "    labels = {\"STABLE\", \"HIGH_YIELD\", \"COMPRESSED_YIELD\", \"VOLATILE\"}\n    for name in []:"
+    },
+    {
+      "name": "пустой словарь БЕЗ причины: «взять неоткуда» становится неотличимо от «пуст»",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "        return frozenset(), (\"детектор режима не объявляет ни одного атрибута \"\n                             \"`REGIME_*` с ярлыком — словарь взять неоткуда\")",
+      "new": "        return frozenset(), None"
+    },
+    {
+      "name": "ТРЕТИЙ ИСХОД склеен со вторым: двери нет ⇒ пишется None, как при неудачном замере",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if data_dir is None:\n        return {}",
+      "new": "    if data_dir is None:\n        return {MARKET_CONDITION_KEY: None}"
+    },
+    {
+      "name": "причина отказа НЕ печатается: «условия нет» без причины",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "        out[MARKET_CONDITION_UNMEASURED_KEY] = seen.get(\"reason\")",
+      "new": "        pass"
+    },
+    {
+      "name": "измеренное и неизмеренное носят ОДИН набор ключей: причина ставится и при наблюдённом условии",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    else:\n        out[MARKET_CONDITION_AS_OF_KEY] = seen.get(\"as_of\")",
+      "new": "    else:\n        out[MARKET_CONDITION_AS_OF_KEY] = seen.get(\"as_of\")\n        out[MARKET_CONDITION_UNMEASURED_KEY] = None"
+    },
+    {
+      "name": "отсутствие момента ДОГАДЫВАЕТСЯ: снимок без detected_at объявляется сегодняшним",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    as_of = observed(doc, \"detected_at\", kind=str)\n    if not isinstance(as_of, str) or not as_of.strip():",
+      "new": "    as_of = observed(doc, \"detected_at\", kind=str) or f\"{day}T00:00:00+00:00\"\n    if False:"
+    },
+    {
+      "name": "запись без дня получает условие: приписывать некуда, а ярлык ставится",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if not day:\n        return {\"label\": None,",
+      "new": "    if False:\n        return {\"label\": None,"
+    },
+    {
+      "name": "ключ записи переименован: мера §50 его не ищет и условие не найдёт",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "MARKET_CONDITION_KEY = \"market_regime\"",
+      "new": "MARKET_CONDITION_KEY = \"todays_market_weather\""
+    },
+    {
+      "name": "ИМЯ файла наблюдения подменено: писатель читает несуществующий снимок и молча отказывает",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "REGIME_OBSERVATION_FILENAME = \"market_regime.json\"",
+      "new": "REGIME_OBSERVATION_FILENAME = \"market_regime_latest.json\""
+    },
+    {
+      "name": "честное чтение заменено or-подстановкой: пустой ярлык становится строкой и проходит дальше",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    label = observed(doc, \"regime\", kind=str)",
+      "new": "    label = doc.get(\"regime\") or \"STABLE\""
+    },
+    {
+      "name": "проводка снята: сборщик строки условие не записывает вовсе",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "        **compose_market_condition(data_dir, cycle_date),",
+      "new": "        **{},"
+    },
+    {
+      "name": "проводка ОБЕЗВРЕЖЕНА у зова: писатель называет дверь, но передаёт None",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "                        data_dir=Path(data_dir),",
+      "new": "                        data_dir=None,"
+    },
+    {
+      "name": "ВХОД словаря обезврежен: детектор, переданный сценой, игнорируется (ветка «взять неоткуда» становится непроходимой)",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if detector is None:",
+      "new": "    if True:"
+    },
+    {
+      "name": "принадлежность ярлыка судится ПОДСТРОКОЙ: ярлык чужой шкалы проходит, если словарь его содержит",
+      "file": "spa_core/paper_trading/allocation_rationale.py",
+      "old": "    if label not in labels:",
+      "new": "    if not any(label in x for x in labels):"
+    }
+  ]
+}

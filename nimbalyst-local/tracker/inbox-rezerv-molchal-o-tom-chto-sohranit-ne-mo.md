@@ -2,12 +2,14 @@
 trackerStatus:
   type: inbox
 title: "Резерв молчал о том, что сохранить не может: незакоммиченная работа в связку не попадает по построению"
-status: new
+status: done
 source: nimbalyst
 created: 2026-11-26
 priority: high
 acceptance_probe: reserve_names_what_it_cannot_save
 twin_key: "sha256:0f3822b68fba632976200f94a6debd8e868b583ee4c3e5e0fa24b796e3840a14"
+status_trail:
+  - "2026-12-03T20:27:47.810662+00:00 new -> done · queue.set_status/closed_by:cycle-29900/evidence:проба reserve_names_what_it_cannot_save перемерена ЖИВЫМ card_acceptance 2026-12-03: satisfied — резерв НАЗЫВАЕТ разрыв (работ без второй копии 754: ПОЛНАЯ потеря 426 - только правка 328), деревьев пр · cycle-29900"
 ---
 
 ## Что случилось

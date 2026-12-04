@@ -309,6 +309,7 @@
 | ADR-1178 | ADR-1178 — «предмет класса ПУСТ» был ответом об ОХВАТЕ, а охрана МЕСТА ЗОВА у входа не спрашивалась ни разу | Accepted | [ADR-1178](ADR-1178-named-data-dir-coverage-and-the-entry-call-site-guard.md) |
 | ADR-1179 | ADR-1179 — вердикт «класс ПУСТ» обязан нести ОХВАТ, и у этого класса теперь есть прибор | Accepted | [ADR-1179](ADR-1179-empty-verdict-must-carry-its-coverage.md) |
 | ADR-1180 | ADR-1180 — предмет ADR-1179 ПОЧИНЕН ЦЕЛИКОМ (5 → 0): семь приборов печатают свой ОХВАТ, и замер нашёл ещё двух дефектов, которых чтением не видно | Accepted | [ADR-1180](ADR-1180-coverage-is-printed-by-the-six-named-probers.md) |
+| ADR-1181 | ADR-1181 — запись решения CIO НАЗЫВАЕТ рыночное условие дня: писатель наблюдения (§50), аддитивно и ВПЕРЁД, три исхода | Accepted | [ADR-1181](ADR-1181-decision-record-names-the-market-condition.md) |
 
 ## Соглашения
 

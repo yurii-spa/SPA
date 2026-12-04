@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from spa_core.utils.observation import observed_number
+from spa_core.utils.observation import observed, observed_number
 
 from spa_core.allocator.rebalance_economics import (
     TriggerParams,
@@ -64,6 +64,152 @@ def _is_finite(x) -> bool:
 
 RATIONALE_FILENAME = "allocation_rationale.json"
 SHADOW_VERSION = "shadow-v1"
+
+# ── §50 ТЗ «Portfolio CIO» (ADR-1181): рыночное условие ДНЯ рядом с решением ──
+# Критерий приказа требует доказать работу CIO на НЕСКОЛЬКИХ рыночных условиях.
+# Наблюдение режима живой цикл уже делает (MP-534, `cycle_runner`): он зовёт
+# `MarketRegimeDetector.detect()` на ставках дня и кладёт ответ в
+# `data/market_regime.json`. Этот файл ПЕРЕЗАПИСЫВАЕТСЯ каждым прогоном,
+# поэтому условие дня не хранилось нигде, а запись решения о нём не знала
+# ничем: замер ADR-1147 нашёл условие у 0 из 3744 строк, а единственное
+# поденное поле, НАЗВАННОЕ `regime`, несло ярлыки шкалы ПОСТУРЫ
+# (GREEN/YELLOW/RED), а не словаря режима — и невидимо это из-за `STABLE`,
+# который лежит в ОБОИХ словарях.
+#
+# Чинить это обязан ПИСАТЕЛЬ наблюдения, а не мера (инв. #16): дописать
+# вердикт в прибор §50 значило бы объявить критерий выполненным, ничего не
+# наблюдая. Поле АДДИТИВНО и действует ВПЕРЁД — тот же приём, что у
+# `apy_as_of` (ADR-312), `admissible_trim` (ADR-850) и чисел владельца §34
+# (ADR-1154): ключа в строке нет ⇒ её писал писатель ДО этого ADR, и это
+# ТРЕТИЙ исход, а не «условия не было».
+REGIME_OBSERVATION_FILENAME = "market_regime.json"
+#: Имя ключа записи — ТО ЖЕ, которым условие зовёт `CycleResult.market_regime`
+#: и которым его ищет прибор §50 (`cio_market_conditions_census.CONDITION_KEYS`).
+#: Второе имя для одного наблюдения и есть класс «одно имя — два объекта»
+#: наизнанку (`.claude/rules/adapters.md`, цикл #274).
+MARKET_CONDITION_KEY = "market_regime"
+#: Момент наблюдения и причина его отсутствия — рядом с ярлыком, а не вместо
+#: него: «условие не наблюдено» без причины было бы «не измерено» без причины.
+MARKET_CONDITION_AS_OF_KEY = "market_regime_as_of"
+MARKET_CONDITION_UNMEASURED_KEY = "market_regime_unmeasured"
+
+
+def regime_vocabulary(detector=None) -> tuple[frozenset, Optional[str]]:
+    """Словарь режима — ЕДИНСТВЕННОЙ дверью, атрибутами ``REGIME_*`` детектора.
+
+    ``detector`` — ВХОД, а не окружение (тот же приём, что ``now=``/``pid_alive=``
+    в `.claude/rules/deployment.md`): умолчание ввозит настоящего производителя,
+    и боевой путь не меняется ни одним зовом. Без этого входа ветку «словарь
+    взять неоткуда» не прошла бы ни одна сцена — а значит, её отказ без причины
+    остался бы незамеченным: мутационный прогон #1332 ровно это и показал.
+
+    Перечислить ярлыки литералом здесь значило бы завести ВТОРОЕ место для
+    словаря: разойдись оно с детектором — писатель клал бы в запись ярлык,
+    которого мера не знает, и «условие названо» стало бы ложным, не сказав об
+    этом ни слова. Поэтому словарь ЧИТАЕТСЯ у того, кто его объявил, и тем же
+    правилом (`REGIME_`), которым его читает прибор §50.
+
+    Возвращает ``(ярлыки, причина)``. Пустой набор ВСЕГДА идёт с причиной:
+    «словарь взять неоткуда» и «словарь пуст» — разные утверждения (инв. #17).
+    """
+    if detector is None:
+        try:
+            from spa_core.analysis.market_regime import MarketRegimeDetector
+        except BaseException as exc:  # noqa: BLE001 — ввоз не удался это «не измерено»
+            return frozenset(), (f"словарь режима не ввозится "
+                                 f"(spa_core.analysis.market_regime): "
+                                 f"{type(exc).__name__}: {exc}")
+        detector = MarketRegimeDetector
+    labels = set()
+    for name in dir(detector):
+        if not name.startswith("REGIME_"):
+            continue
+        value = getattr(detector, name, None)
+        if isinstance(value, str) and value.strip():
+            labels.add(value.strip())
+    if not labels:
+        return frozenset(), ("детектор режима не объявляет ни одного атрибута "
+                             "`REGIME_*` с ярлыком — словарь взять неоткуда")
+    return frozenset(labels), None
+
+
+def observed_market_condition(data_dir, cycle_date: object) -> dict:
+    """Рыночное условие ДНЯ записи. Три исхода различимы (инв. #17).
+
+    * ``{"label": "<ЯРЛЫК>", "as_of": "<detected_at>"}`` — наблюдение снято В
+      ТОТ ЖЕ день, что вынесено решение, и ярлык принадлежит словарю режима;
+    * ``{"label": None, "reason": "<причина>"}`` — наблюдения нет · не
+      читается · снято в ДРУГОЙ день · ярлык не из словаря режима. Причина
+      НАЗВАНА всегда;
+    * ключа в записи нет вовсе (``data_dir`` писателю не дан) — это «не
+      спрашивали», а не «условия не было».
+
+    День сверяется с ``cycle_date`` САМОЙ записи, а не со стенными часами:
+    снимок перезаписывается каждым прогоном, поэтому «свежий по календарю» и
+    «про ЭТОТ день решения» — РАЗНЫЕ утверждения, и мере нужно второе. Заодно
+    у функции нет ни одной двери к часам — ни своей, ни за границей
+    подпроцесса (`.claude/rules/deployment.md`, § девятая дверь), поэтому
+    бомбой замедленного действия она стать не может.
+    """
+    day = str(cycle_date or "").strip()[:10]
+    if not day:
+        return {"label": None,
+                "reason": ("у записи нет дня (`cycle_date`) — приписывать "
+                           "условие нечему")}
+    labels, voc_why = regime_vocabulary()
+    if voc_why is not None:
+        return {"label": None, "reason": voc_why}
+    path = Path(data_dir) / REGIME_OBSERVATION_FILENAME
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {"label": None,
+                "reason": (f"наблюдение режима не прочитано "
+                           f"({REGIME_OBSERVATION_FILENAME}): "
+                           f"{type(exc).__name__}: {exc}")}
+    try:
+        doc = json.loads(text)
+    except (ValueError, TypeError) as exc:
+        return {"label": None,
+                "reason": f"наблюдение режима не разбирается: {exc}"}
+    as_of = observed(doc, "detected_at", kind=str)
+    if not isinstance(as_of, str) or not as_of.strip():
+        return {"label": None,
+                "reason": ("у наблюдения режима нет момента (`detected_at`) — "
+                           "о каком дне оно, сказать нечем")}
+    as_of = as_of.strip()
+    if as_of[:10] != day:
+        return {"label": None,
+                "reason": (f"наблюдение режима снято {as_of[:10]}, а решение "
+                           f"вынесено {day} — это условие ДРУГОГО дня")}
+    label = observed(doc, "regime", kind=str)
+    if not isinstance(label, str) or not label.strip():
+        return {"label": None,
+                "reason": "наблюдение режима не называет ярлык (`regime`)"}
+    label = label.strip()
+    if label not in labels:
+        return {"label": None,
+                "reason": (f"ярлык {label!r} не принадлежит словарю режима "
+                           f"{sorted(labels)} — шкала у него другая")}
+    return {"label": label, "as_of": as_of}
+
+
+def compose_market_condition(data_dir, cycle_date: object) -> dict:
+    """Поля записи про условие дня — либо ПУСТОЙ словарь, если двери нет.
+
+    ``data_dir is None`` ⇒ ни одного ключа: писателю не дали дверь к данным, и
+    выдать это за «условие не наблюдено» значило бы склеить «не спрашивали» с
+    «спросили и не нашли» (инв. #17). Пустой словарь здесь и есть ТРЕТИЙ исход.
+    """
+    if data_dir is None:
+        return {}
+    seen = observed_market_condition(data_dir, cycle_date)
+    out = {MARKET_CONDITION_KEY: seen.get("label")}
+    if seen.get("label") is None:
+        out[MARKET_CONDITION_UNMEASURED_KEY] = seen.get("reason")
+    else:
+        out[MARKET_CONDITION_AS_OF_KEY] = seen.get("as_of")
+    return out
 
 # ── Y3 (ADR-060 tooling): append-only verdict history ─────────────────────────
 # ``allocation_rationale.json`` is OVERWRITTEN every cycle, so before Y3 the
@@ -268,6 +414,7 @@ def build_history_record(
     capital_usd: float,
     book_id: Optional[str] = None,
     apy_as_of: Optional[Dict[str, str]] = None,
+    data_dir=None,
 ) -> dict:
     """One compact line of shadow track-record: enough to replay the verdict later.
 
@@ -377,6 +524,12 @@ def build_history_record(
         # поля нет, а слагаемые есть · нет ни того, ни другого.
         **compose_owner_items(dec, target_positions=target_positions,
                               capital_usd=capital_usd),
+        # §50 ТЗ «Portfolio CIO» (ADR-1181), АДДИТИВНО и ВПЕРЁД — тот же приём, что у
+        # `apy_as_of`/ADR-312, `admissible_trim`/ADR-850 и чисел владельца §34/ADR-1154:
+        # `data_dir` не дан ⇒ НИ ОДНОГО ключа, и это «не спрашивали», а не «условия
+        # не было». Ярлык — ТОЛЬКО из словаря режима и ТОЛЬКО за ЭТОТ день; иначе
+        # `None` с НАЗВАННОЙ причиной рядом (инв. #17).
+        **compose_market_condition(data_dir, cycle_date),
     }
 
 
@@ -1015,6 +1168,10 @@ def write_shadow_rationale(
                         capital_usd=capital_usd,
                         book_id=_bid,
                         apy_as_of=apy_as_of,
+                        # ADR-1181: дверь к наблюдению режима НАЗЫВАЕТСЯ, а не
+                        # выводится писателем из своего пути. Не назови её — и
+                        # запись честно промолчала бы об условии дня.
+                        data_dir=Path(data_dir),
                     ),
                     Path(data_dir),
                     book_id=_bid,
