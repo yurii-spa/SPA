@@ -1,0 +1,135 @@
+{
+  "title": "#177 PBTRW / #178 SB3 — дельта сессии novel-edge-rnd 2026-12-04: отбор корзины порогом Calmar поверх кризисной памяти #176; третий исход у Calmar без наблюдённой просадки и у пустой корзины; шов и каталог панели — ВХОДЫ",
+  "instrument": "scripts/edge_pbtrw_prescreen.py",
+  "instrument_md5": "44113a89faef2237b772222b15db44b2",
+  "tests": [
+    "spa_core/tests/test_edge_pbtrw_prescreen.py"
+  ],
+  "tests_md5": "44bf49001fc95fd3c6e35f6e2cc39463",
+  "run_tree": "/tmp/pbtrw_mut3 (ОТДЕЛЬНОЕ дерево, не дерево доставки)",
+  "bytes_restored_after_run": true,
+  "applied": 20,
+  "killed": 20,
+  "survived": 0,
+  "not_applied": 0,
+  "previous_passes": [
+    {
+      "pass": 1,
+      "applied": 15,
+      "killed": 14,
+      "survived": 1,
+      "not_applied": 1,
+      "lesson": "якорь `idx = next(...)` встречался ДВАЖДЫ ⇒ исход «НЕ ПРИМЕНЕНА», и это не «убита»; выживший мутант «import как» был ЭКВИВАЛЕНТНЫМ — заменён на неэквивалентный (локальный _perf)"
+    },
+    {
+      "pass": 2,
+      "applied": 20,
+      "killed": 19,
+      "survived": 1,
+      "not_applied": 0,
+      "lesson": "выжила мутация «шов не доезжает до метрик» — это была ДЫРА СЦЕНЫ, а не дефект кода: сцены смотрели только на отбор и не спрашивали TRAIN/TEST-числа. Выжившую записали и добавили сцену `test_the_seam_reaches_the_METRICS_not_only_the_screen`"
+    }
+  ],
+  "results": [
+    {
+      "mutation": "третий исход отбора снят",
+      "outcome": "УБИТА",
+      "pytest": "2 failed, 24 passed in 0.45s"
+    },
+    {
+      "mutation": "НЕ ИЗМЕРЕН объявлен измеренным",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.38s"
+    },
+    {
+      "mutation": "политика refuse схлопнута в admit",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.43s"
+    },
+    {
+      "mutation": "неизвестная политика принимается",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.44s"
+    },
+    {
+      "mutation": "причинный отбор видит TEST",
+      "outcome": "УБИТА",
+      "pytest": "2 failed, 24 passed in 0.39s"
+    },
+    {
+      "mutation": "короткое окно судится как измеренное",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.39s"
+    },
+    {
+      "mutation": "пустая корзина подменяется полной",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.43s"
+    },
+    {
+      "mutation": "вес вне корзины течёт",
+      "outcome": "УБИТА",
+      "pytest": "2 failed, 24 passed in 2.96s"
+    },
+    {
+      "mutation": "кризисная память инертна",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.40s"
+    },
+    {
+      "mutation": "стартовые веса не нормированы",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.37s"
+    },
+    {
+      "mutation": "заморозка определяется неверно",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.36s"
+    },
+    {
+      "mutation": "способность к просадке всегда истинна",
+      "outcome": "УБИТА",
+      "pytest": "2 failed, 24 passed in 0.36s"
+    },
+    {
+      "mutation": "нечитаемая панель роняет прибор",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.46s"
+    },
+    {
+      "mutation": "каталог панели не называется",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.36s"
+    },
+    {
+      "mutation": "вход каталога игнорируется",
+      "outcome": "УБИТА",
+      "pytest": "4 failed, 22 passed in 0.33s"
+    },
+    {
+      "mutation": "линейка метрик СВОЯ (локальный _perf)",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.39s"
+    },
+    {
+      "mutation": "шов переписи игнорирует вход",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.39s"
+    },
+    {
+      "mutation": "шов отчёта игнорирует вход",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.40s"
+    },
+    {
+      "mutation": "шов не доезжает до метрик",
+      "outcome": "УБИТА",
+      "pytest": "1 failed, 25 passed in 0.37s"
+    },
+    {
+      "mutation": "объявленный шов один",
+      "outcome": "УБИТА",
+      "pytest": "4 failed, 22 passed in 0.36s"
+    }
+  ]
+}
