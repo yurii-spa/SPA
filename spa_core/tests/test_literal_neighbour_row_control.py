@@ -44,25 +44,41 @@ def _ok_step(func: str, local: str, *, kwonly: str | None = None,
             "frozen_chars": [len(frozen)], "step_status": "MEASURED"}
 
 
-#: Имя теста внутри бомбы — одно, и оно объявлено прибором.
-_NODE = "test_the_row_bomb_is_green_until_the_tree_grows"
+#: Имена тестов внутри бомбы читаются У ПРИБОРА, а не набираются литералом:
+#: своя копия имени разошлась бы с шаблоном бомбы молча, и сцена искала бы
+#: вердикт, которого прогон не печатает.
+_GREEN = door.ROW_BOMB_NAME_GREEN
+_CLASS = door.ROW_BOMB_NAME_CLASS
+
+#: Число сцен роста — тоже У ПРИБОРА (ADR-912: своя копия числа есть счётный
+#: потолок, устаревающий в день доставки).
+def _scene_count() -> int:
+    return len(door.row_scene_files())
 
 
 def _diff(flipped: list[str], *, status: str = "MEASURED",
           reason: str | None = None, base: dict | None = None,
-          grown: dict | None = None) -> dict:
+          grown: dict | None = None, cls_base: dict | None = None,
+          cls_grown: dict | None = None, seen: list | None = None) -> dict:
     """Дифференциал: у названных файлов PASSED -> FAILED, у прочих ничего.
 
-    ``base`` / ``grown`` задают вердикт бомбы ПОИМЁННО там, где сцена про это
-    и спрашивает: умолчание — зелена на обеих сторонах, потому что «бомба не
-    была зелёной» это ОТДЕЛЬНЫЙ исход, и подставлять его молча нельзя.
+    ``base`` / ``grown`` задают вердикт ПЕРВОГО имени бомбы («покраснела
+    ли»), ``cls_base`` / ``cls_grown`` — ВТОРОГО («по населению ли»).
+    Умолчания названы врознь нарочно: «бомба не была зелёной» и «покраснела
+    не по населению» — ОТДЕЛЬНЫЕ исходы, и подставлять их молча нельзя.
     """
     def _fn(tree_root, files, *, timeout_s, **kw):
+        if seen is not None:
+            seen.append(kw)
         if status != "MEASURED":
             return {"status": status, "reason": reason}
-        bv = {f"{f}::{_NODE}": (base or {}).get(f, "PASSED") for f in files}
-        gv = {f"{f}::{_NODE}": (grown or {}).get(
+        bv = {f"{f}::{_GREEN}": (base or {}).get(f, "PASSED") for f in files}
+        gv = {f"{f}::{_GREEN}": (grown or {}).get(
             f, "FAILED" if f in flipped else "PASSED") for f in files}
+        bv.update({f"{f}::{_CLASS}": (cls_base or {}).get(f, "PASSED")
+                   for f in files})
+        gv.update({f"{f}::{_CLASS}": (cls_grown or {}).get(f, "PASSED")
+                   for f in files})
         bv = {k: v for k, v in bv.items() if v is not None}
         gv = {k: v for k, v in gv.items() if v is not None}
         return {"status": "MEASURED",
@@ -88,8 +104,9 @@ class RowControlCoversEveryStep(unittest.TestCase):
             tree, row_fn=lambda *_a, **_k: _row(steps),
             differential_fn=_diff(rels))
         self.assertEqual(out["status"], "MEASURED", out.get("reason"))
-        self.assertEqual(out["counts"], {"row": 2, "covered": 2,
-                                         "not_red": 0, "unmeasured": 0})
+        self.assertEqual(out["counts"],
+                         {"row": 2, "scenes": _scene_count(), "covered": 2,
+                          "not_red": 0, "unmeasured": 0})
         self.assertEqual(out["steps_covered"], ["UNMEASURED_A_POPULATION",
                                                 "UNMEASURED_B_POPULATION"])
 
@@ -120,14 +137,15 @@ class NeverGreenIsNotTheSameAsNotReddening(unittest.TestCase):
     Строка «рост до этого шага не доходит» была бы о нём ЛОЖНОЙ.
     """
 
-    def _one(self, **kw) -> dict:
+    def _one(self, *, flipped: bool = False, **kw) -> dict:
         steps = {"UNMEASURED_A_POPULATION": _ok_step("step_a", "a_loc")}
         tree = Path(self.enterContext(
             __import__("tempfile").TemporaryDirectory()))
         rel = door.ROW_BOMB_FMT.format(slug="a")
         out = door.positive_control_row(
             tree, row_fn=lambda *_a, **_k: _row(steps),
-            differential_fn=_diff([], **{k: {rel: v} for k, v in kw.items()}))
+            differential_fn=_diff([rel] if flipped else [],
+                                  **{k: {rel: v} for k, v in kw.items()}))
         return out["steps"]["UNMEASURED_A_POPULATION"]
 
     def test_green_on_both_sides_is_growth_not_reaching_the_step(self):
@@ -157,6 +175,270 @@ class NeverGreenIsNotTheSameAsNotReddening(unittest.TestCase):
         self.assertEqual(got["grown_verdict"], "SKIPPED")
 
 
+class ReddeningIsNotYetCoverage(unittest.TestCase):
+    """Ось ADR-1183: «покраснела» и «покраснела ПО НАСЕЛЕНИЮ» — разное.
+
+    До этой оси шагу зачёлся бы ЛЮБОЙ чужой отказ выросшего дерева —
+    сломанный контроль шага, неизмеренный сосед, нечитаемый файл, — и
+    «накрыто N из M» считало бы рост дерева там, где его не было.
+    """
+
+    def _one(self, **kw) -> dict:
+        steps = {"UNMEASURED_A_POPULATION": _ok_step("step_a", "a_loc")}
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        rel = door.ROW_BOMB_FMT.format(slug="a")
+        out = door.positive_control_row(
+            tree, row_fn=lambda *_a, **_k: _row(steps),
+            differential_fn=_diff([rel],
+                                  **{k: {rel: v} for k, v in kw.items()}))
+        return out["steps"]["UNMEASURED_A_POPULATION"]
+
+    def test_red_with_the_population_named_is_coverage(self):
+        """Отвечающая половина: вторая половина бомбы ОСТАЛАСЬ зелёной."""
+        got = self._one()
+        self.assertEqual(got["status"], ROW_RED)
+        self.assertIsNone(got["reason"])
+        self.assertEqual(got["class_verdict"], ["PASSED", "PASSED"])
+
+    def test_red_for_another_reason_is_unmeasured_not_coverage(self):
+        """ОБРАТНАЯ половина: отказ НЕ по населению — не накрытие."""
+        got = self._one(cls_grown="FAILED")
+        self.assertEqual(got["status"], ROW_UNMEASURED)
+        self.assertIn("НЕ ПО НАСЕЛЕНИЮ", got["reason"])
+        self.assertEqual(got["class_verdict"], ["PASSED", "FAILED"])
+
+    def test_a_second_half_without_a_verdict_is_unmeasured(self):
+        """Третья форма: вторую половину спросить НЕЧЕМ (вердикта нет)."""
+        got = self._one(cls_grown=None)
+        self.assertEqual(got["status"], ROW_UNMEASURED)
+        self.assertIn("сама НЕ ИЗМЕРЕНА", got["reason"])
+
+    def test_a_second_half_red_already_on_the_base_is_unmeasured(self):
+        """Четвёртая форма: вторая половина не была зелёной и на базе."""
+        got = self._one(cls_base="FAILED")
+        self.assertEqual(got["status"], ROW_UNMEASURED)
+        self.assertIn("сама НЕ ИЗМЕРЕНА", got["reason"])
+
+
+class TheRowRunsItsOwnSceneSet(unittest.TestCase):
+    """Сцена — ВХОД дифференциала, и набор ряда ПЕЧАТАЕТСЯ.
+
+    Общая сцена сдвигает население ПЕРВОГО шага воронки, и замер #1335
+    назвал цену: у шести шагов из пятнадцати бомба оставалась зелёной. Шагу,
+    чьё население общая сцена не двигает, нужна СВОЯ сцена.
+    """
+
+    def test_the_differential_is_handed_the_row_scene_set(self):
+        steps = {"UNMEASURED_A_POPULATION": _ok_step("step_a", "a_loc")}
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        rel = door.ROW_BOMB_FMT.format(slug="a")
+        seen: list = []
+        out = door.positive_control_row(
+            tree, row_fn=lambda *_a, **_k: _row(steps),
+            differential_fn=_diff([rel], seen=seen))
+        self.assertEqual(len(seen), 1, seen)
+        self.assertIs(seen[0]["plant"], door.apply_row_scenes)
+        self.assertIs(seen[0]["unplant"], door.drop_row_scenes)
+        self.assertEqual(seen[0]["scenes"], sorted(door.row_scene_files()))
+        self.assertEqual(out["scenes"], sorted(door.row_scene_files()))
+        self.assertEqual(out["counts"]["scenes"], _scene_count())
+
+    def test_the_set_holds_the_common_scene_and_every_declared_step(self):
+        """Полнота набора спрашивается у НЕЗАВИСИМОГО источника.
+
+        Мутация «набор свёрнут до общей сцены» ВЫЖИЛА первым проходом #1336:
+        число сцен сцена брала у ТОЙ ЖЕ двери, которую проверяла
+        (`len(row_scene_files())`), и набор, усохший до одной, сверялся сам с
+        собой. Полнота мерится перечнем ОБЪЯВЛЕННЫХ шагов
+        (`ROW_SCENE_SOURCES`) плюс общая сцена — дословный класс «величина,
+        постоянная ПО ПОСТРОЕНИЮ, прячет мутацию».
+        """
+        files = door.row_scene_files()
+        self.assertIn(door.GROWN_REL, files,
+                      "на общей сцене стои́т канарейка")
+        for slug in door.ROW_SCENE_SOURCES:
+            with self.subTest(slug):
+                self.assertIn(door.ROW_SCENE_FMT.format(slug=slug), files)
+        self.assertEqual(len(files), len(door.ROW_SCENE_SOURCES) + 1,
+                         sorted(files))
+
+    def test_every_scene_is_parseable_python(self):
+        for rel, source in door.row_scene_files().items():
+            with self.subTest(rel):
+                __import__("ast").parse(source)
+
+    def test_each_scene_lands_in_the_population_of_its_own_step(self):
+        """Сцена шага обязана попасть ИМЕННО в его население.
+
+        Форма каждой сцены взята у объявленного материала шага; проверяется
+        это ТОЙ ЖЕ дверью переписи, которой шаг и считает своё население, а
+        не словом в докстринге.
+        """
+        census = __import__(
+            "spa_core.monitoring.rule_second_copy_census",
+            fromlist=["x"])
+        ast = __import__("ast")
+        want = {
+            "bound": (census._bound_name_sites, "bound_step",
+                      census.ONE_STEP_SPLITS),
+            "tail": (census._defensive_tail_sites, "tail_step",
+                     census.ONE_STEP_SPLITS),
+            "loop": (census._loop_key_sites, "loop_step",
+                     census.ONE_STEP_SPLITS),
+            "kind": (census._binding_kind_sites, "writer_gap",
+                     census.WRITER_GAP_NO_BINDING),
+        }
+        self.assertEqual(sorted(want), sorted(door.ROW_SCENE_SOURCES),
+                         "у каждой сцены ряда обязана быть своя дверь")
+        for slug, (site_fn, key, expect) in want.items():
+            with self.subTest(slug):
+                tree = ast.parse(door.ROW_SCENE_SOURCES[slug])
+                got = [r.get(key) for r in site_fn(f"<{slug}>", tree)]
+                self.assertIn(expect, got, got)
+
+    def test_the_common_scene_lands_in_none_of_them(self):
+        """ОБРАТНАЯ половина, и она ОБЪЯСНЯЕТ замер #1335.
+
+        Общая сцена не попадает ни в одно из четырёх населений — ровно
+        поэтому бомбы шести шагов оставались зелёными. Попади она туда,
+        своих сцен не требовалось бы вовсе.
+        """
+        census = __import__(
+            "spa_core.monitoring.rule_second_copy_census",
+            fromlist=["x"])
+        ast = __import__("ast")
+        tree = ast.parse(door.SCENE_SOURCE)
+        for site_fn, key, expect in (
+                (census._bound_name_sites, "bound_step",
+                 census.ONE_STEP_SPLITS),
+                (census._defensive_tail_sites, "tail_step",
+                 census.ONE_STEP_SPLITS),
+                (census._loop_key_sites, "loop_step",
+                 census.ONE_STEP_SPLITS),
+                (census._binding_kind_sites, "writer_gap",
+                 census.WRITER_GAP_NO_BINDING)):
+            with self.subTest(key):
+                got = [r.get(key) for r in site_fn("<common>", tree)]
+                self.assertNotIn(expect, got, got)
+
+    def test_scenes_are_planted_as_a_set_and_dropped_as_a_set(self):
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        placed = door.apply_row_scenes(tree)
+        self.assertEqual(len(placed), _scene_count())
+        for rel, source in door.row_scene_files().items():
+            self.assertEqual((tree / rel).read_text(encoding="utf-8"), source)
+        self.assertEqual(sorted(door.drop_row_scenes(tree)),
+                         sorted(door.row_scene_files()))
+        self.assertEqual(door.drop_row_scenes(tree), [])
+
+    def test_a_leftover_scene_refuses_before_the_first_write(self):
+        """ОБРАТНАЯ половина: наследство прошлого прогона — ОТКАЗ, и до
+        первой записи, иначе половина набора осталась бы в дереве."""
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        last = sorted(door.row_scene_files())[-1]
+        (tree / last).parent.mkdir(parents=True, exist_ok=True)
+        (tree / last).write_text("# наследство\n", encoding="utf-8")
+        with self.assertRaises(RuntimeError) as box:
+            door.apply_row_scenes(tree)
+        self.assertIn("сцена уже стоит", str(box.exception))
+        others = [r for r in door.row_scene_files() if r != last]
+        self.assertFalse([r for r in others if (tree / r).exists()],
+                         "отказ обязан случиться ДО первой записи")
+
+    def test_the_canary_measures_the_same_perturbation_it_will_run(self):
+        """Канарейка мерит ТО ЖЕ возмущение, которым пойдёт прогон.
+
+        Зашей она общую сцену константой — и контроль ряда докладывал бы
+        сдвиг от ОДНОГО файла, идя набором.
+        """
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        seen: list = []
+
+        def _plant(root):
+            seen.append(("plant", root))
+            return []
+
+        def _unplant(root):
+            seen.append(("unplant", root))
+            return []
+
+        def _once(root, *, timeout_s):
+            return {"status": "MEASURED",
+                    door.CANARY_FIELD: 10 + sum(
+                        1 for k, _ in seen if k == "plant")}
+
+        import unittest.mock as mock
+        with mock.patch.object(door, "_canary_once", _once):
+            out = door.canary(tree, timeout_s=5, plant=_plant,
+                              unplant=_unplant)
+        self.assertEqual(out["status"], "MEASURED", out)
+        self.assertEqual(out["delta"], 1)
+        self.assertEqual([k for k, _ in seen], ["unplant", "plant", "unplant"])
+
+
+class TheSceneReachesTheRunAndTheDeclaration(unittest.TestCase):
+    """Проводка набора: от `positive_control_row` до прогона и объявления."""
+
+    def test_the_differential_plants_the_set_it_was_handed(self):
+        """Дифференциал ставит ТО, что ему дали, а не свою константу."""
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        seen: list = []
+        out = door.differential(
+            tree, ["a.py"], timeout_s=5,
+            plant=lambda r: seen.append("plant"),
+            unplant=lambda r: seen.append("unplant"),
+            scenes=["s1", "s2"],
+            canary_fn=lambda *_a, **_k: {"status": "MEASURED", "delta": 1},
+            runner=lambda *_a, **_k: ({"a.py::t": "PASSED"}, "", 0))
+        self.assertEqual(out["status"], "MEASURED", out.get("reason"))
+        self.assertEqual(seen, ["unplant", "plant", "unplant"])
+        self.assertEqual(out["scenes"], ["s1", "s2"])
+
+    def test_the_default_perturbation_is_still_the_single_declared_scene(self):
+        """ОБРАТНАЯ половина: умолчание не двигается — класс объявлен ИМ."""
+        tree = Path(self.enterContext(
+            __import__("tempfile").TemporaryDirectory()))
+        out = door.differential(
+            tree, ["a.py"], timeout_s=5, skip_canary=True,
+            runner=lambda *_a, **_k: ({"a.py::t": "PASSED"}, "", 0))
+        self.assertEqual(out["scenes"], [door.GROWN_REL])
+        self.assertEqual(out["scene"], door.GROWN_REL)
+
+    def test_the_bomb_source_declares_both_names(self):
+        """У бомбы ДВА имени, и второе спрашивает ИМЯ КЛАССА отказа."""
+        ast = __import__("ast")
+        source = door.ROW_BOMB_SOURCE.format(
+            const="UNMEASURED_A_POPULATION", func="step_a", call="FROZEN[0]",
+            measured="a_loc", frozen="[\n{'status': 'MEASURED'},\n]")
+        tree = ast.parse(source)
+        names = [n.name for n in tree.body
+                 if isinstance(n, ast.FunctionDef)]
+        self.assertEqual(names, [_GREEN, _CLASS], names)
+        second = next(n for n in tree.body
+                      if isinstance(n, ast.FunctionDef) and n.name == _CLASS)
+        text = ast.unparse(second)
+        self.assertIn("unmeasured_class", text)
+        self.assertIn("UNMEASURED_A_POPULATION", text)
+
+    def test_the_declaration_half_names_the_scene_set(self):
+        """«Накрыто N из M» без прибора есть число без мерки."""
+        pcr = {"status": "MEASURED", "row": ["UNMEASURED_A_POPULATION"],
+               "chain_s": 1.0, "scenes": ["s1", "s2"],
+               "canary": {"base_sites": 1, "grown_sites": 2, "delta": 1},
+               "steps": {"UNMEASURED_A_POPULATION": {"status": ROW_RED,
+                                                     "func": "step_a"}},
+               "steps_covered": ["UNMEASURED_A_POPULATION"]}
+        half = door.row_half({"positive_control": {}}, pcr,
+                             tree_root=Path("/tmp"))
+        self.assertEqual(half["row_scenes"], ["s1", "s2"])
+
+
 class OneUnparsedStepDoesNotLockTheRest(unittest.TestCase):
     """Один непонятый шаг — его СВОЯ причина, а не запертый ряд."""
 
@@ -170,8 +452,9 @@ class OneUnparsedStepDoesNotLockTheRest(unittest.TestCase):
             tree, row_fn=lambda *_a, **_k: _row(steps),
             differential_fn=_diff([door.ROW_BOMB_FMT.format(slug="a")]))
         self.assertEqual(out["status"], "MEASURED")
-        self.assertEqual(out["counts"], {"row": 2, "covered": 1,
-                                         "not_red": 0, "unmeasured": 1})
+        self.assertEqual(out["counts"],
+                         {"row": 2, "scenes": _scene_count(), "covered": 1,
+                          "not_red": 0, "unmeasured": 1})
         b = out["steps"]["UNMEASURED_B_POPULATION"]
         self.assertEqual(b["status"], ROW_UNMEASURED)
         self.assertEqual(b["reason"], "шаг не вызван в measure()")

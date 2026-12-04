@@ -130,6 +130,149 @@ def caller(rows):
     return len(doc)
 '''
 
+#: Сцены роста РЯДА: шаг → исходник. Общая сцена :data:`SCENE_SOURCE` сдвигает
+#: население ПЕРВОГО шага воронки, и замер #1335 назвал цену этого вслух: из
+#: пятнадцати шагов ряда бомба краснела у ШЕСТИ, а у шести оставалась зелёной —
+#: «рост до ЭТОГО шага не доходит», то есть «членов 0» о них было НЕ ИЗМЕРЕНО.
+#: Шагу, чьё население общая сцена не сдвигает, нужна СВОЯ сцена, меняющая его
+#: СОБСТВЕННЫЙ обход.
+#:
+#: **Форма каждой сцены взята у ОБЪЯВЛЕННОГО материала самого шага, а не
+#: выдумана** — иначе сцена доказывала бы чужое правило: сцена шага обязана
+#: попасть именно в его население, и адрес формы назван в докстринге сцены.
+ROW_SCENE_SOURCES = {
+    "bound": '''"""Сцена роста прибора `_literal_neighbour_door` — шаг BOUND.
+
+Форма взята у ОБЪЯВЛЕННОГО материала самого шага
+(`test_bound_name_step.py::test_subscript_read_bound_and_split_is_resolved`):
+счётчик уезжает ПОЛЕМ документа, зовущий поля НЕ читает, а читатель стоит в
+ТРЕТЬЕЙ области и СВЯЗЫВАЕТ прочитанное именем. Файл живёт только внутри
+дифференциального замера и снимается за ним.
+"""
+
+REACH_LIVE = "live"
+
+
+def bound_scene_writer(rows):
+    counts = {}
+    for row in rows:
+        cls = str(row.get("reach"))
+        counts[cls] = counts.get(cls, 0) + 1
+    return {"bound_scene": counts}
+
+
+def bound_scene_caller(rows):
+    doc = bound_scene_writer(rows)
+    return len(doc)
+
+
+def bound_scene_reader(doc):
+    c = doc["bound_scene"]
+    return c[REACH_LIVE] > 0
+''',
+    "tail": '''"""Сцена роста прибора `_literal_neighbour_door` — шаг TAIL.
+
+Форма взята у ОБЪЯВЛЕННОГО материала самого шага
+(`test_defensive_tail_binding.py::test_subscript_read_behind_a_tail_is_resolved`):
+чтение стои́т ЗА ЗАЩИТНЫМ ХВОСТОМ `or {}`, поэтому шаг по связанному имени
+отказывает `or_tail` и население достаётся шагу за хвост. Файл живёт только
+внутри дифференциального замера и снимается за ним.
+"""
+
+REACH_LIVE = "live"
+
+
+def tail_scene_writer(rows):
+    counts = {}
+    for row in rows:
+        cls = str(row.get("reach"))
+        counts[cls] = counts.get(cls, 0) + 1
+    return {"tail_scene": counts}
+
+
+def tail_scene_caller(rows):
+    doc = tail_scene_writer(rows)
+    return len(doc)
+
+
+def tail_scene_reader(doc):
+    c = doc["tail_scene"] or {}
+    return c[REACH_LIVE] > 0
+''',
+    "loop": '''"""Сцена роста прибора `_literal_neighbour_door` — шаг LOOP.
+
+Форма взята у ОБЪЯВЛЕННОГО материала самого шага
+(`rule_second_copy_census.LOOP_KEY_CONTROL_SOURCE`, счётчик `beta`): ключ
+записи НЕРАЗРЕШИМ в точке чтения, а читатель пробегает ОБЪЯВЛЕННЫЙ ПЕРЕЧЕНЬ
+модуля — класс назван, но не там, где читают. Файл живёт только внутри
+дифференциального замера и снимается за ним.
+"""
+
+LOOP_SCENE_KEYS = ("p", "q")
+
+
+def loop_scene_writer(rows):
+    counts = {}
+    for row in rows:
+        counts[row["cls"]] = counts.get(row["cls"], 0) + 1
+    return {"loop_scene": counts}
+
+
+def loop_scene_caller(rows):
+    doc = loop_scene_writer(rows)
+    return len(doc)
+
+
+def loop_scene_reader(doc):
+    c = doc["loop_scene"] or {}
+    out = []
+    for k in LOOP_SCENE_KEYS:
+        out.append(c.get(k, 0))
+    return out
+''',
+    "kind": '''"""Сцена роста прибора `_literal_neighbour_door` — шаг KIND.
+
+Форма взята у ОБЪЯВЛЕННОГО материала самого шага
+(`rule_second_copy_census.KIND_BINDING_CONTROL_SOURCE`, пара
+`callee`/`caller`): накопитель приходит АРГУМЕНТОМ, поэтому форму вреда у
+писателя сосед оставляет третьим исходом «род не измерен», а род доказывает
+само СВЯЗЫВАНИЕ у зовущего. Файл живёт только внутри дифференциального
+замера и снимается за ним.
+"""
+
+KIND_SCENE_VERDICTS = ("clean", "dirty")
+
+
+def kind_scene_callee(rows, given):
+    for row in rows:
+        given[str(row.get("verdict"))] += 1
+    return given
+
+
+def kind_scene_caller(rows):
+    return kind_scene_callee(rows, {v: 0 for v in KIND_SCENE_VERDICTS})
+''',
+}
+
+#: Куда прибор кладёт сцену роста РЯДА. Каталог — один из обходимых переписью
+#: (``OPEN_COUNTER_DIRS``); имя говорит, что это сцена прибора И какой шаг она
+#: двигает, чтобы падение называло шаг само.
+ROW_SCENE_FMT = "spa_core/monitoring/_literal_neighbour_grown_scene_{slug}.py"
+
+
+def row_scene_files() -> dict:
+    """Все сцены роста РЯДА: путь → исходник.
+
+    Общая сцена (:data:`GROWN_REL`) входит в набор: она держит первый шаг
+    воронки, и без неё канарейка ряда мерила бы не то возмущение, которым
+    объявлен класс.
+    """
+    out = {GROWN_REL: SCENE_SOURCE}
+    for slug, source in sorted(ROW_SCENE_SOURCES.items()):
+        out[ROW_SCENE_FMT.format(slug=slug)] = source
+    return out
+
+
 #: Куда прибор кладёт БОМБУ положительного контроля.
 BOMB_REL = "spa_core/tests/test_literal_neighbour_positive_control.py"
 
@@ -190,7 +333,8 @@ ROW_BOMB_SOURCE = '''"""Бомба РЯДА прибора `_literal_neighbour_d
 
 from pathlib import Path
 
-from spa_core.monitoring.rule_second_copy_census import {func}
+from spa_core.monitoring.rule_second_copy_census import (
+    {const}, {func})
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -201,7 +345,27 @@ FROZEN = {frozen}
 def test_the_row_bomb_is_green_until_the_tree_grows():
     out = {func}(REPO_ROOT, {call})
     assert out["status"] == "MEASURED", out.get("reason")
+
+
+def test_the_row_bomb_reddens_by_the_population_and_not_by_another_refusal():
+    """Вторая половина бомбы: «покраснела» и «покраснела ПО НАСЕЛЕНИЮ» —
+    РАЗНЫЕ утверждения, и слить их значило бы зачесть шагу рост дерева за
+    любой чужой отказ (сломанный контроль, неизмеренный сосед, нечитаемый
+    файл). Зелена, пока отказ ИМЕННО по населению; на выросшем дереве её
+    вердикт и есть ось, которой контроль ряда различает два исхода.
+    """
+    out = {func}(REPO_ROOT, {call})
+    if out["status"] == "MEASURED":
+        return                    # базовое дерево: предмет не наступил
+    assert out.get("unmeasured_class") == {const}, out.get("reason")
+
 '''
+
+#: Имена бомбы ряда. ПЕРВОЕ отвечает «покраснела ли», ВТОРОЕ — «по населению
+#: ли»: контроль читает ОБА и без второго зачёл бы шагу чужой отказ.
+ROW_BOMB_NAME_GREEN = "test_the_row_bomb_is_green_until_the_tree_grows"
+ROW_BOMB_NAME_CLASS = ("test_the_row_bomb_reddens_by_the_population_and_not_"
+                       "by_another_refusal")
 
 #: Исходы контроля ряда у ОДНОГО шага. Три, и они различимы (инв. #17).
 ROW_RED = "MEASURED"           # бомба зелена на базовом и КРАСНА на выросшем
@@ -582,6 +746,40 @@ def drop_scene(tree_root: Path) -> bool:
     return True
 
 
+def apply_row_scenes(tree_root: Path) -> list:
+    """Поставить ВСЕ сцены роста ряда. Возвращает поставленные пути.
+
+    Отказ «сцена уже стоит» сохранён дословно и по той же причине, что у
+    :func:`apply_scene`: второй прогон в том же дереве затёр бы слепок
+    первого, и снять мутанта было бы нечем. Отказ случается ДО первой записи,
+    иначе половина набора осталась бы в дереве от упавшего прогона.
+    """
+    scenes = row_scene_files()
+    for rel in sorted(scenes):
+        if (tree_root / rel).exists():
+            raise RuntimeError(
+                f"сцена уже стоит: {tree_root / rel} — второй прогон в том "
+                f"же дереве затёр бы её и снять было бы нечем")
+    placed = []
+    for rel in sorted(scenes):
+        target = tree_root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(scenes[rel], encoding="utf-8")
+        placed.append(target)
+    return placed
+
+
+def drop_row_scenes(tree_root: Path) -> list:
+    """Снять ВСЕ сцены роста ряда. Возвращает снятые пути (может быть пусто)."""
+    dropped = []
+    for rel in sorted(row_scene_files()):
+        target = tree_root / rel
+        if target.exists():
+            target.unlink()
+            dropped.append(rel)
+    return dropped
+
+
 # --------------------------------------------------------------------------- #
 # Канарейка: сцена ОБЯЗАНА сдвинуть население, иначе прибор мерит себя
 # --------------------------------------------------------------------------- #
@@ -623,22 +821,30 @@ def _canary_once(tree_root: Path, *, timeout_s: int) -> dict:
         return {"unmeasured": f"ответ шага не разобран: {exc}"}
 
 
-def canary(tree_root: Path, *, timeout_s: int = 900) -> dict:
+def canary(tree_root: Path, *, timeout_s: int = 900, plant=None,
+           unplant=None) -> dict:
     """Прозрачность сцены: население ОБЯЗАНО разойтись между сценами.
 
     Не разошлось ⇒ прибор возмущает НЕ ТО, что собирался, и о классе молчит.
+
+    ``plant`` / ``unplant`` — ВОЗМУЩЕНИЕ ВХОДОМ: канарейка обязана мерить
+    РОВНО ту сцену, которой потом пойдёт прогон. Зашей она общую сцену
+    константой — и контроль ряда докладывал бы сдвиг от ОДНОГО файла, идя
+    пятью: число в отчёте отвечало бы не о том возмущении, которым снят
+    вердикт (дословный класс «мерка, спрошенная не у того, о ком отвечают»).
     """
     tree_root = tree_root.resolve()
-    if drop_scene(tree_root):
-        pass                      # наследство прошлого прогона снято молча
+    plant = plant or (lambda r: apply_scene(r, "grown"))
+    unplant = unplant or drop_scene
+    unplant(tree_root)            # наследство прошлого прогона снято молча
     base = _canary_once(tree_root, timeout_s=timeout_s)
     if "unmeasured" in base:
         return {"status": "UNMEASURED", "side": "base", **base}
-    apply_scene(tree_root, "grown")
+    plant(tree_root)
     try:
         grown = _canary_once(tree_root, timeout_s=timeout_s)
     finally:
-        drop_scene(tree_root)
+        unplant(tree_root)
     if "unmeasured" in grown:
         return {"status": "UNMEASURED", "side": "grown", **grown}
     if base.get("status") != "MEASURED" or grown.get("status") != "MEASURED":
@@ -989,9 +1195,11 @@ def positive_control_row(tree_root: Path, *, timeout_s: int = 7200,
                 "steps": steps, "row": row.get("row"),
                 "reason": ("ни одной бомбы ряда собрать не удалось — причина "
                            "названа у каждого шага отдельно")}
+    scenes = sorted(row_scene_files())
     try:
         res = (differential_fn or differential)(
-            tree_root, sorted(planted.values()), timeout_s=timeout_s)
+            tree_root, sorted(planted.values()), timeout_s=timeout_s,
+            plant=apply_row_scenes, unplant=drop_row_scenes, scenes=scenes)
     finally:
         for rel in planted.values():
             (tree_root / rel).unlink(missing_ok=True)
@@ -1003,30 +1211,24 @@ def positive_control_row(tree_root: Path, *, timeout_s: int = 7200,
                 "chain_s": row.get("chain_s"),
                 "reason": (f"дифференциал бомб ряда не измерен: "
                            f"{res.get('reason')}")}
-    flips: dict = {}
-    for ch in res.get("changed") or []:
-        if ch["base"] == "PASSED" and ch["grown"] in ("FAILED", "ERROR"):
-            flips.setdefault(ch["nodeid"].split("::")[0], []).append(ch)
-    # Вердикты бомбы ПОИМЁННО: «не покраснела» и «не была зелёной» — разные
-    # утверждения, и слить их значило бы объявить свойство ПРИБОРА свойством
-    # набора. Замер #1335: из семи «не покрасневших» шагов ОДИН
+    # Вердикты бомбы ПОИМЁННО и по ПОЛНОМУ nodeid: «не покраснела», «не была
+    # зелёной» и «покраснела НЕ ПО НАСЕЛЕНИЮ» — три разных утверждения, и
+    # слить их значило бы объявить свойство ПРИБОРА свойством набора. Замер
+    # #1335: из семи «не покрасневших» шагов ОДИН
     # (`key_origin_before_the_short_circuit`) не был зелен и на базовом
-    # дереве — его шаг отвечает UNMEASURED ещё до всякого роста.
-    base_v = {k.split("::")[0]: v
-              for k, v in (res.get("base_verdicts") or {}).items()}
-    grown_v = {k.split("::")[0]: v
-               for k, v in (res.get("grown_verdicts") or {}).items()}
+    # дереве. Ось «по населению ли» добавлена #1336 (ADR-1183): до неё шагу
+    # зачёлся бы ЛЮБОЙ чужой отказ выросшего дерева.
+    base_all = res.get("base_verdicts") or {}
+    grown_all = res.get("grown_verdicts") or {}
     for const, rel in planted.items():
-        got = flips.get(rel) or []
-        if got:
-            steps[const] = {**steps[const], "status": ROW_RED, "reason": None,
-                            "base_verdict": base_v.get(rel),
-                            "grown_verdict": grown_v.get(rel),
-                            "flipped": [c["nodeid"] for c in got]}
-            continue
-        before, after = base_v.get(rel), grown_v.get(rel)
+        green_id = f"{rel}::{ROW_BOMB_NAME_GREEN}"
+        class_id = f"{rel}::{ROW_BOMB_NAME_CLASS}"
+        before, after = base_all.get(green_id), grown_all.get(green_id)
+        cls_before, cls_after = (base_all.get(class_id),
+                                 grown_all.get(class_id))
         common = {**steps[const], "base_verdict": before,
-                  "grown_verdict": after}
+                  "grown_verdict": after,
+                  "class_verdict": [cls_before, cls_after]}
         if before is None:
             steps[const] = {
                 **common, "status": ROW_UNMEASURED,
@@ -1040,22 +1242,46 @@ def positive_control_row(tree_root: Path, *, timeout_s: int = 7200,
                            f"({before}): шаг не принял замороженного соседа "
                            f"ещё до всякого роста, и о росте этот контроль не "
                            f"говорит ничего — это НЕ «рост не доходит»")}
-        else:
+        elif after == "PASSED":
             steps[const] = {
                 **common, "status": ROW_NOT_RED,
                 "reason": ("бомба зелена на базовом дереве и НЕ покраснела на "
                            "выросшем: рост до ЭТОГО шага не доходит, и "
                            "«членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ")}
+        elif after not in ("FAILED", "ERROR"):
+            steps[const] = {
+                **common, "status": ROW_UNMEASURED,
+                "reason": (f"вердикт бомбы на выросшем дереве — {after}: ни "
+                           f"«покраснела», ни «зелена» этим не сказано "
+                           f"(исчезновение имени и скип считать покраснением "
+                           f"значило бы зачесть шагу слепоту прибора)")}
+        elif cls_before != "PASSED" or cls_after is None:
+            steps[const] = {
+                **common, "status": ROW_UNMEASURED,
+                "reason": (f"вторая половина бомбы сама НЕ ИЗМЕРЕНА "
+                           f"(база {cls_before}, выросшее {cls_after}): "
+                           f"«покраснела ПО НАСЕЛЕНИЮ» спросить нечем")}
+        elif cls_after != "PASSED":
+            steps[const] = {
+                **common, "status": ROW_UNMEASURED,
+                "reason": (f"бомба покраснела, но отказ шага НЕ ПО НАСЕЛЕНИЮ "
+                           f"(вторая половина {cls_after}): рост дерева этим "
+                           f"НЕ доказан — шагу зачёлся бы чужой отказ")}
+        else:
+            steps[const] = {**common, "status": ROW_RED, "reason": None,
+                            "flipped": [green_id]}
     covered = sorted(c for c, s in steps.items() if s["status"] == ROW_RED)
     return {
         "status": "MEASURED",
         "row": row.get("row"),
         "chain_s": row.get("chain_s"),
         "canary": res.get("canary"),
+        "scenes": scenes,
         "steps": steps,
         "steps_covered": covered,
         "counts": {
             "row": len(row.get("row") or []),
+            "scenes": len(scenes),
             "covered": len(covered),
             "not_red": sum(1 for s in steps.values()
                            if s["status"] == ROW_NOT_RED),
@@ -1147,34 +1373,43 @@ def run_pytest(tree_root: Path, files: list[str], *, timeout_s: int,
 
 def differential(tree_root: Path, files: list[str], *, timeout_s: int,
                  skip_canary: bool = False, runner=None,
-                 canary_fn=None) -> dict:
-    """Два прогона одной поверхности: дерево как есть и дерево, ВЫРОСШЕЕ на один.
+                 canary_fn=None, plant=None, unplant=None,
+                 scenes: Optional[list] = None) -> dict:
+    """Два прогона одной поверхности: дерево как есть и дерево ВЫРОСШЕЕ.
 
     Член класса — тот, у кого МЕНЯЕТСЯ вердикт. Исчезновение имени и переход
     в ``skipped`` считаются сменой вердикта наравне с покраснением.
+
+    **Сцена — ВХОД, а не константа** (ADR-1183). Умолчание не двигается ни
+    байтом: это ОДИН файл :data:`GROWN_REL`, которым объявлен класс. Контроль
+    ряда подаёт свой набор (:func:`row_scene_files`), и набор ПЕЧАТАЕТСЯ: без
+    этого «накрыто 12 из 15» было бы числом без прибора, которым снято.
     """
     tree_root = tree_root.resolve()
     head = {"tree_root": str(tree_root), "files": list(files),
-            "scene": GROWN_REL}
+            "scene": GROWN_REL, "scenes": list(scenes or [GROWN_REL])}
     if not files:
         return {**head, "status": "UNMEASURED",
                 "reason": "поверхность пуста — мерить нечего"}
     run = runner or run_pytest
+    plant = plant or (lambda r: apply_scene(r, "grown"))
+    unplant = unplant or drop_scene
     if not skip_canary:
-        can = (canary_fn or canary)(tree_root, timeout_s=timeout_s)
+        can = (canary_fn or canary)(tree_root, timeout_s=timeout_s,
+                                    plant=plant, unplant=unplant)
         head["canary"] = can
         if can.get("status") != "MEASURED":
             return {**head, "status": "UNMEASURED",
                     "reason": f"канарейка сцены: {can.get('reason')}"}
-    drop_scene(tree_root)
+    unplant(tree_root)
     base, base_tail, base_rc = run(tree_root, files,
                                    timeout_s=timeout_s, label="base")
-    apply_scene(tree_root, "grown")
+    plant(tree_root)
     try:
         grown, grown_tail, grown_rc = run(tree_root, files,
                                           timeout_s=timeout_s, label="grown")
     finally:
-        drop_scene(tree_root)
+        unplant(tree_root)
     names = sorted(set(base) | set(grown))
     changed: list[dict] = []
     for name in names:
@@ -1610,6 +1845,10 @@ def row_half(doc: dict, pcr: dict, *, tree_root: Path) -> dict:
         "row_chain_s": pcr.get("chain_s"),
         "row_canary": {k: v for k, v in (pcr.get("canary") or {}).items()
                        if k in ("base_sites", "grown_sites", "delta")},
+        # Набор сцен, которым снято «накрыто N из M». Без него число
+        # объявлено без прибора, и следующий цикл не узнает, ТЕМ ЖЕ ли
+        # возмущением мерил (ADR-1183).
+        "row_scenes": list(pcr.get("scenes") or []),
     }
 
 
@@ -1667,6 +1906,10 @@ def _print_row_control(pcr: dict) -> None:
     print(f"  цепочка соседей снята за {pcr.get('chain_s')} с; канарейка "
           f"сцены сдвинула население на "
           f"{(pcr.get('canary') or {}).get('delta')}")
+    print(f"  сцен роста: {c.get('scenes')} — число, которым снят вердикт, "
+          f"обязано называть ПРИБОР:")
+    for rel in pcr.get("scenes") or []:
+        print(f"        {rel}")
     for const, st in sorted((pcr.get("steps") or {}).items()):
         if st.get("status") == ROW_RED:
             print(f"  ✅ {const} [{st.get('func')}]")

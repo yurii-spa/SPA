@@ -16,11 +16,17 @@
       "spa_core/tests/test_literal_neighbour_positive_control.py::test_the_bomb_is_green_until_the_tree_grows"
     ],
     "steps_covered": [
+      "UNMEASURED_BOUND_POPULATION",
       "UNMEASURED_DOC_POPULATION",
       "UNMEASURED_FIELD_POPULATION",
+      "UNMEASURED_HANDOVER_POPULATION",
+      "UNMEASURED_KIND_POPULATION",
+      "UNMEASURED_LOOP_POPULATION",
       "UNMEASURED_MEMBER_POPULATION",
+      "UNMEASURED_REACH_POPULATION",
       "UNMEASURED_READER_POPULATION",
       "UNMEASURED_STEP_POPULATION",
+      "UNMEASURED_TAIL_POPULATION",
       "UNMEASURED_WRITER_POPULATION"
     ],
     "row": [
@@ -42,11 +48,14 @@
     ],
     "steps": {
       "UNMEASURED_BOUND_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "bound_name_read_in_this_scope",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_bound.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_DOC_POPULATION": {
         "status": "MEASURED",
@@ -69,25 +78,34 @@
         ]
       },
       "UNMEASURED_HANDOVER_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "splits_handed_to_the_reachability_judge",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_handover.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_KIND_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "accumulator_kind_at_the_binding",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_kind.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_LOOP_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "loop_key_over_a_declared_list",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_loop.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_MEMBER_POPULATION": {
         "status": "MEASURED",
@@ -101,15 +119,18 @@
       },
       "UNMEASURED_OUT_POPULATION": {
         "status": "UNMEASURED",
-        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1312337 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x10b2e50d0>` (SyntaxError) — заморозить его нечем",
+        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1314795 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x17e27ddd0>` (SyntaxError) — заморозить его нечем",
         "func": "the_verdict_form_outside_the_closed_list"
       },
       "UNMEASURED_REACH_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "split_reachability_at_the_writer",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_reach.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_READER_POPULATION": {
         "status": "MEASURED",
@@ -130,7 +151,7 @@
       },
       "UNMEASURED_ROAD_POPULATION": {
         "status": "UNMEASURED",
-        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1321896 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x10db42810>` (SyntaxError) — заморозить его нечем",
+        "reason": "сосед `_verdict_population(root)` не выражается литералом: его repr (1312890 симв.) несёт НЕ ДАННЫЕ, а живой объект — первый нелитеральный кусок `<ast.IfExp object at 0x165d71010>` (SyntaxError) — заморозить его нечем",
         "func": "the_other_road_of_a_named_class"
       },
       "UNMEASURED_STEP_POPULATION": {
@@ -144,11 +165,14 @@
         ]
       },
       "UNMEASURED_TAIL_POPULATION": {
-        "status": "NOT_SATISFIED",
+        "status": "MEASURED",
         "func": "defensive_tail_binding",
-        "reason": "бомба зелена на базовом дереве и НЕ покраснела на выросшем: рост до ЭТОГО шага не доходит, и «членов 0» о нём есть НЕ ИЗМЕРЕНО, а не ответ",
+        "reason": null,
         "base_verdict": "PASSED",
-        "grown_verdict": "PASSED"
+        "grown_verdict": "FAILED",
+        "flipped": [
+          "spa_core/tests/test_literal_neighbour_row_tail.py::test_the_row_bomb_is_green_until_the_tree_grows"
+        ]
       },
       "UNMEASURED_WRITER_POPULATION": {
         "status": "MEASURED",
@@ -161,14 +185,21 @@
         ]
       }
     },
-    "row_measured_at": "2026-12-04T03:51:36Z",
-    "row_tree_root": "/private/tmp/spa_c1335fin",
-    "row_chain_s": 210.9,
+    "row_measured_at": "2026-12-04T06:36:40Z",
+    "row_tree_root": "/private/tmp/spa_c1336row",
+    "row_chain_s": 196.9,
     "row_canary": {
       "base_sites": 328,
-      "grown_sites": 329,
-      "delta": 1
-    }
+      "grown_sites": 333,
+      "delta": 5
+    },
+    "row_scenes": [
+      "spa_core/monitoring/_literal_neighbour_grown_scene.py",
+      "spa_core/monitoring/_literal_neighbour_grown_scene_bound.py",
+      "spa_core/monitoring/_literal_neighbour_grown_scene_kind.py",
+      "spa_core/monitoring/_literal_neighbour_grown_scene_loop.py",
+      "spa_core/monitoring/_literal_neighbour_grown_scene_tail.py"
+    ]
   },
   "surface_files": [
     "spa_core/tests/test_counter_field_step.py",

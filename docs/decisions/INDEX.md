@@ -311,6 +311,7 @@
 | ADR-1180 | ADR-1180 — предмет ADR-1179 ПОЧИНЕН ЦЕЛИКОМ (5 → 0): семь приборов печатают свой ОХВАТ, и замер нашёл ещё двух дефектов, которых чтением не видно | Accepted | [ADR-1180](ADR-1180-coverage-is-printed-by-the-six-named-probers.md) |
 | ADR-1181 | ADR-1181 — запись решения CIO НАЗЫВАЕТ рыночное условие дня: писатель наблюдения (§50), аддитивно и ВПЕРЁД, три исхода | Accepted | [ADR-1181](ADR-1181-decision-record-names-the-market-condition.md) |
 | ADR-1182 | ADR-1182 — положительный контроль накрывает КАЖДЫЙ шаг ряда `UNMEASURED_*_POPULATION`: 0 → 6 из 15, перечень шагов у ПРОИЗВОДИТЕЛЯ, «не была зелёной» ≠ «рост не доходит» | Accepted | [ADR-1182](ADR-1182-positive-control-covers-every-step-of-the-row.md) |
+| ADR-1183 | ADR-1183 — сцена роста есть НАБОР (у шага СВОЯ сцена, форма у ЕГО материала): ряд накрыт 12 из 15, «рост не доходит» 0, и «покраснела» ≠ «покраснела ПО НАСЕЛЕНИЮ» | Accepted | [ADR-1183](ADR-1183-the-growth-scene-is-a-set-and-reddening-names-the-population.md) |
 
 ## Соглашения
 
