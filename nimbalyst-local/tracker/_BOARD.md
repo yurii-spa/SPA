@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-05T04:37:42Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T09:32:51Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (461493879) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (26619d56e) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1760** · ждёт владельца: **21** · занято сессиями: **14**.
+> Всего карточек: **1762** · ждёт владельца: **21** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -462,7 +462,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1045)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1047)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1196,6 +1196,7 @@
 - Измерить население класса «имя-данные, дошедшее до диска» за ОБЪЕКТОМ и за бюджетом хопов  ·  `inbox-izmerit-naselenie-klassa-imya-dannye-dos.md` · 2026-11-25
 - Измерить население класса «измеренный ноль печатается как пустота» за пределами утренней сводки  ·  `inbox-izmerit-naselenie-klassa-izmerennyi-nol.md` · 2026-11-25
 - Измерить население класса «карточка-тетрадь»: долю хроники, а не вес  ·  `inbox-izmerit-naselenie-klassa-kartochka-tetra.md` · 2026-11-19
+- Измерить население класса «мера объявляет принадлежность по НАЛИЧИЮ ТЕКСТА»  ·  `inbox-izmerit-naselenie-klassa-mera-obyavlyaet.md` · 2026-12-05
 - Измерить население класса «мера спрашивает СОСТОЯНИЕ и не спрашивает СПОСОБНОСТЬ» (за пределами ключа GitHub)  ·  `inbox-izmerit-naselenie-klassa-mera-sprashivae.md` · 2026-11-27
 - Измерить население класса «обязательный шаг, чей вердикт до сессии не доходит»  ·  `inbox-izmerit-naselenie-klassa-obyazatelnyi-sh.md` · 2026-11-29
 - Измерить население класса «печать называет меньше, чем замер содержит»  ·  `inbox-izmerit-naselenie-klassa-pechat-nazyvaet.md` · 2026-11-15
@@ -1452,6 +1453,7 @@
 - Ступень переписи зовётся, артефакт не рождается, и бегун об этом молчит (unobserved_leg_remedy_class)  ·  `inbox-stupen-perepisi-zovetsya-artefakt-ne-roz.md` · 2026-09-14
 - Сверка формата манифеста красна на чистом origin/main: диск 2 пробела, канонический сериализатор 1  ·  `inbox-sverka-formata-manifesta-krasna-na-chist.md` · 2026-10-10
 - Сверка ответа владельца берёт в популяцию МЁРТВЫЕ worktree — отказ навсегда и не сказано, что расходятся живое и труп  ·  `inbox-sverka-otveta-vladeltsa-schitaet-mertvye-derevya.md` · 2026-09-01
+- Сводка §49 спрашивает поверхность владельца у дерева, которое её не несёт  ·  `inbox-svodka-49-sprashivaet-poverhnost-vladelt.md` · 2026-12-05
 - Сводка §50 CIO судит ПРОД-дерево, у которого docs/ не бывает — четыре критерия переворачиваются  ·  `inbox-svodka-50-cio-sudit-prod-derevo-u-kotoro.md` · 2026-11-30
 - Свой signal.py затеняет стандартный: у 30 приборов каталога monitoring недостижим путь отказа по сроку  ·  `inbox-svoi-signal-py-zatenyaet-standartnyi-u-3.md` · 2026-09-19
 - T1-протокол sky_susds не может получить деньги ничем: ADR-065 поднял его в первый тир, а адаптера у него нет (G1)  ·  `inbox-t1-protokol-sky-susds-ne-mozhet-poluchit.md` · 2026-09-08

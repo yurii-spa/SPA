@@ -83,9 +83,12 @@
 from __future__ import annotations
 
 import argparse
+import ast
+import io
 import json
 import re
 import sys
+import tokenize
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -135,6 +138,47 @@ SURFACE_DIRS = ("landing/src", "spa_core/telegram", "scripts", "docs")
 #: прод-дерево без `landing/src/pages/admin/portfolio-summary.astro` давало
 #: «читателей 0» рядом с двумя упоминаниями в `docs/` и выглядело находкой).
 CODE_SURFACE_DIRS = ("landing/src", "spa_core/telegram", "scripts")
+
+#: ⚠️ Поправка #1346 (ADR-1191): принадлежность к населению оси решалась
+#: НАЛИЧИЕМ ТЕКСТА (`endpoint in text`), и это тот же класс, что ADR-1188 —
+#: «вопрос, заданный ТЕКСТУ, не есть вопрос о МИРЕ». Различие, ради которого
+#: `docs/` вынесен из перечня выше, восстанавливалось ОДНИМ УПОМИНАНИЕМ пути в
+#: ДОКСТРИНГЕ кодового каталога: `spa_core/telegram/reports/daily.py` назвал
+#: `/api/live/books/brief` прозой (#1299, ADR-1153), и прод-дерево — у которого
+#: `landing/` НЕ синхронизируется вовсе (ADR-152) — стало отвечать
+#: «читателей не найдено» вместо «в ЭТОМ дереве поверхностей нет».
+#: Дифференциал 05.12 на живом прод-дереве, сцена без `landing/src`:
+#:
+#:   с докстрингом  → measured=True,  callers=[], code_population=[daily.py]
+#:   без него       → measured=False, причина НАЗЫВАЕТ дерево и ADR-152
+#:
+#: Ошибка шла в ОПАСНУЮ сторону: §49 `Owner visibility` читался «НЕ ИЗМЕРЕНО,
+#: адресат NONE», то есть ДОЛГОМ АГЕНТА, тогда как сам критерий в дереве,
+#: несущем поверхность, ВЫПОЛНЕН (12 предметов из 12 полем, потеряно 0).
+#: Поэтому население оси спрашивается у КОДА, а не у разговора: см.
+#: `endpoint_in_code`.
+
+#: Суффиксы, у которых проза — ВСЁ содержимое. Документ зовёт ничего не может;
+#: держать его в населении значило бы объявить дерево «несущим поверхность» по
+#: факту того, что о поверхности в нём написали.
+PROSE_ONLY_SUFFIXES = (".md",)
+
+#: Суффиксы, разбираемые питоновскими дверьми (`ast` + `tokenize`): докстринг и
+#: аргумент вызова — ОБА строковые литералы, и типом токена они не различаются.
+#: Различает их только то, стоит ли литерал ОТДЕЛЬНЫМ выражением.
+PYTHON_SUFFIXES = (".py",)
+
+#: ⚠️ Чистка комментариев разметки живёт ЗДЕСЬ, а не ввозится из
+#: `scripts/snapshot_view_field_demand.py`, и это ИЗМЕРЕННЫЙ выбор, а не
+#: небрежность. Первая редакция ADR-1191 дверь ввозила — «одна копия, один
+#: вопрос», — и прогон 61 сторожа показал цену: **17 падений** в
+#: `test_owner_visibility_census.py` и `test_owner_visibility_probe.py`. Их
+#: сцены — законные минимальные контуры БЕЗ каталога `scripts/`, поэтому дверь
+#: не ввозилась, ось честно уходила в НЕ ИЗМЕРЕНО, и §49 терял критерий из-за
+#: отсутствия ЧУЖОГО СКРИПТА. Ядровая мера, слепнущая от этого, — отказ хуже
+#: дубля. Вопросы к тому же РАЗНЫЕ: та дверь СОХРАНЯЕТ ДЛИНУ текста, потому что
+#: её хозяину нужны смещения обращений; здесь нужен ответ «есть ли вхождение вне
+#: прозы», и длина не нужна вовсе.
 
 #: Прибор не может найти СЕБЯ, потому что живёт ВНЕ населения оси: ни
 #: `spa_core/monitoring/`, ни `spa_core/tests/` в `SURFACE_DIRS` не входят.
@@ -348,6 +392,135 @@ def score_subject(subject: str, journal_key: str, owner_words: str, kind: str,
 
 # ──────────────────────────── ось поверхностей ───────────────────────────────
 
+def _line_starts(text: str) -> List[int]:
+    """Смещение начала каждой строки — чтобы перевести (lineno, col) в индекс."""
+    starts = [0]
+    for idx, ch in enumerate(text):
+        if ch == "\n":
+            starts.append(idx + 1)
+    return starts
+
+
+def _blank(text: str, spans: List[Tuple[int, int]]) -> str:
+    """Забелить отрезки, СОХРАНИВ длину: смещения остаются сопоставимы."""
+    out = list(text)
+    for start, end in spans:
+        for idx in range(max(0, start), min(len(out), end)):
+            if out[idx] != "\n":
+                out[idx] = " "
+    return "".join(out)
+
+
+def _python_prose_spans(text: str) -> Tuple[Optional[List[Tuple[int, int]]], str]:
+    """Отрезки ПРОЗЫ питоновского файла: комментарии и докстринги.
+
+    Докстринг здесь — не «первая строка функции», а **строковый литерал,
+    стоящий ОТДЕЛЬНЫМ выражением** (`ast.Expr` над `ast.Constant`). Такое
+    определение покрывает и шапку модуля, и шапку класса, и шапку функции, и
+    «абзац посреди файла» — все формы, в которых путь способен лежать как
+    разговор. Литерал-АРГУМЕНТ под него не попадает, и это весь предмет: типом
+    токена `"…"` в докстринге и `"…"` в `jget("…")` неразличимы.
+
+    Третий исход назван: файл не разобрался ⇒ `(None, причина)`. Подставить
+    здесь «проза» значило бы потерять настоящую поверхность, а «код» —
+    восстановить аварию #1346; оба ответа были бы выдумкой (инв. #17).
+    """
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError) as exc:
+        return None, f"питоновский разбор не состоялся: {type(exc).__name__}: {exc}"
+    starts = _line_starts(text)
+
+    def _at(lineno: int, col: int) -> int:
+        if lineno - 1 >= len(starts):
+            raise IndexError(f"строки {lineno} в файле нет")
+        return starts[lineno - 1] + col
+
+    spans: List[Tuple[int, int]] = []
+    try:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Expr):
+                continue
+            value = node.value
+            if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+                continue
+            if value.end_lineno is None or value.end_col_offset is None:
+                continue
+            spans.append((_at(value.lineno, value.col_offset),
+                          _at(value.end_lineno, value.end_col_offset)))
+    except IndexError as exc:
+        return None, f"разметка докстрингов не легла на текст: {exc}"
+
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type != tokenize.COMMENT:
+                continue
+            spans.append((_at(tok.start[0], tok.start[1]),
+                          _at(tok.end[0], tok.end[1])))
+    except (tokenize.TokenError, SyntaxError, IndentationError, IndexError) as exc:
+        return None, f"разбор комментариев не состоялся: {type(exc).__name__}: {exc}"
+    return spans, ""
+
+
+#: Формы комментария, в которых путь способен лежать разговором у разметки и у
+#: скриптов страницы. Шапка `.astro`/`.html` умеет быть любой из трёх.
+_PROSE_COMMENTS = (
+    re.compile(r"<!--.*?-->", re.DOTALL),   # разметка
+    re.compile(r"/\*.*?\*/", re.DOTALL),    # блочный
+    re.compile(r"//[^\n]*"),                # строчный
+)
+
+
+def _without_markup_prose(text: str) -> str:
+    """Текст без комментариев разметки и скрипта.
+
+    Строковые литералы НЕ разбираются, поэтому `//` внутри адреса
+    (`https://…`) эта чистка съедает вместе с остатком строки. Ошибка идёт в
+    сторону «не население», и одна она была бы опасна — её закрывает
+    отдельное утверждение в `measure_surfaces`: **ЗОВУЩИЙ файл населением
+    является всегда**, что бы ни сказала чистка.
+    """
+    for pattern in _PROSE_COMMENTS:
+        text = pattern.sub(" ", text)
+    return text
+
+
+def endpoint_in_code(rel: str, text: str, endpoint: str) -> Tuple[Optional[bool], str]:
+    """Стоит ли путь эндпоинта в КОДЕ этого файла, а не в его ПРОЗЕ.
+
+    Это дверь НАСЕЛЕНИЯ оси поверхностей, и спрашивает она о МИРЕ, а не о
+    тексте (ADR-1191, класс ADR-1188). Три исхода различимы (инв. #17):
+
+    * ``True``  — есть вхождение вне комментариев и вне докстрингов: файл
+      СПОСОБЕН быть местом зова, значит дерево поверхность несёт;
+    * ``False`` — все вхождения прозаические: это упоминание, и населением оси
+      файл не делает — ровно та причина, по которой `docs/` вынесен из
+      `CODE_SURFACE_DIRS`;
+    * ``None``  — вопрос НЕ РАЗОБРАН, с названной причиной.
+
+    Сам ЗОВ эта дверь не судит: читателя по-прежнему решает
+    `_call_argument_pattern`. Замер #1346 на живой поверхности
+    (`portfolio-summary.astro`, путь встречается дважды — шапка-комментарий и
+    настоящий `jget('…')`) показал, что форма аргумента к комментарию шапки не
+    прилипает; ось зова поэтому не тронута ни байтом.
+
+    Дерева дверь не спрашивает ВОВСЕ: судятся переданные байты и суффикс имени.
+    Это тоже поправка первой редакции — пока дверь ввозилась из `scripts/`,
+    ответ зависел от дерева, которого вопрос не касается.
+    """
+    if endpoint not in text:
+        return False, "пути в файле нет"
+    suffix = Path(rel).suffix.lower()
+    if suffix in PROSE_ONLY_SUFFIXES:
+        return False, f"{suffix} — проза по построению: документ зова не несёт"
+    if suffix in PYTHON_SUFFIXES:
+        spans, why = _python_prose_spans(text)
+        if spans is None:
+            return None, why
+        return (endpoint in _blank(text, spans)), ""
+    return (endpoint in _without_markup_prose(text)), ""
+
+
 def _call_argument_pattern(endpoint: str) -> "re.Pattern[str]":
     """Путь эндпоинта как АРГУМЕНТ вызова, а не просто как текст в файле."""
     return re.compile(r"""[A-Za-z_$][\w$.]*\s*\(\s*['"]"""
@@ -376,6 +549,9 @@ def measure_surfaces(repo_root: Optional[Path],
     mentions: List[str] = []
     code_population: List[str] = []
     unread: Dict[str, str] = {}
+    #: Третий исход двери НАСЕЛЕНИЯ: файл путь несёт, а код он это или проза —
+    #: НЕ РАЗОБРАНО. Нулём это не считается и за «проза» не выдаётся.
+    population_unmeasured: Dict[str, str] = {}
     for rel_dir in SURFACE_DIRS:
         base = repo_root / rel_dir
         if not base.is_dir():
@@ -397,12 +573,43 @@ def measure_surfaces(repo_root: Optional[Path],
                 continue
             if endpoint not in text:
                 continue
+            calls = bool(pattern.search(text))
             if rel_dir in CODE_SURFACE_DIRS:
-                code_population.append(rel)
-            if pattern.search(text):
+                #: Населением оси файл делает путь, стоящий в КОДЕ. Наличие
+                #: текста им не является: один докстринг закрывал третий исход
+                #: целиком (ADR-1191).
+                #:
+                #: ЗОВУЩИЙ файл — население ВСЕГДА и без вопросов. Иначе две оси
+                #: расходятся: чистка комментариев строковых литералов не
+                #: разбирает, и `//` внутри адреса увело бы настоящего читателя
+                #: из населения — то есть «поверхности в дереве нет» было бы
+                #: сказано о дереве, которое её НЕСЁТ И ЗОВЁТ.
+                if calls:
+                    code_population.append(rel)
+                else:
+                    in_code, why = endpoint_in_code(rel, text, endpoint)
+                    if in_code is None:
+                        population_unmeasured[rel] = why
+                    elif in_code:
+                        code_population.append(rel)
+            if calls:
                 callers.append(rel)
             else:
                 mentions.append(rel)
+    if population_unmeasured and not code_population:
+        #: fail-CLOSED: сказать «в дереве поверхностей нет» нельзя, пока
+        #: остаётся файл, о котором вопрос НЕ РАЗОБРАН. Два исхода здесь
+        #: сходятся, и подставить любой из них значило бы выдумать ответ.
+        return {"measured": False,
+                "reason": (f"населения у оси не названо, и у "
+                           f"{len(population_unmeasured)} файл(ов) вопрос «код "
+                           f"или проза» НЕ РАЗОБРАН: "
+                           + "; ".join(f"{rel}: {why}" for rel, why
+                                       in sorted(population_unmeasured.items())[:4])
+                           + " — «в ЭТОМ дереве поверхностей нет» отсюда не выводится"),
+                "endpoint": endpoint, "callers": [], "mentions_only": mentions,
+                "code_population": [], "files_unread": unread,
+                "population_unmeasured": population_unmeasured}
     if not code_population:
         #: Населения у оси НЕТ ВОВСЕ: ни один файл поверхностных каталогов даже не
         #: упоминает эндпоинт. Это НЕ «страница перестала звать выдачу» — это
@@ -412,17 +619,24 @@ def measure_surfaces(repo_root: Optional[Path],
         #: дерева, которое поверхность несёт.
         return {"measured": False,
                 "reason": (f"ни один файл кодовых каталогов "
-                           f"{', '.join(CODE_SURFACE_DIRS)} даже не упоминает "
-                           f"{endpoint} — населения у оси нет вовсе: в ЭТОМ дереве "
-                           f"поверхностей владельца нет, и это НЕ «страница "
-                           f"перестала звать выдачу». Мерить надо из дерева, "
-                           f"которое поверхность несёт: `landing/` в прод-дерево не "
-                           f"синхронизируется (ADR-152)"),
+                           f"{', '.join(CODE_SURFACE_DIRS)} не несёт {endpoint} "
+                           f"В КОДЕ"
+                           + (f" (прозаических упоминаний: {len(mentions)} — "
+                              f"{', '.join(sorted(mentions)[:3])}; разговор "
+                              f"населением оси не делает, ADR-1191)"
+                              if mentions else " и ни одного упоминания")
+                           + " — населения у оси нет вовсе: в ЭТОМ дереве "
+                           "поверхностей владельца нет, и это НЕ «страница "
+                           "перестала звать выдачу». Мерить надо из дерева, "
+                           "которое поверхность несёт: `landing/` в прод-дерево не "
+                           "синхронизируется (ADR-152)"),
                 "endpoint": endpoint, "callers": [], "mentions_only": mentions,
-                "code_population": [], "files_unread": unread}
+                "code_population": [], "files_unread": unread,
+                "population_unmeasured": population_unmeasured}
     return {"measured": True, "reason": None, "endpoint": endpoint,
             "callers": callers, "mentions_only": mentions,
-            "code_population": code_population, "files_unread": unread}
+            "code_population": code_population, "files_unread": unread,
+            "population_unmeasured": population_unmeasured}
 
 
 def _field_read_pattern(name: str) -> "re.Pattern[str]":
@@ -701,6 +915,15 @@ def format_report(report: Dict[str, Any], limit: int = 12) -> List[str]:
             lines.append(f"[ДОХОДИТ] {book}: "
                          + ", ".join(sorted(data["delivered_as_field"])))
     surfaces = observed(report, "surfaces", kind=dict) or {}
+    #: Третий исход двери НАСЕЛЕНИЯ печатается В ОБЕИХ ветках: число отсутствия,
+    #: которое публикуется и не читается никем, до вердикта не доезжает — свой
+    #: же класс, названный шагом 0-офис на этом самом файле.
+    blind_pop = surfaces.get("population_unmeasured") or {}
+    if blind_pop:
+        lines.append(
+            f"[НАСЕЛЕНИЕ ОСИ] НЕ РАЗОБРАНО {len(blind_pop)} файл(ов) — «код или "
+            f"проза» не измерено, и это НЕ ноль: "
+            + "; ".join(f"{rel}: {why}" for rel, why in sorted(blind_pop.items())))
     if not surfaces.get("measured"):
         lines.append(f"[ПОВЕРХНОСТИ] НЕ ИЗМЕРЕНО — {surfaces.get('reason')}")
     else:
