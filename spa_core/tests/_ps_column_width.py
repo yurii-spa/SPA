@@ -280,6 +280,33 @@ def _policy() -> dict:
     return json.loads((_ROOT / "architecture" / "resource_policy.json").read_text("utf-8"))
 
 
+def _d5_comm_column(text: str) -> str:
+    """Колонка `comm` ТОЙ ЖЕ сцены: исполняемый файл каждой строки — её argv[0].
+
+    Вывод, а не подстановка: у настоящего субъекта argv[0] и ЕСТЬ путь к программе, у
+    чужой головы — путь к её оболочке. Формат двери — `pid ppid rss nice etime command…`,
+    поэтому программа стои́т ПЯТЫМ токеном, а не первым (у двери D7 формат другой, и
+    собственный читатель колонки у неё поэтому свой).
+
+    Сцена обязана отвечать на ОБА вопроса двери об ОДНОМ мире (урок цикла #1343): отдай
+    текст argv и на вопрос о `comm` — и в колонку программы попадёт вся командная строка,
+    исполняемого файла с таким именем нет ни в одной сцене, класс каждой строки выйдет
+    НЕ ИЗМЕРЕННЫМ на ЛЮБОМ субъекте, и дверь прочитается как «сцена до опознания не
+    доходит» вместо «не член».
+    """
+    lines = []
+    for line in text.split("\n"):
+        if not line.strip():
+            lines.append(line)
+            continue
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            lines.append(line)
+            continue
+        lines.append(f"{parts[0]} {parts[5].split()[0]}")
+    return "\n".join(lines)
+
+
 def _d5_verdict(text: str):
     """Вердикт двери — КТО расходный и кто критический, а не «первые 15 по памяти».
 
@@ -287,9 +314,14 @@ def _d5_verdict(text: str):
     спрашивать «изменилась ли голова списка», тогда как действует (`protect`) дверь
     именно по `disposable`. Первая редакция прибора сравнивала `top` и ответила
     «не переворачивается» там, где переворачивались четыре строки из 753.
+
+    С ADR-1190 дверь спрашивает систему ДВАЖДЫ: `pid=,ppid=,rss=,nice=,etime=,command=`
+    (текст argv — его и двигает перестановка) и `pid=,comm=` (ядро называет программу).
     """
     from spa_core.monitoring import resource_guard as rg
-    rep = rg.measure_processes(_policy(), run=lambda cmd: (None if cmd[0] != "ps" else text))
+    rep = rg.measure_processes(_policy(), run=lambda cmd: (
+        None if cmd[0] != "ps" else
+        (_d5_comm_column(text) if "pid=,comm=" in tuple(cmd) else text)))
     if rep.get("state") != rg.OK:
         return (rep.get("state"),)
     return (frozenset(r["pid"] for r in rep.get("disposable") or []),
@@ -602,6 +634,18 @@ DOORS: tuple[Door, ...] = (
         frozen_from="настоящая строка прогона pytest рядом с системной; образцы класса "
                     "DISPOSABLE (`python -m pytest`) стоят за пятью колонками формата",
         live=_live_table(["ps", "-axo", "pid=,ppid=,rss=,nice=,etime=,command="]),
+        stable_why="с ADR-1190 образец класса ищется не по всей командной строке, а по ТОМУ "
+                   "её куску, который принадлежит самому процессу: программу называет ЯДРО "
+                   "(`ps -eo pid=,comm=`) и ею замещается голова строки, а несомое "
+                   "отбрасывается — всё за разделителем `--` и всё за флагом текста "
+                   "программы у интерпретатора. Чужая оболочка, ЦИТИРУЮЩАЯ предписанный "
+                   "прогон, остаётся zsh и расходной не становится. Живой дифференциал "
+                   "05.12 на одной и той же таблице (727 строк): расходных 19 против 16, "
+                   "ушли ТРИ — pid 94597, сторож таймаута самого цикла "
+                   "(`com.spa.orchestrator`), признанный расходным по `claude -p ` на "
+                   "колонке 380 за разделителем `--` и по `/private/tmp/spa_` на колонке "
+                   "2205 ВНУТРИ промпта, плюс две оболочки `/bin/zsh -c` самой сессии, "
+                   "цитирующие свои же вызовы; пришедших НОЛЬ",
     ),
     Door(
         path="spa_core/monitoring/resource_guard.py",

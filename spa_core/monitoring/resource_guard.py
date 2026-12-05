@@ -173,17 +173,115 @@ def launchd_pids(*, run: Callable = _run) -> dict[int, str]:
     return pids
 
 
-def classify(cmd: str, label: Optional[str], policy: dict) -> str:
+#: Класс процесса, про который ЯДРО не сказало, какую программу он исполняет. Отдельное
+#: значение, а не «UNCLASSIFIED»: «не измерено» и «измерено и не расходный» — разные
+#: наблюдения (инв. #17), и действие (`protect`) не применяется ни к одному из них.
+NOT_CLASSIFIED = "NOT_MEASURED"
+
+#: Программы, у которых АРГУМЕНТ бывает ТЕКСТОМ ПРОГРАММЫ, а не предметом самого процесса.
+#: Имя берётся у ЯДРА (`ps -eo pid=,comm=`), а не у argv[0]: `argv[0]` процесс вправе
+#: написать себе любой (`exec -a`), и именно поэтому список имён сам по себе дверью не был бы.
+#: Список живёт КОНСТАНТОЙ, а не в `architecture/resource_policy.json`: это утверждение о
+#: МИРЕ («у `sh -c` следующий аргумент — программа»), а не настройка политики.
+_INTERPRETER_RE = re.compile(r"^(?:python[0-9.]*|perl|ruby|t?csh|sh|bash|zsh|dash|ksh|fish|osascript)$")
+
+#: Флаг, чей АРГУМЕНТ есть текст программы: `-c`, `--command`, и короткие сборки оболочек
+#: (`-ic`, `-lc`). Проверяется ТОЛЬКО у программ выше: у `grep -c` та же буква значит «счёт».
+_PROGRAM_TEXT_FLAG_RE = re.compile(r"^(?:-[A-Za-z]*c|--command)$")
+
+#: Объявленный разделитель «дальше — ЧУЖАЯ команда». Всё за ним — предмет того процесса,
+#: которого этот ещё только запустит, а не его собственный.
+NESTED_SEPARATOR = "--"
+
+
+def _head_claim_agrees(head: str, program: str) -> bool:
+    """Согласны ли притязание argv[0] и ответ ядра об исполняемом файле.
+
+    Сверяется КОРОТКОЕ имя, и допускается усечение: на Linux ``ps -eo comm=`` отдаёт
+    базовое имя, обрезанное до 15 знаков, тогда как argv[0] несёт полный путь. Поэтому
+    согласием считается совпадение имён ЛИБО то, что одно есть начало другого — иначе
+    починка на раннере CI молча разжаловала бы каждый процесс, чьё имя длиннее предела
+    ядра. Расхождение БЕЗ такого родства и есть подделка головы (`exec -a`).
+    """
+    a, b = Path(head).name, Path(program).name
+    return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+
+def own_argv(cmd: str, program: Optional[str]) -> Optional[str]:
+    """Текст, принадлежащий ЭТОМУ процессу, а не тот, который он лишь НЕСЁТ (ADR-1190).
+
+    Образцы класса DISPOSABLE — утверждения о том, какую ПРОГРАММУ процесс исполняет
+    (`python -m pytest`, `claude -p`, `node … .mjs`, запуск из одноразового дерева). Прежде
+    они искались по ВСЕЙ командной строке, то есть и в данных, которые процесс передаёт
+    дальше, — и это ровно третья форма класса ADR-1188 «вопрос, заданный ТЕКСТУ, не есть
+    вопрос о МИРЕ». Живой замер 2026-12-05 на рабочем Маке (`ps -ww -axo pid=,command=`):
+
+    * pid 94597 — `python3 scripts/claude_run_with_timeout.py … -- …/claude -p <промпт>`,
+      ярлык `com.spa.orchestrator` (IMPORTANT, «планировщик расходным не является»). Признан
+      DISPOSABLE ДВАЖДЫ и оба раза по ЧУЖОМУ тексту: `claude -p ` на колонке 380 (это команда,
+      которую процесс ещё только запустит, за разделителем `--`) и `/private/tmp/spa_` на
+      колонке 2205 (путь из отчёта шага 0a ВНУТРИ промпта). Под давлением памяти `protect`
+      снизил бы приоритет сторожу таймаута самого цикла — ровно тогда, когда он нужен;
+    * pid 94598 — `…/claude -p <промпт>`: `claude -p ` на колонке 33, то есть У СВОЕЙ ГОЛОВЫ.
+      Это настоящий headless-прогон, и расходным он остаётся.
+
+    Две двери, и ни одна не задана тексту argv:
+
+    1. **программу называет ЯДРО** (`program` ← `ps -eo pid=,comm=`), и голова строки
+       ЗАМЕЩАЕТСЯ его ответом РОВНО ТОГДА, когда ядро её опровергает: `exec -a python3
+       /bin/zsh …` остаётся zsh, сколько бы ни писал о себе иное. Когда ядро голову
+       подтверждает, её текст остаётся ПОЛНЫМ — см. `_head_claim_agrees`;
+    2. **несомое отбрасывается** — всё за разделителем ``--`` и всё за флагом текста
+       программы у программы-интерпретатора (``zsh -c echo <команда>``).
+
+    ``None`` — программу ядро не назвало ⇒ класс НЕ ИЗМЕРЕН (инв. #17), а не «не расходный».
+
+    Хвостовой пробел дописывается намеренно: образцы (`/pytest `, `claude -p `) писались
+    против строки, у которой команда ПРОДОЛЖАЕТСЯ, а своя часть argv кончается там, где
+    начинается несомое. Без него починка МОЛЧА разжаловала бы настоящих расходных.
+    """
+    if program is None:
+        return None
+    toks = cmd.split()
+    if not toks:
+        return None
+    if not _head_claim_agrees(toks[0], program):
+        # Голова ЛЖЁТ (`exec -a`): подставляем ответ ядра, чтобы ни один образец не нашёлся
+        # во лжи. Когда голова и ядро согласны, текст головы остаётся ПОЛНЫМ — на Linux
+        # `comm` отдаёт усечённое до 15 знаков КОРОТКОЕ имя, и замена им стёрла бы путь,
+        # по которому образец `/pytest ` только и опознаётся.
+        toks[0] = program
+    interpreter = bool(_INTERPRETER_RE.match(Path(program).name))
+    own = [toks[0]]
+    for tok in toks[1:]:
+        if tok == NESTED_SEPARATOR:
+            break
+        own.append(tok)
+        if interpreter and _PROGRAM_TEXT_FLAG_RE.match(tok):
+            break
+    return " ".join(own) + " "
+
+
+def classify(cmd: str, label: Optional[str], policy: dict, program: Optional[str]) -> str:
     """CRITICAL job (and everything it runs) > DISPOSABLE work pattern > IMPORTANT job > UNCLASSIFIED.
 
     A disposable child of an IMPORTANT scheduler stays disposable: the orchestrator job itself must
     keep running, the pytest shard it spawned may be slowed. A CRITICAL job's children are critical
-    (the hy_cycle wrapper's python IS the paper book writer)."""
+    (the hy_cycle wrapper's python IS the paper book writer).
+
+    ``program`` — исполняемый файл, НАЗВАННЫЙ ЯДРОМ (ADR-1190); у него нет умолчания
+    намеренно: забывший его зов обязан упасть громко, а не вернуться к опознанию подстрокой.
+    ``None`` ⇒ ``NOT_MEASURED``: ярлык IMPORTANT тут не подставляется, потому что исключить
+    DISPOSABLE нечем, а выдать догадку за измерение — тот же дефект с другой стороны.
+    Ярлык CRITICAL спрашивается ДО программы: он не свойство текста и не зависит от ядра."""
     pc = policy["process_classes"]
     if label and label in pc["CRITICAL"]["labels"]:
         return "CRITICAL"
+    own = own_argv(cmd, program)
+    if own is None:
+        return NOT_CLASSIFIED
     for pat in pc["DISPOSABLE"]["command_patterns"]:
-        if re.search(pat, cmd):
+        if re.search(pat, own):
             return "DISPOSABLE"
     if label and label in pc["IMPORTANT"]["labels"]:
         return "IMPORTANT"
@@ -209,6 +307,27 @@ def redact_cmd(cmd: str) -> str:
     return _SECRET_BLOB.sub("<redacted>", cmd)
 
 
+def _program_by_pid(*, run: Callable = _run) -> Optional[dict[int, str]]:
+    """``{pid: исполняемый файл}`` со слов ЯДРА (ADR-1190).
+
+    ``comm`` приходит из структуры процесса, а не из его argv: ``argv[0]`` процесс вправе
+    написать себе любой (``exec -a``), и опознание по нему было бы тем же вопросом к тексту.
+    ``None`` — систему спросить не удалось (третий исход, инв. #17). Строка, у которой
+    колонка не отделяется, в снимок не попадает: для её номера это обернётся «класс НЕ
+    ИЗМЕРЕН» с названной причиной, а не молчаливым зачислением в «не расходные».
+    """
+    out = run(["ps", "-eo", "pid=,comm="])
+    if out is None:
+        return None
+    programs: dict[int, str] = {}
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) < 2 or not parts[0].isdigit():
+            continue
+        programs[int(parts[0])] = parts[1].strip()
+    return programs
+
+
 def measure_processes(policy: dict, *, run: Callable = _run, top: int = 15) -> dict:
     # `-ww`: предмет ADR-1032. Перед командой стоя́т пять колонок (≈34 знака), поэтому
     # образцы класса DISPOSABLE (`python[0-9.]* -m pytest`, `/private/tmp/spa_`) падают
@@ -226,6 +345,18 @@ def measure_processes(policy: dict, *, run: Callable = _run, top: int = 15) -> d
         rows.append({"pid": int(parts[0]), "ppid": int(parts[1]), "rss_mb": round(int(parts[2]) / 1024, 1),
                      "nice": int(parts[3]) if parts[3].lstrip("-").isdigit() else None,
                      "etime": parts[4], "cmd": redact_cmd(parts[5])[:240], "_raw": parts[5]})
+    # ВТОРОЕ наблюдение (ADR-1190): ЯДРО называет исполняемый файл каждого процесса.
+    # Формат передаётся ЛИТЕРАЛОМ, а не собирается из куска: перепись поверхности
+    # (ADR-1032/1188) читает зовы `ps` статикой по AST и ключует их объявленной колонкой —
+    # собери формат f-строкой, и исправно спрашивающая систему дверь станет для переписи
+    # «объявленной, но не зовущей» (урок цикла #1343).
+    programs = _program_by_pid(run=run)
+    if programs is None:
+        # Классифицировать нечем: ни одна строка не получила бы программу, и объявить их
+        # всех «не расходными» значило бы выдать НЕ ИЗМЕРЕНО за измеренный ноль (инв. #17).
+        # Перепись при этом НЕ выбрасывается — она измерена и отдаётся.
+        return {"state": UNMEASURED, "reason": "ps comm failed: ядро не назвало исполняемые файлы",
+                "count": len(rows), "top": sorted(rows, key=lambda r: -r["rss_mb"])[:top]}
     labels = launchd_pids(run=run)
     parents = _ppid_map(rows)
 
@@ -241,14 +372,25 @@ def measure_processes(policy: dict, *, run: Callable = _run, top: int = 15) -> d
 
     for r in rows:
         r["label"] = label_of(r["pid"])
-        r["class"] = classify(r.pop("_raw"), r["label"], policy)   # classify on the real line, store the redacted one
+        # classify on the real line, store the redacted one; программу называет ЯДРО, и её
+        # отсутствие у ЭТОГО номера — третий исход, а не «не расходный» (ADR-1190).
+        r["class"] = classify(r.pop("_raw"), r["label"], policy, programs.get(r["pid"]))
     rows.sort(key=lambda r: -r["rss_mb"])
     by_class: dict[str, float] = {}
     for r in rows:
         by_class[r["class"]] = round(by_class.get(r["class"], 0.0) + r["rss_mb"], 1)
+    # Номер был в первом снимке и пропал из второго: процесс кончился между двумя зовами.
+    # Это НЕ находка и НЕ ноль — отдельный перечень, чтобы «не измерено» было отличимо от
+    # «измерено и не расходный» (инв. #17). Снизить приоритет кончившемуся процессу нечем,
+    # поэтому действие при этом не теряется.
+    unmeasured = [r for r in rows if r["class"] == NOT_CLASSIFIED]
     return {"state": OK, "count": len(rows), "rss_mb_by_class": by_class,
             "top": rows[:top], "disposable": [r for r in rows if r["class"] == "DISPOSABLE"],
-            "critical": [r for r in rows if r["class"] == "CRITICAL"]}
+            "critical": [r for r in rows if r["class"] == "CRITICAL"],
+            "class_unmeasured": [{"pid": r["pid"], "cmd": r["cmd"][:120]} for r in unmeasured],
+            "class_unmeasured_why": ("программу не назвало ядро: номер пропал из второго "
+                                     "снимка `ps -eo pid=,comm=` между двумя зовами"),
+            }
 
 
 # ── protection ──────────────────────────────────────────────────────────────
