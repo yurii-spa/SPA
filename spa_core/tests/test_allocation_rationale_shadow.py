@@ -48,12 +48,23 @@ def _write(tmp_path: Path, **kw):
     return write_shadow_rationale(data_dir=tmp_path, **kw)
 
 
-def test_artifact_is_written_and_labelled_advisory(tmp_path: Path) -> None:
+def test_artifact_is_written_and_labelled_by_what_it_does(tmp_path: Path) -> None:
+    """ИЗМЕНЕНО НАМЕРЕННО (ADR-1194, инв. #16) — и предмет, и имя.
+
+    Утверждение «запись помечена как СОВЕТ» было верно до 11.09 и стало ложным
+    в тот день: ADR-324/328 взвели CIO в этой книге, и её вердикт РЕШАЕТ
+    перекладку. Старая форма проверки ТРЕБОВАЛА лжи — она краснела бы ровно на
+    починке, — поэтому заменена на то же по смыслу требование «подпись
+    соответствует тому, что запись делает»: ярлык есть, он называет режим КНИГИ
+    (ADR-986) тем же словом, что и колонка записи, а не третьим словарём.
+    Двусторонний контроль (включая «НЕвзведённая книга по-прежнему подписана
+    советом») — `test_cio_armed_record_is_not_signed_shadow.py`.
+    """
     doc = _write(tmp_path)
     on_disk = json.loads((tmp_path / RATIONALE_FILENAME).read_text(encoding="utf-8"))
     assert on_disk == doc
-    assert doc["mode"] == "SHADOW"
-    assert "no position was changed" in doc["note"]
+    assert doc["mode"] == doc["params"]["mode"] == "paper"
+    assert doc["cio_armed"] is True
     assert doc["decision_shadow"]["decision"] in ("ACT", "HOLD")
 
 
@@ -82,7 +93,18 @@ def test_writer_never_raises_on_broken_input(tmp_path: Path) -> None:
         current_positions=None, target_positions=None,      # type: ignore[arg-type]
         apy_pct=None, apy_sources=None,                     # type: ignore[arg-type]
         capital_usd=float("nan"), cycle_date="x", run_ts="y", now=NOW, write=False)
-    assert doc["mode"] == "SHADOW"
+    # ИЗМЕНЕНО НАМЕРЕННО (ADR-1194, инв. #16). Предмет НЕ тронут: битый вход
+    # по-прежнему обязан вернуть документ, а не поднять исключение в цикл.
+    # Сменилось значение ярлыка: `mode` есть режим КНИГИ (paper/live, ADR-986),
+    # а литерал «SHADOW» описывал состояние ДО взвода 11.09 (ADR-324/328).
+    #
+    # Замер 05.12, ради которого стоит эта строка: этот вход до ветки `except`
+    # НЕ ДОХОДИТ — писатель переживает его НОРМАЛЬНЫМ путём и `error` не
+    # ставит. Утверждать здесь «документ аварийный» значило бы называть
+    # предметом не тот путь, который тест идёт; сам путь отказа проверяется
+    # отдельной сценой в `test_cio_armed_record_is_not_signed_shadow.py`.
+    assert "error" not in doc
+    assert doc["mode"] == "paper"
 
 
 def test_write_false_leaves_no_file(tmp_path: Path) -> None:

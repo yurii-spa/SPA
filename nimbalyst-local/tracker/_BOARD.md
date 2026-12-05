@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-05T17:22:46Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T19:15:46Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (36ba2affa) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (e460acb5e).
 >
-> Всего карточек: **1764** · ждёт владельца: **21** · занято сессиями: **14**.
+> Всего карточек: **1766** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -15,6 +15,7 @@
 - **Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается** · _high_  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md`
 - **Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое**  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md`
 - **Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет**  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md`
+- **Какую ступень запуска CIO объявить: советник решает перекладку с 11 сентября, а ступень нигде не названа** · _high_  ·  `owner-decision-kakuyu-stupen-zapuska-cio-obyavit-sovetn.md`
 - **Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)**  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md`
 - **Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов**  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md`
 - **Новые деньги не отличаются от перекладки: пункт 20 задания CIO**  ·  `owner-decision-novye-dengi-ne-otlichayutsya-ot-pereklad.md`
@@ -51,7 +52,7 @@
 - **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-90759` · с 2026-12-05T04:36:13Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (404)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (405)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
@@ -59,6 +60,7 @@
 - Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md` · 2026-12-02
 - Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md` · 2026-11-29
 - Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md` · 2026-11-09
+- Какую ступень запуска CIO объявить: советник решает перекладку с 11 сентября, а ступень нигде не названа  ·  `owner-decision-kakuyu-stupen-zapuska-cio-obyavit-sovetn.md` · 2026-12-05
 - Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md` · 2026-11-09
 - Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md` · 2026-11-26
 - Новые деньги не отличаются от перекладки: пункт 20 задания CIO  ·  `owner-decision-novye-dengi-ne-otlichayutsya-ot-pereklad.md` · 2026-11-09
@@ -462,7 +464,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1049)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1050)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1328,6 +1330,7 @@
 - Пометка injected-clock без якоря времени: храповик красен на чистом origin/main  ·  `inbox-pometka-injected-clock-bez-yakorya-vreme.md` · 2026-10-16
 - Порог свежести дневного цикла у монитора доступности спорит с его тактом — сторож красен 22 часа из 24 по построению  ·  `inbox-porog-svezhesti-dnevnogo-tsikla-u-monito.md` · 2026-10-08
 - Порог выборки hit_rate считает ПРОГОНЫ, а сосед — ДНИ: после ADR-395 оси разошлись  ·  `inbox-porog-vyborki-hit-rate-schitaet-progony.md` · 2026-09-15
+- Портал владельца метит документ тенью по ИМЕНИ КЛЮЧА, а не по полю режима — вторая дверь класса ADR-1194  ·  `inbox-portal-vladeltsa-metit-dokument-tenyu-po.md` · 2026-12-05
 - Потерю ТЕЛА записи цикла не ловит ничто — граница класса ADR-714, и население класса НЕ ИЗМЕРЕНО  ·  `inbox-poteryu-tela-zapisi-tsikla-ne-lovit-nich.md` · 2026-10-13
 - Потолок числа позиций объявлен, а у двери КНИГИ читателя нет (max_protocols, замер #973)  ·  `inbox-potolok-chisla-pozitsii-obyavlen-a-u-dve.md` · 2026-10-29
 - Потолок неиспользуемых импортов считает ВЕСЬ репозиторий, а защищает от массового импорта — 2337 против 2284 при 805 файлах с одним  ·  `inbox-potolok-neispolzuemyh-importov-schitaet.md` · 2026-11-17

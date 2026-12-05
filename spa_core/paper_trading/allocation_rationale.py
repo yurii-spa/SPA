@@ -43,6 +43,12 @@ from spa_core.allocator.rebalance_economics import (
 # бы вслух. Имя приватное у соседа намеренно — публичной двери у константы нет,
 # и завести её значило бы предложить ТРЕТЬЕ место.
 from spa_core.allocator.rebalance_economics import _DAYS_YEAR as GATE_DAYS_YEAR
+# ADR-1194: «взведена ли книга» спрашивается у ЕДИНСТВЕННОЙ двери взвода
+# (`cio_arming.ARMED_BOOKS`, решение владельца 11.09 — ADR-324/328), той же,
+# которую спрашивает цикл, когда решает, слушать ли вердикт. Вторая копия
+# перечня взведённых книг здесь означала бы, что подпись записи и ПОВЕДЕНИЕ
+# расходятся молча — ровно тот дефект, против которого эта правка написана.
+from spa_core.paper_trading import cio_arming
 from spa_core.utils.atomic import atomic_save, atomic_save_text
 
 log = logging.getLogger("spa.paper_trading.allocation_rationale")
@@ -475,6 +481,14 @@ def build_history_record(
         "valid_until": _valid_until(doc.get("generated_at"), params.get("decision_ttl_s")),
         "policy_version": params.get("policy_version"),
         "mode": params.get("mode"),
+        # ADR-1194: до этого поля решающий вердикт (после взвода 11.09) был в
+        # журнале НЕОТЛИЧИМ от советующего (до него) — ни одна из 4036 строк не
+        # несла ни `stage`, ни `armed`, ни родственного поля, и «CIO решил» от
+        # «CIO посоветовал» отличалось только датой и знанием читателя. Поле
+        # берёт ответ у ЕДИНСТВЕННОЙ двери взвода, той же, что у цикла.
+        # Наполняется ВПЕРЁД: задним числом строки не дописываются, поэтому
+        # отсутствие ключа у старых строк есть «не измерено», а не «не взведена».
+        "cio_armed": cio_arming.is_armed(_normalize_book_id(book_id)),
         "verdict": dec.get("decision"),
         "reasons": list(dec.get("reasons") or []),
         "legs": list(dec.get("legs") or []),
@@ -1076,15 +1090,56 @@ def write_shadow_rationale(
                 "ADR-055: ход СОЗДАЁТ концентрацию ниже медианы — %s "
                 "(правило advisory, ход не остановлен)", ", ".join(_introduced))
 
+        # ADR-1194. Взвод (ADR-324/328, решение владельца 11.09) сделал вердикт
+        # НИЖЕ решающим: в книге, где CIO взведён, «двигать ли» решает он, а не
+        # демпфер частоты. Подпись же осталась от состояния ДО взвода — ADR-324
+        # цитирует её дословно («Документ советника подписан сам: „Verdict is
+        # ADVISORY: no position was changed by it“») как то, что взвод отменил.
+        # С 11.09 эта строка ЛОЖНА, и ложна в ОПАСНУЮ сторону: читатель трейла
+        # (и портал владельца, где ярлык тени подписан «капитал не двигает»)
+        # заключал, что ни одна позиция этим вердиктом не менялась. Инвариант
+        # #17 требует обратного: «решает» и «советует» обязаны быть РАЗЛИЧИМЫ
+        # ОТДЕЛЬНЫМ значением, а не читаться из прозы примечания.
+        #
+        # Меняется РОВНО подпись. Не меняется ничего из поведения: ни вердикт,
+        # ни пороги, ни RiskPolicy, ни взвод, ни то, кого слушает цикл.
+        #
+        # `mode` — режим КНИГИ (paper / live), а не ступень взвода советника:
+        # так его определяет ADR-986, и так его уже пишет строка журнала
+        # (`params.mode`). Литерал `"SHADOW"` здесь был ТРЕТЬИМ словарём на одно
+        # поле — ни режим книги, ни ступень лестницы, — и ОДНО значение
+        # оказывалось набрано дважды и расходилось молча: ярлык говорил
+        # `SHADOW`, его же журнал — `paper`. Берётся оно теперь оттуда же,
+        # откуда берёт журнал.
+        #
+        # Ступень лестницы §40 здесь НЕ назначается и назначена быть не может:
+        # поведение взведённой книги даёт вилку 3/4, различает их только
+        # доказательство ADR-067, и объявляет ступень ВЛАДЕЛЕЦ (предмет №1
+        # ADR-285). Поэтому примечание говорит, что ступень НЕ объявлена, —
+        # вместо того чтобы выдумать номер.
+        _armed = cio_arming.is_armed(_bid)
         doc = {
             "generated_at": run_ts,
             "cycle_date": cycle_date,
             "book_id": _bid,
-            "mode": "SHADOW",
+            "mode": p.mode,
+            # Взвод — ФАКТ реестра, а не наблюдение, которое может не состояться:
+            # дверь отвечает всегда. Отсутствие ключа у СТАРЫХ записей означает
+            # «не измерено» (их писал код до ADR-1194), а не «не взведена».
+            "cio_armed": _armed,
             "version": SHADOW_VERSION,
             "note": (
-                "ADR-060 phase 0. Verdict is ADVISORY: no position was changed by it. "
-                "Arming is a separate owner-gated step."
+                (
+                    f"ADR-324/328: книга ВЗВЕДЕНА — вердикт РЕШАЕТ перекладку этой "
+                    f"бумажной книги (режим книги {p.mode!r}). Ступень лестницы §40 "
+                    f"владельцем НЕ объявлена: поведение даёт вилку 3/4, и различает "
+                    f"их только доказательство ADR-067."
+                )
+                if _armed else
+                (
+                    "ADR-060 phase 0. Verdict is ADVISORY: no position was changed by it. "
+                    "Arming is a separate owner-gated step."
+                )
             ),
             "capital_usd": capital_usd,
             "decision_shadow": decision.to_dict(),
@@ -1194,4 +1249,9 @@ def write_shadow_rationale(
         return doc
     except Exception as exc:  # noqa: BLE001 — a reporting layer never breaks the cycle
         log.warning("ADR-060 shadow rationale failed (%s) — cycle continues", exc)
-        return {"error": type(exc).__name__, "mode": "SHADOW", "book_id": _bid}
+        # ADR-1194: режим КНИГИ на этом пути НЕ ПРОЧИТАН — колонка до нас не
+        # доехала, и подставить сюда слово значило бы выдать неизвестное за
+        # ответ (инв. #17). Взвод при этом известен всегда: это чтение реестра,
+        # а не наблюдение.
+        return {"error": type(exc).__name__, "mode": None,
+                "cio_armed": cio_arming.is_armed(_bid), "book_id": _bid}

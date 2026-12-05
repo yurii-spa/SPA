@@ -304,10 +304,17 @@ def test_rationale_gains_advisor_notes_section(data_dir: Path) -> None:
     notes = doc["advisor_notes"]
     assert "never gate execution" in notes["note"]
     assert [r["advisor"] for r in notes["recommendations"]] == ADVISOR_NAMES
-    # Advisory-инвариант: решение SHADOW не зависит от советников —
+    # Advisory-инвариант: решение CIO не зависит от советников —
     # прочие секции rationale присутствуют нетронутыми.
     assert doc["decision_shadow"]["decision"] in ("ACT", "HOLD")
-    assert doc["mode"] == "SHADOW"
+    # ИЗМЕНЕНО НАМЕРЕННО (ADR-1194, инв. #16). Предмет утверждения НЕ тронут:
+    # проверяется, что запись по-прежнему несёт ярлык режима и он не пропал
+    # вместе с правкой секции советников. Сменилось ЗНАЧЕНИЕ: `mode` есть режим
+    # КНИГИ (paper/live, ADR-986), а литерал «SHADOW» описывал состояние ДО
+    # взвода 11.09 (ADR-324/328) и с того дня был ложен — книга этой сцены
+    # взведена, и её вердикт решает перекладку. Двусторонний контроль подписи —
+    # `test_cio_armed_record_is_not_signed_shadow.py`.
+    assert doc["mode"] == doc["params"]["mode"] == "paper"
 
 
 def test_advisors_total_failure_leaves_rationale_intact(data_dir: Path,
