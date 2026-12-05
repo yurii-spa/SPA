@@ -323,6 +323,7 @@
 | ADR-1192 | ADR-1192 — обёртка флота есть ПОЗИЦИЯ в своей команде, а не подстрока во всей командной строке: дверь №1 из двух оставшихся у класса ADR-1188 закрыта (2 → 1 член) | Accepted | [ADR-1192](ADR-1192-fleet-wrapper-is-a-position-not-a-substring.md) |
 | ADR-1193 | ADR-1193 — счёт headless-сессий спрашивает ПРИНАДЛЕЖНОСТЬ, а не упоминание: последняя дверь класса ADR-1188 закрыта (1 → 0 членов, вилка 0…0) | Accepted | [ADR-1193](ADR-1193-headless-session-count-asks-ownership-not-mention.md) |
 | ADR-1194 | ADR-1194 — Запись ВЗВЕДЁННОЙ книги перестаёт подписываться тенью, и взвод становится ПОЛЕМ | Accepted | [ADR-1194](ADR-1194-armed-book-record-must-not-be-signed-shadow.md) |
+| ADR-1195 | ADR-1195 — Портал владельца берёт режим ИЗ ОБЪЯВЛЕНИЯ, а не угадывает по подстроке; взвод книги становится ВТОРЫМ вопросом | Accepted | [ADR-1195](ADR-1195-portal-mode-is-declared-not-guessed.md) |
 
 ## Соглашения
 

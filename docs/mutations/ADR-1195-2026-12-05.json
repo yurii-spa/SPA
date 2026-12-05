@@ -1,0 +1,140 @@
+{
+  "cycle": 1353,
+  "adr": "ADR-1195",
+  "tree": "/tmp/spa_c1353mut",
+  "suite": [
+    "tests/cartographer/test_investments.py",
+    "spa_core/tests/test_portal_mode_is_declared.py"
+  ],
+  "applied": 18,
+  "killed": 18,
+  "survived": 0,
+  "not_applied": 0,
+  "mutations": [
+    {
+      "mutation": "1 вернуть подстрочную догадку",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "17 failed, 61 passed, 8 subtests passed in 0.66s"
+    },
+    {
+      "mutation": "2 дверь режима перестаёт читать",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "19 failed, 58 passed, 9 subtests passed in 0.68s"
+    },
+    {
+      "mutation": "3 «поля взвода нет» схлопнуто в «советует»",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "3 failed, 66 passed, 17 subtests passed in 0.64s"
+    },
+    {
+      "mutation": "4 нелогическое значение взвода угадывается",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.60s"
+    },
+    {
+      "mutation": "5 противоречие «взведена и подписана тенью» молчит",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.64s"
+    },
+    {
+      "mutation": "6 улика непонятого объявления теряет причину",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "3 failed, 69 passed, 14 subtests passed in 0.66s"
+    },
+    {
+      "mutation": "7 поле взвода не доходит до снимка",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "3 failed, 66 passed, 17 subtests passed in 0.62s"
+    },
+    {
+      "mutation": "8 контракт источника теряет armed_field",
+      "file": "scripts/cartographer/investments.py",
+      "outcome": "killed",
+      "pytest": "7 failed, 62 passed, 17 subtests passed in 0.67s"
+    },
+    {
+      "mutation": "9 страница не несёт колонку взвода",
+      "file": "scripts/cartographer/portal_render.py",
+      "outcome": "killed",
+      "pytest": "3 failed, 66 passed, 17 subtests passed in 0.78s"
+    },
+    {
+      "mutation": "10 страница зовёт решающей любую объявленную книгу",
+      "file": "scripts/cartographer/portal_render.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.64s"
+    },
+    {
+      "mutation": "11 страница выдаёт «не измерено» чёрточкой",
+      "file": "scripts/cartographer/portal_render.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.62s"
+    },
+    {
+      "mutation": "12 проба спрашивает дверь взвода ПЕРВОЙ (заслоняет дефект)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.60s"
+    },
+    {
+      "mutation": "13 проба теряет отрицание с live внутри",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.57s"
+    },
+    {
+      "mutation": "14 проба бросает обратную половину",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "inert_mutation",
+      "pytest": "69 passed, 17 subtests passed in 0.54s",
+      "note": "первая редакция вставляла МЁРТВУЮ переменную — мутация ничего не меняла, то есть «выжила» ответом О СЕБЕ. Не дыра покрытия и не эквивалентный мутант, а дефект МЕРЫ; переписана ниже"
+    },
+    {
+      "mutation": "15 проба не смотрит на real_capital_proven",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.57s"
+    },
+    {
+      "mutation": "16 проба не требует трёх исходов взвода",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "2 failed, 67 passed, 17 subtests passed in 0.57s"
+    },
+    {
+      "mutation": "17 проба не отказывает при отсутствии двери взвода",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.56s"
+    },
+    {
+      "mutation": "14b проба бросает обратную половину (ДЕЙСТВУЮЩАЯ мутация)",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.55s"
+    },
+    {
+      "mutation": "14c обратная половина выброшена целиком",
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "outcome": "killed",
+      "pytest": "1 failed, 68 passed, 17 subtests passed in 0.56s"
+    }
+  ],
+  "inert_mutations": 1,
+  "bytes_md5": {
+    "scripts/cartographer/investments.py": "7553f7f61f7a7fdcb0e15c8de0297b3c",
+    "scripts/cartographer/portal_render.py": "86aad59745495fd21ce316981b429e55",
+    "tests/cartographer/test_investments.py": "cf90f599b28849e6a791868707e05956",
+    "spa_core/tests/test_portal_mode_is_declared.py": "4a205568012b2518008ded99599b985c",
+    "spa_core/monitoring/card_acceptance.py": "6633677141aefaa0b3962c1ca2c5a035"
+  },
+  "baseline": "69 passed, 17 subtests passed",
+  "note": "прогон в ОТДЕЛЬНОМ дереве /tmp/spa_c1353mut; md5 всех пяти файлов после прогона СВЕРЕНЫ с деревом доставки — совпало 5 из 5, мутанта не осталось"
+}

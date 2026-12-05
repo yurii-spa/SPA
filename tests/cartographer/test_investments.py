@@ -612,3 +612,180 @@ class TheSourceFilterDoesNotDropMergedRecords(unittest.TestCase):
             options = set(_re.findall(r'<option value="([^"]*)"', facet)) - {''}
             keys = {', '.join(sorted(o['sources'])) for o in s['objects']}
             self.assertEqual(options, keys)
+
+
+class TheModeIsDeclaredNotGuessed(unittest.TestCase):
+    """ADR-1195 (цикл #1353). У портала была подстрочная дверь: при промахе точного
+    совпадения режим искался обходом словаря с `word in text`, то есть спрашивалось «есть
+    ли в объявлении знакомое слово», а не «что объявил источник». Ошибка шла в САМУЮ
+    опасную сторону — `not_live` содержит `live`, `no_real_money` содержит `real`, —
+    и ОТРИЦАНИЕ становилось УТВЕРЖДЕНИЕМ живых денег на странице владельца.
+
+    Каждая проверка ниже — положительный контроль измеренной аварии 2026-12-05, а не
+    украшение: замер на настоящем приборе дал `capital_by_mode['REAL'] = $100,000` и
+    `real_capital_proven = True` при `capital.mode='not_live'`, и валидатор снимка это
+    ПРОПУСКАЛ.
+    """
+
+    # Отрицания и склейки, у каждой из которых внутри лежит знакомое слово. Подстрочная
+    # дверь читала их как ОБЪЯВЛЕНИЕ этого слова.
+    GUESSES = ('not_live', 'no_real_money', 'pre_live', 'not_paper_yet',
+               'paper_shadow', 'shadow_paper')
+
+    def test_a_negation_containing_live_is_never_read_as_real(self):
+        for text in ('not_live', 'no_real_money', 'pre_live'):
+            with self.subTest(text=text):
+                mode, ev = inv.declared_mode({'mode': text}, 'mode', 'scene')
+                self.assertEqual(mode, 'UNKNOWN', f'{text!r} прочитан как {mode}')
+                self.assertEqual(ev['kind'], 'unmapped_mode')
+                self.assertIn('Подстрока предметом НЕ является', ev['detail'])
+
+    def test_no_text_merely_containing_a_known_word_becomes_a_mode(self):
+        for text in self.GUESSES:
+            with self.subTest(text=text):
+                mode, _ = inv.declared_mode({'mode': text}, 'mode', 'scene')
+                self.assertEqual(mode, 'UNKNOWN')
+
+    def test_every_word_the_sources_actually_declare_still_answers(self):
+        """Обратная половина: убрать догадку — не то же, что перестать читать.
+
+        Без этой проверки «всегда UNKNOWN» прошло бы первую половину.
+        """
+        for text, expected in (('read_only_simulation', 'PAPER'), ('paper', 'PAPER'),
+                               ('SHADOW', 'SHADOW'), ('shadow', 'SHADOW'),
+                               ('live', 'REAL'), ('real', 'REAL'),
+                               ('backtest', 'RND'), ('forecast', 'FORECAST')):
+            with self.subTest(text=text):
+                mode, ev = inv.declared_mode({'mode': text}, 'mode', 'scene')
+                self.assertEqual(mode, expected)
+                self.assertEqual(ev['kind'], 'declared_mode')
+
+    def test_the_owner_is_never_shown_real_capital_from_a_negation(self):
+        """Сквозной контроль на настоящем приборе — та самая авария 05.12."""
+        with tempfile.TemporaryDirectory() as td:
+            root = _prod(td, **{'capital_config.json': {
+                'capital': {'starting_capital_usd': 100000.0, 'currency': 'USDC',
+                            'mode': 'not_live', 'is_demo': False},
+                'allocation_limits': {'min_cash_buffer_pct': 5.0},
+                'risk_parameters': {'max_drawdown_kill_pct': 5.0},
+                'created_at': '2026-06-19'}})
+            s = inv.build_investment_snapshot(root)
+            self.assertIs(s['real_capital_proven'], False)
+            self.assertIsNone(s['capital_by_mode']['REAL'])
+            self.assertEqual(s['capital_by_mode']['UNKNOWN'], 100000.0)
+            rec = [x for x in s['sources'] if x['source'] == 'capital_config.json'][0]
+            self.assertEqual(rec['mode'], 'UNKNOWN')
+            self.assertEqual(rec['mode_evidence']['kind'], 'unmapped_mode')
+
+    def test_the_guess_did_not_survive_as_an_order_dependent_answer(self):
+        """Ответ подстроки зависел от ПОРЯДКА словаря, а не от текста: `paper_shadow` и
+        `shadow_paper` — противоположные по виду объявления — давали одно и то же PAPER.
+        """
+        a, _ = inv.declared_mode({'mode': 'paper_shadow'}, 'mode', 'scene')
+        b, _ = inv.declared_mode({'mode': 'shadow_paper'}, 'mode', 'scene')
+        self.assertEqual((a, b), ('UNKNOWN', 'UNKNOWN'))
+
+
+class TheArmedBookSaysSoOnTheOwnersPage(unittest.TestCase):
+    """ADR-1195 ось B. «Решает ли вердикт перекладку» — ВТОРОЙ вопрос, и ни одно слово
+    режима на него не отвечает: `SHADOW` говорит «капитал не двигает», `PAPER` — «деньги
+    не настоящие», а владелец взвёл CIO во всех трёх бумажных книгах 11.09 (ADR-324/328).
+    Писатель объявляет взвод полем `cio_armed` (ADR-1194); портал обязан спрашивать ТОЙ
+    ЖЕ дверью, и три исхода обязаны быть различимы (инв. #17).
+    """
+
+    def _snapshot(self, td, rationale):
+        return inv.build_investment_snapshot(
+            _prod(td, **{'allocation_rationale.json': rationale}))
+
+    def test_an_armed_book_is_reported_as_deciding(self):
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'paper', 'cio_armed': True,
+                                    'capital_usd': 100000.0})
+            rec = [x for x in s['sources']
+                   if x['source'] == 'allocation_rationale.json'][0]
+            self.assertIs(rec['verdict_decides_allocation'], True)
+            self.assertEqual(rec['arming_evidence']['kind'], 'declared_arming')
+            self.assertIn('РЕШАЕТ перекладку', rec['arming_evidence']['detail'])
+
+    def test_an_unarmed_book_is_reported_as_advisory(self):
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'SHADOW', 'cio_armed': False,
+                                    'capital_usd': 100000.0})
+            rec = [x for x in s['sources']
+                   if x['source'] == 'allocation_rationale.json'][0]
+            self.assertIs(rec['verdict_decides_allocation'], False)
+            self.assertIn('только советует', rec['arming_evidence']['detail'])
+
+    def test_a_source_without_the_field_is_unmeasured_not_advisory(self):
+        """Третий исход. Отсутствие наблюдения обязано быть ОТДЕЛЬНЫМ значением: подставь
+        тут `False`, и невзведённая книга стала бы неотличима от книги, о взводе которой
+        источник не сказал НИЧЕГО."""
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'SHADOW', 'capital_usd': 100000.0})
+            rec = [x for x in s['sources']
+                   if x['source'] == 'allocation_rationale.json'][0]
+            self.assertIsNone(rec['verdict_decides_allocation'])
+            self.assertEqual(rec['arming_evidence']['kind'], 'no_arming_field')
+            self.assertIn('НЕ ИЗМЕРЕН', rec['arming_evidence']['detail'])
+
+    def test_a_non_boolean_arming_is_unmeasured_with_a_named_reason(self):
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'paper', 'cio_armed': 'yes',
+                                    'capital_usd': 100000.0})
+            rec = [x for x in s['sources']
+                   if x['source'] == 'allocation_rationale.json'][0]
+            self.assertIsNone(rec['verdict_decides_allocation'])
+            self.assertEqual(rec['arming_evidence']['kind'], 'unmapped_arming')
+
+    def test_armed_while_signed_shadow_is_named_a_contradiction(self):
+        """Ровно живое состояние 05.12 до пересборки артефакта дневным циклом: книга
+        взведена, а запись подписана тенью. Сторона НЕ выбирается — противоречие
+        называется."""
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'SHADOW', 'cio_armed': True,
+                                    'capital_usd': 100000.0})
+            rec = [x for x in s['sources']
+                   if x['source'] == 'allocation_rationale.json'][0]
+            self.assertIs(rec['verdict_decides_allocation'], True)
+            self.assertEqual(rec['arming_evidence']['kind'],
+                             'armed_record_signed_shadow')
+            self.assertIn('Противоречие', rec['arming_evidence']['detail'])
+
+    def test_the_answer_reaches_the_owners_page_and_not_only_the_snapshot(self):
+        """«Значение есть» ≠ «владелец его видит». Без этой проверки поле дошло бы до
+        снимка и осталось бы в нём."""
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'paper', 'cio_armed': True,
+                                    'capital_usd': 100000.0})
+            page = pr._investments(s, {'investment_snapshot.json'})
+            self.assertIn('вердикт решает?', page)
+            self.assertIn('РЕШАЕТ', page)
+            self.assertIn('РЕШАЕТ перекладку этой книги', page)
+
+    def test_the_page_says_unmeasured_and_not_a_dash_when_nobody_declared(self):
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'SHADOW', 'capital_usd': 100000.0})
+            page = pr._investments(s, {'investment_snapshot.json'})
+            self.assertIn('НЕ ИЗМЕРЕНО', page)
+            self.assertNotIn('>РЕШАЕТ', page)
+
+    def test_an_unarmed_book_is_not_shown_to_the_owner_as_deciding(self):
+        """Третья сцена страницы, и она нужна ОТДЕЛЬНО: две предыдущие покрывают
+        «РЕШАЕТ» и «НЕ ИЗМЕРЕНО», и обе остались бы зелёными, если бы страница звала
+        решающей ЛЮБУЮ книгу с объявленным взводом (`v is not None` вместо `v is True`).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            s = self._snapshot(td, {'generated_at': '2026-12-05T06:00:00+00:00',
+                                    'mode': 'SHADOW', 'cio_armed': False,
+                                    'capital_usd': 100000.0})
+            page = pr._investments(s, {'investment_snapshot.json'})
+            self.assertIn('советует', page)
+            self.assertNotIn('>РЕШАЕТ', page)

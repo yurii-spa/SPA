@@ -28916,7 +28916,154 @@ def _probe_argv_substring_identity_class_is_closed(
         f"{counters.get('НЕ ПРИМЕНИМО')}), вилка населения 0…0")
 
 
+
+def _portal_investments_module(repo_root: str | None = None):
+    """Ввезти НАСТОЯЩИЙ прибор портала по пути. Имени пакета у него нет: модуль живёт в
+    `scripts/cartographer/` и ввозит соседей через `sys.path`, поэтому обычный `import`
+    на него не отвечает. Нечем ввезти ⇒ это третий исход вызывающей пробы, не ноль.
+    """
+    import importlib.util
+    import sys as _sys
+    base = os.path.join(repo_root or REPO_ROOT, "scripts", "cartographer")
+    path = os.path.join(base, "investments.py")
+    if not os.path.exists(path):
+        raise FileNotFoundError(path)
+    if base not in _sys.path:
+        _sys.path.insert(0, base)
+    spec = importlib.util.spec_from_file_location("_probe_cartographer_investments", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Объявления, у каждого из которых ВНУТРИ лежит знакомое порталу слово, а СМЫСЛ —
+# противоположный либо склеенный. Подстрочная дверь читала их как объявление этого слова,
+# и у первых трёх ошибка шла в сторону REAL — живых денег (ADR-1195).
+_PORTAL_MODE_GUESSES = ("not_live", "no_real_money", "pre_live", "not_paper_yet",
+                        "paper_shadow", "shadow_paper")
+
+# Обратная половина: слова, которыми источники ЭТОГО репозитория режим действительно
+# объявляют. Без неё «всегда UNKNOWN» прошло бы пробу, перестав читать что-либо вовсе.
+_PORTAL_MODE_DECLARED = (("read_only_simulation", "PAPER"), ("paper", "PAPER"),
+                         ("SHADOW", "SHADOW"), ("live", "REAL"), ("real", "REAL"),
+                         ("backtest", "RND"), ("forecast", "FORECAST"))
+
+
+def _probe_portal_mode_is_declared_not_guessed(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Карточка `inbox-portal-vladeltsa-metit-dokument-tenyu-po` (вторая дверь класса
+    ADR-1194), ADR-1195: портал владельца обязан брать режим ИЗ ОБЪЯВЛЕНИЯ источника, а
+    не угадывать его по подстроке, и взвод книги обязан быть ОТДЕЛЬНЫМ вопросом с тремя
+    исходами.
+
+    Меряется ИСХОДОМ на НАСТОЯЩЕМ приборе (`scripts/cartographer/investments.py`), а не
+    структурой: проба спрашивает, ЧТО портал скажет владельцу. Замер 2026-12-05 на живом
+    приборе: `capital.mode='not_live'` давал `capital_by_mode['REAL'] = $100,000` и
+    `real_capital_proven = True` с уликой «источник объявил режим REAL», и валидатор
+    снимка это ПРОПУСКАЛ. Живых потребителей у подстрочной ветки не было ни одного — все
+    5 источников портала с полем режима отвечают точным совпадением.
+
+    Четыре утверждения, и мера падает на КАЖДОМ порванном звене с названным звеном:
+    * отрицание или склейка со знакомым словом внутри ⇒ `UNKNOWN` с названной причиной;
+    * объявление, которое источники ДЕЙСТВИТЕЛЬНО пишут, по-прежнему читается;
+    * сквозь весь прибор: отрицание НЕ даёт владельцу ни рубля REAL и не «доказывает»
+      реальный капитал;
+    * взвод книги (`cio_armed`) различим в ТРИ исхода: РЕШАЕТ · советует · НЕ ИЗМЕРЕНО.
+
+    Три исхода пробы: прибор не ввезён / сцена не построена ⇒ `unmeasured` с причиной;
+    любое звено порвано ⇒ `not_satisfied` (звено названо); все четыре ⇒ `satisfied`.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        inv = _portal_investments_module(repo_root)
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, (f"прибор портала не ввезён: {type(exc).__name__}: {exc} — "
+                            "НЕ ИЗМЕРЕНО")
+    # Порядок звеньев НЕ случаен. Спроси о двери взвода ПЕРВЫМ — и на дереве, где
+    # подстрочная догадка ещё жива, проба ответила бы «НЕ ИЗМЕРЕНО: нет двери
+    # declared_arming», то есть ЗАСЛОНИЛА БЫ настоящий дефект отсутствием второй двери.
+    # Нечем измерить обязано стоять ПОСЛЕ того, что измерить ЕСТЬ чем.
+    for need in ("declared_mode", "build_investment_snapshot"):
+        if not hasattr(inv, need):
+            return UNMEASURED, (f"у прибора портала нет двери {need} — мерить нечем, "
+                                "НЕ ИЗМЕРЕНО")
+
+    # ── звено 1: подстрока предметом не является ─────────────────────────────
+    guessed = []
+    for text in _PORTAL_MODE_GUESSES:
+        try:
+            mode, _ev = inv.declared_mode({"mode": text}, "mode", "probe")
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, f"дверь режима отказала на {text!r}: {exc} — НЕ ИЗМЕРЕНО"
+        if mode != "UNKNOWN":
+            guessed.append(f"{text!r} -> {mode}")
+    if guessed:
+        return NOT_SATISFIED, ("звено «подстрока предметом НЕ является» порвано: портал "
+                               f"выводит режим из текста, который лишь СОДЕРЖИТ знакомое "
+                               f"слово — {', '.join(guessed)}")
+
+    # ── звено 2: обратная половина — объявления всё ещё читаются ─────────────
+    deaf = []
+    for text, expected in _PORTAL_MODE_DECLARED:
+        mode, _ev = inv.declared_mode({"mode": text}, "mode", "probe")
+        if mode != expected:
+            deaf.append(f"{text!r} -> {mode} (ожидалось {expected})")
+    if deaf:
+        return NOT_SATISFIED, ("звено «объявление читается» порвано: дверь перестала "
+                               f"понимать слова самих источников — {', '.join(deaf)}")
+
+    # ── звено 3: сквозь весь прибор — отрицание не рождает REAL ──────────────
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            data = os.path.join(td, "data")
+            os.makedirs(data)
+            with open(os.path.join(data, "capital_config.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump({"capital": {"starting_capital_usd": 100000.0,
+                                       "currency": "USDC", "mode": "not_live",
+                                       "is_demo": False},
+                           "created_at": "2026-06-19"}, fh)
+            snap = inv.build_investment_snapshot(td)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена сквозного замера не построена: "
+                            f"{type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО")
+    if snap.get("real_capital_proven") or snap.get("capital_by_mode", {}).get("REAL"):
+        return NOT_SATISFIED, (
+            "звено «сквозь прибор» порвано: отрицание «not_live» доходит до владельца как "
+            f"REAL — capital_by_mode['REAL']="
+            f"{snap.get('capital_by_mode', {}).get('REAL')!r}, real_capital_proven="
+            f"{snap.get('real_capital_proven')!r}")
+
+    # ── звено 4: взвод книги различим в ТРИ исхода ───────────────────────────
+    if not hasattr(inv, "declared_arming"):
+        return NOT_SATISFIED, ("звено «взвод — отдельный вопрос» порвано: у портала нет "
+                               "двери взвода вовсе, то есть владельцу он отвечает только "
+                               "словами режима, а они говорят про реальность денег, а не "
+                               "про то, РЕШАЕТ ли вердикт перекладку")
+    seen = {}
+    for label, doc in (("РЕШАЕТ", {"mode": "paper", "cio_armed": True}),
+                       ("советует", {"mode": "paper", "cio_armed": False}),
+                       ("НЕ ИЗМЕРЕНО", {"mode": "paper"})):
+        mode, _ev = inv.declared_mode(doc, "mode", "probe")
+        seen[label] = inv.declared_arming(doc, "cio_armed", "probe", mode)[0]
+    if (seen["РЕШАЕТ"], seen["советует"], seen["НЕ ИЗМЕРЕНО"]) != (True, False, None):
+        return NOT_SATISFIED, ("звено «взвод — отдельный вопрос с тремя исходами» порвано: "
+                               f"портал ответил {seen} вместо (True, False, None); "
+                               "подстановка одной из сторон делает «не измерено» "
+                               "неотличимым от «советует»")
+    return SATISFIED, ("портал берёт режим ИЗ ОБЪЯВЛЕНИЯ: ни одно из "
+                       f"{len(_PORTAL_MODE_GUESSES)} объявлений-обманок не стало режимом, "
+                       f"все {len(_PORTAL_MODE_DECLARED)} настоящих объявления читаются, "
+                       "отрицание не даёт владельцу REAL ни рублём, взвод книги различим "
+                       "в три исхода")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "portal_mode_is_declared_not_guessed":
+        _probe_portal_mode_is_declared_not_guessed,
     "collision_guard_names_pytest_by_token":
         _probe_collision_guard_names_pytest_by_token,
     "argv_substring_identity_class_is_closed":

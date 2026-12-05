@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-05T19:15:46Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T21:49:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (e460acb5e).
+> Сверено с `origin/main` (54b8c5b0f) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1766** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1767** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -464,7 +464,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1050)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1051)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -835,6 +835,7 @@
 - Половина инъекции часов: mtime сцены не пинуется — население класса НЕ ИЗМЕРЕНО  ·  `inbox-polovina-inektsii-chasov-mtime-stseny-ne.md` · 2026-11-24
 - Пометка injected-clock — непроверяемая проза: на ней держатся 51 файл, а её никто не сверяет с кодом  ·  `inbox-pometka-injected-clock-neproveryaemaya-p.md` · 2026-09-03
 - Понял, бери все в работу  ·  `inbox-ponyal-beri-vse-v-rabotu.md` · 2026-08-12
+- Портал владельца метит документ тенью по ИМЕНИ КЛЮЧА, а не по полю режима — вторая дверь класса ADR-1194  ·  `inbox-portal-vladeltsa-metit-dokument-tenyu-po.md` · 2026-12-05
 - Пошаговая инструкция в карточке уезжает владельцу как ПЯТЬ кнопок-вариантов  ·  `inbox-poshagovaya-instruktsiya-v-kartochke-uez.md` · 2026-08-26
 - Последний пункт отчёта CIO никто не считает: стойкость преимущества  ·  `inbox-poslednii-punkt-otcheta-cio-nikto-ne-sch.md` · 2026-12-03
 - Правило atomic_writes объявляет пропуск тестов, а мерит ИМЯ файла — 64 помощника в spa_core/tests/ сканируются  ·  `inbox-pravilo-atomic-writes-obyavlyaet-propusk.md` · 2026-11-24
@@ -1208,6 +1209,7 @@
 - Измерить население класса «умолчание связывает изменяемый объявленный дом»  ·  `inbox-izmerit-naselenie-klassa-umolchanie-svya.md` · 2026-11-15
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
 - Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
+- Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18
@@ -1330,7 +1332,6 @@
 - Пометка injected-clock без якоря времени: храповик красен на чистом origin/main  ·  `inbox-pometka-injected-clock-bez-yakorya-vreme.md` · 2026-10-16
 - Порог свежести дневного цикла у монитора доступности спорит с его тактом — сторож красен 22 часа из 24 по построению  ·  `inbox-porog-svezhesti-dnevnogo-tsikla-u-monito.md` · 2026-10-08
 - Порог выборки hit_rate считает ПРОГОНЫ, а сосед — ДНИ: после ADR-395 оси разошлись  ·  `inbox-porog-vyborki-hit-rate-schitaet-progony.md` · 2026-09-15
-- Портал владельца метит документ тенью по ИМЕНИ КЛЮЧА, а не по полю режима — вторая дверь класса ADR-1194  ·  `inbox-portal-vladeltsa-metit-dokument-tenyu-po.md` · 2026-12-05
 - Потерю ТЕЛА записи цикла не ловит ничто — граница класса ADR-714, и население класса НЕ ИЗМЕРЕНО  ·  `inbox-poteryu-tela-zapisi-tsikla-ne-lovit-nich.md` · 2026-10-13
 - Потолок числа позиций объявлен, а у двери КНИГИ читателя нет (max_protocols, замер #973)  ·  `inbox-potolok-chisla-pozitsii-obyavlen-a-u-dve.md` · 2026-10-29
 - Потолок неиспользуемых импортов считает ВЕСЬ репозиторий, а защищает от массового импорта — 2337 против 2284 при 805 файлах с одним  ·  `inbox-potolok-neispolzuemyh-importov-schitaet.md` · 2026-11-17

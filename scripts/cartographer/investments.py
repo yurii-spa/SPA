@@ -195,10 +195,12 @@ SOURCE_CONTRACTS = {
     },
     'allocation_rationale.json': {
         'represents': 'обоснование распределения по книге',
-        'basis': 'derived', 'mode_field': 'mode',
+        'basis': 'derived', 'mode_field': 'mode', 'armed_field': 'cio_armed',
         'can_prove_capital': True, 'can_prove_performance': False,
         'can_prove_risk': True, 'can_prove_promotion': False, 'can_prove_approval': False,
-        'limit': 'режим объявлен полем mode',
+        'limit': 'режим объявлен полем mode, взвод книги — полем cio_armed; это ДВА '
+                 'разных вопроса: режим про реальность денег, взвод про то, РЕШАЕТ ли '
+                 'вердикт перекладку',
     },
 }
 
@@ -250,6 +252,20 @@ def declared_mode(doc, field, where):
     Отдельно закрыт случай `is_demo`: это поле отвечает на вопрос «выдуманы ли числа», а
     не «настоящие ли деньги». Прочитать `is_demo: false` как REAL значило бы объявить
     живым капитал, которого нет.
+
+    ПОДСТРОКА ПРЕДМЕТОМ НЕ ЯВЛЯЕТСЯ (ADR-1195, замер цикла #1353). До 05.12 при промахе
+    точного совпадения шёл обход словаря с проверкой `word in text`, то есть вопрос «есть
+    ли в объявлении знакомое слово» вместо «что объявил источник». Ошибка шла в САМУЮ
+    опасную сторону: `mode='not_live'` содержит `live`, а `'no_real_money'` — `real`, и
+    ОТРИЦАНИЕ читалось как УТВЕРЖДЕНИЕ живых денег. Замер на настоящем приборе:
+    `capital.mode='not_live'` давал владельцу `capital_by_mode['REAL'] = $100,000` и
+    `real_capital_proven = True` с уликой «источник объявил режим REAL», и валидатор
+    снимка это ПРОПУСКАЛ (REAL «доказан» тем же промахом, который его и выдумал).
+    Ответ подстроки к тому же зависел от ПОРЯДКА словаря, а не от текста: `paper_shadow`
+    и `shadow_paper` — противоположные по виду объявления — оба читались как PAPER.
+    Живых потребителей у этой ветки не было НИ ОДНОГО (замер: все 5 источников портала с
+    полем режима отвечают точным совпадением), то есть ветка только угадывала.
+    Непонятое объявление — третий исход (`unmapped_mode`, инв. #17), а не догадка.
     """
     if not isinstance(doc, dict):
         return 'UNKNOWN', _evidence('no_document', 'источник не прочитан', where)
@@ -265,15 +281,53 @@ def declared_mode(doc, field, where):
     text = str(raw).strip().lower()
     mode = _MODE_WORDS.get(text)
     if mode is None:
-        for word, value in _MODE_WORDS.items():
-            if word in text:
-                mode = value
-                break
-    if mode is None:
-        return 'UNKNOWN', _evidence('unmapped_mode',
-                                    f'источник объявил режим «{raw}», которого нет среди '
-                                    'известных объявлений — режим НЕ измерен', where)
+        return 'UNKNOWN', _evidence(
+            'unmapped_mode',
+            f'источник объявил режим «{raw}», которого нет среди известных объявлений — '
+            'режим НЕ измерен. Подстрока предметом НЕ является: текст, лишь СОДЕРЖАЩИЙ '
+            'знакомое слово, читался бы как объявление этого слова, и отрицание '
+            '(«not_live», «no_real_money») становилось бы утверждением REAL', where)
     return mode, _evidence('declared_mode', f'{field} = «{raw}»', where)
+
+
+def declared_arming(doc, field, where, mode):
+    """(решает ли вердикт перекладку, улика). ВТОРОЙ вопрос к источнику, не род режима.
+
+    Режим отвечает «настоящие ли деньги», взвод — «РЕШАЕТ ли вердикт перекладку». Это
+    разные вопросы, и до ADR-1195 портал задавал только первый: книга, взведённая
+    владельцем 11.09 (ADR-324/328), показывалась владельцу словами режима — `SHADOW`
+    («капитал не двигает») или `PAPER` («цифры настоящие, деньги — нет»), — и ни одно из
+    них не говорит, решает ли её вердикт. Писатель объявляет взвод полем `cio_armed`
+    (ADR-1194); портал обязан спрашивать ТОЙ ЖЕ дверью.
+
+    Три исхода (инв. #17): поля нет ⇒ `None` = взвод НЕ ИЗМЕРЕН (это НЕ «советует»);
+    значение не логическое ⇒ `None` с названной причиной; логическое ⇒ оно само. Взвод
+    при режиме `SHADOW` — ПРОТИВОРЕЧИЕ источника, и оно НАЗЫВАЕТСЯ, а не схлопывается в
+    одну из сторон: выбрать сторону значило бы решить за источник.
+    """
+    if not isinstance(doc, dict):
+        return None, _evidence('no_document', 'источник не прочитан', where)
+    if field not in doc:
+        return None, _evidence(
+            'no_arming_field',
+            f'источник не объявляет {field} — взвод книги НЕ ИЗМЕРЕН; это не «вердикт '
+            'советует», а отсутствие наблюдения', where)
+    raw = doc[field]
+    if not isinstance(raw, bool):
+        return None, _evidence(
+            'unmapped_arming',
+            f'{field} = «{raw}» не является логическим значением — взвод НЕ ИЗМЕРЕН',
+            where)
+    if raw and mode == 'SHADOW':
+        return raw, _evidence(
+            'armed_record_signed_shadow',
+            f'{field} = true, но режим объявлен «SHADOW»: источник одновременно говорит, '
+            'что вердикт РЕШАЕТ перекладку и что капитал не двигает. Противоречие '
+            'НАЗВАНО, сторона не выбрана', where)
+    return raw, _evidence(
+        'declared_arming',
+        f'{field} = {str(raw).lower()} — вердикт '
+        + ('РЕШАЕТ перекладку этой книги' if raw else 'только советует'), where)
 
 
 def _source_record(name, path, status, *, doc=None, now=None):
@@ -281,6 +335,9 @@ def _source_record(name, path, status, *, doc=None, now=None):
     mode, mode_ev = ('UNKNOWN', None)
     if status == 'READ' and c.get('mode_field'):
         mode, mode_ev = declared_mode(doc, c['mode_field'], name)
+    decides, arming_ev = (None, None)
+    if status == 'READ' and c.get('armed_field'):
+        decides, arming_ev = declared_arming(doc, c['armed_field'], name, mode)
     gen = (doc or {}).get('generated_at') or (doc or {}).get('timestamp') \
         or (doc or {}).get('created_at') if isinstance(doc, dict) else None
     age = reliability_mod._age_hours(gen, now or _now()) if gen else None
@@ -289,6 +346,8 @@ def _source_record(name, path, status, *, doc=None, now=None):
         'represents': c.get('represents'), 'basis': c.get('basis'),
         'mode': mode, 'mode_evidence': mode_ev,
         'mode_field': c.get('mode_field'),
+        'verdict_decides_allocation': decides, 'arming_evidence': arming_ev,
+        'armed_field': c.get('armed_field'),
         'can_prove_capital': c.get('can_prove_capital'),
         'can_prove_performance': c.get('can_prove_performance'),
         'can_prove_risk': c.get('can_prove_risk'),

@@ -1550,9 +1550,15 @@ def _investments(inv, available):
 
     out.append('<details><summary>Источники инвестиций и что каждый может доказать'
                '</summary><table><thead><tr><th>источник</th><th>что представляет</th>'
-               '<th>род</th><th>режим</th><th>капитал</th><th>доходность</th><th>риск</th>'
+               '<th>род</th><th>режим</th><th>вердикт решает?</th><th>капитал</th>'
+               '<th>доходность</th><th>риск</th>'
                '<th>продвижение</th><th>одобрение</th><th>снят</th></tr></thead><tbody>')
     yes = lambda v: ('да' if v else ('нет' if v is False else '—'))  # noqa: E731
+    # «Решает ли вердикт перекладку» — ВТОРОЙ вопрос, и слова режима на него не отвечают
+    # (ADR-1195): ни «ТЕНЬ», ни «БУМАГА» не говорят, взведена ли книга. Три исхода
+    # различимы на странице: РЕШАЕТ · только советует · НЕ ИЗМЕРЕНО (инв. #17).
+    decides = lambda v: ('РЕШАЕТ' if v is True  # noqa: E731
+                         else ('советует' if v is False else 'НЕ ИЗМЕРЕНО'))
     for s in inv['sources']:
         # Выражение поднято из f-строки НАМЕРЕННО: перенос строки внутри `{...}`
         # разрешён только с Python 3.12 (PEP 701), а CI гоняет матрицу 3.11+3.12
@@ -1560,11 +1566,15 @@ def _investments(inv, available):
         # означала «не мерили», а не «тесты упали» (цикл #660).
         mode_detail = ((s.get("mode_evidence") or {}).get("detail")
                        or "поля режима нет")
+        arming_detail = ((s.get("arming_evidence") or {}).get("detail")
+                         or "источник вопроса о взводе не несёт")
         out.append(f'<tr><td class="mono">{_e(s["source"])}</td>'
                    f'<td class="note">{_e(s.get("represents") or "—")}</td>'
                    f'<td>{_e(s.get("basis") or "—")}</td>'
                    f'<td>{_mode(s.get("mode"))}'
                    f'<div class="evi">{_e(mode_detail)}</div></td>'
+                   f'<td>{decides(s.get("verdict_decides_allocation"))}'
+                   f'<div class="evi">{_e(arming_detail)}</div></td>'
                    f'<td>{yes(s.get("can_prove_capital"))}</td>'
                    f'<td>{yes(s.get("can_prove_performance"))}</td>'
                    f'<td>{yes(s.get("can_prove_risk"))}</td>'

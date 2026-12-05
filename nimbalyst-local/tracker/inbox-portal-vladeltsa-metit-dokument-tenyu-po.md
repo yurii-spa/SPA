@@ -2,12 +2,16 @@
 trackerStatus:
   type: inbox
 title: Портал владельца метит документ тенью по ИМЕНИ КЛЮЧА, а не по полю режима — вторая дверь класса ADR-1194
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-05
 priority: medium
 finding_adr: ADR-1194
 twin_key: "sha256:099805123d97fefd85a7d22f6cb07eef2368802e2da2f5a33bac763974b8b1f6"
+acceptance_probe: portal_mode_is_declared_not_guessed
+status_trail:
+  - "2026-12-05T21:21:03.441598+00:00 new -> in-progress · queue.set_status · cycle-73969"
+  - "2026-12-05T21:46:07.510987+00:00 in-progress -> done · queue.set_status/closed_by:cycle-73969/evidence:проба portal_mode_is_declared_not_guessed = satisfied в дереве правки и not_satisfied на чистом origin/main 54b8c5b0f с названным звеном («подстрока предметом НЕ является: 'not_live' -> REAL»); tests/ · cycle-73969"
 ---
 
 ## Что это
@@ -47,3 +51,32 @@ twin_key: "sha256:099805123d97fefd85a7d22f6cb07eef2368802e2da2f5a33bac763974b8b1
 
 Не переименовывать ключ `decision_shadow`: у него семь читателей, и переименование прицепом
 к правке портала — это «половина починки, оставившая второй сайт».
+
+## Исполнено циклом #1353 (ADR-1195)
+
+**Пункт 1 ИСПОЛНЕН, и прозаическая претензия этой карточки замером ОПРОВЕРГНУТА.** Портал
+читает ПОЛЕ `mode`, а не имя ключа: живой `allocation_rationale_balanced.json`
+(`mode='paper'`, `cio_armed=true`, ключ `decision_shadow` ПРИСУТСТВУЕТ) портал называет
+**PAPER**, а не ТЕНЬЮ. Отображение `decision_shadow → SHADOW` в `_MODE_WORDS` — это
+значение, достижимое лишь объявлением `mode: "decision_shadow"`, которого не пишет ни один
+источник; ключ не переименован (запрет «Чего НЕ делать» соблюдён).
+
+**Найден дефект того же класса и ХУЖЕ.** При промахе точного совпадения дверь обходила
+словарь с `if word in text`: `mode='not_live'` → **REAL**, `'no_real_money'` → **REAL**,
+`'pre_live'` → **REAL**. Сквозной замер на настоящем приборе: владельцу показывалось
+`capital_by_mode['REAL'] = $100 000` при `real_capital_proven = True` — и валидатор снимка
+это ПРОПУСКАЛ. Живых потребителей у ветки было **0 из 5**. Промах стал третьим исходом
+(`unmapped_mode`, инв. #17).
+
+**Пункт 1b исполнен тоже:** взвод книги спрашивается ТОЙ ЖЕ дверью, что у писателя
+(`cio_armed`, ADR-1194) — `declared_arming` + контракт `armed_field`; три исхода (РЕШАЕТ ·
+советует · НЕ ИЗМЕРЕНО) различимы и в снимке, и на СТРАНИЦЕ владельца (колонка «вердикт
+решает?»). Противоречие «взведена и подписана тенью» НАЗЫВАЕТСЯ, сторона не выбирается.
+
+**Пункт 2 НЕ исполнен и перенесён ЗАПИСЬЮ, а не предположением:**
+`carried_to=nimbalyst-local/tracker/inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md`.
+Население класса НЕ ИЗМЕРЕНО при 12 словарях режима — нулём это не считается.
+
+Приёмка: проба `portal_mode_is_declared_not_guessed` — `satisfied`; на чистом `origin/main`
+(`54b8c5b0f`) та же проба `not_satisfied` с названным звеном. Мутации: 18 применено /
+18 убито / 0 выжило (+1 инертная, разобрана в ADR-1195).
