@@ -1,0 +1,125 @@
+{
+  "title": "ADR-1192 — дверь №1 класса ADR-1188: обёртка флота опознаётся ПРИНАДЛЕЖНОСТЬЮ позиции (программу называет ЯДРО, путь обёртки обязан стоять в позиции СКРИПТА), а не подстрокой всей командной строки ребёнка launchd",
+  "tests": [
+    "spa_core/tests/test_call_provenance.py",
+    "spa_core/tests/test_argv_substring_identity_class.py",
+    "spa_core/tests/test_argv_substring_identity_probe.py",
+    "spa_core/tests/test_ps_column_width_class.py"
+  ],
+  "mutations": [
+    {
+      "name": "возврат к состоянию до ADR-1192: вопрос задаётся ТЕКСТУ командной строки целиком",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    script = _script_position(command, program)\n    if script is None:\n        return False\n    return script == _FLEET_WRAPPER or script.endswith(\"/\" + _FLEET_WRAPPER)",
+      "new": "    return _FLEET_WRAPPER in (command or \"\")"
+    },
+    {
+      "name": "группа флагов читается только целым токеном: `-lc` перестаёт быть `-c`",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    return any(ch in _SHELL_NO_SCRIPT_CHARS for ch in token[1:])",
+      "new": "    return False"
+    },
+    {
+      "name": "длинная форма флага текста не кончает позицию скрипта (`--command`)",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if token in _SHELL_NO_SCRIPT_LONG:\n        return True",
+      "new": "    if False:\n        return True"
+    },
+    {
+      "name": "любой длинный флаг кончает позицию скрипта — настоящая обёртка с `--noprofile` читалась бы рукой",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if token.startswith(\"--\"):\n        return False",
+      "new": "    if token.startswith(\"--\"):\n        return True"
+    },
+    {
+      "name": "программа ядра не спрашивается: позиция скрипта есть у ЛЮБОЙ программы",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if Path(program).name not in _SHELLS:\n        return None",
+      "new": "    if False:\n        return None"
+    },
+    {
+      "name": "голова строки считается позицией скрипта — обёртка перестаёт опознаваться",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    for token in tokens[1:]:",
+      "new": "    for token in tokens:"
+    },
+    {
+      "name": "первый неопциональный токен не возвращается — позиции скрипта нет никогда",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "            continue\n        return token\n    return None",
+      "new": "            continue\n        continue\n    return None"
+    },
+    {
+      "name": "молчание двери `comm=` подменяется вердиктом «не обёртка» (инв. #17 наизнанку)",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if not program:\n        return None\n    script = _script_position(command, program)",
+      "new": "    if not program:\n        return False\n    script = _script_position(command, program)"
+    },
+    {
+      "name": "нет позиции скрипта ⇒ объявляется ОБЁРТКОЙ: возврат аварии в худшую сторону",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if script is None:\n        return False\n    return script == _FLEET_WRAPPER",
+      "new": "    if script is None:\n        return True\n    return script == _FLEET_WRAPPER"
+    },
+    {
+      "name": "сравнение пути вырождается в подстроку ВНУТРИ токена",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    return script == _FLEET_WRAPPER or script.endswith(\"/\" + _FLEET_WRAPPER)",
+      "new": "    return _FLEET_WRAPPER in script"
+    },
+    {
+      "name": "свёрнутый к корню дерева путь обёртки перестаёт совпадать",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    return script == _FLEET_WRAPPER or script.endswith(\"/\" + _FLEET_WRAPPER)",
+      "new": "    return script.endswith(\"/\" + _FLEET_WRAPPER)"
+    },
+    {
+      "name": "вопрос задаётся ОБРЕЗАННОЙ записи — вердикт становится функцией длины пути",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "            fleet = _is_fleet_wrapper(command, program)",
+      "new": "            fleet = _is_fleet_wrapper(launchd_child[\"command\"], program)"
+    },
+    {
+      "name": "НЕ ИЗМЕРЕНО на двух ходах подменяется вердиктом `nested`",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "            if hops == 2 and fleet is None:",
+      "new": "            if False:"
+    },
+    {
+      "name": "НЕ ИЗМЕРЕНО объявляется на ОДНОМ ходе тоже — краснота на верном состоянии",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "            if hops == 2 and fleet is None:",
+      "new": "            if fleet is None:"
+    },
+    {
+      "name": "трёхэлементный ответ сцены не доходит до вердикта: программа всегда None",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "        program = str(rec[2]) if len(rec) > 2 and rec[2] else None",
+      "new": "        program = None"
+    },
+    {
+      "name": "None от двери превращается в строку \"None\" — ненаблюдение в одежде наблюдения",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "        program = str(rec[2]) if len(rec) > 2 and rec[2] else None",
+      "new": "        program = str(rec[2]) if len(rec) > 2 else None"
+    },
+    {
+      "name": "программа ядра не доходит до записи цепи",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "                      \"program\": _shorten_command(program, root) if program else None})",
+      "new": "                      \"program\": None})"
+    },
+    {
+      "name": "вторая дверь к ОС не зовётся вовсе — настоящая проводка оборвана",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    return ppid, (parts[1] if len(parts) > 1 else \"\"), _ps_program(pid)",
+      "new": "    return ppid, (parts[1] if len(parts) > 1 else \"\")"
+    },
+    {
+      "name": "молчание настоящей двери `comm=` выдаётся за ответ (пустая строка)",
+      "file": "spa_core/monitoring/call_provenance.py",
+      "old": "    if out.returncode != 0 or not line:\n        return None\n    return line",
+      "new": "    return line"
+    }
+  ]
+}

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -263,10 +264,27 @@ FLEET = "/bin/bash /Users/x/Documents/SPA_Claude/scripts/agent_template.sh decis
 PY = "/Users/x/miniconda3/bin/python3 -m spa_core.monitoring.findings_bridge --run"
 
 
-def chain_reader(table: dict[int, tuple[int, str]]):
-    """Подставленная дверь `ps`: таблица pid → (ppid, command); нет строки — дверь молчит."""
+def chain_reader(table: dict):
+    """Подставленная дверь `ps`: таблица pid → (ppid, command[, program]).
+
+    Нет строки — дверь молчит. Программу сцена ВЫВОДИТ из своего же текста (argv[0]
+    строки), а не подставляет: у настоящей обёртки флота argv[0] и ЕСТЬ путь к её
+    оболочке, у чужой головы — путь к `/bin/zsh`. Один мир, два вопроса — иначе
+    получилась бы «половина инъекции» (`.claude/rules/deployment.md`, § ЛИЧНОСТЬ
+    ПРОЦЕССА): текст подставлен, а программу читала бы живая машина.
+
+    Трёхэлементная строка нужна там, где программа сцены НЕ выводится из argv[0]:
+    ядро назвало другое (подменённая голова) или дверь `comm=` молчит (``None``).
+    """
     def read(pid: int):
-        return table.get(pid)
+        rec = table.get(pid)
+        if rec is None:
+            return None
+        if len(rec) > 2:
+            return rec
+        ppid, command = rec[0], rec[1]
+        tokens = command.split()
+        return ppid, command, (tokens[0] if tokens else "")
     return read
 
 
@@ -360,8 +378,157 @@ class LauncherParsing(unittest.TestCase):
         self.assertIn("agent_template.sh decision_loop", line)
 
 
+class FleetWrapperIsAPosition(unittest.TestCase):
+    """ADR-1192 (класс ADR-1188): обёртка флота — ПОЗИЦИЯ, а не подстрока.
+
+    Каждая проба здесь — настоящая авария: до ADR-1192 вопрос задавался ТЕКСТУ
+    команды целиком, и процесс, лишь ЦИТИРУЮЩИЙ путь обёртки, объявлялся прямым
+    заданием launchd. Ошибка шла в сторону «это автоматика», то есть прибор,
+    написанный ОТЛИЧАТЬ руку от задания, утверждал проводку, которой не было.
+    """
+
+    #: Замер живого флота 05.12: `comm=/bin/bash`, позиция скрипта — абсолютный путь.
+    REAL = ("/bin/bash /Users/x/Documents/SPA_Claude/scripts/agent_template.sh "
+            "apiserver uvicorn spa_core.api.server:app --host 127.0.0.1 --port 8765")
+
+    def test_a_shell_that_only_cites_the_wrapper_is_nested_not_a_job(self):
+        # Дифференциал прибора класса: чужая голова ЦИТИРУЕТ команду обёртки.
+        cited = f"/bin/zsh -c echo {self.REAL}"
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cited)}))
+        self.assertTrue(doc["measured"])
+        self.assertEqual((doc["kind"], doc["hops_to_launchd"], doc["fleet_wrapper"]),
+                         ("nested", 2, False))
+
+    def test_the_real_wrapper_in_the_script_position_is_still_a_job(self):
+        # Обратная половина: без неё проба прошла бы и на двери, зовущей ВСЁ рукой.
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, self.REAL)}))
+        self.assertEqual((doc["kind"], doc["hops_to_launchd"], doc["fleet_wrapper"]),
+                         ("launchd_job", 2, True))
+
+    def test_a_clustered_flag_group_is_the_same_as_dash_c(self):
+        # `-lc` есть тот же `-c`: читай только целый токен — и путь за ним встал бы
+        # в позицию скрипта. Группа флагов разбирается ПОСИМВОЛЬНО.
+        cited = "/bin/bash -lc /Users/x/Documents/SPA_Claude/scripts/agent_template.sh"
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cited)}))
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("nested", False))
+
+    def test_a_long_option_that_is_not_a_text_flag_is_merely_skipped(self):
+        # `--noprofile` текста программы не берёт: позиция скрипта за ним ОСТАЁТСЯ,
+        # и настоящая обёртка, запущенная с таким флагом, обёрткой быть не перестаёт.
+        cmd = ("/bin/bash --noprofile /Users/x/Documents/SPA_Claude/scripts/"
+               "agent_template.sh rtmr_sense spa_core.monitoring.rtmr_service")
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cmd)}))
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("launchd_job", True))
+
+    def test_the_kernel_names_the_program_not_the_head_of_the_line(self):
+        # Голову строки процесс вправе написать себе любую. Ядро назвало python —
+        # позиции скрипта у него нет, и обёрткой он не становится ни от какой головы.
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, self.REAL, "/Users/x/miniconda3/bin/python3")}))
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("nested", False))
+
+    def test_a_suffix_of_the_path_is_not_a_match_at_a_directory_boundary(self):
+        # Совпадение — по границе каталога, а не подстрокой: чужой скрипт, чьё имя
+        # КОНЧАЕТСЯ на имя обёртки, обёрткой флота не является.
+        cmd = "/bin/bash /Users/x/evil/not_scripts/agent_template.sh x"
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cmd)}))
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("nested", False))
+
+    def test_a_relative_wrapper_folded_to_the_tree_root_still_matches(self):
+        # `_shorten_command` свёртывает корень дерева, и сравнение обязано работать
+        # и на уже свёрнутом пути, иначе задание флота читалось бы рукой.
+        cmd = f"/bin/bash {ROOT}/scripts/agent_template.sh decision_loop m"
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cmd)}), tree_root=ROOT)
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("launchd_job", True))
+        self.assertEqual(doc["launchd_child_program"], "/bin/bash")
+
+    def test_a_silent_program_door_at_two_hops_is_unmeasured_not_a_verdict(self):
+        # Инв. #17: «не измерено» отдельным значением. Подставь здесь False — и
+        # задание флота читалось бы рукой; подставь True — вернулась бы авария.
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, self.REAL, None)}))
+        self.assertFalse(doc["measured"])
+        self.assertNotIn("kind", doc)
+        self.assertIn("pid 90", doc["reason"])
+        self.assertIn("НЕ ИЗМЕРЕНО", doc["reason"])
+        self.assertIn("НЕ ИЗМЕРЕНО", describe_launcher(doc))
+
+    def test_a_silent_program_door_at_one_hop_does_not_block_the_verdict(self):
+        # На ОДНОМ ходе вердикт от обёртки не зависит, и отказывать было бы
+        # краснотой на верном состоянии: `measured=True`, обёртка — None.
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (1, PY, None)}))
+        self.assertTrue(doc["measured"])
+        self.assertEqual((doc["kind"], doc["hops_to_launchd"]), ("launchd_job", 1))
+        self.assertIsNone(doc["fleet_wrapper"])
+
+    def test_a_long_text_flag_ends_the_script_position_too(self):
+        # Длинная форма того же флага: `--command` берёт программу текстом ровно
+        # как `-c`. Пропусти её — и путь за ней встал бы в позицию скрипта.
+        for flag in ("--command", "--stdin"):
+            with self.subTest(flag=flag):
+                cited = f"/bin/bash {flag} /Users/x/SPA_Claude/scripts/agent_template.sh"
+                doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+                    {100: (90, PY), 90: (1, cited)}))
+                self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("nested", False))
+
+    def test_the_question_is_asked_of_the_raw_command_not_the_shortened_one(self):
+        # `_shorten_command` режет строку на 160 символах ДЛЯ ЗАПИСИ. Спроси
+        # обрезанную — и вердикт стал бы функцией длины пути (класс ADR-1032):
+        # у дерева не из нашего корня позиция скрипта уезжает за предел.
+        deep = "/opt/" + "/".join(["averyverylongdirectoryname"] * 6)
+        cmd = f"/bin/bash {deep}/scripts/agent_template.sh decision_loop m"
+        self.assertGreater(cmd.index("agent_template.sh"), 160, "сцена не воспроизводит обрезание")
+        doc = launcher_provenance(start_pid=100, read_parent=chain_reader(
+            {100: (90, PY), 90: (1, cmd)}))
+        self.assertEqual((doc["kind"], doc["fleet_wrapper"]), ("launchd_job", True))
+        self.assertEqual(len(doc["launchd_child"]), 160)  # запись всё равно свёрнута
+
+    def test_a_two_element_scene_is_unmeasured_not_the_live_machine(self):
+        # Сцена, не ответившая о программе, обязана получить третий исход, а НЕ
+        # ответ живой ОС: иначе «половина инъекции» вернулась бы через сцену.
+        def half(pid: int):
+            return {100: (90, PY), 90: (1, self.REAL)}.get(pid)
+        doc = launcher_provenance(start_pid=100, read_parent=half)
+        self.assertFalse(doc["measured"])
+        self.assertIn("не назвала его программу", doc["reason"])
+
+
 class LauncherRealDoor(unittest.TestCase):
     """Положительный контроль НАСТОЯЩЕЙ двери: отдельный процесс читает свою `ps`."""
+
+    def test_the_kernel_door_names_the_interpreter_of_this_very_process(self):
+        """Настоящая дверь `ps -o comm=` о СВОЁМ процессе: ядро называет интерпретатор.
+
+        Без этого контроля проводка новой двери проверялась бы только сценами, то
+        есть своим же входом. Дверь молчит ⇒ падать ГРОМКО с названной причиной:
+        «не измерено» не выдаётся за «прошло» (`.claude/rules/deployment.md`).
+        """
+        from spa_core.monitoring.call_provenance import _ps_program
+        program = _ps_program(os.getpid())
+        self.assertIsNotNone(program, "дверь `ps -o comm=` молчит о СВОЁМ процессе — "
+                                      "предпосылка контроля НЕ ОБЕСПЕЧЕНА")
+        self.assertTrue(Path(program).name.startswith("python"),
+                        f"ядро назвало программой `{program}`, а прогон идёт под python")
+
+    def test_the_parent_door_carries_the_program_to_its_caller(self):
+        """Проводка: `_ps_parent` отдаёт ТРИ значения, и третье — ответ ЯДРА.
+
+        Проба про «дверь умеет» (выше) на вопрос «ответ дошёл до вердикта» не
+        отвечает: это ровно та «половина инъекции», на которой стоит § ЛИЧНОСТЬ
+        ПРОЦЕССА — параметр есть, а проводки нет.
+        """
+        from spa_core.monitoring.call_provenance import _ps_parent, _ps_program
+        rec = _ps_parent(os.getpid())
+        self.assertIsNotNone(rec, "дверь `ps -o ppid=,command=` молчит о СВОЁМ процессе")
+        self.assertEqual(len(rec), 3, f"дверь отдала {len(rec)} значени(я), а вердикт ждёт три")
+        self.assertEqual(rec[2], _ps_program(os.getpid()))
 
     def test_a_real_process_reaches_launchd_and_the_last_link_has_ppid_one(self):
         code = ("import json; from spa_core.monitoring.call_provenance import launcher_provenance; "

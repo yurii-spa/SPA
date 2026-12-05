@@ -253,16 +253,26 @@ def _d4_verdict(text: str):
     Текст — строки формата САМОЙ двери (`ppid=,command=`), по одной на ход цепи, в
     порядке обхода. Колонки `pid` у двери НЕТ, и подставлять её для удобства нельзя:
     обрезание идёт по СТРОКЕ, а лишняя колонка сдвинула бы предел на свою ширину.
+
+    С ADR-1192 дверь спрашивает систему ДВАЖДЫ: `ppid=,command=` (текст argv — его и
+    двигает перестановка) и `comm=` (ядро называет программу). Колонка `comm` ТОЙ ЖЕ
+    сцены ВЫВОДИТСЯ из её текста — argv[0] каждой строки, — а не подставляется: у
+    настоящей обёртки флота argv[0] и ЕСТЬ путь к её оболочке, у чужой головы — путь
+    к зеву `/bin/zsh`. Отдай сцена на оба вопроса ОДИН текст argv — программой стала
+    бы вся командная строка, исполняемого файла с таким именем нет, и дверь прочлась
+    бы как «сцена до опознания не доходит» вместо «не член» (урок цикла #1343).
     """
     from spa_core.monitoring import call_provenance as cp
-    hops: list[tuple[int, str]] = []
+    hops: list[tuple[int, str, str]] = []
     for line in text.splitlines():
         if not line.strip():
             continue
         parts = line.split(None, 1)
         if not parts[0].lstrip("-").isdigit():
             continue
-        hops.append((int(parts[0]), parts[1] if len(parts) > 1 else ""))
+        command = parts[1] if len(parts) > 1 else ""
+        program = command.split()[0] if command.split() else ""
+        hops.append((int(parts[0]), command, program))
     if not hops:
         return None
     seq = iter(hops)
@@ -624,6 +634,16 @@ DOORS: tuple[Door, ...] = (
                     "за ходом; маркер `scripts/agent_template.sh` занимает колонки "
                     "59…84 — конец ЗА пределом 80",
         live=_live_fleet_chains,
+        stable_why="с ADR-1192 обёртка флота опознаётся не по всей командной строке, а по "
+                   "ПРИНАДЛЕЖНОСТИ позиции: программу называет ЯДРО (`ps -o comm= -p "
+                   "<pid>`), и путь обёртки обязан стоять в позиции СКРИПТА собственной "
+                   "команды процесса. Всё, что оболочка лишь НЕСЁТ (имя агента, модуль, "
+                   "текст за `-c` и за группой флагов вроде `-lc`), предметом быть не "
+                   "может по построению. Живой замер 05.12: у ВСЕХ пяти обёрток флота "
+                   "`comm=/bin/bash` и позиция скрипта — абсолютный путь к "
+                   "`scripts/agent_template.sh`; у ребёнка launchd этой же сессии "
+                   "(`/bin/bash … scripts/agent_orchestrator.sh`) позиция скрипта другая, "
+                   "и вердикт верно остаётся `nested`",
     ),
     Door(
         path="spa_core/monitoring/resource_guard.py",

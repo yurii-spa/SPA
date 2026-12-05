@@ -205,13 +205,43 @@ def call_provenance(*, tree_root: Optional[Path] = None,
 # Что признак НЕ доказывает: «вложенный» ≠ «человек». Это утверждение о
 # СТРУКТУРЕ запуска — между процессом и launchd есть другие процессы, и они
 # НАЗВАНЫ в записи; кто сидел за клавиатурой, цепь не знает.
+#
+# ADR-1192 (цикл #1348, класс ADR-1188): «обёртка ли флота ребёнок launchd»
+# спрашивалось у ТЕКСТА командной строки целиком, то есть отвечало на вопрос
+# «упомянута ли обёртка», а не «обёртка ли это». Чужая оболочка, лишь ЦИТИРУЮЩАЯ
+# путь обёртки аргументом, опознавалась обёрткой флота, и на двух ходах вердикт
+# выходил `launchd_job` вместо `nested`: ошибка в сторону «это автоматика» —
+# прибор, написанный ОТЛИЧАТЬ руку от задания, утверждал проводку, которой не
+# было. Теперь вопрос задаётся ПРИНАДЛЕЖНОСТИ позиции: программу называет ЯДРО
+# (`ps -o comm= -p <pid>`), и путь обёртки обязан стоять в позиции СКРИПТА
+# собственной команды процесса — см. `_is_fleet_wrapper`.
 
 LAUNCHER_SCHEMA = "launcher_provenance.v1"
 LAUNCHD_PID = 1
 _DOOR_PS = "ps -o ppid=,command= -p <pid>"
+#: Вторая дверь к ОС, и она отвечает на ДРУГОЙ вопрос: какую ПРОГРАММУ процесс
+#: исполняет. Её называет ЯДРО, а не текст argv, — см. `_is_fleet_wrapper`.
+_DOOR_PS_COMM = "ps -o comm= -p <pid>"
 #: Обёртки флота, которыми launchd запускает агентов (`launchd/*.plist` →
 #: `scripts/agent_<имя>.sh` → `exec … scripts/agent_template.sh <имя> <модуль>`).
 _FLEET_WRAPPER = "scripts/agent_template.sh"
+
+#: Оболочки: программы, у которых ПЕРВЫЙ неопциональный токен командной строки и
+#: есть СКРИПТ, исполняемый процессом. Обёртка флота — bash-скрипт, и launchd
+#: запускает её именно так (замер 05.12: программой `/bin/bash` объявлены 54 из
+#: 57 `launchd/*.plist`; из трёх остальных один зовёт python3 напрямую, а два
+#: несут скрипт с shebang, который тем же `exec /bin/bash … agent_template.sh`
+#: обёрткой и становится — живой замер пяти обёрток флота дал `comm=/bin/bash` у
+#: ВСЕХ пяти).
+_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash"})
+
+#: Короткие флаги оболочки, после которых позиции скрипта в строке НЕТ ВОВСЕ:
+#: `-c` берёт программу ТЕКСТОМ аргумента, `-s` — со стандартного ввода.
+#: Проверяется КАЖДЫЙ символ группы, потому что `-lc` есть тот же `-c`: читай
+#: только целый токен — и `/bin/bash -lc "<путь к обёртке>"` опозналась бы
+#: обёрткой флота, то есть класс вернулся бы через группу флагов.
+_SHELL_NO_SCRIPT_CHARS = frozenset("cs")
+_SHELL_NO_SCRIPT_LONG = frozenset({"--command", "--stdin"})
 #: Исходы (инв. #17): прямое задание launchd · вложенный прогон · не измерено.
 LAUNCHER_KINDS = ("launchd_job", "nested")
 _MAX_HOPS = 24
@@ -224,11 +254,39 @@ _COMMAND_WIDTH = 160
 _LAUNCHER_CACHE: dict[tuple, dict] = {}
 
 
-def _ps_parent(pid: int) -> Optional[tuple[int, str]]:
-    """Одно чтение одной двери: ``(ppid, command)`` процесса; ``None`` — дверь молчит.
+def _ps_program(pid: int) -> Optional[str]:
+    """Программа процесса, НАЗВАННАЯ ЯДРОМ; ``None`` — дверь молчит.
+
+    Это второй, независимый вопрос к ОС, и задаётся он ОТДЕЛЬНЫМ зовом нарочно:
+    в одной строке `ppid=,comm=,command=` колонка `comm` есть путь, который МОЖЕТ
+    содержать пробел, и разбор «первый токен — ppid, второй — программа, остальное —
+    команда» молча врал бы на таком пути. Два зова, каждый разбираемый однозначно,
+    дешевле одного неоднозначного.
+    """
+    import subprocess
+    try:
+        out = subprocess.run(["ps", "-o", "comm=", "-p", str(int(pid))],
+                             capture_output=True, text=True, timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    line = (out.stdout or "").strip()
+    if out.returncode != 0 or not line:
+        return None
+    return line
+
+
+def _ps_parent(pid: int) -> Optional[tuple[int, str, Optional[str]]]:
+    """Одно чтение процесса: ``(ppid, command, program)``; ``None`` — дверь молчит.
 
     Живость и родство спрашиваются у ``ps -p <pid>`` — не грепом по колонкам
     (`.claude/rules/deployment.md`, § «ОКНО МУТАЦИОННОГО ПРИБОРА», п. 6).
+
+    **Две пробы возвращаются ОДНИМ значением намеренно.** Пока их было две
+    раздельные, подставить в сцене можно было ОДНУ: текст argv подставлен, а
+    программу читала живая машина — ровно «половина инъекции», названная
+    бомбой в `.claude/rules/deployment.md` (§ ЛИЧНОСТЬ ПРОЦЕССА, замер #453).
+    Одно значение делает эту форму невозможной: сцена, не ответившая о программе,
+    получает ``None`` и честное НЕ ИЗМЕРЕНО, а не ответ живой ОС.
     """
     import subprocess
     try:
@@ -248,7 +306,67 @@ def _ps_parent(pid: int) -> Optional[tuple[int, str]]:
         ppid = int(parts[0])
     except ValueError:
         return None
-    return ppid, (parts[1] if len(parts) > 1 else "")
+    return ppid, (parts[1] if len(parts) > 1 else ""), _ps_program(pid)
+
+
+def _ends_script_position(token: str) -> bool:
+    """Кончается ли на этом флаге позиция скрипта. Токен начинается с ``-``."""
+    if token in _SHELL_NO_SCRIPT_LONG:
+        return True
+    if token.startswith("--"):
+        return False
+    return any(ch in _SHELL_NO_SCRIPT_CHARS for ch in token[1:])
+
+
+def _script_position(command: str, program: Optional[str]) -> Optional[str]:
+    """Токен, который процесс исполняет КАК СКРИПТ; ``None`` — такого токена нет.
+
+    Программу называет ЯДРО (аргумент ``program``), а не голова строки: голову
+    процесс вправе написать себе любую, и опознавать по ней значило бы верить
+    предмету на слово (тот же приём, что у ADR-1190).
+    """
+    if not program:
+        return None
+    if Path(program).name not in _SHELLS:
+        return None
+    tokens = (command or "").split()
+    for token in tokens[1:]:
+        if token.startswith("-"):
+            if _ends_script_position(token):
+                return None
+            continue
+        return token
+    return None
+
+
+def _is_fleet_wrapper(command: str, program: Optional[str]) -> Optional[bool]:
+    """Обёртка ли флота этот процесс. ``None`` — программа не прочитана (инв. #17).
+
+    **Предмет ADR-1192 (класс ADR-1188).** Прежде вопрос задавался ТЕКСТУ целиком —
+    ``_FLEET_WRAPPER in launchd_child["command"]``, — а это вопрос «упомянута ли
+    обёртка», а не «обёртка ли это». Процесс, лишь ЦИТИРУЮЩИЙ путь обёртки
+    аргументом, опознавался обёрткой флота, и на двух ходах до launchd вердикт
+    выходил ``launchd_job`` вместо ``nested``: **ошибка в сторону «это автоматика»,
+    то есть прибор утверждал проводку, которой не было.** Дифференциал прибора
+    класса (`spa_core/tests/_argv_substring_identity.py`) на чужой голове
+    ``/bin/zsh -c echo <команда обёртки>``: ``(True, 'launchd_job', True)`` против
+    ``(True, 'nested', False)`` у той же головы без цитаты.
+
+    Теперь спрашивается ПРИНАДЛЕЖНОСТЬ позиции: обёртка опознана только тогда,
+    когда её путь стои́т в позиции СКРИПТА собственной команды процесса, а
+    программой ядро назвало оболочку. Всё, что оболочка лишь НЕСЁТ (имя агента,
+    модуль, его флаги, текст за ``-c``), предметом быть не может по построению.
+
+    Сравнение с ``_FLEET_WRAPPER`` остаётся сравнением ПУТИ, а не подстрокой:
+    совпадение либо полное (команда уже свёрнута к корню дерева —
+    ``_shorten_command``), либо по границе каталога (``/scripts/agent_template.sh``).
+    """
+    if not program:
+        return None
+    script = _script_position(command, program)
+    if script is None:
+        return False
+    return script == _FLEET_WRAPPER or script.endswith("/" + _FLEET_WRAPPER)
 
 
 def _shorten_command(command: str, tree_root: Optional[Path]) -> str:
@@ -276,7 +394,13 @@ def launcher_provenance(*, start_pid: Optional[int] = None,
     launchd либо его родитель — обёртка флота, запущенная launchd (два хода);
     ``kind="nested"`` — между процессом и launchd есть другие процессы, и они
     названы в ``chain``; ``measured=False`` с причиной — дверь молчит о каком-то
-    звене, цепь зациклилась или не дошла до launchd за ``max_hops`` ходов.
+    звене, цепь зациклилась, не дошла до launchd за ``max_hops`` ходов либо (с
+    ADR-1192) программа ребёнка launchd не прочитана ЯДРОМ на двух ходах, где от
+    неё зависит вердикт.
+
+    ``read_parent(pid)`` отдаёт ТРИ значения: ``(ppid, command, program)``.
+    Двухэлементный ответ — это сцена, не ответившая о программе; её вердикт на
+    двух ходах будет НЕ ИЗМЕРЕНО, а не ответ живой машины (см. ``_ps_parent``).
     """
     pid = os.getpid() if start_pid is None else int(start_pid)
     root = Path(tree_root).resolve() if tree_root is not None else None
@@ -309,16 +433,29 @@ def launcher_provenance(*, start_pid: Optional[int] = None,
                    "reason": f"дверь `{_DOOR_PS}` молчит о pid {cur} — звено цепи не прочитано"}
             break
         ppid, command = int(rec[0]), str(rec[1] if len(rec) > 1 else "")
-        chain.append({"pid": cur, "ppid": ppid, "command": _shorten_command(command, root)})
+        program = str(rec[2]) if len(rec) > 2 and rec[2] else None
+        chain.append({"pid": cur, "ppid": ppid, "command": _shorten_command(command, root),
+                      "program": _shorten_command(program, root) if program else None})
         if ppid == LAUNCHD_PID:
             launchd_child = chain[-1]
             hops = len(chain)
-            fleet = _FLEET_WRAPPER in launchd_child["command"]
-            direct = hops == 1 or (hops == 2 and fleet)
+            # Вопрос задаётся СЫРОЙ команде: `_shorten_command` режет строку на 160
+            # символах, и позиция скрипта у длинного корня дерева уехала бы за предел —
+            # то есть вердикт стал бы функцией длины пути (класс ADR-1032).
+            fleet = _is_fleet_wrapper(command, program)
+            if hops == 2 and fleet is None:
+                doc = {"schema": LAUNCHER_SCHEMA, "measured": False, "read_by": _DOOR_PS,
+                       "chain": chain,
+                       "reason": (f"обёртка ли флота ребёнок launchd (pid {cur}) — "
+                                  f"НЕ ИЗМЕРЕНО: дверь `{_DOOR_PS_COMM}` не назвала его "
+                                  f"программу, а на двух ходах вердикт от неё ЗАВИСИТ")}
+                break
+            direct = hops == 1 or (hops == 2 and fleet is True)
             doc = {"schema": LAUNCHER_SCHEMA, "measured": True,
                    "kind": "launchd_job" if direct else "nested",
                    "hops_to_launchd": hops,
                    "launchd_child": launchd_child["command"],
+                   "launchd_child_program": launchd_child["program"],
                    "fleet_wrapper": fleet,
                    "chain": chain, "read_by": _DOOR_PS}
             break

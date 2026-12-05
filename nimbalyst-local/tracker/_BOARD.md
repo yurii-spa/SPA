@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-05T10:11:22Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T15:24:23Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (cefa9b899) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (3a48fa24a) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1762** · ждёт владельца: **21** · занято сессиями: **14**.
+> Всего карточек: **1764** · ждёт владельца: **21** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -462,7 +462,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1047)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1049)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1450,6 +1450,8 @@
 - Страж провенанса читает правку строки на месте как её исчезновение — и выводит автора на обход  ·  `inbox-strazh-provenansa-chitaet-pravku-stroki.md` · 2026-09-26
 - Строгий режим доставки не проходим на ПОДЪЁМЕ осиротевшей работы, и его подсказка зовёт по кругу  ·  `inbox-strogii-rezhim-dostavki-ne-prohodim-na-p.md` · 2026-10-24
 - Строка Risk Gate дневного лимита убытка жила только в отключённом скрипте — в отчёт владельцу она не переехала  ·  `inbox-stroka-risk-gate-dnevnogo-limita-ubytka.md` · 2026-08-14
+- Сцена названа «свёрнутый к корню путь», а кормит НЕСВЁРНУТЫЙ: мутация ветки точного равенства ВЫЖИЛА  ·  `inbox-stsena-nazvana-svyornutym-putyom-a-kormit.md` · 2026-12-05
+- Сцена судит о ЖИВОЙ цепи родителей, а предпосылку ей задаёт СПОСОБ ЗАПУСКА прогона: под nohup красна, под живой оболочкой зелена  ·  `inbox-stsena-sudit-o-zhivoi-tsepi-roditelei-a.md` · 2026-12-05
 - Ступень переписи зовётся, артефакт не рождается, и бегун об этом молчит (unobserved_leg_remedy_class)  ·  `inbox-stupen-perepisi-zovetsya-artefakt-ne-roz.md` · 2026-09-14
 - Сверка формата манифеста красна на чистом origin/main: диск 2 пробела, канонический сериализатор 1  ·  `inbox-sverka-formata-manifesta-krasna-na-chist.md` · 2026-10-10
 - Сверка ответа владельца берёт в популяцию МЁРТВЫЕ worktree — отказ навсегда и не сказано, что расходятся живое и труп  ·  `inbox-sverka-otveta-vladeltsa-schitaet-mertvye-derevya.md` · 2026-09-01
