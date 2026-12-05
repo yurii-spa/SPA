@@ -317,6 +317,7 @@
 | ADR-1186 | ADR-1186 — сторож параллельных прогонов спрашивал ТЕКСТОВЫЙ ФОРМАТ, а не мир: опознание прогона pytest по ТОКЕНАМ argv | Accepted | [ADR-1186](ADR-1186-the-collision-guard-asked-a-text-format-not-the-world.md) |
 | ADR-1187 | ADR-1187 — рычаг владельца, названный ПОЛЕМ: четыре критерия §49 перестали читаться как долг агента (адресат NONE → OWNER_OPEN) | Accepted | [ADR-1187](ADR-1187-s49-addressee-owner-lever.md) |
 | ADR-1188 | ADR-1188 — опознание предмета ПОДСТРОКОЙ командной строки: население класса измерено (4 члена из 10 дверей, вилка 4…4) | Accepted | [ADR-1188](ADR-1188-argv-substring-identity-class.md) |
+| ADR-1189 | ADR-1189 — личность поллера бота спрашивается у ЯДРА, а не у текста argv: дверь №1 класса ADR-1188 закрыта (4 → 3 члена) | Accepted | [ADR-1189](ADR-1189-telegram-poller-identity-asks-the-kernel.md) |
 
 ## Соглашения
 

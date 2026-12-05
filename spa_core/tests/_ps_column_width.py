@@ -328,11 +328,39 @@ class _FakeCompleted:
         self.returncode = 0
 
 
+def _d7_comm_column(text: str) -> str:
+    """Колонка `comm` той же сцены: исполняемый файл — это argv[0] каждой строки.
+
+    Вывод, а не подстановка: у настоящего поллера argv[0] и ЕСТЬ путь к интерпретатору,
+    у чужой головы — путь к её оболочке. Голова `/bin/zsh`, сколько бы она ни цитировала
+    команду предмета, остаётся zsh — ровно это ядро и отвечает на живой машине (замер
+    05.12: `58949 -> /bin/zsh` при argv, цитирующем `python3 -m spa_core.telegram.bot`).
+    """
+    lines = []
+    for line in text.split("\n"):
+        if not line.strip():
+            lines.append(line)
+            continue
+        parts = line.split()
+        lines.append(f"{parts[0]} {parts[1]}" if len(parts) >= 2 else line)
+    return "\n".join(lines)
+
+
 def _d7_verdict(text: str):
+    """КАКИЕ номера дверь объявит поллерами бота.
+
+    С ADR-1189 дверь спрашивает систему ДВАЖДЫ: `pid=,command=` (текст argv — его и
+    двигает перестановка) и `pid=,comm=` (ядро называет исполняемый файл). Сцена обязана
+    отвечать на ОБА вопроса об ОДНОМ мире, иначе она мерит себя, а не дверь: отдай текст
+    argv на оба вопроса — и в колонку `comm` попадёт `python3 -m spa_core.telegram.bot`,
+    исполняемого файла с таким именем нет ни в одной сцене, вердикт выйдет пустым ВСЕГДА,
+    и класс прочитается как «сцена до опознания не доходит».
+    """
     from spa_core.monitoring import telegram_health as th
     saved = th._run
     try:
-        th._run = lambda cmd, **kw: _FakeCompleted(text)
+        th._run = lambda cmd, **kw: _FakeCompleted(
+            _d7_comm_column(text) if "pid=,comm=" in tuple(cmd) else text)
         return th.poller_pids()
     finally:
         th._run = saved
@@ -597,7 +625,9 @@ DOORS: tuple[Door, ...] = (
                     "модуль кончается на колонке 75 — ЗАПАС пять символов",
         live=_live_table(["ps", "-eo", "pid=,command="]),
         stable_why="обрезание у этой двери ТЕРЯЕТ имя модуля, а не подменяет его, и строка "
-                   "без имени модуля отбрасывается самой дверью (`module not in line`) — то "
+                   "без имени модуля отбрасывается самой дверью "
+                   "(`module_is_the_m_argument` — с ADR-1189 имя обязано быть АРГУМЕНТОМ "
+                   "`-m`, а обрезанный хвост аргументом быть перестаёт) — то "
                    "есть у длинных субъектов (обёртка, чужая оболочка) вердикт одинаков. "
                    "Решающая строка — короткая: `python3 -m spa_core.telegram.bot` кончается "
                    "на колонке 75, и прибор меряет переворот на ширине 74. ЗАПАС шесть "

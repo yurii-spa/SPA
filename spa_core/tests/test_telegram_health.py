@@ -29,7 +29,20 @@ NOW = now_utc()
 
 #: Настоящие реализации, снятые ДО того, как автофикстура подменит их заглушками:
 #: тесты самих измерителей обязаны проверять НАСТОЯЩИЙ разбор, а не свою же заглушку.
-_REAL_POLLER_PIDS = TH.poller_pids
+#:
+#: **Снять ССЫЛКУ на производный вид НЕДОСТАТОЧНО (находка ADR-1189).** Здесь стояло
+#: `_REAL_POLLER_PIDS = TH.poller_pids`, и до ADR-1189 этого хватало. Как только
+#: `poller_pids` стал производным от `poller_census`, снятая ссылка начала разрешать
+#: имя `poller_census` в МОМЕНТ ЗОВА — то есть уже ПОДМЕНЁННОЕ автофикстурой: тест
+#: «настоящего разбора» мерил бы заглушку `[4242]` и был бы зелёным, ничего не измерив.
+#: Снимать надо ту дверь, которая РЕШАЕТ, и зов производного вида строить от неё.
+_REAL_POLLER_CENSUS = TH.poller_census
+_REAL_LAUNCHD_PID = TH.launchd_pid
+_REAL_PROCESS_AGE_S = TH.process_age_s
+
+
+def _REAL_POLLER_PIDS(module: str = TH.BOT_MODULE):
+    return _REAL_POLLER_CENSUS(module).pids
 
 
 @pytest.fixture(autouse=True)
@@ -40,7 +53,12 @@ def no_real_system(monkeypatch):
     какая проверка сработала.
     """
     monkeypatch.setattr(TH, "launchd_pid", lambda label=TH.LABEL: 4242)
-    monkeypatch.setattr(TH, "poller_pids", lambda module=TH.BOT_MODULE: [4242])
+    # Подменяется ЕДИНСТВЕННАЯ дверь — перепись. `poller_pids` из неё ПРОИЗВОДНА
+    # (ADR-1189), поэтому одна подмена доходит до обоих читателей; подмени
+    # производный вид — и `check()` остался бы на настоящем `ps`, то есть сцена
+    # молча мерила бы живую машину («половина инъекции», `.claude/rules/deployment.md`).
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE: TH.PollerCensus([4242]))
     monkeypatch.setattr(TH, "process_age_s", lambda pid: 60.0)
     monkeypatch.setattr(TH, "newest_watched_mtime",
                         lambda root=None, modules=TH.WATCHED_MODULES:
@@ -140,11 +158,17 @@ def test_beacon_stamped_a_moment_ahead_is_fresh_not_wedged(tmp_path):
 def test_future_tolerance_covers_the_worst_measurement_window(tmp_path):
     """Не «маловероятно», а НЕВОЗМОЖНО: допуск обязан покрывать худшее окно замера.
 
-    Окно — время от взятия `now` до чтения маячка, то есть два подпроцесса по
-    ``SUBPROC_TIMEOUT``. Допуск меньше него вернул бы аварию, просто пореже; этот тест
-    покраснеет на любой такой «оптимизации».
+    Окно — время от взятия `now` до чтения маячка, то есть
+    ``MAX_SYSTEM_PROBES_BEFORE_BEACON`` подпроцессов по ``SUBPROC_TIMEOUT``. Допуск
+    меньше него вернул бы аварию, просто пореже; этот тест покраснеет на любой такой
+    «оптимизации».
+
+    **Число проб — вход, а не литерал (ADR-1189).** Здесь стояло `2 *`, и это было
+    верно до третьей пробы (вопрос ядру об исполняемом файле). Литерал сделал бы
+    добавление пробы НЕВИДИМЫМ для этого теста: окно выросло бы, а проверка осталась
+    бы зелёной на старом числе. Порог УСИЛЕН (45с против 30с), а не ослаблен.
     """
-    worst_window_s = 2 * TH.SUBPROC_TIMEOUT
+    worst_window_s = TH.MAX_SYSTEM_PROBES_BEFORE_BEACON * TH.SUBPROC_TIMEOUT
     assert TH.BEACON_FUTURE_TOLERANCE_S >= worst_window_s
     rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path, age_s=-worst_window_s))
     assert _status_of(rep, "маячок") == TH.OK
@@ -204,7 +228,8 @@ def test_old_bot_without_the_capability_is_critical(tmp_path):
 
 def test_two_pollers_are_critical(tmp_path, monkeypatch):
     """Авария гейта 08.08: два поллера на одном токене — 409, нажатия теряются."""
-    monkeypatch.setattr(TH, "poller_pids", lambda module=TH.BOT_MODULE: [111, 222])
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE: TH.PollerCensus([111, 222]))
     rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path))
     assert _status_of(rep, "поллеры") == TH.CRITICAL
 
@@ -212,7 +237,9 @@ def test_two_pollers_are_critical(tmp_path, monkeypatch):
 def test_unmeasurable_system_is_unknown_not_ok(tmp_path, monkeypatch):
     """Наш родовой класс дефектов: «не смогли измерить» ≠ «всё хорошо»."""
     monkeypatch.setattr(TH, "launchd_pid", lambda label=TH.LABEL: None)
-    monkeypatch.setattr(TH, "poller_pids", lambda module=TH.BOT_MODULE: None)
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE:
+                        TH.PollerCensus(None, "ps не ответил"))
     rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path))
     assert _status_of(rep, "launchd") == TH.UNKNOWN
     assert rep.status != TH.OK
@@ -251,7 +278,8 @@ def test_duplicate_pollers_block_the_restart(tmp_path, monkeypatch):
 
     Сторож, который «чинит» дубль перезапуском, ухудшает ровно ту поломку, что нашёл.
     """
-    monkeypatch.setattr(TH, "poller_pids", lambda module=TH.BOT_MODULE: [111, 222])
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE: TH.PollerCensus([111, 222]))
     # kickstart остаётся фикстурным — его вызов провалит тест сам по себе.
     rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path, age_s=99999))
     rep = TH.heal(rep, now=NOW, state_path=tmp_path / "state.json")
@@ -285,7 +313,9 @@ def test_old_restarts_outside_the_window_do_not_count(tmp_path, monkeypatch):
 def test_unknown_state_never_triggers_a_restart(tmp_path, monkeypatch):
     """Fail-CLOSED в сторону БЕЗДЕЙСТВИЯ: не измерили — не дёргаем прод."""
     monkeypatch.setattr(TH, "launchd_pid", lambda label=TH.LABEL: None)
-    monkeypatch.setattr(TH, "poller_pids", lambda module=TH.BOT_MODULE: None)
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE:
+                        TH.PollerCensus(None, "ps не ответил"))
     rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path))
     rep = TH.heal(rep, now=NOW, state_path=tmp_path / "state.json")
     assert not any("перезапущен" in a for a in rep.actions)
@@ -394,24 +424,242 @@ def test_etime_parsing(text, expected):
     assert TH._parse_etime(text) == expected
 
 
+class _R:
+    returncode = 0
+
+    def __init__(self, stdout: str):
+        self.stdout = stdout
+
+
+def _ps_scene(monkeypatch, *, command: str, comm: str, fail: str = ""):
+    """Сцена ДВУХ снимков `ps`, которые дверь берёт с ADR-1189.
+
+    Отвечать ОДНИМ текстом на оба вопроса нельзя: в колонку `comm` попала бы вся
+    командная строка, исполняемого файла с таким именем нет ни в одной сцене, и
+    вердикт выходил бы пустым ВСЕГДА — сцена мерила бы себя, а не дверь. Ровно на
+    этом первая редакция правки прочиталась прибором как «до опознания не доходит».
+
+    `fail` — какой из двух зовов обязан ОТКАЗАТЬ (`command` / `comm`): «систему не
+    спросили» — отдельный исход, и у него свой тест.
+    """
+    def run(args):
+        argv = tuple(args)
+        which = "comm" if "pid=,comm=" in argv else "command"
+        if which == fail:
+            return None
+        return _R(comm if which == "comm" else command)
+
+    monkeypatch.setattr(TH, "_run", run)
+    # Автофикстура подменила САМУ перепись — вернуть настоящую, иначе сцена `ps`
+    # никем не читается и тест зеленеет на заглушке, ничего не измерив.
+    monkeypatch.setattr(TH, "poller_census", _REAL_POLLER_CENSUS)
+
+
+#: Настоящий снимок `ps -eo pid=,command=` с рабочего Мака (замер 2026-12-05):
+#: фантом (оболочка, ЦИТИРУЮЩАЯ команду бота) · обёртка launchd · настоящий поллер.
+_LIVE_COMMAND = (
+    " 58949 /bin/zsh -c echo /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot; sleep 30\n"
+    " 69802 /bin/bash /Users/x/SPA_Claude/scripts/agent_template.sh telegram_bot spa_core.telegram.bot\n"
+    " 69815 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
+    " 70001 grep spa_core.telegram.bot\n"
+    " 70002 /Users/x/miniconda3/bin/python3 -m pytest -k spa_core.telegram.bot\n"
+)
+#: Тот же момент, колонка `comm`: ядро называет ИСПОЛНЯЕМЫЙ файл каждого процесса.
+#: Замер той же минуты: `58949 -> /bin/zsh`, `69802 -> /bin/bash`,
+#: `69815 -> /Users/…/python3`. Текст argv на этот вопрос не влияет ни одним символом.
+_LIVE_COMM = (
+    " 58949 /bin/zsh\n"
+    " 69802 /bin/bash\n"
+    " 69815 /Users/x/miniconda3/bin/python3\n"
+    " 70001 /usr/bin/grep\n"
+    " 70002 /Users/x/miniconda3/bin/python3\n"
+)
+
+
 def test_poller_count_ignores_the_bash_wrapper(monkeypatch):
     """Обёртка launchd тоже несёт имя модуля в командной строке.
 
     Посчитав её, сторож вечно видел бы «два поллера» там, где он один, — и НАВСЕГДА
     блокировал бы починку, ради которой его и завели.
     """
-    ps_out = (
-        " 100 /bin/bash /Users/x/SPA_Claude/scripts/agent_template.sh telegram_bot spa_core.telegram.bot\n"
-        " 101 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
-        " 102 grep spa_core.telegram.bot\n"
+    _ps_scene(monkeypatch, command=_LIVE_COMMAND, comm=_LIVE_COMM)
+    assert _REAL_POLLER_PIDS() == [69815]
+
+
+# ── ADR-1189: личность поллера — вопрос о МИРЕ, а не о тексте argv ───────────
+#
+# Класс назван ADR-1188 (прибор `spa_core.tests._argv_substring_identity`): «вопрос,
+# заданный ТЕКСТУ, не есть вопрос о МИРЕ». У ЭТОЙ двери вред доходит до ВЛАДЕЛЬЦА —
+# фантомный второй поллер даёт CRITICAL «409-конфликты, нажатия владельца теряются;
+# чинить руками», то есть зовёт чинить поломку, которой нет, и сторож намеренно НЕ
+# лечит её сам. Живой замер 05.12 на рабочем Маке: прежняя дверь объявила ЧЕТЫРЕ
+# поллера ([58947, 58949, 58961, 69815]) там, где настоящий был ОДИН (69815) —
+# три фантома были оболочками, цитировавшими команду бота в своём argv.
+
+
+def test_a_shell_quoting_the_bot_command_is_not_a_poller(monkeypatch):
+    """ГЛАВНЫЙ положительный контроль ADR-1189 — ровно сцена живого замера 05.12."""
+    _ps_scene(monkeypatch, command=_LIVE_COMMAND, comm=_LIVE_COMM)
+    census = TH.poller_census()
+    assert census.pids == [69815], census
+    assert 58949 not in (census.pids or []), "оболочка-цитата зачтена за поллера"
+
+
+def test_the_identity_comes_from_the_kernel_not_from_argv_zero(monkeypatch):
+    """Обратная половина: argv ВРЁТ, ядро говорит правду — верить обязаны ядру.
+
+    `argv[0]` процесс вправе написать себе любой (`exec -a`), поэтому «первый токен
+    командной строки» — всё ещё вопрос к ТЕКСТУ. Здесь argv выглядит безупречным
+    поллером, а ядро отвечает, что исполняется `/bin/zsh`; и наоборот — argv чужой,
+    а исполняется python.
+    """
+    command = (" 300 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
+               " 301 /bin/zsh -m spa_core.telegram.bot\n")
+    comm = " 300 /bin/zsh\n 301 /Users/x/miniconda3/bin/python3\n"
+    _ps_scene(monkeypatch, command=command, comm=comm)
+    assert TH.poller_census().pids == [301]
+
+
+def test_a_python_process_merely_quoting_the_module_is_not_a_poller(monkeypatch):
+    """ВТОРОЙ фантом, который колонка `comm` не ловит: процесс РЕАЛЬНО python.
+
+    `python3 -m pytest -k spa_core.telegram.bot` и `python3 -c "…бот…"` — настоящие
+    интерпретаторы, и ядро это подтвердит. Отличает их позиция имени: модуль обязан
+    быть АРГУМЕНТОМ `-m`. Прежняя дверь (`module in line and " -m " in cmd`) зачитывала
+    оба за поллеров.
+    """
+    command = (
+        " 400 /Users/x/miniconda3/bin/python3 -m pytest -k spa_core.telegram.bot\n"
+        " 401 /Users/x/miniconda3/bin/python3 -c print('spa_core.telegram.bot')\n"
+        " 402 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
     )
+    comm = (" 400 /Users/x/miniconda3/bin/python3\n"
+            " 401 /Users/x/miniconda3/bin/python3\n"
+            " 402 /Users/x/miniconda3/bin/python3\n")
+    _ps_scene(monkeypatch, command=command, comm=comm)
+    assert TH.poller_census().pids == [402]
 
-    class R:
-        returncode = 0
-        stdout = ps_out
 
-    monkeypatch.setattr(TH, "_run", lambda args: R())
-    assert _REAL_POLLER_PIDS() == [101]
+def test_a_tool_whose_name_merely_starts_with_python_is_not_an_interpreter(monkeypatch):
+    """Имя исполняемого файла якорится на КОНЦЕ: `python3` — да, `python3-config` — нет.
+
+    Без якоря на конце «исполняемый файл начинается на python» снова стало бы вопросом к
+    тексту, только короче: `python3-config`, `pythonx-wrapper` и любая утилита с таким
+    началом имени пошли бы в набор поллеров.
+    """
+    command = (" 450 /usr/bin/python3-config -m spa_core.telegram.bot\n"
+               " 451 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n")
+    comm = " 450 /usr/bin/python3-config\n 451 /Users/x/miniconda3/bin/python3\n"
+    _ps_scene(monkeypatch, command=command, comm=comm)
+    assert TH.poller_census().pids == [451]
+
+
+def test_two_real_pollers_are_still_counted(monkeypatch):
+    """Обратная сторона ВСЕЙ правки: настоящая авария 08.08 обязана остаться видимой.
+
+    Починка, погасившая фантом вместе с настоящим вторым поллером, вернула бы ровно
+    ту поломку, ради которой сторож заведён.
+    """
+    command = (" 500 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
+               " 501 /opt/homebrew/bin/python3.12 -u -m spa_core.telegram.bot\n")
+    comm = " 500 /Users/x/miniconda3/bin/python3\n 501 /opt/homebrew/bin/python3.12\n"
+    _ps_scene(monkeypatch, command=command, comm=comm)
+    assert TH.poller_census().pids == [500, 501]
+
+
+def test_a_candidate_missing_from_the_second_snapshot_is_unmeasured(monkeypatch):
+    """ТРЕТИЙ исход (инв. #17): кандидат есть, исполняемый файл измерить нечем.
+
+    Процесс мог кончиться между двумя снимками. Сказать «не поллер» значило бы выдать
+    НЕ ИЗМЕРЕНО за измеренный ноль, сказать «поллер» — выдумать фантом обратно.
+    """
+    command = (" 600 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n"
+               " 601 /Users/x/miniconda3/bin/python3 -m spa_core.telegram.bot\n")
+    comm = " 600 /Users/x/miniconda3/bin/python3\n"
+    _ps_scene(monkeypatch, command=command, comm=comm)
+    census = TH.poller_census()
+    assert census.pids is None
+    assert "601" in census.why and "не измерен" in census.why
+
+
+@pytest.mark.parametrize("fail", ["command", "comm"])
+def test_an_unanswered_ps_is_unmeasured_with_its_own_reason(monkeypatch, fail):
+    """«Систему не спросили» — у КАЖДОГО из двух зовов свой исход и своя причина."""
+    _ps_scene(monkeypatch, command=_LIVE_COMMAND, comm=_LIVE_COMM, fail=fail)
+    census = TH.poller_census()
+    assert census.pids is None
+    assert census.why
+    assert ("командных строках" in census.why) == (fail == "command")
+
+
+def test_nobody_running_the_bot_is_measured_zero_not_unmeasured(monkeypatch):
+    """Обратная сторона предыдущего: ноль поллеров — ИЗМЕРЕННЫЙ ноль, а не «не знаю».
+
+    И второй снимок при нём НЕ спрашивается: опознавать нечего.
+    """
+    asked = []
+
+    def run(args):
+        asked.append(tuple(args))
+        return _R(" 700 /bin/zsh -c echo ok\n")
+
+    monkeypatch.setattr(TH, "_run", run)
+    census = _REAL_POLLER_CENSUS()
+    assert census.pids == []
+    assert not any("pid=,comm=" in a for a in asked), asked
+
+
+def test_the_reason_for_unmeasured_reaches_the_report(tmp_path, monkeypatch):
+    """Проводка: причина «не измерено» обязана дойти до отчёта, а не потеряться в пути.
+
+    Без этого теста перепись могла бы называть причину, а `check()` печатать «не
+    смогли перечислить процессы» — то есть вся работа переписи была бы невидимой.
+    """
+    monkeypatch.setattr(TH, "poller_census",
+                        lambda module=TH.BOT_MODULE:
+                        TH.PollerCensus(None, "исполняемый файл не измерен у pid 601"))
+    rep = TH.check(now=NOW, beacon_path=_beacon(tmp_path))
+    assert _status_of(rep, "поллеры") == TH.UNKNOWN
+    assert "601" in _detail_of(rep, "поллеры")
+
+
+def test_the_declared_probe_count_matches_the_code(tmp_path, monkeypatch):
+    """`MAX_SYSTEM_PROBES_BEFORE_BEACON` — ОБЪЯВЛЕНИЕ, и оно сверяется с кодом.
+
+    На нём стои́т допуск отметки из будущего (ADR-216). Добавь четвёртую пробу и не
+    подними число — допуск станет просроченным МОЛЧА, и вернётся перезапуск живого
+    долгожителя по обвинению «цикл не крутится». Проверяется и ПОТОЛОК (ни один
+    прогон его не превышает), и ДОСТИЖИМОСТЬ потолка (сцена с кандидатом берёт ровно
+    три пробы) — иначе объявление можно было бы завысить и тест остался бы зелёным.
+    """
+    seen: list[int] = []
+
+    def run(args):
+        argv = tuple(args)
+        seen.append(1)
+        if argv[0] == "launchctl":
+            return _R(f"4242\t0\t{TH.LABEL}\n")
+        if "pid=,comm=" in argv:
+            return _R(_LIVE_COMM)
+        if "pid=,command=" in argv:
+            return _R(_LIVE_COMMAND)
+        return _R("01:00\n")
+
+    def read_beacon(path=None):
+        read_beacon.probes_before = len(seen)
+        return json.loads(_beacon(tmp_path).read_text(encoding="utf-8"))
+
+    monkeypatch.setattr(TH, "_run", run)
+    monkeypatch.setattr(TH, "read_beacon", read_beacon)
+    # Все три измерителя — НАСТОЯЩИЕ: вопрос теста именно в том, сколько раз они
+    # спросят систему, и на заглушках он не измерял бы ничего.
+    monkeypatch.setattr(TH, "poller_census", _REAL_POLLER_CENSUS)
+    monkeypatch.setattr(TH, "launchd_pid", _REAL_LAUNCHD_PID)
+    monkeypatch.setattr(TH, "process_age_s", _REAL_PROCESS_AGE_S)
+    TH.check(now=NOW)
+    assert read_beacon.probes_before == TH.MAX_SYSTEM_PROBES_BEFORE_BEACON, (
+        f"проб до маячка {read_beacon.probes_before}, объявлено "
+        f"{TH.MAX_SYSTEM_PROBES_BEFORE_BEACON}")
 
 
 def test_a_self_healed_incident_is_not_shouted_as_broken():
@@ -465,3 +713,27 @@ def test_body_has_no_duplicate_head_when_push_policy_supplies_one():
     rep = TH.Report(status=TH.OK, checked_at="")
     assert "Телеграм-бот работает" not in TH.alert_text(rep, with_head=False)
     assert "Телеграм-бот работает" in TH.alert_text(rep)
+
+
+def test_the_probers_scene_actually_reaches_this_door(monkeypatch):
+    """Положительный контроль НАХОДКИ №1 ADR-1189: сцена прибора доходит до опознания.
+
+    Прибор ADR-1032/1188 отдаёт двери текст `ps`. Пока дверь спрашивала ОДИН формат,
+    одного текста хватало; с двумя форматами сцена обязана отвечать на ОБА вопроса об
+    ОДНОМ мире. Отдай текст argv на оба — и в колонку `comm` попадёт вся командная
+    строка, вердикт выйдет ПУСТЫМ на любом субъекте, и прибор честно скажет «сцена до
+    опознания НЕ ДОХОДИТ», то есть население класса станет НЕ ИЗМЕРЕННЫМ вместо
+    «не член». Этот тест краснеет, если `_d7_comm_column` перестанет выводить колонку.
+    """
+    from spa_core.tests import _ps_column_width as pscw
+
+    # Прибор зовёт дверь через `th.poller_pids` → настоящую перепись: автофикстуру
+    # здесь надо СНЯТЬ, иначе тест мерил бы заглушку `[4242]` (та же находка №3).
+    monkeypatch.setattr(TH, "poller_census", _REAL_POLLER_CENSUS)
+    door = next(d for d in pscw.DOORS
+                if d.path == "spa_core/monitoring/telegram_health.py"
+                and d.fmt == "pid=,command=")
+    verdict = door.verdict(door.frozen[0])
+    assert verdict, ("сцена прибора не доходит до опознания: на НАСТОЯЩЕМ субъекте "
+                     f"дверь объявила {verdict!r} — мерить класс нечем")
+    assert verdict == [28279], verdict

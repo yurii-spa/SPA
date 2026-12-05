@@ -134,10 +134,25 @@ SUBPROC_TIMEOUT = 15
 #: Каждое стоило перезапуска ЖИВОГО долгожителя по обвинению «цикл не крутится», выданному
 #: маячку, который крутился безупречно.
 #:
-#: Допуск взят от ХУДШЕГО окна, а не от измеренного: два подпроцесса по ``SUBPROC_TIMEOUT``
-#: дают до 30с, ×2 на запас. При таком допуске это срабатывание невозможно ПО ПОСТРОЕНИЮ,
-#: а не «маловероятно». Настоящее расхождение часов на порядки больше и остаётся видимым.
+#: Допуск взят от ХУДШЕГО окна, а не от измеренного: ``MAX_SYSTEM_PROBES_BEFORE_BEACON``
+#: подпроцессов по ``SUBPROC_TIMEOUT``. При таком допуске это срабатывание невозможно
+#: ПО ПОСТРОЕНИЮ, а не «маловероятно». Настоящее расхождение часов на порядки больше и
+#: остаётся видимым.
+#:
+#: **Число проб — ОБЪЯВЛЕНИЕ, и оно сверяется с кодом** (``MAX_SYSTEM_PROBES_BEFORE_BEACON``
+#: ниже): прежняя редакция этого абзаца говорила «два подпроцесса» и была верна до ADR-1189,
+#: который добавил ТРЕТЬЮ пробу — вопрос ядру об исполняемом файле. Абзац, называющий число
+#: проб прозой, стареет молча ровно тогда, когда пробу добавляют.
 BEACON_FUTURE_TOLERANCE_S = 4 * SUBPROC_TIMEOUT
+
+#: Сколько раз ``check()`` спрашивает систему ДО чтения маячка — ХУДШИЙ случай.
+#:
+#: Три пробы: ``launchctl list`` · ``ps -eo pid=,command=`` · ``ps -eo pid=,comm=``.
+#: Третья спрашивается только когда нашёлся кандидат (см. ``poller_census``), поэтому
+#: это ПОТОЛОК, а не точное число — и допуск выше обязан покрывать именно потолок.
+#: Сверяет с кодом ``test_the_declared_probe_count_matches_the_code``: добавил пробу и
+#: не поднял число — красный тест, а не молча просроченный допуск.
+MAX_SYSTEM_PROBES_BEFORE_BEACON = 3
 
 OK, WARN, CRITICAL, UNKNOWN = "OK", "WARNING", "CRITICAL", "UNKNOWN"
 #: Порядок серьёзности. UNKNOWN стоит рядом с CRITICAL намеренно: «не смогли измерить» — это
@@ -212,30 +227,131 @@ def launchd_pid(label: str = LABEL) -> Optional[int]:
     return -1  # задание вообще не загружено — отличимо от «загружено, pid 0»
 
 
-def poller_pids(module: str = BOT_MODULE) -> Optional[List[int]]:
-    """pid'ы python-процессов, крутящих модуль бота. ``None`` — не смогли измерить.
+#: Имя исполняемого файла, который и есть интерпретатор Python.
+#: Якорится на КОНЦЕ строки: `python3` — да, `python3-config` — нет.
+_PYTHON_EXE_RE = re.compile(r"^python[0-9.]*$")
 
-    Ищем именно `python … -m <модуль>`: bash-обёртка тоже несёт имя модуля в командной
-    строке, и посчитав её, мы бы вечно видели «два поллера» там, где он один.
+
+@dataclass
+class PollerCensus:
+    """Перепись поллеров: номера ЛИБО названная причина, почему их нет (инв. #17).
+
+    Три исхода различимы: ``pids`` — список (возможно пустой, и это «измерено и равно
+    нулю») · ``pids is None`` — НЕ ИЗМЕРЕНО, и тогда ``why`` называет причину.
     """
-    r = _run(["ps", "-eo", "pid=,command="])
+
+    pids: Optional[List[int]]
+    why: str = ""
+
+
+def _ps_snapshot(args: Sequence[str]) -> Optional[Dict[int, str]]:
+    """``{pid: значение второй колонки}`` из одного зова ``ps``.
+
+    ``None`` — систему спросить не удалось. Строка, у которой колонка не отделяется,
+    в снимок не попадает: для кандидата это обернётся «номера нет в снимке», то есть
+    НЕ ИЗМЕРЕНО с причиной, а не молчаливым включением или исключением.
+
+    Формат зовущий передаёт ЛИТЕРАЛОМ, а не собирает здесь из куска: перепись
+    поверхности (ADR-1032/1188) читает зовы ``ps`` статикой по AST и ключует их
+    объявленной колонкой. Собери формат f-строкой — и дверь, которая исправно
+    спрашивает систему, станет для переписи «объявленной, но не зовущей».
+    """
+    r = _run(args)
     if r is None or r.returncode != 0:
         return None
-    pids: List[int] = []
+    out: Dict[int, str] = {}
     for line in r.stdout.splitlines():
         line = line.strip()
-        if not line or module not in line:
+        if not line:
             continue
         try:
-            pid_s, cmd = line.split(None, 1)
+            pid_s, rest = line.split(None, 1)
+            out[int(pid_s)] = rest
         except ValueError:
             continue
-        if re.search(r"(^|/)python[0-9.]*\s", cmd + " ") and " -m " in cmd:
-            try:
-                pids.append(int(pid_s))
-            except ValueError:
-                continue
-    return pids
+    return out
+
+
+def module_is_the_m_argument(cmd: str, module: str) -> bool:
+    """Модуль — АРГУМЕНТ ключа ``-m``, а не любая подстрока командной строки.
+
+    Половина починки ADR-1189, закрывающая ВТОРОЙ фантом: python-процесс, который имя
+    модуля лишь ЦИТИРУЕТ (`python3 -m pytest -k spa_core.telegram.bot`,
+    `python3 -c "print('spa_core.telegram.bot')"`), поллером не является — а прежняя
+    проверка `module in line and " -m " in cmd` зачитывала его за поллера.
+    """
+    tokens = cmd.split()
+    return any(tok == "-m" and tokens[i + 1] == module
+               for i, tok in enumerate(tokens[:-1]))
+
+
+def poller_census(module: str = BOT_MODULE) -> PollerCensus:
+    """Кто РЕАЛЬНО крутит модуль бота — вопрос о МИРЕ, а не о тексте argv (ADR-1189).
+
+    **Чем была дверь до этого.** Поллер опознавался подстрокой `module in line` по ВСЕЙ
+    командной строке. Замер ADR-1188 (прибор `spa_core.tests._argv_substring_identity`):
+    чужая голова, ЦИТИРУЮЩАЯ команду бота своим аргументом, опознавалась как поллер —
+    `[28279]` против `[]` у той же головы без цитаты. Живая проба 05.12 на этой машине:
+    `/bin/zsh -c echo /…/python3 -m spa_core.telegram.bot` попадал в набор рядом с
+    настоящим поллером, и сторож докладывал ВЛАДЕЛЬЦУ «поллеров 2 … 409-конфликты,
+    нажатия теряются; чинить руками» — ложную тревогу о поломке, которой нет, причём
+    такую, которую сторож намеренно НЕ лечит сам.
+
+    **Чем стала.** Два вопроса вместо одного, и ни один не задаётся тексту argv:
+
+    1. ``ps -eo pid=,comm=`` — ЯДРО называет исполняемый файл процесса. Это не argv:
+       `argv[0]` процесс вправе написать себе любой (`exec -a`), а `comm` приходит из
+       структуры процесса. Голова `/bin/zsh`, сколько бы она ни цитировала, остаётся zsh.
+    2. ``module_is_the_m_argument`` — имя модуля обязано быть АРГУМЕНТОМ `-m`.
+
+    bash-обёртка launchd отсекается теперь ДВАЖДЫ и по разным причинам (`comm` =
+    `/bin/bash`; `-m` в её строке нет вовсе) — счёт её за второго поллера НАВСЕГДА
+    блокировал бы починку, ради которой сторож и заведён.
+
+    Второй снимок спрашивается ТОЛЬКО когда есть кандидат: спрашивать ядро об
+    исполняемых файлах, когда опознавать нечего, — лишняя проба в окне замера маячка
+    (см. ``MAX_SYSTEM_PROBES_BEFORE_BEACON``).
+    """
+    argv = _ps_snapshot(["ps", "-eo", "pid=,command="])
+    if argv is None:
+        return PollerCensus(None, "не смогли спросить ps о командных строках")
+
+    candidates = sorted(pid for pid, cmd in argv.items()
+                        if module_is_the_m_argument(cmd, module))
+    if not candidates:
+        return PollerCensus([])
+
+    exe = _ps_snapshot(["ps", "-eo", "pid=,comm="])
+    if exe is None:
+        return PollerCensus(None, "не смогли спросить ядро об исполняемых файлах процессов")
+
+    pids: List[int] = []
+    unmeasured: List[int] = []
+    for pid in candidates:
+        path = exe.get(pid)
+        if path is None:
+            # Номер был в первом снимке и пропал из второго: процесс кончился между
+            # двумя зовами либо строка не разобралась. Сказать «не поллер» значило бы
+            # выдать НЕ ИЗМЕРЕНО за измеренный ноль — ровно инвариант #17.
+            unmeasured.append(pid)
+        elif _PYTHON_EXE_RE.match(Path(path).name):
+            pids.append(pid)
+    if unmeasured:
+        return PollerCensus(
+            None,
+            "исполняемый файл не измерен у pid "
+            + ", ".join(map(str, unmeasured))
+            + " — сколько поллеров, сказать нечем")
+    return PollerCensus(pids)
+
+
+def poller_pids(module: str = BOT_MODULE) -> Optional[List[int]]:
+    """pid'ы процессов, крутящих модуль бота. ``None`` — не смогли измерить.
+
+    Тонкая обёртка над ``poller_census``: причина «не измерено» живёт в переписи, а
+    этот вид оставлен ради прежних читателей (и двери прибора ADR-1032/1188).
+    """
+    return poller_census(module).pids
 
 
 def process_age_s(pid: int) -> Optional[float]:
@@ -327,9 +443,13 @@ def check(
     else:
         rep.add(Finding("launchd", OK, f"задание работает, pid {pid}"))
 
-    pids = poller_pids()
+    census = poller_census()
+    pids = census.pids
     if pids is None:
-        rep.add(Finding("поллеры", UNKNOWN, "не смогли перечислить процессы"))
+        # Причина НАЗВАНА, а не сведена к «не смогли»: три исхода обязаны быть различимы,
+        # и «ps не ответил» лечится иначе, чем «кандидат исчез между двумя снимками».
+        rep.add(Finding("поллеры", UNKNOWN,
+                        census.why or "не смогли перечислить процессы"))
     elif len(pids) > 1:
         # Перезапуск тут ЗАПРЕЩЁН: он добавит третий поллер к двум конфликтующим.
         rep.add(Finding("поллеры", CRITICAL,
