@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-05T15:24:23Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T17:13:04Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (3a48fa24a) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (36ba2affa) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1764** · ждёт владельца: **21** · занято сессиями: **14**.
 
@@ -793,6 +793,7 @@
 - Офис знает о красном наборе ОДНО число: население 79 падений не разбирает никто  ·  `inbox-ofis-znaet-o-krasnom-nabore-odno-chislo.md` · 2026-11-01
 - Офис зовёт артефакт прочитанным ВХОЛОСТУЮ и тут же печатает его числа — счётчик перестал отвечать на свой вопрос  ·  `inbox-ofis-zovet-artefakt-prochitannym-vholost.md` · 2026-10-05
 - Операнд «сумма исходов двери» разошёлся с объявленным: 126 против 121, и сторож красен — +3 измерены по именам, остаток +2 нет  ·  `inbox-operand-summa-ishodov-dveri-razoshelsya.md` · 2026-10-24
+- Опознание предмета подстрокой командной строки: население класса ИЗМЕРЕНО — четыре двери из десяти  ·  `inbox-opoznanie-predmeta-podstrokoi-komandnoi.md` · 2026-12-04
 - Оркестратор ведом каноническим реестром + ALLOC-002-осознанный отбор (иначе больше кандидатов = хуже книга)  ·  `inbox-orkestrator-vedom-kanonicheskim-reestrom.md` · 2026-08-08
 - Ось причин не знает рода «сессия умерла» — и говорит о нём две неверные вещи  ·  `inbox-os-prichin-ne-znaet-roda-sessiya-umerla.md` · 2026-11-01
 - Ось «тип записи» в разборе входящих не имеет писателя: 38 из 38 «не объявлен» — ложная ПОЛНОТА, а не 38 недосмотров  ·  `inbox-os-tip-zapisi-v-razbore-vhodyaschih-ne-i.md` · 2026-10-30
@@ -1274,7 +1275,6 @@
 - Охрана честности дашборда не переехала на каноническую /dashboard — 8 проверок (18 утверждений) не исполняются ни разу  ·  `inbox-ohrana-chestnosti-dashborda-ne-pereehala.md` · 2026-10-07
 - Окно до 6 часов: ответ владельца между нажатием кнопки и прогоном моста живёт в одном экземпляре  ·  `inbox-okno-do-6-chasov-otvet-vladeltsa-mezhdu.md` · 2026-08-15
 - Окно свежести КОРОЧЕ бюджета работника — два порога одного вопроса без общего источника  ·  `inbox-okno-svezhesti-koroche-byudzheta-rabotni.md` · 2026-10-14
-- Опознание предмета подстрокой командной строки: население класса ИЗМЕРЕНО — четыре двери из десяти  ·  `inbox-opoznanie-predmeta-podstrokoi-komandnoi.md` · 2026-12-04
 - origin/main красен ещё восемью тестами: три из них — сторожа сторожей, и их вердикты недействительны  ·  `inbox-origin-main-krasen-esche-vosemyu-testami.md` · 2026-10-07
 - Ось достижимости вердикта СЛЕПА на Linux: lsof есть и выходит нулём, а разбор не отдаёт ни одной записи — три красных есть ОДНА работа  ·  `inbox-os-dostizhimosti-verdikta-slepa-na-linux.md` · 2026-11-02
 - Ось «голое слово в чужой строке» у отношения «упоминает» НЕ ИЗМЕРЕНА — и нулём это не считается  ·  `inbox-os-goloe-slovo-v-chuzhoi-stroke-u-otnosh.md` · 2026-11-16

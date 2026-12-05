@@ -370,8 +370,12 @@ class _FakeCompleted:
         self.returncode = 0
 
 
-def _d7_comm_column(text: str) -> str:
+def _comm_column_from_argv0(text: str) -> str:
     """Колонка `comm` той же сцены: исполняемый файл — это argv[0] каждой строки.
+
+    Помощник ОБЩИЙ для дверей D7 и D8 (ADR-1193): вывод у них дословно один, и своя
+    копия разошлась бы молча. Формы `pid=,command=` у обеих, поэтому «первый токен —
+    номер, второй — программа» верно для каждой.
 
     Вывод, а не подстановка: у настоящего поллера argv[0] и ЕСТЬ путь к интерпретатору,
     у чужой головы — путь к её оболочке. Голова `/bin/zsh`, сколько бы она ни цитировала
@@ -402,7 +406,7 @@ def _d7_verdict(text: str):
     saved = th._run
     try:
         th._run = lambda cmd, **kw: _FakeCompleted(
-            _d7_comm_column(text) if "pid=,comm=" in tuple(cmd) else text)
+            _comm_column_from_argv0(text) if "pid=,comm=" in tuple(cmd) else text)
         return th.poller_pids()
     finally:
         th._run = saved
@@ -411,8 +415,26 @@ def _d7_verdict(text: str):
 # D8 ── spa_core/studio_os/director_report.py:283 ─────────────────────────────
 
 def _d8_verdict(text: str):
+    """КАКИЕ сессии `claude -p` дверь объявит идущими.
+
+    С ADR-1193 дверь спрашивает систему ДВАЖДЫ: `pid=,command=` (текст argv — его и
+    двигает перестановка) и `pid=,comm=` (ядро называет программу). Сцена обязана
+    отвечать на ОБА вопроса об ОДНОМ мире — иначе она мерит себя, а не дверь: отдай
+    текст argv на оба вопроса, и программой станет весь argv, которого ни у одного
+    исполняемого файла нет, а вердикт выйдет `unmeasured` ВСЕГДА (дословно урок D7).
+
+    Возвращается ВЕСЬ свод, а не одно число: «кандидат без ответа» есть отдельный
+    исход двери (инв. #17), и прибор обязан видеть его переворот тоже.
+    """
     from spa_core.studio_os import director_report as dr
-    return dr.count_claude_sessions(text)
+
+    def run(argv):
+        if not argv or argv[0] != "ps":
+            return None
+        return _comm_column_from_argv0(text) if "pid=,comm=" in tuple(argv) else text
+
+    scan = dr.claude_session_scan(dr.read_procs(run=run))
+    return None if scan is None else (scan["count"], scan["unmeasured"])
 
 
 # D9 ── scripts/delta_mutation_run.py:615 (починена ADR-1031) ────────────────
@@ -573,17 +595,33 @@ _F7 = (
 #: дальше колонки 68, а потолок сканирования ширины — 240. Подделывать длину хвоста
 #: филлером было бы выдумыванием наблюдения (`docs/37`); живой замер по ПОЛНОЙ таблице
 #: идёт отдельно (`--live`) и дал 0 расхождений на всех 753 строках.
+#: Пара снята живым `ps -ww -axo pid=,command=` 2026-12-05 на Mac mini владельца: ОДНА
+#: настоящая сессия (80744) и ЕЁ ЖЕ обёртка по сроку (80743), чей argv НЕСЁТ весь вызов
+#: сессии за `--`. Это и есть пара, на которой класс жил: по тексту строки обёртка от
+#: сессии неотличима, по ПРОГРАММЕ — различима ядром (`python3` против `claude`).
+#:
+#: **Обёртка СТОИТ В ТАБЛИЦЕ, а не субъектом сама по себе, и это ИЗМЕРЕНО** (ADR-1193).
+#: Одна её строка различающим субъектом быть не может: сессией она не является, поэтому
+#: вердикт двери на ней — ноль, и на чужой голове тоже ноль. Прибор класса честно назвал
+#: такую сцену НЕ ИЗМЕРЕННОЙ и поднял верхнюю границу населения до 1 — то есть «членов
+#: нет» выдать было НЕЛЬЗЯ. Настоящий снимок `ps` и есть ТАБЛИЦА: в ней сессия даёт
+#: единицу, обёртка рядом с ней — ноль, и обе половины вопроса мерятся сразу.
 _F8_WRAPPER = (
-    "/Users/yuriikulieshov/miniconda3/bin/python3 /Users/yuriikulieshov/Documents/"
-    "SPA_Claude/scripts/claude_run_with_timeout.sh 3600 /Users/yuriikulieshov/.local/"
-    "bin/claude -p \u0417\u0410\u041a\u0410\u0417"
+    "80743 /Users/yuriikulieshov/miniconda3/bin/python3 /Users/yuriikulieshov/Documents/"
+    "SPA_Claude/scripts/claude_run_with_timeout.py --timeout-s 14400 --grace-s 120 "
+    "--log /tmp/spa_orchestrator.log --label orchestrator -- "
+    "/Users/yuriikulieshov/.local/bin/claude -p \u0428\u0410\u0413 0a"
 )
 _F8_SESSION = (
-    "/Users/yuriikulieshov/.local/bin/claude -p \u0428\u0410\u0413 0a-\u0413\u041e"
+    "80744 /Users/yuriikulieshov/.local/bin/claude -p \u0428\u0410\u0413 0a-\u0413\u041e"
     "\u041b\u041e\u0414 \u2014 \u041d\u0410\u0425\u041e\u0414\u041a\u0410, "
     "\u0438\u0441\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f "
     "\u041f\u0415\u0420\u0412\u042b\u041c, \u0434\u043e \u0448\u0430\u0433\u0430"
 )
+#: Настоящий снимок `ps` есть ТАБЛИЦА, а не строка: порядок — тот, что отдаёт живой
+#: `ps` (по возрастанию номера), обёртка впереди своей сессии.
+_F8_PAIR = _F8_WRAPPER + "\n" + _F8_SESSION
+
 _F9 = (
     "/opt/hostedtoolcache/Python/3.11.18/x64/bin/python /tmp/spa_c1171/scripts/"
     "delta_mutation_run.py --repo-root /tmp/spa_c1171 --spec docs/mutations/ADR-1032.json"
@@ -704,19 +742,21 @@ DOORS: tuple[Door, ...] = (
     Door(
         path="spa_core/studio_os/director_report.py",
         name="счёт headless-сессий Claude в отчёте директора",
-        fmt="command",
+        fmt="pid=,command=",
         decides="сколько сессий `claude -p` идёт прямо сейчас",
-        verdict=_d8_verdict, frozen=(_F8_WRAPPER, _F8_SESSION),
-        frozen_from="настоящая обёртка `claude_run_with_timeout.sh` (исключение двери "
-                    "кончается на колонке 88 — ЗА пределом 80) и настоящая headless-сессия "
-                    "(` -p ` на колонке 40); хвосты промптов отброшены на колонке 160 с "
-                    "названной причиной",
-        live=_live_table(["ps", "-axo", "command"]),
-        stable_why="три условия двери (`(^|/)claude(\\s|$)`, ` -p `, отсутствие "
-                   "`claude_run_with_timeout`) стоя́т ОДНО ЗА ДРУГИМ в голове строки: у "
-                   "обёртки имя-исключение кончается на колонке 68, у настоящей сессии "
-                   "` -p ` стои́т на колонке 40. Обрезание убирает ПРОМПТ — хвост, которого "
-                   "ни одно условие не читает",
+        verdict=_d8_verdict, frozen=(_F8_SESSION, _F8_PAIR),
+        frozen_from="настоящие строки 2026-12-05 с живой машины: сама headless-сессия "
+                    "(80744, `-p` стои́т ПЕРВЫМ её аргументом) и ТАБЛИЦА из неё вместе с "
+                    "её обёрткой по сроку (80743, чей argv несёт весь вызов сессии за "
+                    "`--`) — одна строка обёртки различающим субъектом быть не может, и "
+                    "это измерено прибором класса; хвосты промптов отброшены на колонке "
+                    "160 с названной причиной",
+        live=_live_table(["ps", "-axo", "pid=,command="]),
+        stable_why="с ADR-1193 вердикт решает ПРОГРАММА (её называет ядро отдельной "
+                   "дверью `pid=,comm=`, обрезанию по ширине `command` не подвластной) "
+                   "плюс позиция флага: у настоящей сессии `-p` стои́т на колонке 46, у "
+                   "обёртки программой объявлен `python3`. Обрезание убирает ПРОМПТ — "
+                   "хвост, которого ни одно условие не читает",
     ),
     Door(
         path="scripts/delta_mutation_run.py",

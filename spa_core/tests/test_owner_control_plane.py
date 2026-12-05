@@ -224,12 +224,15 @@ def _trusted(tmp_path: Path) -> Path:
 
 LAUNCHCTL_ALL_UP = "PID\tStatus\tLabel\n" + "\n".join(
     f"{100 + i}\t0\t{lbl}" for i, (lbl, _) in enumerate(dr.KEY_SERVICES))
-PS = "/usr/bin/python3 x\n/Users/u/.local/bin/claude -p do the thing --x\n"
+#: С ADR-1193 дверь читает ОБА ответа ОС одним значением: argv и ПРОГРАММУ, названную
+#: ядром. Сцена отвечает на оба вопроса об одном мире — иначе она мерит себя.
+PS = [dr.Proc(1, "/usr/bin/python3 x", "/usr/bin/python3"),
+      dr.Proc(2, "/Users/u/.local/bin/claude -p do the thing --x", "/Users/u/.local/bin/claude")]
 
 
 def _inputs(tmp_path, repo, **kw):
     base = dict(repo=repo, trusted_root=_trusted(tmp_path), now=NOW, launchctl_text=LAUNCHCTL_ALL_UP,
-                ps_text=PS, git_log=lambda since: ["a" * 40, "A\tdocs/decisions/ADR-900-x.md"],
+                ps_procs=PS, git_log=lambda since: ["a" * 40, "A\tdocs/decisions/ADR-900-x.md"],
                 disk_usage=lambda p: SimpleNamespace(free=40, total=100), measure_host=False)
     base.update(kw)
     return dr.Inputs(**base)

@@ -332,7 +332,7 @@ def test_decision_cases(tmp_path):
 def test_owner_queue_count_matches_the_telegram_director(tmp_path):
     s = _scene(tmp_path)
     rep = dr.collect(dr.Inputs(repo=s.repo, mirror=s.mirror, now=NOW, measure_host=False,
-                               launchctl_text="PID\tStatus\tLabel\n", ps_text="", git_log=lambda since: [],
+                               launchctl_text="PID\tStatus\tLabel\n", ps_procs=[], git_log=lambda since: [],
                                disk_usage=lambda p: SimpleNamespace(free=40, total=100)))
     assert rep["owner"]["source"] == "origin tracker + production answers"
     m = _build(s, rep=rep)

@@ -173,16 +173,153 @@ def parse_launchctl_list(text: Optional[str]) -> Optional[Dict[str, dict]]:
     return out
 
 
-def count_claude_sessions(ps_text: Optional[str]) -> Optional[int]:
-    """Headless Claude worker sessions (`claude -p …`) currently running."""
-    if ps_text is None:
+#: Две двери к ОС, и они отвечают на РАЗНЫЕ вопросы (ADR-1193, класс ADR-1188):
+#: что процесс НЕСЁТ в argv — и какую ПРОГРАММУ он исполняет. Вторую называет ЯДРО.
+#: Обе колоночные формы разбираются однозначно: `pid` стои́т ПЕРВЫМ и состоит из цифр,
+#: а колонка, которая МОЖЕТ нести пробел, в каждой из них ПОСЛЕДНЯЯ. Трёхколоночного
+#: `pid=,comm=,command=` здесь нет намеренно — в нём пробел может нести ДВЕ колонки,
+#: и разбор «второй токен — программа» молча врал бы на пути вида
+#: `/Applications/Google Chrome.app/…` (замер 05.12: таких процессов на машине 34).
+#: Имена дверей для ОТЧЁТА. Сам зов стои́т ЛИТЕРАЛОМ в месте вызова (`read_procs`), и
+#: это не стиль: перепись дверей класса (`spa_core/tests/_ps_column_width.py`, ADR-1032)
+#: видит argv только как список-литерал В АРГУМЕНТЕ зова. Спрятав его в константу, дверь
+#: становится переписи невидимой — а значит, невидимой и мере класса ADR-1188. Первая
+#: редакция этой правки так и сделала, и прибор честно доложил: «дверь объявлена, а зова
+#: в дереве НЕТ». Та же форма, что у `call_provenance._DOOR_PS`.
+_DOOR_PS_ARGV = "ps -axo pid=,command="
+_DOOR_PS_COMM = "ps -axo pid=,comm="
+
+#: Программа headless-сессии. Замер 05.12 на живой машине: у настоящей сессии ядро
+#: называет `/Users/<…>/.local/bin/claude`, а у её обёртки по сроку —
+#: `…/miniconda3/bin/python3`, хотя argv обёртки НЕСЁТ весь вызов `claude -p …` за `--`.
+SESSION_PROGRAM = "claude"
+
+#: Флаг headless-режима. Короткий ищется ПОСИМВОЛЬНО в группе (`-vp` есть тот же `-p`) —
+#: урок ADR-1192: читать только целый токен значило бы пропустить сессию, собранную
+#: группой флагов. Длинный сверяется ИМЕНЕМ, в том числе в форме `--print=…`.
+_SESSION_FLAG_LONG = ("--print",)
+_SESSION_FLAG_CHAR = "p"
+
+
+@dataclass(frozen=True)
+class Proc:
+    """Один процесс, прочитанный ОБЕИМИ дверями сразу.
+
+    **Два ответа ОС возвращаются ОДНИМ значением намеренно** — `.claude/rules/deployment.md`,
+    § ЛИЧНОСТЬ ПРОЦЕССА, «половина инъекции» (замер #453): пока вход был один (`ps_text`),
+    сцена могла подставить argv и оставить программу живой машине, то есть мерила бы
+    хост, а не дверь.
+
+    ``program is None`` означает «ЯДРО о программе молчит» и НЕ означает «не claude»
+    (инв. #17): такой процесс уходит в `unmeasured`, а не в ноль.
+    """
+    pid: int
+    command: Optional[str] = None
+    program: Optional[str] = None
+
+
+def _pid_table(text: Optional[str]) -> Optional[Dict[int, str]]:
+    """``pid → остаток строки``; ``None`` — дверь молчит.
+
+    Остаток берётся ДОСЛОВНО после первого токена: он и есть колонка, которой
+    разрешено нести пробелы.
+    """
+    if text is None:
         return None
-    n = 0
-    for line in ps_text.splitlines():
-        cmd = line.strip()
-        if re.search(r"(^|/)claude(\s|$)", cmd) and " -p " in f" {cmd} " and "claude_run_with_timeout" not in cmd:
-            n += 1
-    return n
+    out: Dict[int, str] = {}
+    for line in text.splitlines():
+        head, _, rest = line.strip().partition(" ")
+        if head.isdigit():
+            out[int(head)] = rest.strip()
+    return out
+
+
+def read_procs(run: Optional[Callable[[List[str]], Optional[str]]] = None) -> Optional[List[Proc]]:
+    """Снимок процессов ОБЕИМИ дверями. ``None`` — молчит дверь argv.
+
+    Молчание ВТОРОЙ двери нулём не считается: программа тогда не прочитана ни у
+    одного процесса, и кандидаты уйдут в `unmeasured` (см. `claude_session_scan`).
+    """
+    r = run or _run
+    argv = _pid_table(r(["ps", "-axo", "pid=,command="]))
+    if argv is None:
+        return None
+    programs = _pid_table(r(["ps", "-axo", "pid=,comm="])) or {}
+    return [Proc(pid=pid, command=cmd, program=programs.get(pid))
+            for pid, cmd in sorted(argv.items())]
+
+
+def _owns_session_flag(command: Optional[str]) -> bool:
+    """Стои́т ли флаг headless-режима среди СВОИХ аргументов программы.
+
+    Читаются токены ДО первого непозиционного: дальше начинается НЕСОМОЕ (промпт), и
+    предметом оно быть не может по построению — ровно на этом и держался класс.
+    Замер 05.12: оба зова `claude` во флоте (`scripts/agent_orchestrator.sh:332`,
+    `scripts/agent_novel_edge_rnd.sh:101`) ставят `-p` ПЕРВЫМ аргументом.
+    """
+    tokens = (command or "").split()
+    for token in tokens[1:]:
+        if not token.startswith("-"):
+            return False
+        if token.startswith("--"):
+            if token.split("=", 1)[0] in _SESSION_FLAG_LONG:
+                return True
+            continue
+        if _SESSION_FLAG_CHAR in token[1:]:
+            return True
+    return False
+
+
+def _basename(path: Optional[str]) -> str:
+    return Path(path).name if path else ""
+
+
+def claude_session_scan(procs: Optional[List[Proc]]) -> Optional[dict]:
+    """Сколько headless-сессий `claude -p` идёт сейчас. ``None`` — дверь argv молчит.
+
+    **Предмет ADR-1193 (класс ADR-1188).** Прежде вопрос задавался ТЕКСТУ всей
+    командной строки — ``re.search(r"(^|/)claude(\\s|$)", cmd) and " -p " in cmd``, — то
+    есть отвечал «УПОМЯНУТА ли сессия», а не «сессия ли это». Процесс, лишь ЦИТИРУЮЩИЙ
+    вызов (оболочка, редактор, другая сессия, несущая этот текст в промпте), считался
+    сессией: **ошибка в сторону «работа идёт»**, то есть счётчик, который владелец
+    читает как загрузку студии, был ЗАВЫШЕН. Собственная обёртка по сроку
+    (`claude_run_with_timeout`) исключалась ПО ИМЕНИ — заплата той же формы: она гасила
+    ровно одного известного цитирующего и ни одного неизвестного.
+
+    Теперь спрашивается ПРИНАДЛЕЖНОСТЬ: программу называет ЯДРО, и флаг `-p` обязан
+    стоять среди СВОИХ аргументов этой программы. Исключение по имени обёртки снято как
+    НЕДОСТИЖИМОЕ: её программа — `python3`, и сессией она больше не читается по
+    построению, а не по совпадению имени (замер 05.12 на живой паре 80743/80744).
+
+    Три исхода различимы (инв. #17): ``count`` — подтверждено · ``count=0`` — измерено и
+    равно нулю · ``unmeasured`` — кандидат, о котором ЯДРО или argv молчит.
+    """
+    if procs is None:
+        return None
+    count, unmeasured = 0, []
+    for proc in procs:
+        argv0 = _basename((proc.command or "").split()[0] if (proc.command or "").split() else None)
+        by_kernel = (_basename(proc.program) == SESSION_PROGRAM) if proc.program else None
+        if by_kernel is None and argv0 != SESSION_PROGRAM:
+            continue        # этот процесс сессией не притворяется ни одной из двух сторон
+        if by_kernel is None or proc.command is None:
+            unmeasured.append(proc.pid)     # спросить было у КОГО, ответа нет — это не ноль
+            continue
+        if by_kernel and _owns_session_flag(proc.command):
+            count += 1
+    return {"count": count, "unmeasured": len(unmeasured),
+            "unmeasured_pids": sorted(unmeasured),
+            "read_by": [_DOOR_PS_ARGV, _DOOR_PS_COMM]}
+
+
+def count_claude_sessions(procs: Optional[List[Proc]]) -> Optional[int]:
+    """Счёт ПОДТВЕРЖДЁННЫХ сессий; ``None`` — дверь argv молчит.
+
+    Своего счёта эта дверь не ведёт и делегирует `claude_session_scan`: одно значение,
+    набранное дважды, расходится молча.
+    """
+    scan = claude_session_scan(procs)
+    return None if scan is None else scan["count"]
 
 
 # ── the report model ───────────────────────────────────────────────────────────────────────────
@@ -193,7 +330,7 @@ class Inputs:
     trusted_root: Path = TRUSTED_ROOT
     now: Optional[datetime] = None
     launchctl_text: Optional[str] = None
-    ps_text: Optional[str] = None
+    ps_procs: Optional[List[Proc]] = None
     git_log: Optional[Callable[[datetime], Optional[List[str]]]] = None
     disk_usage: Optional[Callable[[str], Any]] = None
     measure_host: bool = True   # False in tests: never ask the real machine
@@ -278,10 +415,13 @@ def collect(inp: Inputs) -> dict:
                             "loaded": lbl in lc, "running": bool(lc.get(lbl, {}).get("pid"))}
                            for lbl, name in KEY_SERVICES]
 
-    ps_text = inp.ps_text
-    if ps_text is None and inp.measure_host:
-        ps_text = _run(["ps", "-axo", "command"])
-    rep["claude_sessions"] = count_claude_sessions(ps_text)
+    procs = inp.ps_procs
+    if procs is None and inp.measure_host:
+        procs = read_procs()
+    scan = claude_session_scan(procs)
+    rep["claude_sessions"] = scan["count"] if scan else None
+    #: «кандидат есть, а ответа о нём нет» — ОТДЕЛЬНОЕ значение, не слагаемое счёта (инв. #17)
+    rep["claude_sessions_unmeasured"] = scan["unmeasured"] if scan else None
 
     pts = _read_json(repo / "data" / "paper_trading_status.json")
     cyc = _parse_ts((pts or {}).get("last_cycle_ts"))
