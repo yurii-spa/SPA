@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-04T19:59:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-05T00:23:24Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (a77d10100) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (e746cb9a2) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1758** · ждёт владельца: **21** · занято сессиями: **14**.
+> Всего карточек: **1760** · ждёт владельца: **21** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -48,7 +48,7 @@
 - **Прогон тестов переписывает СОРОК git-tracked файлов в data/ (карточка #225/#226 считает, что их три) — среди них журнал исполнения** — держит `cycle-352` · с 2026-08-23T03:25:59Z  ·  `inbox-progon-testov-perepisyvaet-sorok-otslezhivaemyh-failov-data.md`
 - **Производители устаревших чисел сайта: дата go-live из API, сверка NAV до цикла, протухшие артефакты, молчащие стражи сайта** — держит `pid20023` · с 2026-09-08T21:15:05Z  ·  `inbox-proizvoditeli-ustarevshih-chisel-saita-d.md`
 - **Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты** — держит `cycle-84821` · с 2026-08-30T00:50:53Z  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md`
-- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-30745` · с 2026-12-04T08:06:33Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-95306` · с 2026-12-05T00:16:52Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
 ## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (404)
@@ -462,7 +462,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1043)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1045)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -492,7 +492,7 @@
 - Сторож переходов статусов ждёт первого улова: назвать немого писателя и встроить прогон в агента  ·  `inbox-storozh-perehodov-statusov-zhdet-pervogo.md` · 2026-08-09
 - Сторож тира судит подстрокой: имя куратора в ДАННЫХ читается как потребление отчёта  ·  `inbox-storozh-tira-sudit-podstrokoi-imya-kurat.md` · 2026-11-25
 - Сторож срока ключа следит за ЗАПИСАННОЙ датой и не спрашивает GitHub, жив ли ключ  ·  `inbox-strazh-sroka-klyucha-ne-sprashivaet-github.md` · 2026-11-24
-- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-30745`
+- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-95306`
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
@@ -945,6 +945,7 @@
 - Сторож R&D-исключения упёрся в порог: любой новый edge-скрипт краснит main  ·  `inbox-storozh-r-d-isklyucheniya-upersya-v-poro.md` · 2026-10-02
 - Сторож расхождений судит по СТАРОМУ снимку постуры: кричит CRITICAL, когда офис уже YELLOW  ·  `inbox-storozh-rashozhdenii-sudit-po-staromu-sn.md` · 2026-08-12
 - Сторож «способен ли флот стартовать» никем не запускается — у deployment_acceptance нет ни расписания, ни артефакта  ·  `inbox-storozh-sposoben-li-flot-startovat-nikem.md` · 2026-08-29
+- Сторож столкновений прогонов опознаёт pytest ПОДСТРОКОЙ — ложный красный на гейте приёмки  ·  `inbox-storozh-stolknovenii-progonov-opoznaet-p.md` · 2026-10-06
 - Сторож тира судит ПОДСТРОКОЙ и потому красен на верном состоянии  ·  `inbox-storozh-tira-sudit-podstrokoi-i-krasen-n.md` · 2026-10-02
 - Сторож вопросов владельца говорит «не измерено» там, где ответ лежит на origin — механика (origin_view) уже есть  ·  `inbox-storozh-voprosov-vladeltsa-govorit-ne-iz.md` · 2026-08-17
 - Сторож вопросов владельцу не измеряет, ЖИВ ЛИ ещё вопрос — и звал отправить команду, ставшую разрушительной  ·  `inbox-storozh-voprosov-vladeltsu-ne-izmeryaet.md` · 2026-08-29
@@ -1272,6 +1273,7 @@
 - Охрана честности дашборда не переехала на каноническую /dashboard — 8 проверок (18 утверждений) не исполняются ни разу  ·  `inbox-ohrana-chestnosti-dashborda-ne-pereehala.md` · 2026-10-07
 - Окно до 6 часов: ответ владельца между нажатием кнопки и прогоном моста живёт в одном экземпляре  ·  `inbox-okno-do-6-chasov-otvet-vladeltsa-mezhdu.md` · 2026-08-15
 - Окно свежести КОРОЧЕ бюджета работника — два порога одного вопроса без общего источника  ·  `inbox-okno-svezhesti-koroche-byudzheta-rabotni.md` · 2026-10-14
+- Опознание предмета подстрокой командной строки: население класса ИЗМЕРЕНО — четыре двери из десяти  ·  `inbox-opoznanie-predmeta-podstrokoi-komandnoi.md` · 2026-12-04
 - origin/main красен ещё восемью тестами: три из них — сторожа сторожей, и их вердикты недействительны  ·  `inbox-origin-main-krasen-esche-vosemyu-testami.md` · 2026-10-07
 - Ось достижимости вердикта СЛЕПА на Linux: lsof есть и выходит нулём, а разбор не отдаёт ни одной записи — три красных есть ОДНА работа  ·  `inbox-os-dostizhimosti-verdikta-slepa-na-linux.md` · 2026-11-02
 - Ось «голое слово в чужой строке» у отношения «упоминает» НЕ ИЗМЕРЕНА — и нулём это не считается  ·  `inbox-os-goloe-slovo-v-chuzhoi-stroke-u-otnosh.md` · 2026-11-16
@@ -1317,6 +1319,7 @@
 - Под ключом stusd объявлены ДВА разных контракта с одинаковым vanity-префиксом — проверить on-chain  ·  `inbox-pod-klyuchom-stusd-obyavleny-dva-raznyh.md` · 2026-08-18
 - Подготовить ADR: пересмотр лимита одной цепочки 90% (решение владельца — за ним)  ·  `inbox-podgotovit-adr-peresmotr-limita-odnoi-ts.md` · 2026-08-08
 - Подключить оси риска ADR-008: проверка написана, но её никто не вызывает (решение владельца — ADR-173)  ·  `inbox-podklyuchit-osi-riska-adr-008-proverka-n.md` · 2026-08-30
+- Подмена, пережившая сцену, у модулей загрузчика _load_script: население класса НЕ ИЗМЕРЕНО  ·  `inbox-podmena-perezhivshaya-stsenu-u-modulei-z.md` · 2026-12-05
 - Подмена реестра может исчезнуть молча внутри теста — квитанция нужна поимённая, а не общая  ·  `inbox-podmena-reestra-mozhet-ischeznut-molcha.md` · 2026-10-03
 - Полносуитный гейт main восемь суток не выносит вердикта вообще: 100 прогонов SPA CI подряд — все cancelled  ·  `inbox-polnosuitnyi-geit-main-vosem-sutok-ne-vy.md` · 2026-10-16
 - Положительный контроль зелен при любом отказе прибора — он не отличает свою аварию от чужой  ·  `inbox-polozhitelnyi-kontrol-zelen-pri-lyubom-o.md` · 2026-10-02
@@ -1437,7 +1440,6 @@
 - Сторож сети называет невиновного: urlopen выбивает ИМПОРТ чужого файла, а в отчёте стоит имя первого теста  ·  `inbox-storozh-seti-nazyvaet-nevinovnogo-urlope.md` · 2026-10-31
 - Сторож сети в тестах снимают ПРИСВОЕНИЕМ: уведомление называет пострадавшего, а не виновника, и размер окна не измерен  ·  `inbox-storozh-seti-v-testah-snimayut-prisvoeni.md` · 2026-10-24
 - Сторож срока годности: сцена кладёт 40 прогонов, а прибор видит «такт не наблюдён» — красный тест, не наш  ·  `inbox-storozh-sroka-godnosti-stsena-kladet-40.md` · 2026-10-12
-- Сторож столкновений прогонов опознаёт pytest ПОДСТРОКОЙ — ложный красный на гейте приёмки  ·  `inbox-storozh-stolknovenii-progonov-opoznaet-p.md` · 2026-10-06
 - Сторож сторожа краснеет на чистом origin — путь в вердикте стал абсолютным, а утверждение ждёт относительный  ·  `inbox-storozh-storozha-krasneet-na-chistom-ori.md` · 2026-10-16
 - Сторож запрета utcnow проходит вхолостую при пустом списке каталогов  ·  `inbox-storozh-zapreta-utcnow-prohodit-vholostu.md` · 2026-09-19
 - Сторож запрета utcnow судит ТЕКСТОМ: он красен на main из-за докстроки, объясняющей то же правило  ·  `inbox-storozh-zapreta-utcnow-sudit-tekstom-on.md` · 2026-10-03

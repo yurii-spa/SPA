@@ -28825,9 +28825,102 @@ def _probe_collision_guard_names_pytest_by_token(
         "запуска, оболочка прогоном не считается")
 
 
+def _probe_argv_substring_identity_class_is_closed(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ни одна дверь дерева не опознаёт предмет ПОДСТРОКОЙ командной строки.
+
+    Предмет — класс ADR-1188, третья форма «вопрос, заданный ТЕКСТУ, не есть вопрос
+    о МИРЕ» (две первые — § ЛИЧНОСТЬ ПРОЦЕССА и § ОКНО МУТАЦИОННОГО ПРИБОРА п. 6
+    в `.claude/rules/deployment.md`). Авария #1339: сторож прогонов спрашивал
+    `if "pytest" not in command`, а argv обёртки цикла ЦИТИРУЕТ предписанную команду
+    в прозе промпта — «есть прогон» при нуле прогонов. Замер #1342 назвал население
+    класса: **4** двери из 10 объявленных.
+
+    **Меряется ИСХОД живого прибора, а не наличие модуля.** Прибор поднимается
+    ПОДПРОЦЕССОМ из НАЗВАННОГО дерева (`python3 -m spa_core.tests._argv_substring_identity
+    --repo-root <дерево> --json`, `cwd` того же дерева): ввоз по имени разрешил бы
+    `spa_core` из дерева ЗАПУЩЕННОГО процесса и мерил бы чужие байты (класс ADR-1127),
+    а подпроцесс отвечает о том дереве, которое названо.
+
+    Три исхода различимы (инв. #17):
+
+    * **satisfied** — членов 0, НЕ ИЗМЕРЕНО 0, поверхность замкнута, вилка населения
+      сомкнута в нуле;
+    * **not_satisfied** — члены названы ПОИМЁННО либо в поверхности есть зов без
+      объявленной двери;
+    * **unmeasured** — прибора в дереве нет · подпроцесс вышел кодом 2 · вывод не
+      разобран · в отчёте нет объявленных полей. «Не измерено» за «чисто» не выдаётся.
+
+    Проба только ЧИТАЕТ: ни одной двери не правит, процессов не запускает сверх
+    своего подпроцесса-прибора, карточек не двигает (инв. #14).
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            f"вердикт одного прибора, пофайловой формы у него нет")
+
+    import json as _json
+    import subprocess as _sp
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    rel = "spa_core/tests/_argv_substring_identity.py"
+    if not (root / rel).is_file():
+        return UNMEASURED, (f"прибора {rel} нет в дереве {root} — население класса "
+                            f"мерить нечем")
+    cmd = [_sys.executable, "-m", "spa_core.tests._argv_substring_identity",
+           "--repo-root", str(root), "--json"]
+    try:
+        res = _sp.run(cmd, cwd=str(root), capture_output=True, text=True, timeout=600)
+    except BaseException as exc:  # noqa: BLE001 — прибор не поднялся это «не измерено»
+        return UNMEASURED, f"прибор не поднялся: {type(exc).__name__}: {exc}"
+    if res.returncode == 2:
+        return UNMEASURED, ("прибор вышел кодом 2 (НЕ ИЗМЕРЕНО): "
+                            f"{(res.stderr or res.stdout or '').strip()[:400]}")
+    try:
+        rep = _json.loads(res.stdout)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"вывод прибора не разобран ({type(exc).__name__}): "
+                            f"{(res.stdout or '')[:200]!r}")
+    counters, surf, pop = (rep.get("counters"), rep.get("surface"), rep.get("population"))
+    if not isinstance(counters, dict) or not isinstance(surf, dict) or not isinstance(pop, dict):
+        return UNMEASURED, ("в отчёте прибора нет объявленных полей "
+                            "(`counters`/`surface`/`population`) — это другой прибор "
+                            "или другая его версия, и его вердикт мерой не является")
+    members = sorted(r.get("key", "?") for r in (rep.get("rows") or [])
+                     if r.get("outcome") == "flips")
+    unmeasured_n = counters.get("НЕ ИЗМЕРЕНО")
+    undeclared = surf.get("undeclared") or []
+    if unmeasured_n is None:
+        return UNMEASURED, "прибор не назвал числа НЕ ИЗМЕРЕННЫХ дверей"
+    if unmeasured_n:
+        return UNMEASURED, (f"у {unmeasured_n} двер(и/ей) исход НЕ ИЗМЕРЕН — население "
+                            f"класса есть вилка {pop.get('lower')}…{pop.get('upper')}, "
+                            f"и нулём неизвестное не считается")
+    if undeclared:
+        return NOT_SATISFIED, ("в поверхности есть зов `ps`/`pgrep` с командной строкой "
+                               f"БЕЗ объявленной двери: {undeclared} — пока он не "
+                               "объявлен, вердикт о классе неполон")
+    if members:
+        return NOT_SATISFIED, (
+            f"членов класса {len(members)} из {counters.get('дверей объявлено')} "
+            f"объявленных дверей: " + " · ".join(members)
+            + " || опознавать предмет по ФОРМЕ запуска (голова argv, токен), а не по "
+            "вхождению слова во всю командную строку")
+    if pop.get("lower") or pop.get("upper"):
+        return NOT_SATISFIED, (f"членов нет, а вилка населения не сомкнута в нуле: "
+                               f"{pop.get('lower')}…{pop.get('upper')}")
+    return SATISFIED, (
+        f"ни одна из {counters.get('дверей объявлено')} объявленных дверей не опознаёт "
+        f"предмет подстрокой командной строки: членов 0, НЕ ИЗМЕРЕНО 0, поверхность "
+        f"замкнута (не член {counters.get('НЕ ЧЛЕН (с причиной)')}, не применимо "
+        f"{counters.get('НЕ ПРИМЕНИМО')}), вилка населения 0…0")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "collision_guard_names_pytest_by_token":
         _probe_collision_guard_names_pytest_by_token,
+    "argv_substring_identity_class_is_closed":
+        _probe_argv_substring_identity_class_is_closed,
     "numbers_tree_axis_asks_every_tree_door":
         _probe_numbers_tree_axis_asks_every_tree_door,
     "cow_clone_asks_one_door": _probe_cow_clone_asks_one_door,

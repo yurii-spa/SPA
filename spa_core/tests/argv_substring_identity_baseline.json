@@ -1,0 +1,10 @@
+{
+  "_why": "Члены класса «опознание ПРЕДМЕТА подстрокой всей командной строки» (ADR-1188) на 2026-12-04. База может ТОЛЬКО УМЕНЬШАТЬСЯ: дописывать дверь, чтобы погасить падение, ЗАПРЕЩЕНО (инв. #16) — тот же порядок, что у frozen_date_baseline.json и design_status_baseline.json. Починил дверь — убери ключ ЭТИМ ЖЕ пушем.",
+  "_measured_by": "python3 -m spa_core.tests._argv_substring_identity --repo-root <дерево>",
+  "members": [
+    "spa_core/monitoring/call_provenance.py::ppid=,command=",
+    "spa_core/monitoring/resource_guard.py::pid=,ppid=,rss=,nice=,etime=,command=",
+    "spa_core/monitoring/telegram_health.py::pid=,command=",
+    "spa_core/studio_os/director_report.py::command"
+  ]
+}
