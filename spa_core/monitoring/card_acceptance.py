@@ -29370,9 +29370,295 @@ def _probe_artifact_label_matches_its_behaviour(
                        f"писателей {len(row['writers'])}")
 
 
+#: Сцена ШИРОКОЙ поверхности: money-path читает ВЛОЖЕННЫЙ артефакт по ПУТИ, то есть
+#: именно там, куда каноническая дверь не смотрит.
+_SURFACE_SCENE_READER = """from spa_core.utils.atomic import atomic_save
+
+
+NESTED_VERDICT = "nested/scene_verdict.json"
+NESTED_HONEST = "nested/scene_honest.json"
+
+
+def _read_json(base, name):
+    import json
+    import os
+    with open(os.path.join(base, name), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def decide(base):
+    verdict = _read_json(base, NESTED_VERDICT)
+    honest = _read_json(base, NESTED_HONEST)
+    return verdict.get("decision") or honest.get("decision")
+"""
+
+#: Обратная половина: тот же артефакт ТОЛЬКО пишется.
+_SURFACE_SCENE_WRITER_ONLY = """from spa_core.utils.atomic import atomic_save
+
+
+NESTED_VERDICT = "nested/scene_verdict.json"
+PRODUCES = ("data/nested/scene_verdict.json",)
+
+
+def publish(base, doc):
+    atomic_save(doc, base + "/" + NESTED_VERDICT)
+"""
+
+
+def _label_surface_scene(tmp: str, body: str, *, broken: bool = False) -> str:
+    """Одноразовое дерево под ВСЕ ЧЕТЫРЕ оси слепоты канонической двери сразу.
+
+    В дереве лежат: вложенный `data/nested/scene_verdict.json` (ось `nested`),
+    журнал `data/nested/scene_ledger.jsonl` (ось `not_json`), ярлык ВНУТРИ СПИСКА
+    (ось `inside_list`) и ярлык ГЛУБЖЕ двери оси C (ось `below_axis_c`). Плюс
+    артефакт верхнего уровня — он обязан остаться предметом КАНОНА, а не этого
+    прибора. ``broken`` добавляет НЕЧИТАЕМЫЙ артефакт: вилка обязана его назвать.
+    """
+    root = os.path.join(tmp, "tree")
+    mp = os.path.join(root, "spa_core", "paper_trading")
+    os.makedirs(mp)
+    with open(os.path.join(mp, "scene_decider.py"), "w", encoding="utf-8") as fh:
+        fh.write(body)
+    data = os.path.join(root, "data")
+    nested = os.path.join(data, "nested")
+    os.makedirs(nested)
+    with open(os.path.join(data, "scene_top.json"), "w", encoding="utf-8") as fh:
+        json.dump({"mode": "SHADOW"}, fh)
+    with open(os.path.join(nested, "scene_verdict.json"), "w", encoding="utf-8") as fh:
+        json.dump({"mode": "SHADOW", "decision": "ACT"}, fh)
+    with open(os.path.join(nested, "scene_ledger.jsonl"), "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"mode": "SHADOW", "cycle_date": "2026-12-06"}) + "\n")
+    with open(os.path.join(data, "scene_in_list.json"), "w", encoding="utf-8") as fh:
+        json.dump({"legs": [{"mode": "SHADOW", "leg": "aave_v3"}]}, fh)
+    with open(os.path.join(data, "scene_deep.json"), "w", encoding="utf-8") as fh:
+        json.dump({"a": {"b": {"c": {"mode": "SHADOW"}}}}, fh)
+    # Честный ярлык, который money-path ТОЖЕ читает: прибор обязан НЕ назвать его
+    # членом. Без этого артефакта мера, подставляющая «заявление» вместо разбора
+    # словаря, выживает — она отвечала бы «член» о любом ярлыке.
+    with open(os.path.join(nested, "scene_honest.json"), "w", encoding="utf-8") as fh:
+        json.dump({"mode": "paper", "decision": "HOLD"}, fh)
+    # Файл, который каноническая дверь пропускает СВОИМ списком исключений: прибор
+    # его читает, и расхождение с каноном обязано называться ОТДЕЛЬНО, а не
+    # растворяться в осях слепоты.
+    from spa_core.analytics import release_stage_census as _rsc
+    with open(os.path.join(data, os.path.basename(_rsc.REPORT_REL)), "w",
+              encoding="utf-8") as fh:
+        json.dump({"mode": "SHADOW"}, fh)
+    # Поле ГЛУБЖЕ собственного потолка обхода: «полей глубже нет» и «глубже не
+    # смотрели» обязаны быть различимы.
+    deep: dict = {"mode": "SHADOW"}
+    for _ in range(40):
+        deep = {"d": deep}
+    with open(os.path.join(data, "scene_very_deep.json"), "w", encoding="utf-8") as fh:
+        json.dump(deep, fh)
+    if broken:
+        with open(os.path.join(nested, "scene_torn.json"), "w", encoding="utf-8") as fh:
+            fh.write("{не json")
+        # Больше предела, объявленного САМИМ каноном: он тоже «не спрошен», и
+        # верхняя граница вилки обязана его нести.
+        from spa_core.analytics import release_stage_census as _rsc2
+        with open(os.path.join(nested, "scene_huge.json"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("{\"mode\": \"SHADOW\", \"pad\": \""
+                     + "x" * (_rsc2.SCAN_MAX_BYTES + 32) + "\"}")
+    return root
+
+
+def _probe_label_surface_blindspot_population_is_measured(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Карточка `inbox-izmerit-naselenie-klassa-za-kanonicheskoi`, ADR-1197: население
+    класса «ярлык артефакта спорит с тем, что артефакт ДЕЛАЕТ» ЗА ПРЕДЕЛАМИ
+    канонической двери (`release_stage_census.declaration_fields`) обязано быть
+    ИЗМЕРЕНО — по ОСЯМ СЛЕПОТЫ, вилкой, с названным охватом.
+
+    ADR-1196 закрыл класс на поверхности ``data/*.json`` в глубине двери оси C. Заказ
+    CIO G1153 п. 5 назвал остаток дословно НЕ ИЗМЕРЕННЫМ: «артефакты вне ``data/``,
+    не-JSON и вложенные глубже НЕ спрашивались ни разу, и нулём это не считается».
+
+    Меряется ИСХОДОМ на НАСТОЯЩЕМ приборе: проба строит одноразовые деревья и
+    спрашивает, ЧТО прибор о них скажет. Пять звеньев, и каждое порванное называется:
+
+    * **поверхность ШИРЕ канона** — прибор перечисляет больше артефактов, чем видит
+      каноническая дверь, и все ЧЕТЫРЕ оси слепоты на сцене непусты;
+    * **предмет РАЗЛИЧАЕТ** — тот же вложенный артефакт в дереве, где money-path его
+      ЧИТАЕТ, назван ЧЛЕНОМ; в дереве, где его только ПИШУТ, — не назван;
+    * **разность, а не копия** — артефакт ВЕРХНЕГО уровня, видимый канонической
+      двери, в предмет этого прибора НЕ попадает (иначе один класс считался бы
+      дважды);
+    * **вилка несёт НЕ СПРОШЕННОЕ** — нечитаемый артефакт поднимает верхнюю границу
+      и НАЗЫВАЕТСЯ поимённо, а не исчезает в нуле (инв. #17);
+    * **видимость известной двери ПЕЧАТАЕТСЯ** — вердикт по артефакту ADR-1196 есть
+      в отчёте, каким бы он ни был (порог «дверь внутри предмета» краснел бы на
+      ВЕРНОМ состоянии — урок ADR-1196 п. 7).
+
+    Исходы: прибора нет вовсе ⇒ `not_satisfied` (определённое «нет», а не
+    неизвестность); прибор есть и не ввозится либо сцена не строится ⇒ `unmeasured`
+    с причиной; звено порвано ⇒ `not_satisfied`; все пять ⇒ `satisfied`.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        from spa_core.analytics import label_surface_census as lsc
+    except ImportError as exc:
+        if "label_surface_census" in str(exc):
+            return NOT_SATISFIED, (
+                "прибора `spa_core.analytics.label_surface_census` в дереве НЕТ — "
+                "население класса ЗА канонической дверью не мерит ничем ни одна "
+                "дверь, и это определённое «нет», а не неизвестность")
+        return UNMEASURED, f"прибор не ввезён: {exc} — НЕ ИЗМЕРЕНО"
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор не ввезён: {type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО"
+
+    for need in ("run", "Refused", "AXES", "walk_fields", "field_axis",
+                 "attributed_behaviour"):
+        if not hasattr(lsc, need):
+            return UNMEASURED, (f"у прибора ШИРОКОЙ поверхности нет двери {need} — "
+                                "мерить нечем, НЕ ИЗМЕРЕНО")
+
+    import tempfile
+
+    # ── звенья 1–3: сцена читателя ────────────────────────────────────────────
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _label_surface_scene(tmp, _SURFACE_SCENE_READER)
+            reads = lsc.run(root=root, data_dir=os.path.join(root, "data"))
+    except getattr(lsc, "Refused") as exc:
+        return NOT_SATISFIED, f"прибор ОТКАЗАЛ на сцене читателя: {exc}"
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена читателя не построена: {type(exc).__name__}: {exc}"
+                            " — НЕ ИЗМЕРЕНО")
+
+    wide = reads["coverage"]["artifacts_enumerated"]
+    canon_saw = reads["coverage"]["canonical_artifacts_scanned"]
+    if not isinstance(canon_saw, int) or wide <= canon_saw:
+        return NOT_SATISFIED, ("звено «поверхность ШИРЕ канона» порвано: прибор "
+                               f"перечислил {wide} артефакт(ов) при {canon_saw} у "
+                               "канонической двери — слепоту, ради которой он "
+                               "написан, он не видит")
+    silent = [a for a in lsc.AXES if not reads["by_axis"].get(a)]
+    if silent:
+        return NOT_SATISFIED, ("звено «все четыре оси слепоты непусты на сцене» "
+                               f"порвано: молчат оси {silent}; по осям "
+                               f"{reads['by_axis']} — ось, которой прибор не видит "
+                               "даже на нарочно построенной сцене, не измеряет ничего")
+    members = {r["artifact"] for r in reads["members"]}
+    honest = os.path.join("nested", "scene_honest.json")
+    if honest in members:
+        return NOT_SATISFIED, (
+            "звено «ярлык судится ОБЪЯВЛЕННЫМ словарём» порвано: артефакт с честным "
+            f"`mode='paper'`, который money-path читает той же дверью, назван ЧЛЕНОМ "
+            f"— {honest}; такая мера отвечала бы «член» о любом ярлыке")
+    if os.path.join("nested", "scene_verdict.json") not in members:
+        return NOT_SATISFIED, (
+            "звено «предмет РАЗЛИЧАЕТ» порвано со стороны ЧИТАТЕЛЯ: вложенный "
+            "артефакт подписан SHADOW, money-path читает его дверью чтения по ПУТИ, "
+            f"а членом прибор его не назвал — члены {sorted(members)}, вилка "
+            f"{reads['subject_low']}…{reads['subject_high']}")
+    if "scene_top.json" in {r["artifact"] for r in reads["rows"]}:
+        return NOT_SATISFIED, (
+            "звено «предмет есть РАЗНОСТЬ, а не копия» порвано: поле артефакта "
+            "ВЕРХНЕГО уровня каноническая дверь СНЯЛА САМА, и на поверхности этого "
+            "прибора его быть не должно ВОВСЕ — иначе один класс считается дважды; "
+            f"расхождение с каноном {reads.get('canon_missed_its_own')}")
+
+    # ── обратная половина: тот же артефакт ТОЛЬКО пишется ─────────────────────
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root_w = _label_surface_scene(tmp, _SURFACE_SCENE_WRITER_ONLY)
+            writes = lsc.run(root=root_w, data_dir=os.path.join(root_w, "data"))
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена писателя не построена: {type(exc).__name__}: {exc}"
+                            " — НЕ ИЗМЕРЕНО")
+    if any(r["artifact"] == os.path.join("nested", "scene_verdict.json")
+           for r in writes["members"]):
+        return NOT_SATISFIED, (
+            "звено «предмет РАЗЛИЧАЕТ» порвано со стороны ПИСАТЕЛЯ: money-path только "
+            "ПИШЕТ артефакт и называет его в манифесте производимого, а прибор всё "
+            "равно назвал его членом — такая мера ответила бы «член» о любом ярлыке")
+
+    # ── звено 4а: собственный потолок обхода НАЗЫВАЕТСЯ ───────────────────────
+    deep = "scene_very_deep.json"
+    if deep not in reads.get("unasked", []):
+        return NOT_SATISFIED, (
+            "звено «вилка несёт НЕ СПРОШЕННОЕ» порвано у СВОЕГО потолка: поле лежит "
+            f"глубже предела обхода ({reads['coverage']['walk_depth']}), и артефакт "
+            f"{deep} в перечне не спрошенного не назван — {reads.get('unasked')}; "
+            "«полей глубже нет» и «глубже не смотрели» обязаны быть различимы")
+
+    # ── звено 4: вилка несёт НЕ СПРОШЕННОЕ ────────────────────────────────────
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root_b = _label_surface_scene(tmp, _SURFACE_SCENE_READER, broken=True)
+            torn = lsc.run(root=root_b, data_dir=os.path.join(root_b, "data"))
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена нечитаемого артефакта не построена: "
+                            f"{type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО")
+    # Два РАЗНЫХ способа не быть спрошенным, и оба обязаны быть названы: файл
+    # НЕЧИТАЕМЫЙ и файл БОЛЬШЕ ПРЕДЕЛА, объявленного самим каноном.
+    missing = [rel for rel in (os.path.join("nested", "scene_torn.json"),
+                               os.path.join("nested", "scene_huge.json"))
+               if rel not in torn.get("unasked", [])]
+    if missing:
+        return NOT_SATISFIED, (
+            "звено «вилка несёт НЕ СПРОШЕННОЕ» порвано: артефакт(ы), которые прибор "
+            f"НЕ ПРОЧИТАЛ, в перечне не спрошенного не названы — {missing}; "
+            f"перечень {torn.get('unasked')}; непрочитанный файл, пропавший из "
+            "ответа, и есть «не измерено», выданное за ноль")
+    if torn["subject_high"] <= reads["subject_high"]:
+        return NOT_SATISFIED, (
+            "звено «вилка несёт НЕ СПРОШЕННОЕ» порвано ЧИСЛОМ: нечитаемый артефакт "
+            f"верхнюю границу не поднял ({torn['subject_high']} против "
+            f"{reads['subject_high']} на той же сцене без него) — перечень есть, а "
+            "вилка о нём молчит")
+
+    # ── звено 5: видимость известной двери ПЕЧАТАЕТСЯ ─────────────────────────
+    from spa_core.analytics import release_stage_census as _rsc
+    canon_skipped = os.path.basename(_rsc.REPORT_REL)
+    if canon_skipped not in reads.get("canon_missed_its_own", []):
+        return NOT_SATISFIED, (
+            "звено «расхождение с каноном называется ОТДЕЛЬНО» порвано: файл, который "
+            f"каноническая дверь пропускает СВОИМ списком исключений ({canon_skipped}), "
+            "в перечне расхождения не назван — "
+            f"{reads.get('canon_missed_its_own')}; улика о КАНОНЕ растворилась в осях "
+            "слепоты")
+    door = reads.get("known_door") or {}
+    if not door.get("artifact") or not door.get("verdict"):
+        return NOT_SATISFIED, ("звено «видимость известной двери ПЕЧАТАЕТСЯ» порвано: "
+                               f"в отчёте нет вердикта по двери ADR-1196 — {door!r}")
+
+    # ── живой замер: о чём прибор говорит на РЕАЛЬНОМ дереве ──────────────────
+    live_root = repo_root or getattr(lsc, "REPO_ROOT")
+    live_data = data_dir or os.path.join(live_root, "data")
+    try:
+        live = lsc.run(root=live_root, data_dir=live_data)
+    except getattr(lsc, "Refused") as exc:
+        return UNMEASURED, (f"на живом дереве прибор ОТКАЗАЛ ({live_root} / "
+                            f"{live_data}): {exc} — НЕ ИЗМЕРЕНО")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"живой замер не снят ({live_root} / {live_data}): "
+                            f"{type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО")
+    return SATISFIED, (
+        f"население ИЗМЕРЕНО по осям слепоты: предмет ВИЛКА "
+        f"{live['subject_low']}…{live['subject_high']} (сомнений {len(live['doubt'])}, "
+        f"НЕ СПРОШЕНО {len(live['unasked'])}) при охвате "
+        f"{live['coverage']['artifacts_enumerated']} артефакт(ов) против "
+        f"{live['coverage']['canonical_artifacts_scanned']} у канонической двери, "
+        f"строк с ярлыком вне неё {live['labelled_rows']}, по осям "
+        f"{live['by_axis']}, глубина обхода {live['coverage']['walk_depth']} против "
+        f"{live['coverage']['canonical_walk_depth']}; сцена: поверхность шире канона, "
+        f"все оси непусты, предмет различает читателя от писателя, верхний уровень "
+        f"остался предметом канона, непрочитанный артефакт назван и поднял вилку, "
+        f"видимость двери ADR-1196 напечатана — {door['verdict']}")
+
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "label_behaviour_class_population_is_measured":
         _probe_label_behaviour_class_population_is_measured,
+    "label_surface_blindspot_population_is_measured":
+        _probe_label_surface_blindspot_population_is_measured,
     "artifact_label_matches_its_behaviour":
         _probe_artifact_label_matches_its_behaviour,
     "portal_mode_is_declared_not_guessed":

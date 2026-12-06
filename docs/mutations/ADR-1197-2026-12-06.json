@@ -1,0 +1,321 @@
+{
+  "adr": "ADR-1197",
+  "generated_at": "2026-12-06T05:46:01.836496+00:00",
+  "tree": "/private/tmp/spa_c1356mut3",
+  "test": "spa_core/tests/test_label_surface_census.py",
+  "base": "passed=33 failed=0 errors=0",
+  "after_restore": "passed=33 failed=0 errors=0",
+  "declared": 34,
+  "applied": 34,
+  "killed": 33,
+  "survived": 0,
+  "equivalent": 1,
+  "unmeasured": 0,
+  "mutations": [
+    {
+      "n": 1,
+      "file": "label_surface_census.py",
+      "name": "обход не рекурсивен",
+      "verdict": "УБИТА",
+      "note": "passed=17 failed=16 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 2,
+      "file": "label_surface_census.py",
+      "name": "не-JSON формы выброшены",
+      "verdict": "УБИТА",
+      "note": "passed=19 failed=14 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 3,
+      "file": "label_surface_census.py",
+      "name": "глубина обхода срезана до канона",
+      "verdict": "УБИТА",
+      "note": "passed=18 failed=15 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 4,
+      "file": "label_surface_census.py",
+      "name": "в списки не спускаемся",
+      "verdict": "УБИТА",
+      "note": "passed=20 failed=13 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 5,
+      "file": "label_surface_census.py",
+      "name": "список не помечается как список",
+      "verdict": "УБИТА",
+      "note": "passed=20 failed=13 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 6,
+      "file": "label_surface_census.py",
+      "name": "потолок обхода молчит",
+      "verdict": "УБИТА",
+      "note": "passed=28 failed=5 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 7,
+      "file": "label_surface_census.py",
+      "name": "гейт разности снят",
+      "verdict": "УБИТА",
+      "note": "passed=23 failed=10 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 8,
+      "file": "label_surface_census.py",
+      "name": "расхождение с каноном растворено в осях",
+      "verdict": "УБИТА",
+      "note": "passed=30 failed=3 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 9,
+      "file": "label_surface_census.py",
+      "name": "вилка потеряла непрошенное",
+      "verdict": "УБИТА",
+      "note": "passed=28 failed=5 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 10,
+      "file": "label_surface_census.py",
+      "name": "перечень непрошенного пуст",
+      "verdict": "УБИТА",
+      "note": "passed=27 failed=6 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 11,
+      "file": "label_surface_census.py",
+      "name": "слишком большой файл не считается непрошенным",
+      "verdict": "УБИТА",
+      "note": "passed=28 failed=5 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 12,
+      "file": "label_surface_census.py",
+      "name": "поведение слепо к читателю",
+      "verdict": "УБИТА",
+      "note": "passed=17 failed=16 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 13,
+      "file": "label_surface_census.py",
+      "name": "тождество спрашивается ПЕРВЫМ (порядок звеньев)",
+      "verdict": "УБИТА",
+      "note": "passed=30 failed=3 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 14,
+      "file": "label_surface_census.py",
+      "name": "неоднозначность игнорируется",
+      "verdict": "УБИТА",
+      "note": "passed=31 failed=2 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 15,
+      "file": "label_surface_census.py",
+      "name": "улика без каталога приписывается мне",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 16,
+      "file": "label_surface_census.py",
+      "name": "однофамилец приписан мне",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 17,
+      "file": "label_surface_census.py",
+      "name": "нет каталога — ноль вместо отказа",
+      "verdict": "ЭКВИВАЛЕНТНА (ИЗМЕРЕНО)",
+      "note": "passed=33 failed=0 errors=0",
+      "equivalence": "ЭКВИВАЛЕНТНА"
+    },
+    {
+      "n": 18,
+      "file": "label_surface_census.py",
+      "name": "неразобранный --now даёт стенные часы",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 19,
+      "file": "label_surface_census.py",
+      "name": "ярлык судится своим словарём",
+      "verdict": "УБИТА",
+      "note": "passed=22 failed=11 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 20,
+      "file": "label_surface_census.py",
+      "name": "видимость известной двери не печатается",
+      "verdict": "УБИТА",
+      "note": "passed=31 failed=2 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 21,
+      "file": "card_acceptance.py",
+      "name": "проба не сверяет ширину поверхности",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 22,
+      "file": "card_acceptance.py",
+      "name": "проба не требует непустых осей",
+      "verdict": "УБИТА",
+      "note": "passed=29 failed=4 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 23,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает члена на сцене читателя",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 24,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает обратную половину",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 25,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает разность",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 26,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает перечень непрошенного",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1",
+      "remeasured": "якорь прогона v3 был НЕ УНИКАЛЕН (11 вхождений) и мутация НЕ ПРИМЕНИЛАСЬ; перемерено отдельным прогоном в ТОМ ЖЕ дереве на ТЕХ ЖЕ байтах (md5 сверены с деревом доставки у всех трёх файлов)"
+    },
+    {
+      "n": 27,
+      "file": "label_surface_census.py",
+      "name": "число канона не печатается",
+      "verdict": "УБИТА",
+      "note": "passed=15 failed=18 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 28,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает ЧИСЛО вилки",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 29,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает вердикт известной двери",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 30,
+      "file": "card_acceptance.py",
+      "name": "отсутствие прибора читается как НЕ ИЗМЕРЕНО",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 31,
+      "file": "card_acceptance.py",
+      "name": "нет двери у прибора — зелено",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 32,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает СВОЙ потолок обхода",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 33,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает расхождение с каноном",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    },
+    {
+      "n": 34,
+      "file": "card_acceptance.py",
+      "name": "проба не спрашивает честный ярлык",
+      "verdict": "УБИТА",
+      "note": "passed=32 failed=1 errors=0",
+      "equivalence": null
+    }
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "tree": "/private/tmp/spa_c1356mut",
+      "base": "passed=26",
+      "result": "30 объявлено / 29 применено / 22 убито / 7 выжило",
+      "note": "ВСЕ СЕМЬ выживших — дыры СЦЕН и ОДНА недостижимая ветка; дефектом кода не был ни один"
+    },
+    {
+      "run": 2,
+      "tree": "/private/tmp/spa_c1356mut2",
+      "base": "passed=32",
+      "result": "33 объявлено / 32 применено / 30 убито / 0 выжило / 2 ЭКВИВАЛЕНТНЫХ",
+      "note": "один штамп «ЭКВИВАЛЕНТНА» был ТАВТОЛОГИЕЙ: эквивалентность мутации ПРОБЫ мерилась выводом ПРИБОРА, который мутация пробы не меняет по построению"
+    },
+    {
+      "run": 3,
+      "tree": "/private/tmp/spa_c1356mut3",
+      "base": "passed=33",
+      "result": "34 объявлено / 34 применено / 33 убито / 0 выжило / 1 ЭКВИВАЛЕНТНАЯ / 0 НЕ ИЗМЕРЕНО",
+      "note": "эквивалентность мутации ПРОБЫ мерится ВЕРДИКТОМ ПРОБЫ; мутация №26 перемерена отдельно уникальным якорём на ТЕХ ЖЕ байтах"
+    }
+  ],
+  "equivalence_proof": {
+    "n": 17,
+    "name": "нет каталога — ноль вместо отказа",
+    "why": "ветка НЕДОСТИЖИМА: `canonical_surface` отказывает РАНЬШЕ, а её `measured` требует ≥1 `*.json` в каталоге — и тогда обход этого прибора всегда находит ≥1 артефакт объявленной формы, то есть второй отказ не наступает ни при каком входе. Равенство ИЗМЕРЕНО: вывод прибора с мутацией побайтово совпал с выводом целого на той же сцене"
+  },
+  "delivery_md5": {
+    "spa_core/analytics/label_surface_census.py": "572dd27502914c37543d718d3644f80b",
+    "spa_core/monitoring/card_acceptance.py": "a0a8a8b263f12b9aec8a271bba5e8dab",
+    "spa_core/tests/test_label_surface_census.py": "5b9b1cf6b11d53a512aeff980ad4d522"
+  }
+}

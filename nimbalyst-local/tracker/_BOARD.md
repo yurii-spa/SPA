@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-06T03:56:33Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-06T06:01:02Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (90744c693) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (6a992fff5) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1768** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1769** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -464,7 +464,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1052)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1053)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -654,6 +654,7 @@
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1.md` · 2026-08-08
 - Измеренное отсутствие работника не доезжает до вердикта внутри окна свежести  ·  `inbox-izmerennoe-otsutstvie-rabotnika-ne-doezz.md` · 2026-10-14
 - Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
+- Измерить население класса «ярлык спорит с поведением» ЗА канонической дверью (вне data/, не-JSON, глубже оси C)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sporit-s.md` · 2026-12-06
 - Карта «чей это тест» ВЫДУМЫВАЕТСЯ, если в том же дереве идёт второй прогон: атрибуция по совпадению во времени, без единой проверки, что писал именно этот тест  ·  `inbox-karta-chei-eto-test-vydumyvaetsya-pri-parallelnom-progone.md` · 2026-08-23
 - Карточка про сторожа ИИ лежит у владельца в СТАРОЙ бескнопочной редакции — переотправить после окна анти-шторма  ·  `inbox-kartochka-pro-storozha-ii-lezhit-u-vlade.md` · 2026-09-07
 - Карточка, созданная посреди цикла, не доезжает: create пишет в ХОСТ-дерево, а пуш идёт из worktree  ·  `inbox-kartochka-sozdannaya-posredi-tsikla-ne-d.md` · 2026-08-06
