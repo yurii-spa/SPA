@@ -29654,6 +29654,157 @@ def _probe_label_surface_blindspot_population_is_measured(
 
 
 
+def _probe_loader_door_leak_population_is_measured(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «подмена, пережившая сцену» у модулей ЗАГРУЗЧИКА ИЗМЕРЯЕМО.
+
+    Предмет — карточка `inbox-podmena-perezhivshaya-stsenu-u-modulei-z` (ADR-1198).
+    `.claude/rules/deployment.md` § «СОСЕД ПО ПРОЦЕССУ» (ADR-1075) знает класс и
+    говорит вслух, что мерка у него ровно одна — атрибуты двери launchd
+    (`_hermetic_launchd.direct_door_assignments`), а население за её пределами НЕ
+    ИЗМЕРЕНО. 04.12 (цикл #1342) член класса нашёлся у ДРУГОЙ двери и был ЗЕЛЁНЫМ:
+    `mod.classify_command = substring_classify` на модуле загрузчика
+    `_ps_column_width._load_script`, и финальная проверка спрашивала ВЕРДИКТ двери,
+    а не `sys.modules`.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходнике ни имени прибора, ни
+    слова «loader»: она ЗОВЁТ настоящий прибор
+    (`spa_core.tests._loader_door_leak.differential`) на ОДНОРАЗОВЫХ сценах,
+    отличающихся РОВНО одной строкой — прямое присваивание против `monkeypatch`.
+    Подстрокой она не проходит (ADR-333): вердикты берутся значениями.
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * сцена в ФОРМЕ аварии #1342 ⇒ прибор обязан назвать её ЧЛЕНОМ, и тест сцены
+      обязан быть ЗЕЛЁНЫМ: зелёный сайт и есть предмет класса. Порви это звено — и
+      прибор перестанет видеть настоящую аварию, оставшись украшением
+      (`.claude/rules/deployment.md`, § «Проверка сторожа сторожей»);
+    * та же сцена, где подмена поставлена `monkeypatch` ⇒ членов НОЛЬ. Порви это
+      звено — и прибор станет обвинять ПОЧИНЕННЫЙ код, то есть учить снимать лечение;
+    * значение, у которого файла определения НЕТ (`Path`), ⇒ ТРЕТИЙ исход
+      `unmeasured` и ВЕРХНЯЯ граница вилки `0…1`, а не ноль (инв. #17);
+    * имена загрузчиков обязаны быть ИЗМЕРЕНЫ: их в живом дереве больше одного, и
+      перечень из головы подменил бы замер (дословный урок ADR-1074, где форма
+      находила 1 из 3 известных членов и была опровергнута);
+    * поверхность живого дерева обязана быть разобрана ЦЕЛИКОМ и непуста: и пустая
+      поверхность, и неразобранная суть ответ о ФОРМЕ меры, а не о дереве.
+    """
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root
+            else _pathlib.Path(REPO_ROOT)).resolve()
+    try:
+        if str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+        from spa_core.tests import _loader_door_leak as door
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+
+    loader = (
+        'import importlib.util\n'
+        'import sys\n'
+        'from pathlib import Path\n'
+        '\n'
+        '_ROOT = Path(__file__).resolve().parents[2]\n'
+        '\n'
+        '\n'
+        'def _load_script(name):\n'
+        '    path = _ROOT / "scripts" / f"{name}.py"\n'
+        '    spec = importlib.util.spec_from_file_location(f"_pscw_{name}", path)\n'
+        '    mod = importlib.util.module_from_spec(spec)\n'
+        '    sys.modules[spec.name] = mod\n'
+        '    spec.loader.exec_module(mod)\n'
+        '    return mod\n'
+        '\n'
+        '\n'
+        'def fake_classify(text):\n'
+        '    return "fake"\n'
+        '\n'
+        '\n'
+    )
+    accident = loader + ('def test_the_door_is_stable():\n'
+                         '    mod = _load_script("target_tool")\n'
+                         '    mod.classify = fake_classify\n'
+                         '    assert mod.classify("x") == "fake"\n')
+    cured = loader + ('def test_the_door_is_stable(monkeypatch):\n'
+                      '    mod = _load_script("target_tool")\n'
+                      '    monkeypatch.setattr(mod, "classify", fake_classify)\n'
+                      '    assert mod.classify("x") == "fake"\n')
+    opaque = loader + ('def test_the_door_is_stable(tmp_path):\n'
+                       '    mod = _load_script("target_tool")\n'
+                       '    mod.ROOT = tmp_path\n'
+                       '    assert mod.ROOT.exists()\n')
+    rel = "spa_core/tests/test_scene_under_measure.py"
+
+    def _measure(scene: str, **kw) -> dict:
+        with _tf.TemporaryDirectory(prefix="spa_loader_leak_probe_") as tmp:
+            tree = _pathlib.Path(tmp) / "tree"
+            (tree / "scripts").mkdir(parents=True)
+            (tree / "spa_core" / "tests").mkdir(parents=True)
+            (tree / "scripts" / "target_tool.py").write_text(
+                'def classify(text):\n    return "real"\n', encoding="utf-8")
+            (tree / rel).write_text(scene, encoding="utf-8")
+            work = _pathlib.Path(tmp) / "work"
+            work.mkdir()
+            return door.differential(tree, [rel], workdir=work, timeout_s=600, **kw)
+
+    try:
+        hurt = _measure(accident)
+        well = _measure(cured, attrs_by_path={rel: ["classify"]})
+        blind = _measure(opaque)
+    except Exception as exc:  # noqa: BLE001 — неответ прибора это ИСХОД
+        return UNMEASURED, (f"НЕ ИЗМЕРЕНО: прибор не ответил на сцене "
+                            f"({type(exc).__name__}: {exc})")
+
+    broken: list[str] = []
+    if hurt.get("members") != [rel]:
+        broken.append("форма аварии #1342 (прямое присваивание атрибуту модуля "
+                      f"загрузчика) НЕ названа членом класса: {hurt.get('results')}")
+    else:
+        row = next(r for r in hurt["results"] if r["path"] == rel)
+        if row.get("exitstatus") != 0:
+            broken.append("сцена аварии не ЗЕЛЁНАЯ — прибор предъявил не предмет "
+                          f"класса, а падение (код сессии {row.get('exitstatus')})")
+    if well.get("members") or well.get("unmeasured"):
+        broken.append("сцена с `monkeypatch` названа кандидатом — прибор обвиняет "
+                      f"ПОЧИНЕННЫЙ код: {well.get('results')}")
+    if blind.get("members") or blind.get("unmeasured") != [rel]:
+        broken.append("значение без файла определения не стало ТРЕТЬИМ исходом: "
+                      f"{blind.get('results')}")
+    elif (blind.get("subject_low"), blind.get("subject_high")) != (0, 1):
+        broken.append("«не измерено» не дошло до ВЕРХНЕЙ границы вилки: "
+                      f"{blind.get('subject_low')}…{blind.get('subject_high')}")
+
+    try:
+        loaders = door.loader_names(root)
+        surface = door.measure_surface(root)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: поверхность не разобрана ({exc})"
+    if not surface:
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: дерево не несёт ОХВАТА — каталогов "
+                            f"поверхности {', '.join(door.SURFACE_DIRS)} в нём нет, "
+                            "и вопрос о классе ему не задан ни разу")
+    if "_load_script" not in loaders or len(loaders) < 2:
+        broken.append(f"имена загрузчиков не ИЗМЕРЕНЫ, их {len(loaders)} — перечень "
+                      "из головы подменяет класс, а не сужает его")
+    unm = [r.path for r in surface if r.surface == door.SURFACE_UNMEASURED]
+    if unm:
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: поверхность прочитана не целиком — {unm[:3]}"
+    subject = [r.path for r in surface if r.surface == door.IN_SURFACE]
+    if not subject:
+        broken.append(f"охват {len(surface)} файл(ов) ЕСТЬ, а поверхность ПУСТА — "
+                      "это ответ о ФОРМЕ меры, а не о дереве")
+
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken)
+    return SATISFIED, (
+        "прибор различает форму аварии #1342 и её лечение на сценах, отличающихся "
+        "РОВНО одной строкой (член 1 при ЗЕЛЁНОЙ сцене · у лечения членов 0), "
+        f"значение без файла определения даёт вилку 0…1; загрузчиков ИЗМЕРЕНО "
+        f"{len(loaders)}, поверхность {len(subject)} файл(ов) из {len(surface)} "
+        f"охвата, НЕ РАЗОБРАНО 0")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "label_behaviour_class_population_is_measured":
         _probe_label_behaviour_class_population_is_measured,
@@ -30016,6 +30167,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_meta_distinguishes_a_stamp_from_the_future,
     "mtime_half_injection_population_is_measured":
         _probe_mtime_half_injection_population_is_measured,
+    "loader_door_leak_population_is_measured":
+        _probe_loader_door_leak_population_is_measured,
 }
 
 

@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-06T06:01:02Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-06T09:46:08Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (6a992fff5) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (5c05ff6db) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1769** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1770** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -464,7 +464,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1053)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1054)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -833,6 +833,7 @@
 - Починить судью: ноль в цене хода и «цену не записали» — одна ветка (ответ владельца, вариант 1)  ·  `inbox-pochinit-sudyu-nol-v-tsene-hoda-i-tsenu.md` · 2026-09-15
 - Подключить стража ротации PAT к ежедневной проверке — ПОСЛЕ настоящей ротации  ·  `inbox-podklyuchit-strazha-rotatsii-pat-k-ezhed.md` · 2026-08-26
 - Подключить ТРИ сверки контрактов к сторожу архитектуры — сейчас их никто не зовёт  ·  `inbox-podklyuchit-sverku-kontraktov-k-storozhu.md` · 2026-08-28
+- Подмена, пережившая сцену, у модулей загрузчика _load_script: население класса НЕ ИЗМЕРЕНО  ·  `inbox-podmena-perezhivshaya-stsenu-u-modulei-z.md` · 2026-12-05
 - Подними приоритет inbox-task-portfolio-cio-dynamic-capital-alloc на high. Шесть…  ·  `inbox-podnimi-prioritet-inbox-task-portfolio-c.md` · 2026-08-19
 - Половина инъекции часов: mtime сцены не пинуется — население класса НЕ ИЗМЕРЕНО  ·  `inbox-polovina-inektsii-chasov-mtime-stseny-ne.md` · 2026-11-24
 - Пометка injected-clock — непроверяемая проза: на ней держатся 51 файл, а её никто не сверяет с кодом  ·  `inbox-pometka-injected-clock-neproveryaemaya-p.md` · 2026-09-03
@@ -1153,6 +1154,7 @@
 - Два теста краснеют оттого, что владелец ОТВЕТИЛ: очередь CLI судит о главном дереве  ·  `inbox-dva-testa-krasneyut-ottogo-chto-vladelet.md` · 2026-08-19
 - Два теста падают на чистой главной ветке: перепись кодов возврата и три исхода выполнимости сроков  ·  `inbox-dva-testa-padayut-na-chistoi-glavnoi-vet.md` · 2026-10-09
 - Два живых TVL по одному пулу спорят в 3,78 раза — и допуск к порогу $5 млн решает порядок чтения  ·  `inbox-dva-zhivyh-tvl-po-odnomu-pulu-sporyat-v.md` · 2026-11-23
+- Два значения рода tuple держат вилку класса «подмена у загрузчика» 0…2  ·  `inbox-dva-znacheniya-roda-tuple-derzhat-vilku.md` · 2026-12-06
 - Две сироты храповика сторожей: shared_read_door_leverage (живой читатель ВОЗМОЖЕН, 1.17 с) и edition_cause (ступенью моста — но бегун мёртв)  ·  `inbox-dve-siroty-hrapovika-storozhei-shared-re.md` · 2026-11-18
 - Две записи о деньгах расходятся каждый день — найти и починить ПРИЧИНУ (решение владельца 10.08, вариант 1)  ·  `inbox-dve-zapisi-o-dengah-rashodyatsya-kazhdyi.md` · 2026-08-10
 - Движок отказа работает каждый день, а его вывод не читает никто — оборванная проводка или мёртвая ветка  ·  `inbox-dvizhok-otkaza-rabotaet-kazhdyi-den-a-eg.md` · 2026-08-29
@@ -1326,7 +1328,6 @@
 - Под ключом stusd объявлены ДВА разных контракта с одинаковым vanity-префиксом — проверить on-chain  ·  `inbox-pod-klyuchom-stusd-obyavleny-dva-raznyh.md` · 2026-08-18
 - Подготовить ADR: пересмотр лимита одной цепочки 90% (решение владельца — за ним)  ·  `inbox-podgotovit-adr-peresmotr-limita-odnoi-ts.md` · 2026-08-08
 - Подключить оси риска ADR-008: проверка написана, но её никто не вызывает (решение владельца — ADR-173)  ·  `inbox-podklyuchit-osi-riska-adr-008-proverka-n.md` · 2026-08-30
-- Подмена, пережившая сцену, у модулей загрузчика _load_script: население класса НЕ ИЗМЕРЕНО  ·  `inbox-podmena-perezhivshaya-stsenu-u-modulei-z.md` · 2026-12-05
 - Подмена реестра может исчезнуть молча внутри теста — квитанция нужна поимённая, а не общая  ·  `inbox-podmena-reestra-mozhet-ischeznut-molcha.md` · 2026-10-03
 - Полносуитный гейт main восемь суток не выносит вердикта вообще: 100 прогонов SPA CI подряд — все cancelled  ·  `inbox-polnosuitnyi-geit-main-vosem-sutok-ne-vy.md` · 2026-10-16
 - Положительный контроль зелен при любом отказе прибора — он не отличает свою аварию от чужой  ·  `inbox-polozhitelnyi-kontrol-zelen-pri-lyubom-o.md` · 2026-10-02
