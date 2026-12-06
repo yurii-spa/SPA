@@ -9,6 +9,25 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
+#: Потолок ЧИСЛА ОБЪЕКТОВ-решений в индексе. `None` = рода не урезаем, и это
+#: НЕ украшение: до ADR-1201 здесь стоял литерал `600` прямо в срезе
+#: `sorted(dec.glob("ADR-*.md"))[:600]`, и он МОЛЧА выбрасывал решения, не попавшие
+#: в первые шестьсот ЛЕКСИКОГРАФИЧЕСКОГО порядка. Замер 2026-12-06: файлов решений
+#: **1055**, в индекс входило **600**, выбрасывалось **455 (43,1 %)** — без счётчика,
+#: без причины и без третьего исхода (инв. #17). `ADR-494` («canonical repository and
+#: deployment policy») стои́т на позиции **634** и был невидим глобальному поиску,
+#: поэтому положительный контроль `test_search_finds_cross_object_history` краснел на
+#: чистом `origin/main`: тест ловил РЕАЛЬНУЮ слепоту памяти компании, а не себя.
+#:
+#: Значение остаётся ВЫРАЗИМЫМ нарочно — чтобы у запрета была обратная половина:
+#: поставь число, и `build_index(census=…)` обязан НАЗВАТЬ урезание
+#: (`dropped_by_cap`). Тишина невозможна в обе стороны.
+DECISION_CAP: int | None = None
+
+#: Рода объектов, у которых урезание ОБЪЯВЛЕНО и считается. Перечень замкнут:
+#: новый род, урезанный молча, этой переписью не виден (сказано вслух).
+CENSUSED_KINDS = ("decision",)
+
 
 def _read(p):
     try:
@@ -17,9 +36,29 @@ def _read(p):
         return ""
 
 
-def build_index() -> list[dict]:
-    """Each item: {type, id, title, ref, text}. Cheap to rebuild; not persisted."""
+def _read_or_none(p):
+    """Прочитанный текст либо `None` = НЕ ПРОЧИТАНО. Отдельное значение, а не `""`:
+    пустой файл и нечитаемый файл — разные наблюдения (инв. #17), а `_read` их
+    сливает и потому для переписи не годится."""
+    try:
+        return p.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def build_index(*, census: dict | None = None) -> list[dict]:
+    """Each item: {type, id, title, ref, text}. Cheap to rebuild; not persisted.
+
+    `census` — необязательный словарь, который функция ЗАПОЛНЯЕТ замером своего же
+    обхода: `{<род>: {"on_disk", "indexed", "dropped_by_cap", "unreadable", "cap"}}`.
+    Три исхода различимы (инв. #17): объект в индексе · объект ВЫБРОШЕН объявленным
+    потолком (число названо) · файл НЕ ПРОЧИТАН (назван отдельно и в индекс не
+    попадает по ТЕЛУ, но попадает по имени — заголовок берётся из `stem`).
+    Вызывающий, которому перепись не нужна, получает прежнее поведение одним
+    аргументом по умолчанию.
+    """
     idx: list[dict] = []
+    tally: dict[str, dict] = {}
     # projects
     try:
         reg = json.loads((REPO / "data" / "studio_projects.json").read_text(encoding="utf-8"))
@@ -31,13 +70,22 @@ def build_index() -> list[dict]:
     # decisions (title from filename + first heading); index the INDEX rows too
     dec = REPO / "docs" / "decisions"
     if dec.exists():
-        for f in sorted(dec.glob("ADR-*.md"))[:600]:
-            t = _read(f)
+        on_disk = sorted(dec.glob("ADR-*.md"))
+        taken = on_disk if DECISION_CAP is None else on_disk[:DECISION_CAP]
+        unreadable = 0
+        for f in taken:
+            t = _read_or_none(f)
+            if t is None:
+                unreadable += 1
+                t = ""
             m = re.search(r"^#\s*(.+)$", t, re.M)
             head = m.group(1).strip() if m else f.stem
             parts = f.stem.split("-")
             idx.append({"type": "decision", "id": (parts[0] + "-" + parts[1]) if len(parts) > 1 else f.stem,
                         "title": head, "ref": f"docs/decisions/{f.name}", "text": head + " " + t[:800]})
+        tally["decision"] = {"on_disk": len(on_disk), "indexed": len(taken),
+                             "dropped_by_cap": len(on_disk) - len(taken),
+                             "unreadable": unreadable, "cap": DECISION_CAP}
     # session reports / handoff prose (where recent concepts like "Position Passport" are described)
     rev = REPO / "docs" / "studio_shell_visual_review"
     if rev.exists():
@@ -75,6 +123,15 @@ def build_index() -> list[dict]:
             if ln.strip():
                 idx.append({"type": "handoff", "id": ln[:40], "title": "handoff",
                             "ref": "data/studio_handoffs.jsonl", "text": ln})
+    if census is not None:
+        for kind in CENSUSED_KINDS:
+            # Каталога нет ⇒ это НЕ ИЗМЕРЕНО с названной причиной, а не ноль объектов:
+            # «решений в репозитории ноль» и «каталог решений не прочитан» — разные
+            # наблюдения, и ноль здесь был бы ответом о мире, которого обход не видел.
+            census[kind] = tally.get(kind) or {
+                "on_disk": None, "indexed": 0, "dropped_by_cap": None,
+                "unreadable": None, "cap": DECISION_CAP,
+                "unmeasured": f"каталог рода {kind!r} не прочитан: {dec}"}
     return idx
 
 

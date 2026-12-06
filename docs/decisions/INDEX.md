@@ -329,6 +329,7 @@
 | ADR-1198 | ADR-1198 — Население класса «подмена, пережившая сцену» у модулей ЗАГРУЗЧИКА ИЗМЕРЕНО: предмет ВИЛКА 0…2 при охвате 3121 и поверхности 19 | Accepted | [ADR-1198](ADR-1198-loader-door-leak-class-population-is-measured.md) |
 | ADR-1199 | ADR-1199 — Вилку класса «подмена, пережившая сцену» держал РОД значения, а не незнание: вторая дверь сверяет значение с тем, что определяет САМ модуль, предмет 0…2 → 0…0 | Accepted | [ADR-1199](ADR-1199-loader-door-asks-the-value-not-its-kind.md) |
 | ADR-1200 | ADR-1200 — «Компилируется» — у кого именно: дверь доставки спрашивает ОБЪЯВЛЕННУЮ версию python, а не мою | Accepted | [ADR-1200](ADR-1200-delivery-asks-the-declared-python.md) |
+| ADR-1201 | ADR-1201 — Глобальный поиск Studio OS МОЛЧА терял 43 % решений компании: срез `[:600]` без счётчика | Accepted | [ADR-1201](ADR-1201-global-search-silently-dropped-43-percent-of-decisions.md) |
 
 ## Соглашения
 

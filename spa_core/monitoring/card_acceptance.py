@@ -30250,7 +30250,106 @@ def _probe_loader_door_leak_population_is_measured(
         f"охвата, НЕ РАЗОБРАНО 0")
 
 
+#: Прибор глобального поиска Studio OS в `sys.modules`. Ввоз ИМЕНЕМ, а не формой
+#: `from spa_core.studio_os import search`: вторая читает АТРИБУТ пакета, выставленный
+#: при первом ввозе, поэтому подмена модуля до пробы не доходит и контроль «проба
+#: читает ПРИБОР, а не свою копию его логики» был бы зелен по построению (урок ADR-1127).
+STUDIO_SEARCH_MODULE = "spa_core.studio_os.search"
+
+#: Потолок, который аварией И БЫЛ (ADR-1201). Литерал живёт ЗДЕСЬ, на стороне пробы:
+#: сверять константу прибора с нею же самой тавтологично, а это число — та граница,
+#: ниже которой сцена перестаёт воспроизводить аварию (решений на диске было 1055).
+STUDIO_SEARCH_INCIDENT_CAP = 600
+
+
+def _probe_studio_search_names_every_decision(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1201: глобальный поиск Studio OS называет КАЖДОЕ решение с диска, а урезание,
+    если оно есть, НАЗВАНО числом.
+
+    Авария (замер 2026-12-06, цикл #1360, чистый `origin/main`): `build_index` набирал
+    решения срезом `[:600]` по ЛЕКСИКОГРАФИЧЕСКОМУ порядку. На диске 1055 файлов решений,
+    в индекс входило 600, выбрасывалось 455 (43,1 %) — молча, без счётчика и без причины
+    (инв. #17). `ADR-494` стоя́л на позиции 634 и был невидим поиску; читатель —
+    `studio_shell/search_index.json`, окно «ПАМЯТЬ / ПОИСК» командного центра.
+
+    Меряется ИСХОДОМ у самого прибора, а не формой его текста: проба ЗОВЁТ `build_index`
+    с переписью и сверяет три числа. Четыре исхода различимы:
+
+    * прибор не ввозится / не несёт двери переписи / упал / перепись не отдана ⇒
+      `unmeasured` (нечем измерить ≠ «исполнено»);
+    * перепись объявила себя НЕ ИЗМЕРЕННОЙ (каталога решений нет) ⇒ `unmeasured`
+      с её же причиной — это ответ о дереве, а не о коде;
+    * на диске и в индексе разное число решений, либо объявлен потолок ОБЪЕКТОВ, либо
+      сцена перестала воспроизводить аварию (решений стало меньше 600 — тогда ослабление
+      среза этой мерой уже не ловится) ⇒ `not_satisfied`;
+    * числа сошлись, потолка нет, сцена воспроизводима ⇒ `satisfied`.
+
+    Чего эта мерка НЕ говорит: ПРАВИЛЬНОСТЬ поиска (найдёт ли он нужное по запросу — это
+    вопрос `test_studio_os.py::test_search_finds_cross_object_history`, положительного
+    контроля той же аварии) · урезание ТЕКСТА (снимок в 800 символов объектом не торгует,
+    и терять его объектом нельзя) · рода объектов за пределами `CENSUSED_KINDS` — у них
+    урезание сегодня не считается вовсе, и это НАЗВАННАЯ слепота, а не ноль.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        import importlib
+        mod = importlib.import_module(STUDIO_SEARCH_MODULE)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, (f"прибор {STUDIO_SEARCH_MODULE!r} не ввозится: "
+                            f"{type(exc).__name__}: {exc}")
+    for door in ("build_index", "DECISION_CAP", "CENSUSED_KINDS"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"прибор не несёт двери {door!r}: имя модуля есть, "
+                                f"замера взять неоткуда")
+    if repo_root:
+        # Корень — ВХОД, и подмена возвращается: пережившая сцену подмена есть дефект
+        # даже когда она зелена (.claude/rules/deployment.md § «СОСЕД ПО ПРОЦЕССУ»).
+        import pathlib
+        was = mod.REPO
+        mod.REPO = pathlib.Path(repo_root)
+    try:
+        census: dict = {}
+        try:
+            mod.build_index(census=census)
+        except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+            return UNMEASURED, f"прибор упал: {type(exc).__name__}: {exc}"
+        row = census.get("decision")
+    finally:
+        if repo_root:
+            mod.REPO = was
+    if not isinstance(row, dict):
+        return UNMEASURED, (f"перепись рода 'decision' не отдана (дано {type(row).__name__}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    if "unmeasured" in row:
+        return UNMEASURED, f"перепись решений НЕ ИЗМЕРЕНА: {row['unmeasured']}"
+    on_disk, indexed = row.get("on_disk"), row.get("indexed")
+    broken = []
+    if mod.DECISION_CAP is not None:
+        broken.append(f"объявлен потолок ЧИСЛА решений DECISION_CAP={mod.DECISION_CAP} — "
+                      f"молчаливая потеря объектов памяти компании")
+    if row.get("dropped_by_cap"):
+        broken.append(f"из индекса выброшено решений: {row['dropped_by_cap']}")
+    if on_disk != indexed:
+        broken.append(f"на диске {on_disk} решени(й/я), в индексе {indexed}")
+    if broken:
+        return NOT_SATISFIED, "; ".join(broken) + f" (перепись: {row})"
+    if not isinstance(on_disk, int) or on_disk <= STUDIO_SEARCH_INCIDENT_CAP:
+        return NOT_SATISFIED, (
+            f"сцена перестала воспроизводить аварию: решений на диске {on_disk} при "
+            f"потолке аварии {STUDIO_SEARCH_INCIDENT_CAP} — возврат среза этой мерой "
+            f"больше не ловится, мерку надо перемерить, а не зачесть")
+    return SATISFIED, (
+        f"поиск называет каждое решение: на диске {on_disk}, в индексе {indexed}, "
+        f"выброшено потолком 0, НЕ ПРОЧИТАНО {row.get('unreadable')}, потолок объектов "
+        f"не объявлен; роды под переписью {tuple(mod.CENSUSED_KINDS)}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "studio_search_names_every_decision":
+        _probe_studio_search_names_every_decision,
     "label_behaviour_class_population_is_measured":
         _probe_label_behaviour_class_population_is_measured,
     "label_surface_blindspot_population_is_measured":

@@ -29,25 +29,39 @@ def main():
     # Reports carry real concept prose (find "Position Passport"); decisions a short snippet; tasks are
     # numerous so title-only + capped. Keeps the client file ~a few hundred KB.
     CAP = {"report": 7000, "decision": 220, "research": 300}
+    TASK_CAP = 300
     task_seen = 0
+    task_dropped = 0
     idx = []
-    for it in S.build_index():
+    census: dict = {}
+    for it in S.build_index(census=census):
         t = it["type"]
         if t == "task":
             task_seen += 1
-            if task_seen > 300:
+            if task_seen > TASK_CAP:
+                # Урезание ОБЪЯВЛЕНО и СЧИТАЕТСЯ (ADR-1201): прежняя редакция
+                # выбрасывала хвост молча, и у читателя клиентского индекса не было
+                # ни числа, ни признака, что он смотрит на часть. Текст по-прежнему
+                # урезается (`CAP`) — это снимок, а не потеря объекта; потеря ОБЪЕКТА
+                # обязана быть названа числом.
+                task_dropped += 1
                 continue
             txt = ""
         else:
             txt = (it.get("text") or "")[:CAP.get(t, 120)]
         idx.append({"type": t, "id": it["id"][:60], "title": it["title"][:90], "ref": it["ref"], "kw": txt})
+    census["task"] = {"on_disk": task_seen, "indexed": task_seen - task_dropped,
+                      "dropped_by_cap": task_dropped, "unreadable": None, "cap": TASK_CAP}
     # authority class per index item (a report must never look equal to an accepted ADR)
     AUTHORITY = {"project": "CANONICAL", "decision": "ACCEPTED_DECISION", "decision-draft": "PROPOSED_DECISION",
                  "task": "CANONICAL_WORK", "research": "CANONICAL_RESEARCH", "release": "CANONICAL",
                  "report": "DERIVED_REPORT", "handoff": "HANDOFF"}
     for it in idx:
         it["authority"] = AUTHORITY.get(it["type"], "DERIVED_REPORT")
-    (HERE / "search_index.json").write_text(json.dumps({"generated_at": _now, "items": idx},
+    # `census` ЕЗДИТ С ИНДЕКСОМ (ADR-1201): читатель обязан иметь возможность отличить
+    # «в индексе всё, что есть на диске» от «индекс есть часть» — и от «не измерено».
+    (HERE / "search_index.json").write_text(json.dumps({"generated_at": _now, "census": census,
+                                                        "items": idx},
                                                        ensure_ascii=False), encoding="utf-8")
     (HERE / "research.json").write_text(json.dumps(build_research_model(), ensure_ascii=False, indent=1), encoding="utf-8")
     (HERE / "repo_status.json").write_text(json.dumps(repo_status(), ensure_ascii=False, indent=1), encoding="utf-8")
