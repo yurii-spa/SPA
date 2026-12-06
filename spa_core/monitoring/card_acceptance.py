@@ -17957,6 +17957,400 @@ def _probe_golive_reader_names_the_unmeasured(
         f"артефактов с читателем (всего в сцене {report['artifacts']}){tail}")
 
 
+def _probe_tree_parses_under_the_declared_python(arg: str | None) -> tuple[str, str]:
+    """Критерий: НИ ОДИН `*.py` дерева не оказывается непонятен ОБЪЯВЛЕННОЙ
+    версии python (ADR-1200, карточка
+    `inbox-card-acceptance-py-ne-razbiraetsya-na-py`).
+
+    Это ПОПУЛЯЦИОННАЯ половина решения: дверь доставки закрывает РОСТ класса, а
+    эта проба каждый раз перемеряет, не завелось ли в дереве члена МИМО двери
+    (библиотечный `batch_push`, прямой `git push`, чужая ветка). Предмет
+    измерён 06.12 и равен НУЛЮ — и ноль здесь ЗАМЕР, а не умолчание.
+
+    Авария, ради которой проба написана, ИЗМЕРЕНА: 28.11 `card_acceptance.py`
+    уехал на `main` с f-строкой PEP 701 (законна с 3.12), объявленный раннер
+    3.11 её отверг, и весь реестр проб приёмки на `main` не импортировался
+    ВООБЩЕ — то есть ОДИН такой файл гасит ВСЮ приёмку.
+
+    Три исхода РАЗЛИЧИМЫ (инв. #17):
+
+    * **выполнено** — спрошены все файлы, не разбирается НОЛЬ, НЕ ПРОЧИТАНО
+      НОЛЬ;
+    * **не выполнено** — есть файл, которого объявленная версия не понимает;
+      он НАЗЫВАЕТСЯ вместе с причиной и строкой;
+    * **НЕ ИЗМЕРЕНО** — версия не объявлена · интерпретатора этой версии на
+      машине нет · он не ответил · часть файлов не прочитана. Ни одно из
+      четырёх не выдаётся за «выполнено»: отсутствие инструмента есть
+      самостоятельный исход, а не ноль (дословный урок `pyflakes`).
+
+    Подстрокой проба НЕ проходит: вопрос задаётся НАСТОЯЩЕМУ интерпретатору
+    объявленной версии отдельным процессом, а версия берётся у НАСТОЯЩИХ
+    воркфлоу — `ast.parse(..., feature_version=…)` на этот вопрос не отвечает
+    (флаг не трогает токенизатор, замер 28.11).
+    """
+    import importlib.util as _ilu
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    root = _Path(arg).resolve() if arg else _Path(__file__).resolve().parents[2]
+    pusher = root / "push_to_github.py"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_ptg_tree_py", pusher)
+        ptg = _ilu.module_from_spec(spec)
+        _sys.modules["_probe_ptg_tree_py"] = ptg
+        spec.loader.exec_module(ptg)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"пушер не ввозится из {root}: {type(exc).__name__}: {exc}"
+
+    for name in ("declared_ci_python_version", "find_declared_interpreter",
+                 "_parses_under"):
+        if not hasattr(ptg, name):
+            return UNMEASURED, (
+                f"у пушера нет двери {name} — спрашивать объявленную версию "
+                f"нечем (ADR-1200 не доставлен)")
+
+    decl = ptg.declared_ci_python_version(str(root / ".github" / "workflows"))
+    if decl["state"] != "declared":
+        return UNMEASURED, f"версия CI не объявлена: {decl['reason']}"
+    ver = decl["version"]
+    found = ptg.find_declared_interpreter(ver)
+    if found["state"] != "found":
+        return UNMEASURED, (
+            f"ОБЪЯВЛЕНА {ver[0]}.{ver[1]}, но {found['reason']} — предпосылка "
+            f"ХОСТА, а не свойство дерева")
+
+    skip = {".git", "node_modules", ".claude"}
+    payload: dict = {}
+    unread: list = []
+    for p in root.rglob("*.py"):
+        if set(p.parts) & skip:
+            continue
+        try:
+            payload[str(p)] = p.read_bytes()
+        except OSError as exc:
+            unread.append(f"{p}: {type(exc).__name__}")
+    if not payload:
+        return UNMEASURED, (
+            f"в дереве {root} не нашлось ни одного `*.py` — охват ПУСТ, и это "
+            f"не ноль предмета, а отсутствие поверхности")
+
+    answer = ptg._parses_under(found["path"], payload)
+    if answer["state"] != "answered":
+        return UNMEASURED, (
+            f"интерпретатор {ver[0]}.{ver[1]} не ответил: {answer['reason']}")
+    per = answer["per_file"]
+    silent = [k for k in payload if k not in per]
+    bad = sorted((k, v) for k, v in per.items() if v)
+    if bad:
+        named = "; ".join(f"{_Path(k).relative_to(root)} — {v}"
+                          for k, v in bad[:5])
+        tail = f" и ещё {len(bad) - 5}" if len(bad) > 5 else ""
+        return NOT_SATISFIED, (
+            f"ОБЪЯВЛЕННАЯ версия {ver[0]}.{ver[1]} не разбирает "
+            f"{len(bad)} файл(ов) из {len(payload)}: {named}{tail}. Один такой "
+            f"файл гасит ВСЁ, что его ввозит — 28.11 так умер весь реестр "
+            f"проб приёмки на main")
+    if unread or silent:
+        return UNMEASURED, (
+            f"не разбирается 0 из {len(payload) - len(unread) - len(silent)}, "
+            f"но НЕ ПРОЧИТАНО {len(unread)} и БЕЗ ОТВЕТА {len(silent)} — "
+            f"нулём это не считается: {(unread + silent)[:3]}")
+    return SATISFIED, (
+        f"ОБЪЯВЛЕННАЯ версия {ver[0]}.{ver[1]} ({found['path']}) разбирает ВСЕ "
+        f"{len(payload)} файл(ов) дерева {root}; НЕ ПРОЧИТАНО 0, БЕЗ ОТВЕТА 0 "
+        f"— предмет класса ПУСТ, и это ЗАМЕР нуля")
+
+
+def _probe_delivery_asks_the_declared_python_not_mine(arg: str | None) -> tuple[str, str]:
+    """Критерий: дверь доставки спрашивает «разбирается ли это ОБЪЯВЛЕННОЙ
+    версией python», а не «разбирается ли на МОЁМ» (ADR-1200, карточка
+    `inbox-geit-dostavki-sprashivaet-moi-python-a-n`, замер #1278/ADR-1133).
+
+    Гейт `enforce_delivery_compiles` (ADR-886, седьмая дверь) до ADR-1200
+    задавал свой вопрос ТЕМ интерпретатором, которым запущен пушер. Это ответ
+    «компилируется у МЕНЯ», а не нужный «компилируется там, где это исполнят»:
+    28.11 `card_acceptance.py` уехал на `main` с f-строкой PEP 701, законной с
+    3.12 и НЕзаконной на объявленных CI 3.11 — локальный 3.13 файл принял,
+    раннер отверг, и класс нашёлся ПОЗЖЕ доставки, прогоном CI.
+
+    Проба мерит ИСХОД живой двери на НАСТОЯЩИХ интерпретаторах, а не наличие
+    функции, и у неё ПЯТЬ замеров:
+
+    1. **положительный контроль НАСТОЯЩИМ вторым интерпретатором.** На машине
+       отыскивается интерпретатор версии СТАРШЕ локального; сцена ОБЪЯВЛЯЕТ
+       его версию воркфлоу-файлом, а уезжающие байты несут конструкцию,
+       законную на локальном и НЕзаконную на объявленном. Дверь обязана
+       ОТКАЗАТЬ. Второго интерпретатора на машине нет ⇒ `unmeasured` с
+       названной причиной, а не «выполнено»: предпосылка ХОСТА, как глубина
+       клона в § «GIT-ОКРУЖЕНИЕ в тестах»;
+    2. **обратная сторона** — те же байты при ОБЪЯВЛЕННОЙ версии, которая их
+       принимает, дверью НЕ отклоняются. Без неё критерий был бы выполнен и у
+       двери, которая отказывает всегда;
+    3. **интерпретатора объявленной версии НЕТ ⇒ третий исход, и он НЕ ДЕРЖИТ
+       доставку.** Сцена объявляет версию, которой на машине быть не может;
+       дверь обязана сказать `unmeasured` с причиной и НЕ поднять отказ.
+       Отказ здесь означал бы красноту на каждом дереве без этой версии,
+       а молчание — «не измерено», выданное за «сверено» (инв. #17);
+    4. **версия ИЗМЕРЯЕТСЯ у воркфлоу, а не зашита литералом.** Сцена без
+       объявления версии даёт `unmeasured` с причиной; сцена, объявившая
+       версию, даёт РОВНО её; при НЕСКОЛЬКИХ объявленных версиях берётся
+       САМАЯ СТАРАЯ — байты обязаны разбираться у КАЖДОГО раннера, и
+       «самая новая» пропустила бы ровно аварию 28.11;
+    5. **исходы РАЗЛИЧИМЫ в строке итога** — отказ, «не объявлено» и
+       «интерпретатора нет» обязаны дать РАЗНЫЕ строки; склеенные исходы и
+       есть fail-OPEN, который тише красного теста.
+
+    Подстрокой проба НЕ проходит (ADR-333): отказ спрашивается у НАСТОЯЩЕГО
+    исключения двери, версия — у НАСТОЯЩЕГО вердикта её двери, а не у текста.
+
+    Третий исход СВОЙ: пушер не ввозится, второго интерпретатора нет, сцену не
+    собрать ⇒ `UNMEASURED`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import json as _json
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import sys as _sys
+    import tempfile as _tf
+    from pathlib import Path as _Path
+
+    root = _Path(__file__).resolve().parents[2]
+    pusher = root / "push_to_github.py"
+
+    try:
+        spec = _ilu.spec_from_file_location("_probe_ptg_declared", pusher)
+        ptg = _ilu.module_from_spec(spec)
+        _sys.modules["_probe_ptg_declared"] = ptg
+        spec.loader.exec_module(ptg)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"пушер не ввозится: {type(exc).__name__}: {exc}"
+
+    # Двери, которых критерий требует. Их ОТСУТСТВИЕ — «не выполнено», а не
+    # «не измерено»: вопрос в том, задаёт ли дверь свой вопрос объявленной
+    # версии, и дверь, которой нет, его не задаёт.
+    missing = [n for n in ("declared_ci_python_version",
+                           "find_declared_interpreter",
+                           "delivery_declared_python_summary")
+               if not hasattr(ptg, n)]
+    if missing:
+        return NOT_SATISFIED, (
+            f"пушер не несёт двери объявленной версии: {', '.join(missing)} — "
+            f"вопрос по-прежнему задаётся МОИМ интерпретатором")
+
+    def _ver_of(exe: str):
+        """Версия интерпретатора спрашивается У НЕГО, а не у имени файла."""
+        try:
+            got = _sp.run([exe, "-c",
+                           "import sys;print(sys.version_info[0],sys.version_info[1])"],
+                          capture_output=True, text=True, timeout=60)
+        except (OSError, _sp.SubprocessError):
+            return None
+        if got.returncode != 0:
+            return None
+        try:
+            a, b = got.stdout.split()
+            return (int(a), int(b))
+        except ValueError:
+            return None
+
+    local = _sys.version_info[:2]
+    # Второй интерпретатор СТАРШЕ локального — материал положительного
+    # контроля. Кандидаты спрашиваются по одному; имя файла признанием версии
+    # не является (урок § «ЛИЧНОСТЬ ПРОЦЕССА»: претензия ≠ замер).
+    older, older_ver = None, None
+    cands = ["/usr/bin/python3", "/usr/bin/python", "python3", "python"]
+    cands += [f"python3.{m}" for m in range(7, local[1])]
+    for c in cands:
+        exe = c if _os.path.isabs(c) else (_shutil.which(c) or "")
+        if not exe:
+            continue
+        v = _ver_of(exe)
+        if v and v < local and (older_ver is None or v > older_ver):
+            older, older_ver = exe, v
+    if older is None:
+        return UNMEASURED, (
+            f"второго интерпретатора СТАРШЕ локального {local[0]}.{local[1]} "
+            f"на машине нет — положительный контроль мерить не на чем "
+            f"(предпосылка ХОСТА, не свойство двери)")
+
+    # Байты, законные на локальном и НЕзаконные на объявленном. Форма выбрана
+    # ЗАМЕРОМ: берём ту, которую older отвергает, а local принимает.
+    # Формы упорядочены от САМОЙ НОВОЙ грамматики к самой старой, и годная
+    # выбирается ЗАМЕРОМ, а не верой: первая, которую локальный принимает, а
+    # объявленный отвергает. Перечень несёт ДОСЛОВНУЮ форму аварии 28.11
+    # (перенос строки внутри `{...}` f-строки) первой — положительный контроль
+    # на выдуманной форме был бы слабее настоящей аварии.
+    forms = [
+        # PEP 701 (3.12+), дословная форма аварии 28.11: перенос строки внутри
+        # `{...}`. На 3.11 даёт `unterminated string literal` — ту же причину,
+        # что читалась в логах шардов контрольного прогона.
+        'x = 1\ns = f"{\n    x\n}"\n',
+        # PEP 701 (3.12+): кавычка того же вида внутри `{...}`.
+        's = f"{"abc"}"\n',
+        # PEP 695 (3.12+): параметр типа у функции.
+        'def f[T](x: T) -> T:\n    return x\n',
+        # match (3.10+) — для объявленной версии СТАРШЕ 3.10.
+        'def f(v):\n    match v:\n        case 1:\n            return "one"\n'
+        '        case _:\n            return "other"\n',
+        # walrus (3.8+) — страховка для очень старой объявленной версии.
+        'if (n := 1) > 0:\n    pass\n',
+    ]
+    probe_src = None
+    for src in forms:
+        try:
+            compile(src, "<scene>", "exec")
+        except SyntaxError:
+            continue  # локальный не принимает — для контроля не годится
+        with _tf.NamedTemporaryFile("w", suffix=".py", delete=False) as fh:
+            fh.write(src)
+            tmp = fh.name
+        try:
+            got = _sp.run([older, "-c",
+                           "import sys;compile(open(sys.argv[1],'rb').read(),'x','exec')",
+                           tmp], capture_output=True, timeout=60)
+        except (OSError, _sp.SubprocessError):
+            got = None
+        finally:
+            try:
+                _os.unlink(tmp)
+            except OSError:
+                pass
+        if got is not None and got.returncode != 0:
+            probe_src = src
+            break
+    if probe_src is None:
+        return UNMEASURED, (
+            f"конструкции, которую локальный {local[0]}.{local[1]} принимает, а "
+            f"{older_ver[0]}.{older_ver[1]} ({older}) отвергает, в наборе формы "
+            f"не нашлось — расхождения грамматик между этими двумя версиями не "
+            f"измерено, контроль собрать не на чем")
+
+    def _scene(td, declared: str | None):
+        """Одноразовая сцена: своё дерево воркфлоу + свой уезжающий файл."""
+        scene = _Path(td)
+        wf = scene / "wf"
+        wf.mkdir(exist_ok=True)
+        if declared is not None:
+            (wf / "ci.yml").write_text(
+                "jobs:\n  t:\n    steps:\n      - uses: actions/setup-python@v5\n"
+                f"        with:\n          python-version: '{declared}'\n",
+                encoding="utf-8")
+        tgt = scene / "cand.py"
+        tgt.write_text(probe_src, encoding="utf-8")
+        return wf, tgt
+
+    said: dict[str, str] = {}
+    try:
+        # 1. ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ — объявлена версия older, байты ей не по зубам.
+        with _tf.TemporaryDirectory(prefix="probe_declpy_pos_") as td:
+            wf, tgt = _scene(td, f"{older_ver[0]}.{older_ver[1]}")
+            ptg.reset_delivery_pin()
+            ptg.pin_delivery_bytes([str(tgt)])
+            try:
+                ptg.enforce_delivery_compiles([str(tgt)], workflows_dir=str(wf))
+            except ptg.DeliveredBytesAreNotPython as exc:
+                refusal = str(exc)
+            else:
+                return NOT_SATISFIED, (
+                    f"байты, которых объявленный CI {older_ver[0]}.{older_ver[1]} "
+                    f"не разбирает, дверь ПРОПУСТИЛА — вопрос по-прежнему задан "
+                    f"локальному {local[0]}.{local[1]}")
+            if "cand.py" not in refusal or f"{older_ver[0]}.{older_ver[1]}" not in refusal:
+                return NOT_SATISFIED, (
+                    f"отказ не называет файл и ОБЪЯВЛЕННУЮ версию: {refusal[:200]}")
+            said["not_declared_python"] = ptg.delivery_declared_python_summary()
+
+        # 2. ОБРАТНАЯ СТОРОНА — объявлена версия, которая эти байты принимает.
+        with _tf.TemporaryDirectory(prefix="probe_declpy_neg_") as td:
+            wf, tgt = _scene(td, f"{local[0]}.{local[1]}")
+            ptg.reset_delivery_pin()
+            ptg.pin_delivery_bytes([str(tgt)])
+            try:
+                ptg.enforce_delivery_compiles([str(tgt)], workflows_dir=str(wf))
+            except Exception as exc:  # noqa: BLE001
+                return NOT_SATISFIED, (
+                    f"байты, законные для ОБЪЯВЛЕННОЙ версии "
+                    f"{local[0]}.{local[1]}, дверь отклонила — ложный отказ: "
+                    f"{type(exc).__name__}: {exc}")
+            said["parses"] = ptg.delivery_declared_python_summary()
+
+        # 3. ИНТЕРПРЕТАТОРА ОБЪЯВЛЕННОЙ ВЕРСИИ НЕТ ⇒ третий исход, доставку
+        #    НЕ держит. Версия выбрана так, что её на машине быть не может.
+        with _tf.TemporaryDirectory(prefix="probe_declpy_abs_") as td:
+            wf, tgt = _scene(td, "3.2")
+            ptg.reset_delivery_pin()
+            ptg.pin_delivery_bytes([str(tgt)])
+            try:
+                ptg.enforce_delivery_compiles([str(tgt)], workflows_dir=str(wf))
+            except Exception as exc:  # noqa: BLE001
+                return NOT_SATISFIED, (
+                    f"отсутствие интерпретатора объявленной версии дверь сделала "
+                    f"ОТКАЗОМ — это краснота на ВЕРНОМ состоянии и запрёт любое "
+                    f"дерево без этой версии: {type(exc).__name__}: {exc}")
+            said["no_interpreter"] = ptg.delivery_declared_python_summary()
+            found = ptg.find_declared_interpreter((3, 2))
+            if found.get("state") != "unmeasured" or not found.get("reason"):
+                return NOT_SATISFIED, (
+                    f"дверь поиска интерпретатора не назвала третий исход "
+                    f"причиной: {found}")
+
+        # 4. ВЕРСИЯ ИЗМЕРЯЕТСЯ У ВОРКФЛОУ.
+        with _tf.TemporaryDirectory(prefix="probe_declpy_none_") as td:
+            wf, tgt = _scene(td, None)
+            got = ptg.declared_ci_python_version(str(wf))
+            if got.get("state") != "unmeasured" or got.get("version") is not None:
+                return NOT_SATISFIED, (
+                    f"дерево без объявления версии дверь не назвала третьим "
+                    f"исходом: {got}")
+            ptg.reset_delivery_pin()
+            ptg.pin_delivery_bytes([str(tgt)])
+            try:
+                ptg.enforce_delivery_compiles([str(tgt)], workflows_dir=str(wf))
+            except Exception as exc:  # noqa: BLE001
+                return NOT_SATISFIED, (
+                    f"необъявленная версия стала отказом: "
+                    f"{type(exc).__name__}: {exc}")
+            said["not_declared"] = ptg.delivery_declared_python_summary()
+
+        with _tf.TemporaryDirectory(prefix="probe_declpy_many_") as td:
+            scene = _Path(td)
+            wf = scene / "wf"
+            wf.mkdir()
+            (wf / "a.yml").write_text(
+                "        with:\n          python-version: '3.13'\n", encoding="utf-8")
+            (wf / "b.yml").write_text(
+                "        with:\n          python-version: ['3.11', '3.12']\n",
+                encoding="utf-8")
+            got = ptg.declared_ci_python_version(str(wf))
+            if got.get("version") != (3, 11):
+                return NOT_SATISFIED, (
+                    f"из нескольких объявленных версий дверь взяла не САМУЮ "
+                    f"СТАРУЮ: {got} — ожидалось (3, 11); «самая новая» "
+                    f"пропустила бы ровно аварию 28.11")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцену собрать не удалось: {type(exc).__name__}: {exc}"
+    finally:
+        try:
+            ptg.reset_delivery_pin()
+        except Exception:  # noqa: BLE001
+            pass
+
+    if len(set(said.values())) != len(said):
+        return NOT_SATISFIED, (
+            f"исходы слиплись в одной строке итога: {said} — «не измерено» "
+            f"стало неотличимо от «сверено» (инв. #17)")
+
+    return SATISFIED, (
+        f"дверь спрашивает ОБЪЯВЛЕННУЮ версию: положительный контроль на "
+        f"настоящем {older_ver[0]}.{older_ver[1]} ({older}) ОТКАЗАЛ, обратная "
+        f"сторона на {local[0]}.{local[1]} пропустила, отсутствие "
+        f"интерпретатора и отсутствие объявления — РАЗНЫЕ третьи исходы и "
+        f"доставку не держат, самая старая из нескольких объявленных версий "
+        f"выбрана замером; исходов различимо {len(set(said.values()))} из "
+        f"{len(said)}")
+
+
 def _probe_delivery_refuses_bytes_that_are_not_python(arg: str | None) -> tuple[str, str]:
     """Критерий: доставка ОТКАЗЫВАЕТ увезти `*.py`, который не разбирается
     интерпретатором, своим кодом возврата — и «не измерено» отличимо от «не
@@ -29982,6 +30376,10 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_bridge_stage_declaration_agrees,
     "closed_owner_requests_split_by_the_trace":
         _probe_closed_owner_requests_split_by_the_trace,
+    "delivery_asks_the_declared_python_not_mine":
+        _probe_delivery_asks_the_declared_python_not_mine,
+    "tree_parses_under_the_declared_python":
+        _probe_tree_parses_under_the_declared_python,
     "delivery_refuses_bytes_that_are_not_python":
         _probe_delivery_refuses_bytes_that_are_not_python,
     "cockpit_voice_loop_closed": _probe_cockpit_voice_loop,

@@ -39,6 +39,7 @@ import json
 import base64
 import hashlib
 import argparse
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -1082,7 +1083,8 @@ def _syntax_reason(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def enforce_delivery_compiles(file_args: list, allow: bool = False) -> list:
+def enforce_delivery_compiles(file_args: list, allow: bool = False,
+                              workflows_dir: str | None = None) -> list:
     """Третья ось пина: уезжающий `*.py` обязан разбираться интерпретатором.
 
     Байты берутся ЕДИНСТВЕННОЙ дверью :func:`read_delivery_bytes` — то есть
@@ -1095,6 +1097,15 @@ def enforce_delivery_compiles(file_args: list, allow: bool = False) -> list:
     """
     _SYNTAX_VERDICTS.clear()
     _SYNTAX_GATE["called"] = True
+    # ВТОРАЯ половина оси сбрасывается ЗДЕСЬ, а не только в своей
+    # функции: локальный отказ ниже поднимает исключение и до неё не
+    # доходит, а вердикты ПРЕДЫДУЩЕГО зова остались бы в перечне и
+    # читались бы как сегодняшние — «не зван» стало бы неотличимо от
+    # «сверено на прошлом наборе» (инв. #17).
+    _DECLARED_VERDICTS.clear()
+    _DECLARED_GATE.update({"called": False, "version": None,
+                           "exe": None, "provenance": ""})
+    payload: dict = {}
     for fa in file_args:
         key = _delivery_abs(fa)
         if not key.endswith(".py"):
@@ -1129,6 +1140,10 @@ def enforce_delivery_compiles(file_args: list, allow: bool = False) -> list:
                                      "reason": _syntax_reason(e)})
         else:
             _SYNTAX_VERDICTS.append({"path": key, "state": "compiles"})
+            # Байты для ВТОРОЙ половины оси (ADR-1200) берутся ЗДЕСЬ — у
+            # той же единственной двери и в том же проходе. Своё чтение
+            # вернуло бы предмет ADR-774 на новом месте.
+            payload[key] = data
 
     print(f"  {delivery_syntax_summary()}")
     for v in _SYNTAX_VERDICTS:
@@ -1161,6 +1176,13 @@ def enforce_delivery_compiles(file_args: list, allow: bool = False) -> list:
             f"SPA_PUSH_ALLOW_NOT_PYTHON=1) — тогда отказ станет НАЗВАННЫМ "
             f"предупреждением. Это почти никогда не то, что нужно: файл, "
             f"который не разбирается, не импортируется ВООБЩЕ.")
+
+    # ВТОРАЯ половина оси (ADR-1200): тот же вопрос, но заданный тому, КТО
+    # этот код исполнит. Зовётся ПОСЛЕ локального разбора намеренно:
+    # локальный отказ дешевле и не требует второго процесса, а байты,
+    # которые не разбираются НИГДЕ, незачем везти чужому интерпретатору.
+    enforce_delivery_parses_under_declared_python(
+        payload, allow=allow, workflows_dir=workflows_dir)
     return list(_SYNTAX_VERDICTS)
 
 
@@ -1189,6 +1211,362 @@ def delivery_syntax_summary() -> str:
                 f"{states['unmeasured']} файл(ов) — байты не прочитаны")
     return (f"разбор уезжающего Python: сверено {states.get('compiles', 0)} "
             f"файл(ов)")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ВТОРАЯ ПОЛОВИНА СЕДЬМОЙ ОСИ: «КОМПИЛИРУЕТСЯ» — У КОГО ИМЕННО (ADR-1200)
+#
+# ЗАЧЕМ. Ось выше (ADR-886) спрашивает `compile()` ТЕМ интерпретатором, которым
+# запущен пушер. Это ответ на вопрос «компилируется на МОЁМ python», а не на
+# нужный «компилируется на python, которым это ИСПОЛНЯТ». Разница измерена и
+# стоила `main` красного прогона:
+#
+#   замер 28.11 (цикл #1278, ADR-1133): `spa_core/monitoring/card_acceptance.py`
+#   на `bf747728c` НЕ компилируется интерпретатором 3.9.6 (`SyntaxError`,
+#   строка 18745) и компилируется локальным 3.13.11. Форма — f-строка с
+#   переносом внутри `{...}`, законная только с 3.12 (PEP 701). Воркфлоу CI
+#   объявляют `python-version: '3.11'` в ДЕСЯТИ файлах, раннер 3.11.18 файл
+#   отверг — и класс нашёлся ПОЗЖЕ доставки: прогоном CI и утренним аудитом.
+#   Весь реестр проб приёмки на `main` при этом не импортировался ВООБЩЕ.
+#
+# ПОЧЕМУ СОСЕДИ МОЛЧАЛИ, и каждый — ВЕРНО:
+#   * ось ADR-886 → «компилируется», и это ПРАВДА про её интерпретатор;
+#   * слепок байтов (ADR-774) → «сверено»: байты не подменились;
+#   * дерево названо (ADR-796) → названо верно.
+#
+# ТРИ ЧЕСТНЫХ ОТВЕТА на вопрос «каким интерпретатором», и у каждого цена
+# (разбор карточки `inbox-geit-dostavki-sprashivaet-moi-python-a-n`):
+#   1. локальный — сегодняшний дефект;
+#   2. самый старый на машине (здесь 3.9.6 — аварию поймал бы) — но 3.9
+#      отвергает законный `match` (3.10+), то есть сторож краснел бы на ВЕРНОМ
+#      состоянии;
+#   3. ОБЪЯВЛЕННАЯ версия — верно по ПРЕДМЕТУ: вопрос задаётся тому, кто этот
+#      код исполнит. Выбран он.
+#
+# `ast.parse(..., feature_version=(3, 11))` на этот вопрос НЕ отвечает —
+# проверено замером 28.11: флаг не трогает токенизатор, а авария 28.11 была
+# именно токенизаторной. Поэтому спрашивается НАСТОЯЩИЙ интерпретатор
+# объявленной версии, отдельным процессом.
+#
+# ОСЬ ADR-886 ПРИ ЭТОМ НЕ ТРОНУТА НИ БАЙТОМ, и это несущая половина решения:
+# локальный `compile()` по-прежнему ОТКАЗЫВАЕТ (код 15). Замени его на
+# объявленную версию — и на дереве без этого интерпретатора дверь перестала бы
+# держать доставку вовсе, то есть ослабление вышло бы под видом починки
+# (инв. #16).
+#
+# ЧЕТЫРЕ ИСХОДА, и они РАЗЛИЧИМЫ (инв. #17):
+#   * разбирается объявленной версией        → ось измерена;
+#   * НЕ разбирается                         → `DeliveredBytesAreNotPython`,
+#                                              код 15, с файлом, причиной,
+#                                              объявленной версией и путём
+#                                              интерпретатора;
+#   * версия НЕ ОБЪЯВЛЕНА воркфлоу           → `unmeasured` с причиной,
+#                                              доставку НЕ держит;
+#   * интерпретатора этой версии НЕТ         → `unmeasured` с причиной,
+#                                              доставку НЕ держит.
+#
+# ПОСЛЕДНИЕ ДВА НЕ ДЕРЖАТ ДОСТАВКУ, и это НАЗВАННЫЙ выбор — тот же, что у
+# десятой (ADR-1060) и одиннадцатой (ADR-1073) двери: отказ остановил бы
+# доставку КОДА из-за того, что на ЭТОЙ машине нет чужого интерпретатора,
+# ничего не измерив. Молчать тоже нельзя — тогда «не измерено» стало бы
+# неотличимо от «сверено».
+#
+# ЧЕГО ЭТА ОСЬ НЕ ЗАКРЫВАЕТ, и это сказано вслух:
+#   * «разбирается» НЕ значит «работает»: `compile()` модуль не исполняет;
+#   * версия берётся ИЗ ВОРКФЛОУ дерева ЗАПУЩЕННОГО пушера, и ВЫБОР
+#     ПЕЧАТАЕТСЯ. Доставка, меняющая САМИ воркфлоу, судится их НОВОЙ версией
+#     только если пушер запущен из того же дерева — «объявление поменяли в
+#     наборе» эта дверь не ловит;
+#   * ПАТЧ-версия не спрашивается вовсе: грамматика — свойство `major.minor`,
+#     а 3.11.18 против 3.11.9 для вопроса «разбирается ли» неразличимы;
+#   * вопрос задаётся только тому, кто объявил себя Python (`*.py`) — граница
+#     та же, что у оси ADR-886.
+# ══════════════════════════════════════════════════════════════════════════════
+
+#: Вердикты ВТОРОЙ половины седьмой оси. Список ОТДЕЛЬНЫЙ от `_SYNTAX_VERDICTS`
+#: намеренно: смешай их, и «сверено N файлов» перестало бы отвечать на вопрос
+#: «а КТО это сверил» — ровно тот дефект, против которого ось написана.
+_DECLARED_VERDICTS: list = []
+
+#: Был ли ЗВАН вопрос об объявленной версии — отдельное наблюдение. Пустой
+#: перечень вердиктов значит либо «не звали», либо «звали, и `*.py` не было».
+_DECLARED_GATE: dict = {"called": False, "version": None, "exe": None,
+                        "provenance": ""}
+
+#: Где живут объявления CI в дереве ЗАПУЩЕННОГО пушера. Не константа пути, а
+#: умолчание входа: сцена называет своё дерево воркфлоу сама.
+_WORKFLOWS_SUBDIR = ".github/workflows"
+
+#: Форма объявления версии в воркфлоу GitHub Actions.
+_PY_VERSION_RE = re.compile(r"python-version\s*:\s*(?P<val>.+)")
+
+#: Версия внутри значения: `'3.11'`, `"3.11"`, `3.11`, `['3.11', '3.12']`.
+_PY_LITERAL_RE = re.compile(r"(?P<maj>\d+)\.(?P<min>\d+)")
+
+
+def declared_ci_python_version(workflows_dir: str | None = None) -> dict:
+    """ЕДИНСТВЕННАЯ дверь: какую версию python ОБЪЯВЛЯЮТ воркфлоу CI.
+
+    Берётся САМАЯ СТАРАЯ из объявленных: уезжающие байты обязаны разбираться у
+    КАЖДОГО объявленного раннера, а не у самого снисходительного. «Самая новая»
+    пропустила бы ровно аварию 28.11 — `test.yml` объявляет матрицу
+    `['3.11', '3.12']`, и под 3.12 та f-строка законна.
+
+    Три исхода (инв. #17): версия ИЗМЕРЕНА · объявления НЕТ ни в одном файле ·
+    каталог не прочитан. Последние два — `unmeasured` с НАЗВАННОЙ причиной, а
+    не умолчание: подставь здесь литерал, и дверь начала бы отвечать о версии,
+    которой никто не объявлял.
+    """
+    where = Path(workflows_dir) if workflows_dir else \
+        Path(__file__).resolve().parent / _WORKFLOWS_SUBDIR
+    try:
+        files = sorted(p for p in where.iterdir() if p.suffix in (".yml", ".yaml"))
+    except OSError as e:
+        return {"version": None, "state": "unmeasured",
+                "reason": f"каталог воркфлоу не прочитан: {where} "
+                          f"({type(e).__name__}: {e})",
+                "provenance": str(where), "seen": []}
+    seen: list = []
+    unread = 0
+    for p in files:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            unread += 1
+            continue
+        for m in _PY_VERSION_RE.finditer(text):
+            val = m.group("val")
+            if "${{" in val:
+                # Непрямое объявление (`${{ matrix.python-version }}`): сама
+                # матрица объявлена ДРУГОЙ строкой того же файла и уже попадёт
+                # в перечень. Считать индирекцию версией значило бы выдумать
+                # число там, где его нет.
+                continue
+            for lit in _PY_LITERAL_RE.finditer(val):
+                seen.append((int(lit.group("maj")), int(lit.group("min"))))
+    if not seen:
+        tail = f"; файлов не прочитано {unread}" if unread else ""
+        return {"version": None, "state": "unmeasured",
+                "reason": f"ни один воркфлоу в {where} не объявляет "
+                          f"`python-version` литералом (файлов {len(files)}"
+                          f"{tail})",
+                "provenance": str(where), "seen": []}
+    oldest = min(seen)
+    return {"version": oldest, "state": "declared",
+            "reason": "",
+            "provenance": f"{where} · файлов {len(files)} · объявлений "
+                          f"{len(seen)} · РАЗНЫХ версий "
+                          f"{len(set(seen))} · САМАЯ СТАРАЯ выбрана",
+            "seen": sorted(set(seen))}
+
+
+def find_declared_interpreter(version) -> dict:
+    """Есть ли на машине интерпретатор ОБЪЯВЛЕННОЙ версии, и какой именно.
+
+    Версия спрашивается У САМОГО интерпретатора (`sys.version_info`), а НЕ у
+    имени файла: `python3.11` в имени — это претензия, а не замер (дословно
+    урок § «ЛИЧНОСТЬ ПРОЦЕССА в тестах»). Патч-версия не спрашивается: для
+    вопроса «разбирается ли» грамматика есть свойство `major.minor`.
+
+    Три исхода: найден · ни один кандидат не ответил этой версией · спросить
+    было нечего. Два последних — `unmeasured` с НАЗВАННОЙ причиной.
+    """
+    if not version:
+        return {"path": None, "state": "unmeasured",
+                "reason": "версия не названа — спрашивать нечего", "asked": 0}
+    maj, minr = version
+    cands = [f"python{maj}.{minr}", f"python{maj}", "python",
+             f"/usr/bin/python{maj}.{minr}", f"/usr/bin/python{maj}",
+             f"/usr/local/bin/python{maj}.{minr}",
+             f"/opt/homebrew/bin/python{maj}.{minr}", sys.executable]
+    asked = 0
+    tried: list = []
+    for c in cands:
+        exe = c if os.path.isabs(c) else (shutil.which(c) or "")
+        if not exe or exe in tried:
+            continue
+        tried.append(exe)
+        asked += 1
+        try:
+            got = subprocess.run(
+                [exe, "-c", "import sys;print(sys.version_info[0],"
+                            "sys.version_info[1])"],
+                capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if got.returncode != 0:
+            continue
+        try:
+            a, b = got.stdout.split()[:2]
+            if (int(a), int(b)) == (maj, minr):
+                return {"path": exe, "state": "found", "reason": "",
+                        "asked": asked}
+        except (ValueError, IndexError):
+            continue
+    return {"path": None, "state": "unmeasured",
+            "reason": f"интерпретатора {maj}.{minr} на машине нет: спрошено "
+                      f"{asked} кандидат(ов), ни один не ответил этой версией "
+                      f"(версию спрашивали У НЕГО, а не у имени файла)",
+            "asked": asked}
+
+
+def _parses_under(exe: str, payload: dict) -> dict:
+    """Спросить НАСТОЯЩИЙ интерпретатор: разбирает ли он эти байты.
+
+    Байты уходят ребёнку через stdin в base64 — не через повторное чтение
+    файла: читать файл заново значило бы судить ДРУГОЕ содержимое, а не то,
+    что уедет (ровно предмет ADR-774). Один процесс на весь набор.
+    """
+    program = (
+        "import base64,json,sys\n"
+        "data=json.loads(sys.stdin.read())\n"
+        "out={}\n"
+        "for k,v in data.items():\n"
+        "    try:\n"
+        "        compile(base64.b64decode(v),k,'exec')\n"
+        "        out[k]=None\n"
+        "    except SyntaxError as e:\n"
+        "        out[k]='%s: %s (строка %s)'%(type(e).__name__,e.msg,e.lineno)\n"
+        "    except Exception as e:\n"
+        "        out[k]='%s: %s'%(type(e).__name__,e)\n"
+        "print(json.dumps(out))\n")
+    wire = {k: base64.b64encode(v).decode("ascii") for k, v in payload.items()}
+    try:
+        got = subprocess.run([exe, "-c", program], input=json.dumps(wire),
+                             capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"state": "unmeasured",
+                "reason": f"интерпретатор не ответил: {type(e).__name__}: {e}"}
+    if got.returncode != 0:
+        return {"state": "unmeasured",
+                "reason": f"интерпретатор вышел кодом {got.returncode}: "
+                          f"{(got.stderr or '').strip()[:200]}"}
+    try:
+        return {"state": "answered", "per_file": json.loads(got.stdout)}
+    except (ValueError, TypeError) as e:
+        return {"state": "unmeasured",
+                "reason": f"ответ интерпретатора не разобран: "
+                          f"{type(e).__name__}: {e}"}
+
+
+def enforce_delivery_parses_under_declared_python(
+        payload: dict, allow: bool = False,
+        workflows_dir: str | None = None) -> list:
+    """Вторая половина седьмой оси: байты обязаны разбираться ОБЪЯВЛЕННОЙ
+    версией python, а не той, которой запущен пушер.
+
+    `payload` — уже прочитанные ЕДИНСТВЕННОЙ дверью :func:`read_delivery_bytes`
+    байты (`путь → bytes`). Своего чтения здесь нет НАМЕРЕННО: ось ADR-886
+    их уже взяла, и второе чтение вернуло бы предмет ADR-774 на новом месте.
+    """
+    _DECLARED_VERDICTS.clear()
+    _DECLARED_GATE.update({"called": True, "version": None, "exe": None,
+                           "provenance": ""})
+    decl = declared_ci_python_version(workflows_dir)
+    _DECLARED_GATE["version"] = decl["version"]
+    _DECLARED_GATE["provenance"] = decl["provenance"]
+    if decl["state"] != "declared":
+        for key in payload:
+            _DECLARED_VERDICTS.append({"path": key, "state": "unmeasured",
+                                       "reason": decl["reason"]})
+    else:
+        found = find_declared_interpreter(decl["version"])
+        _DECLARED_GATE["exe"] = found["path"]
+        if found["state"] != "found":
+            for key in payload:
+                _DECLARED_VERDICTS.append({"path": key, "state": "unmeasured",
+                                           "reason": found["reason"]})
+        elif payload:
+            answer = _parses_under(found["path"], payload)
+            if answer["state"] != "answered":
+                for key in payload:
+                    _DECLARED_VERDICTS.append({"path": key,
+                                               "state": "unmeasured",
+                                               "reason": answer["reason"]})
+            else:
+                per = answer["per_file"]
+                for key in payload:
+                    if key not in per:
+                        _DECLARED_VERDICTS.append({
+                            "path": key, "state": "unmeasured",
+                            "reason": "интерпретатор не ответил об этом файле"})
+                    elif per[key] is None:
+                        _DECLARED_VERDICTS.append({"path": key,
+                                                   "state": "parses"})
+                    else:
+                        _DECLARED_VERDICTS.append({"path": key,
+                                                   "state": "not_declared_python",
+                                                   "reason": per[key]})
+
+    print(f"  {delivery_declared_python_summary()}")
+    for v in _DECLARED_VERDICTS:
+        if v["state"] == "not_declared_python":
+            print(f"    НЕ PYTHON {_DECLARED_GATE['version'][0]}."
+                  f"{_DECLARED_GATE['version'][1]}  "
+                  f"{_display_path(v['path'])} — {v['reason']}")
+        elif v["state"] == "unmeasured":
+            print(f"    НЕ ИЗМЕРЕНО   {_display_path(v['path'])} — "
+                  f"{v['reason']}")
+
+    offenders = [v for v in _DECLARED_VERDICTS
+                 if v["state"] == "not_declared_python"]
+    if offenders and allow:
+        print("    ⚠️  --allow-not-python: уезжающий файл не разбирается "
+              "ОБЪЯВЛЕННОЙ версией python, это НАЗВАНО, но доставку не "
+              "остановит")
+        return list(_DECLARED_VERDICTS)
+    if offenders:
+        ver = _DECLARED_GATE["version"]
+        names = "; ".join(f"{_display_path(v['path'])} — {v['reason']}"
+                          for v in offenders)
+        raise DeliveredBytesAreNotPython(
+            f"уезжающий Python не разбирается ОБЪЯВЛЕННОЙ версией "
+            f"{ver[0]}.{ver[1]}: {names}.\n"
+            f"Локальный интерпретатор {sys.version_info[0]}."
+            f"{sys.version_info[1]} эти байты ПРИНЯЛ, и это не спор: вопрос "
+            f"задан тому, кто код ИСПОЛНИТ. Объявление: "
+            f"{_DECLARED_GATE['provenance']}; спрошенный интерпретатор: "
+            f"{_DECLARED_GATE['exe']}.\n"
+            f"Так 28.11 уехал card_acceptance.py с f-строкой PEP 701 "
+            f"(законна с 3.12): локальный 3.13 принял, раннер 3.11 отверг, и "
+            f"весь реестр проб приёмки на main не импортировался ВООБЩЕ.\n"
+            f"Что делать: переписать конструкцию так, чтобы её принимала "
+            f"ОБЪЯВЛЕННАЯ версия (у f-строк — вынести выражение из `{{...}}` в "
+            f"переменную), и повторить пуш.\n"
+            f"Осознанно продолжить: --allow-not-python (или "
+            f"SPA_PUSH_ALLOW_NOT_PYTHON=1) — тогда отказ станет НАЗВАННЫМ "
+            f"предупреждением.")
+    return list(_DECLARED_VERDICTS)
+
+
+def delivery_declared_python_summary() -> str:
+    """Одна строка итога по ВТОРОЙ половине седьмой оси. Своя, а не слагаемое.
+
+    Четыре исхода обязаны дать ЧЕТЫРЕ разные строки: склей их, и «не измерено»
+    стало бы неотличимо от «сверено» (инв. #17) — а это и есть fail-OPEN,
+    который тише красного отказа.
+    """
+    if not _DECLARED_VERDICTS:
+        if _DECLARED_GATE["called"]:
+            return ("разбор ОБЪЯВЛЕННОЙ версией python: в наборе нет ни одного "
+                    "`*.py` — судить нечего")
+        return "разбор ОБЪЯВЛЕННОЙ версией python: вопрос не зван НИ РАЗУ"
+    ver = _DECLARED_GATE["version"]
+    label = f"{ver[0]}.{ver[1]}" if ver else "НЕ ОБЪЯВЛЕНА"
+    states: dict = {}
+    for v in _DECLARED_VERDICTS:
+        states[v["state"]] = states.get(v["state"], 0) + 1
+    if states.get("not_declared_python"):
+        return (f"разбор ОБЪЯВЛЕННОЙ версией python {label}: НЕ РАЗБИРАЕТСЯ "
+                f"{states['not_declared_python']} файл(ов)")
+    if states.get("unmeasured"):
+        why = "объявления версии нет" if ver is None else \
+            f"интерпретатора {label} нет либо он не ответил"
+        return (f"разбор ОБЪЯВЛЕННОЙ версией python: НЕ ИЗМЕРЕНО у "
+                f"{states['unmeasured']} файл(ов) — {why}")
+    return (f"разбор ОБЪЯВЛЕННОЙ версией python {label}: сверено "
+            f"{states.get('parses', 0)} файл(ов) интерпретатором "
+            f"{_DECLARED_GATE['exe']}")
 
 
 # ══════════════════════════════════════════════════════════════════════════════

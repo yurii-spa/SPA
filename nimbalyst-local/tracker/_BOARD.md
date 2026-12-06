@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-06T11:53:21Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-06T13:40:52Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (4bdb14a71) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (4752fc3c0) · у **3** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1770** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -585,6 +585,7 @@
 - Autouse-заслон data/ не доходит до корня spa_core/tests — 97 тыс. проверок судят живой файл хоста  ·  `inbox-autouse-zaslon-data-ne-dohodit-do-kornya.md` · 2026-08-26
 - автономный аркестратор должен был быть раз в 1 час а не раз в 3 часа  ·  `inbox-avtonomnyi-arkestrator-dolzhen-byl-byt-r.md` · 2026-07-16
 - Брифинг считает снимок флота протухшим раньше, чем писатель его переписывает (35 мин против такта 60)  ·  `inbox-brifing-schitaet-snimok-flota-protuhshim.md` · 2026-08-15
+- card_acceptance.py не разбирается на Python 3.11 — CI красен на 402 из-за одной f-строки (ADR-1125)  ·  `inbox-card-acceptance-py-ne-razbiraetsya-na-py.md` · 2026-11-28
 - Чекап ушёл с главной, но остался в МЕНЮ: раздел назван по несуществующему продукту (остаток ADR-089 §5)  ·  `inbox-chekap-ushel-s-glavnoi-no-ostalsya-v-men.md` · 2026-08-20
 - Четыре читателя сводят «не измерено» с «отказано» — ПОЧИНИТЬ (население измерено ADR-870; три находки в инструменте доставки)  ·  `inbox-chetyre-chitatelya-svodyat-ne-izmereno-s.md` · 2026-10-30
 - Число «циклов мимо» у голодающего приказа считает КАЛЕНДАРЬ, а не приказ: 880 против 455 назвавших карточку  ·  `inbox-chislo-tsiklov-mimo-u-golodayuschego-pri.md` · 2026-10-31
@@ -631,6 +632,7 @@
 - если тот же target можно приблизить простым:  ·  `inbox-esli-tot-zhe-target-mozhno-priblizit-pro.md` · 2026-08-13
 - Это почини - 🛡️ Сайт-сторож: нашёл проблем — 2 (2026-08-08T13:09:51Z)  ·  `inbox-eto-pochini-sait-storozh-nashel-problem.md` · 2026-08-08
 - fetch, отказ которого ничего не прекращает: четыре мутирующих зова работают на кэше неизмеренного возраста  ·  `inbox-fetch-otkaz-kotorogo-nichego-ne-prekrasc.md` · 2026-09-12
+- Гейт доставки спрашивает МОЙ python, а не объявленный CI  ·  `inbox-geit-dostavki-sprashivaet-moi-python-a-n.md` · 2026-11-28
 - Гейт перед деплоем поднимает второго Telegram-бота на том же токене  ·  `inbox-geit-pered-deploem-podnimaet-vtorogo-tel.md` · 2026-08-08
 - Гэп-анализ офиса сравнивает имена протоколов с КОРТЕЖАМИ — обе ветки мертвы, реальные возможности объявлены недостижимыми  ·  `inbox-gep-analiz-ofisa-sravnivaet-imena-protok.md` · 2026-08-12
 - Храповик импортов советует затянуть себя по замеру, которого не было  ·  `inbox-hrapovik-importov-sovetuet-zatyanut-seby.md` · 2026-08-17
@@ -1113,7 +1115,6 @@
 - Блок CI в шаге 0-офис печатает ВОЗРАСТ одного наблюдения рядом с ПРОГОНОМ другого  ·  `inbox-blok-ci-v-shage-0-ofis-pechataet-vozrast.md` · 2026-11-15
 - Бот на прямой вопрос владельца отрицает существующую needs-owner карточку (own-54) — ответ про очередь обязан читаться из доски, не из контекст-брифа  ·  `inbox-bot-otritsaet-suschestvuyuschuyu-own-kartochku.md` · 2026-08-19
 - Бриф владельцу называет ПРОГОНЫ сутками: один день, переигранный трижды, печатается как «3-й день подряд»  ·  `inbox-brif-vladeltsu-nazyvaet-progony-sutkami.md` · 2026-09-15
-- card_acceptance.py не разбирается на Python 3.11 — CI красен на 402 из-за одной f-строки (ADR-1125)  ·  `inbox-card-acceptance-py-ne-razbiraetsya-na-py.md` · 2026-11-28
 - Четыре прибора написаны и не позваны: step_time_drift, worker_axis_census и две R&D-идеи без строки Скрипт в реестре  ·  `inbox-chetyre-pribora-napisany-i-ne-pozvany-st.md` · 2026-10-27
 - Четыре сторожа красны на чистом origin/main (замер #1218), пятый закрыт тем же циклом  ·  `inbox-chetyre-storozha-krasny-na-chistom-origi.md` · 2026-11-23
 - Четыре строки отчёта объявлены читателем шага 0-офис, а печатает их только лог моста  ·  `inbox-chetyre-stroki-otcheta-obyavleny-chitate.md` · 2026-10-26
@@ -1163,7 +1164,6 @@
 - Флот теряет 29 агентов при переустановке — plist есть, в установщике нет  ·  `inbox-flot-teryaet-29-agentov-pri-pereustanovk.md` · 2026-08-26
 - Форма пробы требует СВОЕГО живого зова от каждого теста — и этим сама производит род обморока  ·  `inbox-forma-proby-trebuet-svoego-zhivogo-zova.md` · 2026-11-18
 - Форвардные марки лаборатории невозможны по построению: не сохранённый якорь гасит марку И депег-гейт  ·  `inbox-forvardnye-marki-laboratorii-nevozmozhny.md` · 2026-11-06
-- Гейт доставки спрашивает МОЙ python, а не объявленный CI  ·  `inbox-geit-dostavki-sprashivaet-moi-python-a-n.md` · 2026-11-28
 - Гейт финансирования судит НЕ ТОТ пул, а снимок штампует на нём tvl_source=live (compound_v3 без pool_id, morpho_blue_base с другим)  ·  `inbox-geit-finansirovaniya-sudit-ne-tot-pul-a.md` · 2026-11-08
 - Гейт go-live BTC-движка не спрашивает про лицензию на данные — решение владельца 09.09 описано прозой  ·  `inbox-geit-go-live-btc-dvizhka-ne-sprashivaet.md` · 2026-10-07
 - Гейт кнопок судит по ПОДСТРОКЕ, если умения в маячке окажутся строкой  ·  `inbox-geit-knopok-sudit-po-podstroke-esli-umen.md` · 2026-10-08
