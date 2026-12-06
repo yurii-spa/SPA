@@ -30347,7 +30347,133 @@ def _probe_studio_search_names_every_decision(
         f"не объявлен; роды под переписью {tuple(mod.CENSUSED_KINDS)}")
 
 
+def _probe_shared_read_lever_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1202: находка прибора рычага общей двери ЧТЕНИЯ доходит до ЧИТАТЕЛЯ.
+
+    Предмет — карточка `inbox-dve-siroty-hrapovika-storozhei-shared-re` (цикл #1191,
+    18.11). `spa_core/monitoring/shared_read_door_leverage.py` отвечал на вопрос
+    варианта (а) заказа G1013 п. 1 («ЗОВЁТ ли производитель общую дверь чтения») и не
+    имел НИ ОДНОГО вызывающего в проде: храповик `test_unwired_guard_modules_ratchet`
+    называл его сиротой, а находка `calls_the_door: 0` при 28 связях «импортирует, но
+    не зовёт» не доходила ни до кого.
+
+    **Мерку назвала КАРТОЧКА, а не делающая сессия** (`.claude/rules/acceptance.md`
+    п. 2): «проба обязана мерить ИСХОД (число зовущих дверь), а не наличие импорта».
+    Поэтому проба НЕ спрашивает ни про `import`, ни про упоминание имени: она ЗОВЁТ
+    дверь замера, берёт её ЧИСЛО и требует, чтобы ровно это число ПРОЗВУЧАЛО у
+    читателя. Детектор храповика считает проводкой упоминание стема модуля в любом
+    не-тестовом файле — то есть гасится голым `import`, и мерка, спрашивающая форму,
+    зачла бы ровно то ложное усиление, против которого карточка написана.
+
+    Четыре исхода различимы (инв. #17):
+
+    * сторож архитектуры не ввозится / двери замера или двери печати у него нет ⇒
+      `unmeasured` (нечем измерить ≠ «исполнено»);
+    * дверь замера объявила себя НЕ ИЗМЕРЕННОЙ (прибора нет, дерева нет, замер упал) ⇒
+      `unmeasured` с её же причиной — это ответ о ДЕРЕВЕ, а не о проводке;
+    * число не доходит до читателя (строка шага 0-офис не совпала со строкой
+      производителя, либо поле не объявлено в схеме чтения, либо храповик всё ещё
+      числит прибор сиротой) ⇒ `not_satisfied`;
+    * дверь ответила числом, число прозвучало у читателя ТОЙ ЖЕ дверью печати, и
+      храповик прибора сиротой больше не числит ⇒ `satisfied`.
+
+    Чего эта мерка НЕ говорит: что рычаг НЕ ПУСТ. Он пуст сегодня, и это НАЗВАННОЕ
+    состояние — «кто обязан звать `atomic_load`» есть предмет G1013 п. 1, а не этого
+    прибора; требовать здесь ненулевого рычага значило бы запереть карточку проводки
+    чужой работой. И она не говорит, что ЖИВОЙ агент уже отработал с пришедшим
+    кодом: его такт 6 ч, и до его следующего прогона поле в прод-артефакте отсутствует
+    штатно — про это честно говорит сам читатель (`_schema_drift`: «отчёт старого
+    образца, ждём такта производителя»).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    try:
+        from spa_core.monitoring import architecture_conformance as _ac
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"сторож архитектуры не ввозится: {exc!r}"
+    for door in ("shared_read_door_lever", "format_shared_read_lever", "LEVER_STATES"):
+        if not hasattr(_ac, door):
+            return UNMEASURED, (f"у сторожа архитектуры нет двери {door!r} — "
+                                "проводку мерить нечем")
+    try:
+        lever = _ac.shared_read_door_lever(root)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь замера упала: {exc!r}"
+    if lever.get("status") == "unmeasured":
+        return UNMEASURED, (f"дверь замера ответила НЕ ИЗМЕРЕНО: "
+                            f"{lever.get('reason')} — это ответ о дереве {root}")
+    calls = lever.get("calls_the_door")
+    # `type(...) is int`, а НЕ `isinstance`: `bool` — подкласс `int`, и
+    # `isinstance(False, int)` отвечает `True`. Мутация «заменить число
+    # ПРИЗНАКОМ» первую редакцию этой мерки ПЕРЕЖИЛА — то есть проба принимала
+    # ровно то, что обязана была ловить.
+    if type(calls) is not int:
+        return NOT_SATISFIED, (f"дверь вернула не ЧИСЛО зовов, а {calls!r} "
+                               f"({type(calls).__name__}): признак вместо числа "
+                               "превращает замер в лозунг")
+
+    # ── читатель: строка производителя обязана ПРОЗВУЧАТЬ у шага 0-офис ──
+    want = _ac.format_shared_read_lever(lever)
+    office_path = os.path.join(root, "scripts", "consume_office_reports.py")
+    spec = importlib.util.spec_from_file_location("_office_for_lever_probe",
+                                                  office_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"читателя шага 0-офис не ввезти из {office_path}"
+    try:
+        office = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(office)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель шага 0-офис не ввезён: {exc!r}"
+    declared = tuple(getattr(office, "_READ_SCHEMA", {}).get(
+        "architecture_conformance.json", ()))
+    if "shared_read_lever" not in declared:
+        return NOT_SATISFIED, ("поле `shared_read_lever` не объявлено в схеме чтения "
+                               "шага 0-офис: производитель, переставший его писать, "
+                               "будет прочитан как чистый")
+    data = {"overall": "OK",
+            "counts": {"critical": 0, "warn": 0, "aged": 0, "unchecked": 0},
+            "findings": [], "shared_read_lever": lever}
+    try:
+        lines = office._summarize_json(
+            os.path.join(root, "data", "architecture_conformance.json"), data)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"выжимка читателя не построилась: {exc!r}"
+    if not any(line.strip() == want for line in lines):
+        return NOT_SATISFIED, (
+            "строка рычага не прозвучала у читателя ТОЙ ЖЕ дверью печати: "
+            f"ждали {want!r}; своя копия формата у читателя разошлась бы с "
+            "производителем молча")
+
+    # ── храповик: имя больше не числится сиротой, и НЕ дописыванием в базу ──
+    try:
+        from spa_core.tests import test_unwired_guard_modules_ratchet as _ratchet
+        orphan = "spa_core/monitoring/shared_read_door_leverage.py"
+        if orphan in _ratchet.KNOWN_UNWIRED:
+            return NOT_SATISFIED, (f"{orphan} дописан в KNOWN_UNWIRED — это запрещено "
+                                   "(инв. #16), сторож замолчал бы о живой сироте")
+        census = _ratchet._census()
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"храповик сирот не опрошен: {exc!r}"
+    if orphan in census:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {orphan} сиротой: "
+                               "вызывающего в проде нет")
+    return SATISFIED, (
+        f"рычаг доходит до читателя: дверь замера ответила `{lever.get('status')}` с "
+        f"числом зовов {calls} при {lever.get('imports_but_calls_no_read_door')} "
+        f"связ(ях) без зова (общих помощников {lever.get('helpers')}); строка "
+        f"производителя ПРОЗВУЧАЛА у шага 0-офис ТОЙ ЖЕ дверью печати, поле объявлено "
+        f"в схеме чтения, храповик сирот прибор больше не называет и в KNOWN_UNWIRED "
+        f"он НЕ дописан")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "shared_read_lever_reaches_a_live_reader":
+        _probe_shared_read_lever_reaches_a_live_reader,
     "studio_search_names_every_decision":
         _probe_studio_search_names_every_decision,
     "label_behaviour_class_population_is_measured":

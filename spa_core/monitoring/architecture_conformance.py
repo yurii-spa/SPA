@@ -590,6 +590,113 @@ def _finding(key: str, check: str, severity: str, cls: str, message: str) -> dic
             "message": message}
 
 
+#: Словарь исходов двери рычага. Объявлен ЗДЕСЬ и читается И прибором, И
+#: читателем отчёта: два определения разошлись бы, и «не измерено» у одного
+#: стало бы «пусто» у другого (урок `bsn.KINDS`, `.claude/rules/site-numbers.md`).
+LEVER_STATES = ("lever_found", "lever_empty", "unmeasured")
+
+
+def shared_read_door_lever(root: str | None = None) -> dict:
+    """ЗАМЕР рычага общей двери ЧТЕНИЯ — живой зов сторожа-сироты (ADR-1202).
+
+    `spa_core/monitoring/shared_read_door_leverage.py` отвечал на вопрос
+    варианта (а) заказа G1013 п. 1 — «ЗОВЁТ ли производитель общую дверь
+    чтения» — и не имел НИ ОДНОГО вызывающего в проде: храповик
+    `test_unwired_guard_modules_ratchet` называл его сиротой, а его находка
+    (`calls_the_door: 0` при 28 «импортирует, но не зовёт») не доходила ни до
+    одного читателя. Карточка `inbox-dve-siroty-hrapovika-storozhei-shared-re`
+    (цикл #1191) измерила цену живого читателя — **1,27 с** чистого разбора AST,
+    ни сети, ни песочницы, ни живого `data/` — и назвала мерку: проба обязана
+    мерить ИСХОД (число зовущих дверь), а не наличие импорта.
+
+    Хозяином выбран ЭТОТ сторож, и выбор не произволен: вопрос «кто кого
+    зовёт» есть вопрос АРХИТЕКТУРЫ, агент `com.spa.architecture_conformance`
+    ЖИВ (такт 6 ч), а его отчёт читает шаг 0-офис каждый цикл. То есть у
+    находки появляется и производитель, и читатель — а не голый `import`,
+    которым храповик гасится ЛОЖНО (его детектор считает проводкой упоминание
+    стема модуля в любом не-тестовом файле).
+
+    **Это НЕ находка и вердикт сторожа НЕ МЕНЯЕТ** — тот же порядок и та же
+    причина, что у `slo_unassigned` и `b2_not_yet` ниже: рычаг равен нулю
+    СЕГОДНЯ, это давнее названное состояние, и `WARN` на нём был бы краснотой
+    на ВЕРНОМ состоянии. Чья это работа, сказано прямо: «кто обязан звать
+    ``atomic_load``» — предмет G1013 п. 1, а не этого сторожа.
+
+    Три исхода РАЗЛИЧИМЫ (инв. #17): рычаг НАЙДЕН · измерен и ПУСТ · НЕ
+    ИЗМЕРЕН с названной причиной. Промах словаря исходов — тоже `unmeasured`,
+    а не подстановка: прибор мог вернуть ярлык, которого здесь не объявлено.
+    """
+    root = REPO_ROOT if root is None else root
+    try:
+        from spa_core.monitoring import shared_read_door_leverage as _lev
+    except Exception as exc:                     # noqa: BLE001 — причина НАЗЫВАЕТСЯ
+        return {"status": "unmeasured", "reason": f"прибор не ввезён: {exc!r}"}
+    try:
+        doc = _lev.measure(root)
+        state = _lev.verdict(doc)
+    except Exception as exc:                     # noqa: BLE001 — причина НАЗЫВАЕТСЯ
+        return {"status": "unmeasured", "reason": f"замер не состоялся: {exc!r}"}
+    if state not in LEVER_STATES:
+        return {"status": "unmeasured",
+                "reason": f"прибор вернул ярлык вне словаря исходов: {state!r}"}
+    counts = doc.get("counts") or {}
+    best = doc.get("best") or None
+    return {
+        "status": state,
+        "root": doc.get("root"),
+        # ЧИСЛО, а не признак: «рычаг пуст» и «рычага нет у 28 связей» —
+        # разные утверждения, и читателю нужно второе.
+        "calls_the_door": counts.get(_lev.C_CALLS),
+        "imports_but_calls_no_read_door": counts.get(_lev.C_IMPORTS_ONLY),
+        "unmeasured_links": counts.get(_lev.C_UNMEASURED),
+        "helpers": counts.get("helpers"),
+        "producers_measurable": doc.get("producers_measurable"),
+        # Пусто — ЧЕСТНЫЙ исход прибора («ни одной двери не зовёт никто»), а не
+        # пробел замера: его отличает `status`, а не пустота этого поля.
+        "best_door": (None if not best else
+                      {"rel": best.get("rel"),
+                       "doors": list(best.get("doors") or ()),
+                       "callers_n": best.get("callers_n")}),
+        "reason": None,
+    }
+
+
+def format_shared_read_lever(lever: dict | None) -> str:
+    """ОДНА дверь печати рычага — её зовут И агент, И шаг 0-офис.
+
+    Своя копия у каждого читателя означала бы, что они расходятся в том, какой
+    исход как звучит, и «НЕ ИЗМЕРЕНО» у одного стало бы «пусто» у другого.
+    Поэтому `scripts/consume_office_reports.py` ВВОЗИТ эту функцию, а не
+    повторяет её (сторож — `test_shared_read_door_lever_wiring.py`).
+
+    Четыре исхода различимы (инв. #17), и четвёртый — не декорация: дверь не
+    спрашивали ВОВСЕ (`None`) и спросили, но не измерили (`unmeasured` с
+    причиной) — разные утверждения.
+    """
+    if lever is None:
+        return ("[РЫЧАГ ЧТЕНИЯ] НЕ СПРАШИВАЛИ: `shared_read_lever` не передан "
+                "в run_checks — это не ноль и не находка")
+    status = lever.get("status")
+    if status == "unmeasured" or status not in LEVER_STATES:
+        why = lever.get("reason") or f"ярлык вне словаря исходов: {status!r}"
+        return f"[РЫЧАГ ЧТЕНИЯ] НЕ ИЗМЕРЕНО: {why}"
+    calls = lever.get("calls_the_door")
+    imports_only = lever.get("imports_but_calls_no_read_door")
+    helpers = lever.get("helpers")
+    if status == "lever_empty":
+        return (f"[РЫЧАГ ЧТЕНИЯ] ПУСТ: общую дверь чтения ЗОВУТ {calls} "
+                f"производител(ь/я/ей) при {imports_only} связ(ях), которые "
+                f"помощника импортируют и ни одной двери чтения не зовут "
+                f"(общих помощников {helpers}). Это НАЗВАННОЕ состояние, а не "
+                f"находка этого сторожа: «кто обязан звать atomic_load» — "
+                f"предмет G1013 п. 1 приказа Portfolio CIO")
+    best = lever.get("best_door") or {}
+    return (f"[РЫЧАГ ЧТЕНИЯ] НАЙДЕН: {best.get('rel')} — зовут "
+            f"{best.get('callers_n')} производител(ь/я/ей), двери "
+            f"{', '.join(best.get('doors') or ()) or '—'}; всего зовов двери "
+            f"{calls} при {imports_only} связ(ях) без зова")
+
+
 def run_checks(manifest: dict,
                fleet: set[str] | None,
                ts_of,                      # rel_path -> datetime|None
@@ -607,6 +714,7 @@ def run_checks(manifest: dict,
                freshness_parity: dict | None = _NOT_REQUESTED,
                prev_contract_labels: list[str] | None = None,
                disabled_labels: "frozenset | set | None" = None,
+               shared_read_lever: dict | None = None,
                absence_of=None) -> dict:
     # Проба «почему артефакта нет» — ВХОД, а не окружение
     # (`.claude/rules/deployment.md`: у двери к ОС обязан быть параметр, иначе
@@ -1057,6 +1165,19 @@ def run_checks(manifest: dict,
         # «тишиной»: молчащий третий исход неотличим от чистого.
         "b2_not_yet": b2_not_yet,
         "consumption_budgets": consumption_budgets,
+        # Рычаг общей двери ЧТЕНИЯ (ADR-1202). ОТДЕЛЬНОЕ поле ровно по той же
+        # причине, что `slo_unassigned` и `b2_not_yet` выше: это не находка и
+        # не сбой проверки, а НАЗВАННОЕ состояние архитектуры. В `findings` его
+        # место было бы ложным — рычаг пуст СЕГОДНЯ, состояние давнее, и `WARN`
+        # на нём есть краснота на ВЕРНОМ состоянии. В вердикт (`overall`,
+        # `counts`) поле не входит НИ ОДНИМ слагаемым: при `shared_read_lever
+        # is None` строка итога побайтово прежняя.
+        #
+        # `None` здесь — ТРЕТИЙ исход, и он отличается от `{"status":
+        # "unmeasured"}`: первое значит «дверь не спрашивали вовсе» (так зовут
+        # `run_checks` сцены и библиотечные потребители), второе — «спросили, и
+        # замер не состоялся по названной причине».
+        "shared_read_lever": shared_read_lever,
         "findings": kept,
         "aged": aged,
         "unchecked": unchecked,
@@ -1118,6 +1239,7 @@ def main(argv=None) -> int:
                         drift_from_ref=(b5 or {}).get("measured_from_ref"),
                         inputs=subject_inputs(),
                         curation=curation,
+                        shared_read_lever=shared_read_door_lever(),
                         contract_audit=contracts["contract"],
                         manifest_parity=contracts["manifest_parity"],
                         freshness_parity=contracts["freshness_parity"],
@@ -1162,6 +1284,10 @@ def _print_report(report: dict, curation: dict, contracts: dict | None = None) -
               f"а манифест сравнить не с чем — {u['reason']}{tail}")
     for k, why in (contracts.get("errors") or {}).items():
         print(f"  [UNCHECKED] сверка {k} не выполнилась: {why}")
+    # Рычаг общей двери ЧТЕНИЯ (ADR-1202) — ЗВУЧИТ, и это несущая половина
+    # проводки: прибор, чей замер не доходит до читателя, остаётся сиротой с
+    # вызывающим, а это ХУЖЕ сироты — храповик при этом молчит.
+    print("  " + format_shared_read_lever(report.get("shared_read_lever")))
     # Печатается ВСЕГДА, когда пробел есть: блок в JSON, который не звучит в
     # выводе, — это тот же немой исход, только этажом выше (урок #426).
     for u in report.get("slo_unassigned") or []:

@@ -61,6 +61,52 @@ twin_key: "sha256:aa19b1bb5ca7f72cd672c077d6691103c309c269737fcbf0f40dc9f9ceb1ac
    (это делает НЕ тот цикл, который её читает — `.claude/rules/acceptance.md` п. 2).
 3. Разобрать №4 и №5 — у них карточки нет вовсе.
 
+## Замер цикла #1361 (2026-12-06, чистый `origin/main` `31bf55b8c`) — ВСЕ названные имена перемерены ПООДИНОЧКЕ, и две строки перечня ОКАЗАЛИСЬ ЗЕЛЁНЫМИ
+
+Перемерено не «по своей поверхности», а **по именам, которые перечень уже
+называет** — ровно то, чего он просил в п. 1, но для НАЗВАННОГО подмножества.
+Дерево отдельное (`/private/tmp/spa_c1361clean`), байтов цикла в нём нет.
+
+| имя | вердикт 06.12 | было |
+|---|---|---|
+| `test_unwired_guard_modules_ratchet::test_no_new_guard_module_is_left_unwired` | **1 failed** | красно |
+| `test_unwired_scripts_ratchet::TestRatchet::test_no_NEW_unwired_script_appears` | **1 failed** (173 с) | красно |
+| `test_subject_population_census::test_the_precise_road_is_a_subset_of_the_recall_road` | **1 failed** | красно |
+| `test_green_by_construction_census::test_whole_contour_separates_the_three_outcomes` | **ЗЕЛЁН** | №4 перечня |
+| `test_green_by_construction_census::test_a_test_that_VANISHES_under_force_…` | **ЗЕЛЁН** | №5 перечня |
+| `test_edge_corpus_map_probe::test_the_live_tree_satisfies_the_criterion` | **1 failed** | красно (#1338) |
+| `test_edge_boundary_dataflow_census::test_the_census_screens_the_population_100_published` | **1 failed** | красно (#1338) |
+| `test_studio_os::test_search_finds_cross_object_history` | **ЗЕЛЁН** | починен #1360, ADR-1201 |
+
+**«Зелёный» здесь — ЗАМЕР, а не исчезновение.** У №4 и №5 отдельным вопросом
+спрошено, существуют ли имена вовсе: оба объявлены в файле (строки 245 и 264) и
+**СОБИРАЮТСЯ** `pytest --collect-only`. Без этого вопроса «тест прошёл» было бы
+неотличимо от «тест переименовали и он ИСЧЕЗ» — урок #465, и именно он делает
+«34 passed» ответом, а не тишиной. Пункт 3 перечня («разобрать №4 и №5 — у них
+карточки нет вовсе») закрыт этим замером: разбирать нечего, они зелены.
+
+### ШЕСТОЕ имя, которого перечень не знал
+
+`test_mention_wiring_census::TestTheLiveTree::test_a_fixed_member_leaves_the_declared_set`
+— **1 failed на чистом `origin/main`**: `edition_remeasure.py` перестал быть
+членом класса «проводка упоминанием сироты», а объявленное население ADR-1026
+его всё ещё называет. Сторож требует УМЕНЬШИТЬ базу (она может только убывать),
+то есть краснота верная и лекарство он называет сам.
+
+Снято циклом #1361 вместе с `producer_input_awareness.py` (последнее ушло
+ПРЕДМЕТОМ — ADR-1202, сирота `shared_read_door_leverage` получила живого
+читателя, и цепочка разорвалась у корня). База сокращена **3 → 1**, причины двух
+имён названы ПООДИНОЧКЕ, дописывания в базу не было ни одного.
+
+### Итог для ведения перечня
+
+Красных, НАЗВАННЫХ и ОСТАВШИХСЯ после #1361 — **четыре**:
+`test_unwired_scripts_ratchet` · `test_subject_population_census` ·
+`test_edge_corpus_map_probe` · `test_edge_boundary_dataflow_census`. Последние
+два — предмет ЧУЖОГО цикла (корпус кромки не перевыведен), и лекарство оба
+сторожа называют сами. **Число 4 — про НАЗВАННЫЕ имена, а не про набор:**
+полного перемера набора не было и здесь, нулём остальное не считается (инв. #17).
+
 ## Замер цикла #1338 (2026-12-04, вершина `f626233c8`) — ТРИ имени, и ДВА из них родила САМА эта вершина
 
 Прогнаны **71** сторож байтовой поверхности доставки #1338

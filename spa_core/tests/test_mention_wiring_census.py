@@ -26,13 +26,29 @@ _ROOT = pathlib.Path(__file__).resolve().parents[2]
 #: класса. Может только УМЕНЬШАТЬСЯ — член либо подключают к достижимому
 #: вызывающему, либо выводят карточкой. Дописывать сюда, чтобы погасить
 #: падение, ЗАПРЕЩЕНО (тот же порядок, что у `KNOWN_UNWIRED`).
+#:
+#: **Убыль 3 → 1, цикл #1361 (06.12, ADR-1202).** Это та самая убыль, ради
+#: которой храповик написан, и у двух ушедших имён ПРИЧИНЫ РАЗНЫЕ — поэтому они
+#: названы ПООДИНОЧКЕ, а не одной строкой:
+#:
+#: * `producer_input_awareness.py` ушёл ПРЕДМЕТОМ: его единственным
+#:   упоминающим был `shared_read_door_leverage.py`, и тот перестал быть
+#:   сиротой — сторож архитектуры (`com.spa.architecture_conformance`, такт 6 ч)
+#:   ЗОВЁТ его замер и несёт рычаг названным полем отчёта (ADR-1202). Цепочка
+#:   разорвана у корня, а не у листа;
+#: * `edition_remeasure.py` ушёл ДО этой правки и НЕ ею: замер в дереве БЕЗ
+#:   байтов #1361 (`/private/tmp/spa_c1361clean`, чистый `origin/main`
+#:   `31bf55b8c`) даёт ровно это имя — то есть сторож был красен на чистом
+#:   `origin/main` и назвал состояние мира, а не свойство правки. Шестой
+#:   красный на чистой вершине, которого перечень
+#:   `inbox-perechen-krasnyh-na-chistom-origin-main` не знал.
+#:
+#: Дифференциальный замер цепочки: чистый `origin/main` —
+#: `[house_view_gap_c125, producer_input_awareness]` (2) · с доставкой #1361 —
+#: `[house_view_gap_c125]` (1).
 POPULATION_2026_11_16 = {
-    # ← edition_cause (сам в переписи) и producer_input_awareness (сам член класса)
-    "spa_core/monitoring/edition_remeasure.py",
     # ← findings_bridge_c125, который стои́т в KNOWN_UNWIRED с самой базы
     "spa_core/monitoring/house_view_gap_c125.py",
-    # ← shared_read_door_leverage (сам в переписи) — случай, названный #1163
-    "spa_core/monitoring/producer_input_awareness.py",
 }
 
 

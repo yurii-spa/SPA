@@ -292,8 +292,14 @@ _READ_SCHEMA: dict[str, tuple[str, ...]] = {
                               "house_view.top_opportunities"),
     "_health.json": ("overall", "counts.total", "counts.healthy", "counts.stale",
                      "counts.missing", "counts.unknown_or_corrupt", "analysts"),
+    # `shared_read_lever` (ADR-1202) объявлен ЗДЕСЬ намеренно: это и есть
+    # проводка сироты `shared_read_door_leverage` к читателю. Чтение, не
+    # объявленное схемой, — ровно тот класс, ради которого схема заведена; а
+    # пока производитель не отработал с пришедшим кодом, `_schema_gap` сам
+    # скажет «исходник новее артефакта» и находкой это не объявит.
     "architecture_conformance.json": ("overall", "counts.critical", "counts.warn",
-                                      "counts.aged", "counts.unchecked", "findings"),
+                                      "counts.aged", "counts.unchecked", "findings",
+                                      "shared_read_lever"),
     "house_view_gap.json": ("gaps", "unchecked", "counts.warn", "counts.info",
                             "counts.unchecked"),
     # `censuses` (#524) читает НЕ выжимка этого артефакта, а вердикт об
@@ -3249,6 +3255,19 @@ def _summarize_json(path: str, data, *, now: dt.datetime | None = None,
             out.append(f"   [измерено с {p.get('ref')}] {p.get('label')}: "
                        f"{p.get('plist')} — в прод-дереве файла нет, "
                        f"{'сошлось' if p.get('agrees') else 'РАСХОДИТСЯ'}")
+        # Рычаг общей двери ЧТЕНИЯ (ADR-1202). Печать идёт ТОЙ ЖЕ дверью, что у
+        # производителя (`format_shared_read_lever`), а не своей копией: две
+        # копии разошлись бы в том, какой исход как звучит, и «НЕ ИЗМЕРЕНО» у
+        # одного читателя стало бы «пусто» у другого. Ввоз не состоялся ⇒ это
+        # САМОСТОЯТЕЛЬНЫЙ третий исход с названной причиной, а не тишина.
+        try:
+            from spa_core.monitoring.architecture_conformance import (
+                format_shared_read_lever as _fmt_lever)
+        except Exception as exc:                 # noqa: BLE001 — причина НАЗЫВАЕТСЯ
+            out.append(f"   [РЫЧАГ ЧТЕНИЯ] НЕ ИЗМЕРЕНО: дверь печати не "
+                       f"ввезена ({exc!r})")
+        else:
+            out.append("   " + _fmt_lever(data.get("shared_read_lever")))
     elif name == "code_sync_status.json":
         # ЗАЧЕМ ЭТА ВЕТКА. Поле `retired_instructions` (ADR-214, цикл #458)
         # писалось и не читалось НИКЕМ — писатель без потребителя, зеркало

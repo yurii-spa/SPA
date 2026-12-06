@@ -330,6 +330,7 @@
 | ADR-1199 | ADR-1199 — Вилку класса «подмена, пережившая сцену» держал РОД значения, а не незнание: вторая дверь сверяет значение с тем, что определяет САМ модуль, предмет 0…2 → 0…0 | Accepted | [ADR-1199](ADR-1199-loader-door-asks-the-value-not-its-kind.md) |
 | ADR-1200 | ADR-1200 — «Компилируется» — у кого именно: дверь доставки спрашивает ОБЪЯВЛЕННУЮ версию python, а не мою | Accepted | [ADR-1200](ADR-1200-delivery-asks-the-declared-python.md) |
 | ADR-1201 | ADR-1201 — Глобальный поиск Studio OS МОЛЧА терял 43 % решений компании: срез `[:600]` без счётчика | Accepted | [ADR-1201](ADR-1201-global-search-silently-dropped-43-percent-of-decisions.md) |
+| ADR-1202 | ADR-1202 — Сторож-сирота `shared_read_door_leverage` получает ЖИВОГО читателя: одна проводка сняла ДВА красных с чистого `origin/main` | Accepted | [ADR-1202](ADR-1202-shared-read-door-lever-gets-a-live-reader.md) |
 
 ## Соглашения
 
