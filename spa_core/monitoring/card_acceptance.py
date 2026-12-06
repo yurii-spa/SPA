@@ -29681,8 +29681,19 @@ def _probe_loader_door_leak_population_is_measured(
       (`.claude/rules/deployment.md`, § «Проверка сторожа сторожей»);
     * та же сцена, где подмена поставлена `monkeypatch` ⇒ членов НОЛЬ. Порви это
       звено — и прибор станет обвинять ПОЧИНЕННЫЙ код, то есть учить снимать лечение;
-    * значение, у которого файла определения НЕТ (`Path`), ⇒ ТРЕТИЙ исход
-      `unmeasured` и ВЕРХНЯЯ граница вилки `0…1`, а не ноль (инв. #17);
+    * значение, у которого файла определения НЕТ и которого сам модуль НЕ определяет
+      (`Path`), ⇒ ТРЕТИЙ исход `unmeasured` и ВЕРХНЯЯ граница вилки `0…1`, а не ноль
+      (инв. #17);
+    * значение рода `tuple`, определённое САМИМ модулем и подменённое БЕЗ возврата, ⇒
+      ВЕРДИКТ `member` и вилка `1…1` (ADR-1199, вторая дверь). Порви это звено — и РОД
+      значения снова станет держать вилку: ровно на этом стоя́ла вилка `0…2` замера
+      ADR-1198;
+    * та же подмена рода `tuple` под `monkeypatch` ⇒ членов НОЛЬ. Обратная половина
+      новой двери: без неё дверь обвиняла бы лечение;
+    * значение, сравнивающееся ПО ТОЖДЕСТВУ (`object()`), ⇒ ТРЕТИЙ исход. Это
+      калибровка самой двери: не доказав на двух свежих загрузках, что она отвечает,
+      она родила бы ЛОЖНОГО члена на каждом прогоне — ошибка в сторону НАХОДКИ,
+      зовущая правку ВЕРНОГО кода;
     * имена загрузчиков обязаны быть ИЗМЕРЕНЫ: их в живом дереве больше одного, и
       перечень из головы подменил бы замер (дословный урок ADR-1074, где форма
       находила 1 из 3 известных членов и была опровергнута);
@@ -29734,7 +29745,25 @@ def _probe_loader_door_leak_population_is_measured(
                        '    mod = _load_script("target_tool")\n'
                        '    mod.ROOT = tmp_path\n'
                        '    assert mod.ROOT.exists()\n')
+    # Звенья 11…13 (ADR-1199): у значения рода `tuple` файла определения НЕТ, и до
+    # #1358 такой сайт держал ВЕРХНЮЮ границу вилки. Вторая дверь спрашивает не РОД,
+    # а равенство тому, что определяет САМ модуль.
+    tuple_leak = loader + ('def test_the_door_is_stable():\n'
+                           '    mod = _load_script("target_tool")\n'
+                           '    mod.MARKERS = ()\n'
+                           '    assert mod.MARKERS == ()\n')
+    tuple_cured = loader + ('def test_the_door_is_stable(monkeypatch):\n'
+                            '    mod = _load_script("target_tool")\n'
+                            '    monkeypatch.setattr(mod, "MARKERS", ())\n'
+                            '    assert mod.MARKERS == ()\n')
+    identity = loader + ('def test_the_door_is_stable():\n'
+                         '    mod = _load_script("target_tool")\n'
+                         '    mod.NONCE = object()\n'
+                         '    assert mod.NONCE is not None\n')
     rel = "spa_core/tests/test_scene_under_measure.py"
+    _TARGET = ('MARKERS = ("a", "b")\n'
+               'NONCE = object()\n'
+               'def classify(text):\n    return "real"\n')
 
     def _measure(scene: str, **kw) -> dict:
         with _tf.TemporaryDirectory(prefix="spa_loader_leak_probe_") as tmp:
@@ -29742,7 +29771,7 @@ def _probe_loader_door_leak_population_is_measured(
             (tree / "scripts").mkdir(parents=True)
             (tree / "spa_core" / "tests").mkdir(parents=True)
             (tree / "scripts" / "target_tool.py").write_text(
-                'def classify(text):\n    return "real"\n', encoding="utf-8")
+                _TARGET, encoding="utf-8")
             (tree / rel).write_text(scene, encoding="utf-8")
             work = _pathlib.Path(tmp) / "work"
             work.mkdir()
@@ -29752,6 +29781,9 @@ def _probe_loader_door_leak_population_is_measured(
         hurt = _measure(accident)
         well = _measure(cured, attrs_by_path={rel: ["classify"]})
         blind = _measure(opaque)
+        kindless = _measure(tuple_leak)
+        kindless_well = _measure(tuple_cured, attrs_by_path={rel: ["MARKERS"]})
+        uncalibrated = _measure(identity)
     except Exception as exc:  # noqa: BLE001 — неответ прибора это ИСХОД
         return UNMEASURED, (f"НЕ ИЗМЕРЕНО: прибор не ответил на сцене "
                             f"({type(exc).__name__}: {exc})")
@@ -29774,6 +29806,22 @@ def _probe_loader_door_leak_population_is_measured(
     elif (blind.get("subject_low"), blind.get("subject_high")) != (0, 1):
         broken.append("«не измерено» не дошло до ВЕРХНЕЙ границы вилки: "
                       f"{blind.get('subject_low')}…{blind.get('subject_high')}")
+    if kindless.get("members") != [rel]:
+        broken.append("подмена значения рода `tuple`, НЕ возвращённая сцене, членом "
+                      "не названа — РОД значения снова держит вилку вместо вердикта "
+                      f"(ADR-1199): {kindless.get('results')}")
+    elif (kindless.get("subject_low"), kindless.get("subject_high")) != (1, 1):
+        broken.append("вилка на значении без файла определения НЕ сошлась в одно "
+                      f"число: {kindless.get('subject_low')}…"
+                      f"{kindless.get('subject_high')}")
+    if kindless_well.get("members") or kindless_well.get("unmeasured"):
+        broken.append("та же подмена рода `tuple` под `monkeypatch` названа "
+                      "кандидатом — вторая дверь обвиняет ПОЧИНЕННЫЙ код: "
+                      f"{kindless_well.get('results')}")
+    if uncalibrated.get("members") or uncalibrated.get("unmeasured") != [rel]:
+        broken.append("значение, сравнивающееся ПО ТОЖДЕСТВУ, не стало ТРЕТЬИМ "
+                      "исходом: дверь, не доказавшая, что отвечает, рождает ЛОЖНОГО "
+                      f"члена на каждом прогоне — {uncalibrated.get('results')}")
 
     try:
         loaders = door.loader_names(root)
@@ -29800,7 +29848,10 @@ def _probe_loader_door_leak_population_is_measured(
     return SATISFIED, (
         "прибор различает форму аварии #1342 и её лечение на сценах, отличающихся "
         "РОВНО одной строкой (член 1 при ЗЕЛЁНОЙ сцене · у лечения членов 0), "
-        f"значение без файла определения даёт вилку 0…1; загрузчиков ИЗМЕРЕНО "
+        "значение без файла определения даёт вилку 0…1, а определённое САМИМ "
+        "модулем значение рода `tuple` — ВЕРДИКТ, а не вилку (член 1…1 без "
+        "возврата · 0 под `monkeypatch` · сравнение по ТОЖДЕСТВУ = третий исход); "
+        f"загрузчиков ИЗМЕРЕНО "
         f"{len(loaders)}, поверхность {len(subject)} файл(ов) из {len(surface)} "
         f"охвата, НЕ РАЗОБРАНО 0")
 

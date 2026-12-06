@@ -18,7 +18,12 @@
 7. неразобранная поверхность ⇒ `unmeasured` с названной причиной;
 8. пустая поверхность ⇒ ответ о ФОРМЕ меры, и он не «чисто»;
 9. неответ прибора и его невывоз ⇒ `unmeasured` с названной причиной;
-10. вердикт берётся ЗНАЧЕНИЕМ: правильные слова в причине пробу не проводят.
+10. вердикт берётся ЗНАЧЕНИЕМ: правильные слова в причине пробу не проводят;
+11. значение рода `tuple`, определённое САМИМ модулем и подменённое БЕЗ возврата, ⇒
+    ВЕРДИКТ `member` и вилка `1…1`, а не «род мешает» (ADR-1199, вторая дверь);
+12. та же подмена под `monkeypatch` ⇒ членов НОЛЬ — обратная половина новой двери;
+13. значение, сравнивающееся ПО ТОЖДЕСТВУ, ⇒ ТРЕТИЙ исход: дверь обязана СПЕРВА
+    доказать, что отвечает, иначе рождает ЛОЖНОГО члена на каждом прогоне.
 """
 from __future__ import annotations
 
@@ -88,10 +93,16 @@ def _fake(by_scene):
 
     def _differential(tree, rel_paths=None, **kw):
         scene = (Path(tree) / _REL).read_text(encoding="utf-8")
-        if "monkeypatch.setattr" in scene:
+        if 'monkeypatch.setattr(mod, "MARKERS"' in scene:
+            kind = "tuple_cured"
+        elif "monkeypatch.setattr" in scene:
             kind = "cured"
         elif "mod.ROOT = tmp_path" in scene:
             kind = "opaque"
+        elif "mod.MARKERS = ()" in scene:
+            kind = "tuple_leak"
+        elif "mod.NONCE = object()" in scene:
+            kind = "identity"
         else:
             kind = "accident"
         return by_scene[kind]
@@ -103,6 +114,10 @@ _WHOLE = {
     "accident": _report(door.MEMBER),
     "cured": _report(door.RESTORED),
     "opaque": _report(door.UNMEASURED),
+    # Звенья 11…13 (ADR-1199) — вторая дверь: вердикт вместо РОДА значения.
+    "tuple_leak": _report(door.MEMBER),
+    "tuple_cured": _report(door.RESTORED),
+    "identity": _report(door.UNMEASURED),
 }
 
 
@@ -162,6 +177,55 @@ class EachTornLinkIsRedWithItsName(unittest.TestCase):
             status, reason = _run()
         self.assertEqual(status, ca.NOT_SATISFIED, reason)
         self.assertIn("ВЕРХНЕЙ границы", reason)
+
+    def test_a_kindless_value_left_as_a_fork_is_not_satisfied(self):
+        """Звено 11: РОД значения снова держит вилку вместо вердикта (ADR-1199).
+
+        Это дословно состояние ДО #1358: вилка `0…2` замера ADR-1198 стояла на двух
+        сайтах рода `tuple`, и «НЕ БОЛЬШЕ 0» было бы непрочитанным, выданным за ноль.
+        """
+        plan = dict(_WHOLE, tuple_leak=_report(door.UNMEASURED))
+        with _Patched(differential=_fake(plan)):
+            status, reason = _run()
+        self.assertEqual(status, ca.NOT_SATISFIED, reason)
+        self.assertIn("РОД значения снова держит вилку", reason)
+
+    def test_a_kindless_member_whose_fork_stays_open_is_not_satisfied(self):
+        """Звено 11-обратное: член НАЗВАН, а вилка не сошлась — вердикта нет."""
+        plan = dict(_WHOLE, tuple_leak=_report(door.MEMBER, low=1, high=2))
+        with _Patched(differential=_fake(plan)):
+            status, reason = _run()
+        self.assertEqual(status, ca.NOT_SATISFIED, reason)
+        self.assertIn("НЕ сошлась в одно число", reason)
+
+    def test_blaming_the_cured_kindless_scene_is_not_satisfied(self):
+        """Звено 12: обратная половина новой двери — лечение не обвиняется."""
+        plan = dict(_WHOLE, tuple_cured=_report(door.MEMBER))
+        with _Patched(differential=_fake(plan)):
+            status, reason = _run()
+        self.assertEqual(status, ca.NOT_SATISFIED, reason)
+        self.assertIn("под `monkeypatch` названа кандидатом", reason)
+
+    def test_an_uncalibrated_door_that_invents_a_member_is_not_satisfied(self):
+        """Звено 13: дверь, не доказавшая, что отвечает, рождает ЛОЖНОГО члена.
+
+        Значение, сравнивающееся ПО ТОЖДЕСТВУ, разойдётся с собою же при двух
+        свежих загрузках. Прочитай это как подмену — и каждый прогон давал бы
+        находку о ВЕРНОМ коде.
+        """
+        plan = dict(_WHOLE, identity=_report(door.MEMBER))
+        with _Patched(differential=_fake(plan)):
+            status, reason = _run()
+        self.assertEqual(status, ca.NOT_SATISFIED, reason)
+        self.assertIn("ПО ТОЖДЕСТВУ", reason)
+
+    def test_an_uncalibrated_door_that_folds_identity_into_zero_is_not_satisfied(self):
+        """Звено 13-обратное: тот же вред с другой стороны — «не измерено» в ноль."""
+        plan = dict(_WHOLE, identity=_report(door.RESTORED))
+        with _Patched(differential=_fake(plan)):
+            status, reason = _run()
+        self.assertEqual(status, ca.NOT_SATISFIED, reason)
+        self.assertIn("ПО ТОЖДЕСТВУ", reason)
 
     def test_a_hand_list_of_loaders_is_not_satisfied(self):
         """Звено 6: перечень из головы класс ПОДМЕНЯЕТ, а не сужает (ADR-1074)."""
@@ -250,20 +314,25 @@ class TheProbeDoesNotPassBySubstring(unittest.TestCase):
     """ADR-333: правильные слова в причине прибора пробу НЕ проводят."""
 
     def test_right_words_with_wrong_verdicts_stay_not_satisfied(self):
-        plan = {
-            "accident": _report(door.RESTORED,
-                                reason="значение определено в файле СЦЕНЫ /x — "
-                                       "член класса, вилка 0…1"),
-            "cured": _report(door.RESTORED),
-            "opaque": _report(door.RESTORED,
-                              reason="значение рода Path файла определения не "
-                                     "называет"),
-        }
+        plan = dict(
+            _WHOLE,
+            accident=_report(door.RESTORED,
+                             reason="значение определено в файле СЦЕНЫ /x — "
+                                    "член класса, вилка 0…1"),
+            opaque=_report(door.RESTORED,
+                           reason="значение рода Path файла определения не "
+                                  "называет"),
+            tuple_leak=_report(door.RESTORED,
+                               reason="значение рода tuple РАЗОШЛОСЬ с тем, что "
+                                      "определяет сам модуль — подмена пережила "
+                                      "сцену, вилка 1…1"),
+        )
         with _Patched(differential=_fake(plan)):
             status, reason = _run()
         self.assertEqual(status, ca.NOT_SATISFIED, reason)
         self.assertIn("НЕ названа членом класса", reason)
         self.assertIn("ТРЕТЬИМ исходом", reason)
+        self.assertIn("РОД значения снова держит вилку", reason)
 
 
 if __name__ == "__main__":  # pragma: no cover

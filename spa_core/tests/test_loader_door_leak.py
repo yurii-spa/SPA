@@ -91,6 +91,58 @@ def test_the_door_is_stable(tmp_path):
     assert mod.ROOT.exists()
 '''
 
+#: Подмена значения рода `tuple`, НЕ возвращённая сцене. Первая дверь (где определено)
+#: у `tuple` молчит по построению — отвечать обязана вторая (ADR-1199).
+_TUPLE_LEAK = _LOADER + '''
+
+def test_the_door_is_stable():
+    mod = _load_script("target_tool")
+    mod.MARKERS = ()                # мера ослеплена нарочно, возврата НЕТ
+    assert mod.MARKERS == ()
+'''
+
+_TUPLE_CURED = _LOADER + '''
+
+def test_the_door_is_stable(monkeypatch):
+    mod = _load_script("target_tool")
+    monkeypatch.setattr(mod, "MARKERS", ())
+    assert mod.MARKERS == ()
+'''
+
+#: Калибровка второй двери: значение, сравнивающееся ПО ТОЖДЕСТВУ, разойдётся с собою же
+#: при двух свежих загрузках — и «разошлось» прочиталось бы как подмена.
+_IDENTITY_VALUE = _LOADER + '''
+
+def test_the_door_is_stable():
+    mod = _load_script("target_tool")
+    mod.NONCE = object()
+    assert mod.NONCE is not None
+'''
+
+#: Модуль, разрешающий СЕБЯ через `sys.modules[__name__]`. Свежая загрузка обязана идти
+#: ТОЙ ЖЕ формой, которой грузит настоящий загрузчик, иначе отказ МЕРЫ («'NoneType' object
+#: has no attribute '__dict__'») выдаётся за свойство измеряемого — замер #1358 на
+#: `registry_runner_write_census.PROTOCOL_SIDES`.
+_SELF_REF_LEAK = _LOADER + '''
+
+def test_the_door_is_stable():
+    mod = _load_script("self_referential_tool")
+    mod.MARKERS = ()
+    assert mod.MARKERS == ()
+'''
+
+#: Свежая загрузка невозможна (файла больше нет) ⇒ третий исход с НАЗВАННОЙ причиной.
+_TARGET_GONE = _LOADER + '''
+from pathlib import Path as _P
+
+
+def test_the_door_is_stable():
+    mod = _load_script("target_tool")
+    mod.MARKERS = ()
+    _P(mod.__file__).unlink()
+    assert mod.MARKERS == ()
+'''
+
 _REL = "spa_core/tests/test_scene_under_measure.py"
 
 
@@ -99,7 +151,13 @@ def _tree(tmp: Path, scene: str) -> Path:
     (tree / "scripts").mkdir(parents=True)
     (tree / "spa_core" / "tests").mkdir(parents=True)
     (tree / "scripts" / "target_tool.py").write_text(
+        'MARKERS = ("a", "b")\n'
+        'NONCE = object()\n'
         'def classify(text):\n    return "real"\n', encoding="utf-8")
+    (tree / "scripts" / "self_referential_tool.py").write_text(
+        'import sys\n'
+        'MARKERS = ("a", "b")\n'
+        '_SELF = sys.modules[__name__].__dict__\n', encoding="utf-8")
     (tree / _REL).write_text(scene, encoding="utf-8")
     return tree
 
@@ -247,6 +305,93 @@ class SubjectIsAskedOfSysModulesNotOfTheDoorVerdict(unittest.TestCase):
                                     workdir=tmp / "work", timeout_s=300)
             self.assertEqual(rep["unmeasured"], [_REL])
             self.assertIn("ни одного атрибута", rep["results"][0]["reason"])
+
+
+class AValueWithoutADefinitionFileIsStillAsked(unittest.TestCase):
+    """Вторая дверь (ADR-1199): род значения перестаёт держать вилку.
+
+    Замер ADR-1198 вышел вилкой `0…2` ровно потому, что у двух сайтов подменялось
+    значение рода `tuple`, а первая дверь спрашивает «ГДЕ определено» и у `tuple`
+    молчит по построению. Каждая проверка здесь — половина контроля в обе стороны.
+    """
+
+    def test_a_tuple_substitution_that_outlived_the_scene_is_a_member(self):
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            rep = _differential(_tree(tmp, _TUPLE_LEAK), tmp)
+            self.assertEqual(rep["members"], [_REL])
+            self.assertEqual(rep["unmeasured"], [],
+                             "род значения больше не есть препятствие")
+            self.assertEqual((rep["subject_low"], rep["subject_high"]), (1, 1),
+                             "вилка обязана сойтись в одно число")
+            row = rep["results"][0]
+            self.assertEqual(row["exitstatus"], 0,
+                             "сцена обязана быть ЗЕЛЁНОЙ: зелёный сайт и есть предмет")
+            self.assertIn("tuple", row["reason"])
+            self.assertIn("РАЗОШЛОСЬ", row["reason"])
+
+    def test_the_same_tuple_substitution_under_monkeypatch_is_not_blamed(self):
+        """Обратная половина: возвращённая подмена членом быть не может."""
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            # `monkeypatch.setattr` прямым присваиванием не является, поэтому имя
+            # атрибута НАЗЫВАЕТСЯ входом — иначе вердикт был бы о пустом вопросе.
+            rep = _differential(_tree(tmp, _TUPLE_CURED), tmp,
+                                attrs_by_path={_REL: ["MARKERS"]})
+            self.assertEqual(rep["members"], [])
+            self.assertEqual(rep["unmeasured"], [])
+            self.assertEqual(rep["results"][0]["verdict"], door.RESTORED)
+            self.assertEqual((rep["subject_low"], rep["subject_high"]), (0, 0))
+
+    def test_a_value_compared_by_identity_is_unmeasured_not_a_member(self):
+        """Калибровка двери: не доказав, что отвечает, она не отвечает.
+
+        Без этой проверки `object()` стал бы ЛОЖНЫМ членом на каждом прогоне —
+        ошибка в сторону НАХОДКИ, зовущая правку ВЕРНОГО кода.
+        """
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            rep = _differential(_tree(tmp, _IDENTITY_VALUE), tmp)
+            self.assertEqual(rep["members"], [])
+            self.assertEqual(rep["unmeasured"], [_REL])
+            self.assertIn("не равны между собой", rep["results"][0]["reason"])
+
+    def test_a_module_that_resolves_itself_through_sys_modules_is_still_asked(self):
+        """Свежая загрузка идёт ТОЙ ЖЕ формой, что у настоящего загрузчика.
+
+        Без записи в `sys.modules` такой модуль падает `AttributeError: 'NoneType'
+        object has no attribute '__dict__'`, и отказ МЕРЫ выдавался бы за свойство
+        измеряемого: именно так замер #1358 оставил неизмеренным
+        `registry_runner_write_census.PROTOCOL_SIDES`.
+        """
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            rep = _differential(_tree(tmp, _SELF_REF_LEAK), tmp)
+            self.assertEqual(rep["unmeasured"], [],
+                             "отказ свежей загрузки — свойство МЕРЫ, не дерева")
+            self.assertEqual(rep["members"], [_REL])
+            self.assertEqual((rep["subject_low"], rep["subject_high"]), (1, 1))
+
+    def test_a_target_that_cannot_be_loaded_afresh_is_unmeasured_with_its_reason(self):
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            rep = _differential(_tree(tmp, _TARGET_GONE), tmp)
+            self.assertEqual(rep["members"], [])
+            self.assertEqual(rep["unmeasured"], [_REL])
+            self.assertIn("свежая загрузка", rep["results"][0]["reason"])
+
+    def test_the_first_door_still_answers_where_it_answered_before(self):
+        """Усиление, а не подмена: вердикт по происхождению не тронут ни одним.
+
+        Сцена `_ACCIDENT` подменяет ФУНКЦИЮ — у неё файл определения есть, и
+        вторая дверь к ней не зовётся вовсе. Причина обязана остаться про СЦЕНУ.
+        """
+        with TemporaryDirectory() as t:
+            tmp = Path(t)
+            rep = _differential(_tree(tmp, _ACCIDENT), tmp)
+            self.assertEqual(rep["members"], [_REL])
+            self.assertIn("СЦЕНЫ", rep["results"][0]["reason"])
+            self.assertNotIn("свежая загрузка", rep["results"][0]["reason"])
 
 
 class TheProberOnlyReads(unittest.TestCase):

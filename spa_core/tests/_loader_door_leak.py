@@ -33,9 +33,25 @@
   сессии плагин спрашивает у `sys.modules` каждый атрибут, который поверхность назвала.
 
 Три исхода различимы (инв. #17): `member` · `restored` · `unmeasured` с НАЗВАННОЙ
-причиной. Самый частый род «не измерено» назван вслух: у значения рода `Path`, `str`,
-`dict` файла определения НЕТ, поэтому «подмена это или настоящее значение» такому
-значению не задать — оно идёт в ВЕРХНЮЮ границу вилки, а не в ноль.
+причиной.
+
+**Дверей к происхождению значения ДВЕ, и вторая добавлена ADR-1199 (цикл #1358).**
+Первая спрашивает, ГДЕ значение определено (`__file__` / `co_filename`), и отвечает
+только у модуля, функции и класса. У значения рода `tuple`, `Path`, `str`, `dict` файла
+определения НЕТ, и до #1358 такой сайт шёл в ВЕРХНЮЮ границу вилки — именно на этом
+стоя́ла вилка `0…2` замера ADR-1198 (`UNIVERSAL_NEGATIVE_MARKERS`, `PROTOCOL_SIDES`).
+Вторая дверь рода не спрашивает вовсе: она сверяет значение ПОСЛЕ сцены с тем, что
+определяет САМ модуль при свежей загрузке своего файла. Зовётся она РОВНО там, где первая
+ответила `None`, — мера от этого только усиливается, прежние вердикты не трогаются ни
+одним.
+
+**У второй двери есть своя слепота, и она измеряется, а не оговаривается.** Значение,
+сравнивающееся по ТОЖДЕСТВУ или зависящее от окружения, разойдётся с собою же, и
+«разошлось» прочиталось бы как подмена — ошибка в сторону НАХОДКИ, зовущая правку
+ВЕРНОГО кода. Поэтому дверь сперва ДОКАЗЫВАЕТ, что отвечает: файл грузится ДВА раза
+независимо, и равенство двух свежих значений есть калибровка самой двери. Не равны ⇒
+`unmeasured` с названной причиной. Имени, которого сам модуль не определяет, дверь тоже
+не судит: «сцена придумала атрибут» и «модуль ставит его по условию» ею неразличимы.
 
 **Чего прибор НЕ закрывает.** Он видит ОДИН хоп: присваивание за общим помощником
 числится вне поверхности (та же граница, что у сторожа претензии `injected-clock` и у
@@ -218,6 +234,7 @@ def measure_surface(repo_root: Any) -> list[SurfaceRow]:
 #: файлом в дереве, потому что ответ нужен в ЧУЖОМ процессе: вопрос этот про `sys.modules`
 #: ТОГО прогона, а не про своё окружение.
 PLUGIN_SRC = r'''
+import importlib.util
 import inspect
 import json
 import os
@@ -255,6 +272,90 @@ def _origin(value):
     return None
 
 
+_FRESH = {}
+
+
+def _fresh_pair(key, path):
+    """ДВЕ независимые свежие загрузки файла модуля — калибровка самой двери.
+
+    Род значения перестаёт быть препятствием, когда спрашивают не «где оно
+    определено», а «равно ли оно тому, что определяет сам модуль». Но у
+    равенства есть своя слепота: значение, сравнивающееся ПО ТОЖДЕСТВУ или
+    зависящее от окружения, разойдётся с собою же при двух загрузках. Поэтому
+    дверь обязана СПЕРВА доказать, что отвечает, и доказывает она это на двух
+    свежих загрузках, а не на рассуждении.
+    """
+    if key in _FRESH:
+        return _FRESH[key]
+    mods = []
+    for i in (1, 2):
+        # Загружать надо ТОЙ ЖЕ формой, которой грузит настоящий загрузчик:
+        # `module_from_spec` + запись в `sys.modules` + `exec_module`. Без записи
+        # модуль, чей импорт разрешает свои аннотации через `sys.modules[__name__]`,
+        # падает `AttributeError: 'NoneType' object has no attribute '__dict__'` —
+        # и это был бы отказ МЕРЫ, выданный за свойство измеряемого (замер #1358:
+        # так осталась неизмеренной `registry_runner_write_census.PROTOCOL_SIDES`).
+        name = "_spa_leak_fresh_%d_%s" % (i, key)
+        try:
+            spec = importlib.util.spec_from_file_location(name, path)
+            if spec is None or spec.loader is None:
+                _FRESH[key] = (None, None, "свежая загрузка %s невозможна: "
+                                           "спецификации у файла нет" % path)
+                return _FRESH[key]
+            fresh = importlib.util.module_from_spec(spec)
+            sys.modules[name] = fresh
+            try:
+                spec.loader.exec_module(fresh)
+            finally:
+                sys.modules.pop(name, None)     # за собой прибор убирает САМ
+        except BaseException as exc:            # noqa: BLE001 — причина НАЗЫВАЕТСЯ
+            _FRESH[key] = (None, None, "свежая загрузка %s не прошла: %s: %s"
+                           % (path, type(exc).__name__, exc))
+            return _FRESH[key]
+        mods.append(fresh)
+    _FRESH[key] = (mods[0], mods[1], None)
+    return _FRESH[key]
+
+
+def _by_value(key, mod, attr, value):
+    """Вторая дверь: сверка значения с тем, что определяет САМ модуль."""
+    kind = type(value).__name__
+    path = getattr(mod, "__file__", None)
+    if not path:
+        return ("unmeasured", "значение рода %s файла определения не называет, а "
+                              "модуль не называет своего файла — сверить не с чем" % kind)
+    a, b, err = _fresh_pair(key, path)
+    if err:
+        return ("unmeasured", "значение рода %s файла определения не называет; %s"
+                % (kind, err))
+    if not (hasattr(a, attr) and hasattr(b, attr)):
+        return ("unmeasured", "значение рода %s файла определения не называет, а сам "
+                              "модуль имени %s не определяет — сравнить не с чем"
+                % (kind, attr))
+    own = getattr(a, attr)
+    try:
+        calibrated = bool(own == getattr(b, attr))
+    except BaseException as exc:                # noqa: BLE001
+        return ("unmeasured", "значение рода %s файла определения не называет, а "
+                              "сравнение двух свежих загрузок подняло %s: %s"
+                % (kind, type(exc).__name__, exc))
+    if not calibrated:
+        return ("unmeasured", "значение рода %s файла определения не называет, а две "
+                              "свежие загрузки %s не равны между собой — дверь "
+                              "равенства о подмене не свидетельствует" % (kind, attr))
+    try:
+        same = bool(value == own)
+    except BaseException as exc:                # noqa: BLE001
+        return ("unmeasured", "значение рода %s файла определения не называет, а "
+                              "сверка со свежей загрузкой подняла %s: %s"
+                % (kind, type(exc).__name__, exc))
+    if same:
+        return ("restored", "значение рода %s равно тому, что определяет сам модуль "
+                            "(%s)" % (kind, path))
+    return ("member", "значение рода %s РАЗОШЛОСЬ с тем, что определяет сам модуль "
+                      "(%s): подмена пережила сцену" % (kind, path))
+
+
 def _loader_made(key, mod):
     if "." in key:
         return False
@@ -288,9 +389,9 @@ def pytest_sessionfinish(session, exitstatus):
             value = getattr(mod, attr)
             origin = _origin(value)
             if origin is None:
-                rows.append({"module": key, "attr": attr, "verdict": "unmeasured",
-                             "reason": "значение рода %s файла определения не называет"
-                                       % type(value).__name__})
+                verdict, reason = _by_value(key, mod, attr, value)
+                rows.append({"module": key, "attr": attr, "verdict": verdict,
+                             "reason": reason})
             elif origin in _SCENES:
                 rows.append({"module": key, "attr": attr, "verdict": "member",
                              "reason": "значение определено в файле СЦЕНЫ %s" % origin})
