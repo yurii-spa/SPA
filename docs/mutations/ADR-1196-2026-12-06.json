@@ -1,0 +1,256 @@
+{
+  "adr": "ADR-1196",
+  "cycle": 1355,
+  "date": "2026-12-06",
+  "test": "spa_core/tests/test_label_behaviour_census.py",
+  "tree": "/private/tmp/spa_c1355mut4",
+  "baseline": {
+    "returncode": 0,
+    "summary": "40 passed in 1.01s"
+  },
+  "declared": 27,
+  "applied": 27,
+  "killed": 27,
+  "survived": 0,
+  "md5_after": {
+    "spa_core/analytics/label_behaviour_census.py": "b378973aa7c6933974e0803a30ce77e3",
+    "spa_core/monitoring/card_acceptance.py": "ee1bea050b6ab1c258ccecad348aa529"
+  },
+  "history": [
+    {
+      "tree": "/private/tmp/spa_c1355mut",
+      "verdict": "НЕДЕЙСТВИТЕЛЕН",
+      "why": "тест-файл скопирован в дерево ДО дописанных различающих сцен: база дала «23 passed» против 34 в дереве доставки. Пять из семи «выживших» были ответом о СТАРЫХ БАЙТАХ, а не о коде — прогон привязан к байтам, которые мерил",
+      "kept_finding": "мутация №6 ВЫЖИЛА по-настоящему и оказалась ДЕФЕКТОМ КОДА, а не дырой сцены: вычитание модулей-писателей из читателей ошибалось в сторону «ЧИСТО». Решение снято, писателя отделяет РЕЖИМ `open` (мутации 6 и 23 — обе половины починки)"
+    },
+    {
+      "tree": "/private/tmp/spa_c1355mut2",
+      "verdict": "22/22 убито, №7 НЕ ПРИМЕНЕНА",
+      "why": "якорь №7 сдвинула починка; переснята отдельно в том же дереве и УБИТА — «не применена» ≠ «убита»"
+    },
+    {
+      "tree": "/private/tmp/spa_c1355mut3",
+      "verdict": "25/26 убито, №26 ВЫЖИЛА, №19 НЕ ПРИМЕНЕНА",
+      "why": "№26 выжила ЭКВИВАЛЕНТНОСТЬЮ РОДА: без аргумента проба падала внутри, и `run_probe` превращала падение в тот же `unmeasured` — род совпал, НАЗВАННАЯ причина исчезла. Усилен ТЕСТ (проверяет причину, а не только род), а не замазана мутация. №19 получила неуникальный якорь (×2) после появления второй пробы — переякорена"
+    }
+  ],
+  "note": "Итоговый прогон снят в ЧИСТОМ дереве на ФИНАЛЬНЫХ байтах с побайтовой сверкой до и после (md5 пяти файлов сошлись 5 из 5). Правка после прогона обесценивает его — каждая из трёх правок выше повлекла НОВЫЙ прогон.",
+  "mutations": [
+    {
+      "n": 1,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "вложенный ключ судится как заявление артефакта целиком",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.02s"
+    },
+    {
+      "n": 2,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "execution_mode читается как заявление о силе вердикта",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 0.98s"
+    },
+    {
+      "n": 3,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "неизвестный ключ выдаётся за ключ самой записи",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "2 failed, 38 passed in 0.96s"
+    },
+    {
+      "n": 4,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "значение судится ПОДСТРОКОЙ — дословный дефект ADR-1195",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "9 failed, 31 passed in 0.77s"
+    },
+    {
+      "n": 5,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "промах словаря выдаётся за заявление, третий исход снят",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "11 failed, 29 passed in 0.87s"
+    },
+    {
+      "n": 6,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "режим `open` не спрашивается — `open(path, 'w')` зачитывается дверью ЧТЕНИЯ",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.12s"
+    },
+    {
+      "n": 23,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "модуль-писатель вычитается из читателей — население занижается в сторону «ЧИСТО»",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.11s"
+    },
+    {
+      "n": 7,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "чтение с выброшенным результатом зачитывается как доехавшее до решения",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.11s"
+    },
+    {
+      "n": 8,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "«называет» выдаётся за «читает» — население завышено в сторону находки",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "12 failed, 28 passed in 1.02s"
+    },
+    {
+      "n": 9,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "условие ЯРЛЫКА снято — членом станет каждый читаемый артефакт",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "15 failed, 25 passed in 1.02s"
+    },
+    {
+      "n": 10,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "вилка схлопнута: сомнение теряет вес, неизвестное становится нулём",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "2 failed, 38 passed in 1.11s"
+    },
+    {
+      "n": 11,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "слепота поверхности перестаёт быть отказом",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.13s"
+    },
+    {
+      "n": 12,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "«каталог не тот» объявляется слепотой прибора — отказ на ВЕРНОМ состоянии",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "2 failed, 38 passed in 1.13s"
+    },
+    {
+      "n": 13,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "«вопрос не задан» печатается как «задан целиком»",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "2 failed, 38 passed in 1.07s"
+    },
+    {
+      "n": 14,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "хоп ЛОКАЛЬНОГО имени снят — писатель за `path = …` невидим",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.15s"
+    },
+    {
+      "n": 15,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "хоп ФУНКЦИИ-производителя снят — писатель за `_name(bid)` невидим",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.13s"
+    },
+    {
+      "n": 16,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "шаблон без литеральной части подходит к ЛЮБОМУ имени",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 2.05s"
+    },
+    {
+      "n": 17,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "неразобранный якорь молча возвращается к стенным часам",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 12.19s"
+    },
+    {
+      "n": 18,
+      "file": "spa_core/analytics/label_behaviour_census.py",
+      "what": "код возврата всегда 0 — находка не доезжает до вызывающего",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 0.97s"
+    },
+    {
+      "n": 19,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "отсутствие меры КЛАССА выдаётся за неизвестность, а не за определённое «нет»",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.01s"
+    },
+    {
+      "n": 20,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "обратная половина снята: глухая дверь зеленит пробу",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 0.99s"
+    },
+    {
+      "n": 21,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "сторона ПИСАТЕЛЯ перестаёт проверяться",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.01s"
+    },
+    {
+      "n": 22,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "«НЕ ИЗМЕРЕНО» о живых дверях идёт дальше как измеренное",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.06s"
+    },
+    {
+      "n": 24,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "проба ОДНОГО артефакта зеленеет на ЧЛЕНЕ класса",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 0.97s"
+    },
+    {
+      "n": 25,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "артефакт ВНЕ поверхности выдаётся за измеренный",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 0.97s"
+    },
+    {
+      "n": 26,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "проба без аргумента отвечает о КЛАССЕ вместо находки",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.04s"
+    },
+    {
+      "n": 27,
+      "file": "spa_core/monitoring/card_acceptance.py",
+      "what": "отсутствие меры у ОДНОГО артефакта выдаётся за неизвестность",
+      "applied": true,
+      "verdict": "убита",
+      "summary": "1 failed, 39 passed in 1.01s"
+    }
+  ]
+}

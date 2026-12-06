@@ -2,9 +2,13 @@
 trackerStatus:
   type: inbox
 title: Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима
-status: new
+status: done
 created: 2026-12-05
 twin_key: "sha256:1e93a8ebcbc74782e8efd92294b560c8c33c5786c3388e3e265d98101d930a55"
+acceptance_probe: label_behaviour_class_population_is_measured
+status_trail:
+  - "2026-12-06T02:35:27.176054+00:00 new -> in-progress · queue.set_status · cycle-18448"
+  - "2026-12-06T03:17:50.277237+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1355 (ADR-1196)/evidence:проба label_behaviour_class_population_is_measured = satisfied: население класса ИЗМЕРЕНО вилкой 1…1 при охвате 764 артефакта / 33 с ярлыком / 166 модулей money-path; обе известные двери (ADR-1194, AD · cycle-18448"
 ---
 
 ## Что это

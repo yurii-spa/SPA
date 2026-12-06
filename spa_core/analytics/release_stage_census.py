@@ -378,11 +378,27 @@ def _is_owner_vocabulary(value: Any) -> bool:
     return bool(OWNER_STAGE_VALUE_RE.match(s)) or s.lower() in OWNER_STAGE_NAMES_LOWER
 
 
-def measure_declaration(data_dir: str, skip: Tuple[str, ...] = (os.path.basename(REPORT_REL),)) -> Dict[str, Any]:
-    """Несёт ли хоть один артефакт `data/*.json` стадию словарём владельца."""
+def declaration_fields(data_dir: str,
+                       skip: Tuple[str, ...] = (os.path.basename(REPORT_REL),)) -> Dict[str, Any]:
+    """ЕДИНСТВЕННАЯ дверь к полям режима артефактов ``data/*.json``.
+
+    Вынесена из :func:`measure_declaration` циклом #1355 (ADR-1196), и вынесена
+    ИМЕННО как дверь, а не как удобство: население класса «ярлык артефакта спорит
+    с тем, что артефакт ДЕЛАЕТ» (`spa_core.analytics.label_behaviour_census`)
+    обязано стоять на ТОЙ ЖЕ поверхности, которую печатает ось C этого прибора.
+    Вторая копия обхода разошлась бы молча — и тогда перепись населения отвечала
+    бы о поверхности, которой ось C не видела, а ось C — о поверхности, которой не
+    видела перепись.
+
+    Три исхода различимы (инв. #17): поля СНЯТЫ · каталога нет · ни одного
+    ``*.json``. Нечитаемый и слишком большой файл — НЕ ноль: они перечисляются
+    поимённо (`files_unread` / `files_too_big`), потому что «не прочитали» и
+    «ярлыка нет» — разные ответы.
+    """
     d = Path(data_dir)
     if not d.is_dir():
-        return {"kind": UNMEASURED, "reason": f"каталога {data_dir} нет", "files": None}
+        return {"kind": UNMEASURED, "reason": f"каталога {data_dir} нет", "files": None,
+                "fields": None, "files_unread": [], "files_too_big": [], "release_named_files": []}
     files = sorted(p for p in d.glob("*.json") if p.name not in skip)
     fields: List[Dict[str, Any]] = []
     unread: List[str] = []
@@ -407,12 +423,29 @@ def measure_declaration(data_dir: str, skip: Tuple[str, ...] = (os.path.basename
         for key, val in found:
             fields.append({"file": p.name, "key": key, "value": val, "owner_vocabulary": _is_owner_vocabulary(val)})
     if not files:
-        return {"kind": UNMEASURED, "reason": f"в {data_dir} нет ни одного *.json", "files": 0}
+        return {"kind": UNMEASURED, "reason": f"в {data_dir} нет ни одного *.json", "files": 0,
+                "fields": None, "files_unread": unread, "files_too_big": too_big,
+                "release_named_files": release_named}
+    return {"kind": "measured", "files": len(files), "fields": fields,
+            "files_unread": unread, "files_too_big": too_big,
+            "release_named_files": release_named}
+
+
+def measure_declaration(data_dir: str, skip: Tuple[str, ...] = (os.path.basename(REPORT_REL),)) -> Dict[str, Any]:
+    """Несёт ли хоть один артефакт `data/*.json` стадию словарём владельца."""
+    scan = declaration_fields(data_dir, skip)
+    if scan["kind"] == UNMEASURED:
+        return {"kind": UNMEASURED, "reason": scan["reason"], "files": scan["files"]}
+    fields = scan["fields"]
+    files = scan["files"]
+    unread = scan["files_unread"]
+    too_big = scan["files_too_big"]
+    release_named = scan["release_named_files"]
     declaring = [f for f in fields if f["owner_vocabulary"]]
     vocab = sorted({str(f["value"]) for f in fields}, key=str.lower)
     return {
         "kind": "declared" if declaring else "not_declared",
-        "files": len(files), "files_unread": unread, "files_too_big": too_big,
+        "files": files, "files_unread": unread, "files_too_big": too_big,
         "fields": len(fields), "fields_by_vocabulary": {v: sum(1 for f in fields if str(f["value"]) == v) for v in vocab},
         "vocabularies": vocab, "declaring": declaring,
         "release_named_files": release_named,

@@ -29061,7 +29061,320 @@ def _probe_portal_mode_is_declared_not_guessed(
                        "в три исхода")
 
 
+# ── ADR-1196: население класса «ярлык артефакта спорит с тем, что он ДЕЛАЕТ» ──
+
+#: Сцены оси ЯРЛЫКА. Левая половина — то, что подстрочная мерка приняла бы за
+#: заявление «ничего не двигал» и ошиблась бы (отрицание · склейка · чужой ключ);
+#: правая — обратная половина, без которой проба зеленела бы от двери, оглохшей
+#: ко всему. Пара «ключ ↔ значение» неразделима: `read_only_simulation` под ключом
+#: `execution_mode` отвечает о КАНАЛЕ исполнения системы, а не о силе вердикта
+#: записи, и спутать это значило бы объявить членом класса каждый честный артефакт
+#: бумажного трека (замер 2026-12-06: так ошиблась ПЕРВАЯ редакция прибора —
+#: 4 находки из 5 были дефектом МЕРЫ, и все четыре в сторону НАХОДКИ).
+_LABEL_SCENES_NOT_A_CLAIM: tuple = (
+    ("mode", "not_advisory"), ("mode", "non_shadow"), ("mode", "shadow_of_doubt"),
+    ("execution_mode", "read_only_simulation"), ("capital.mode", "shadow"),
+    ("mode", "paper"),
+)
+_LABEL_SCENES_IS_A_CLAIM: tuple = (
+    ("mode", "SHADOW"), ("mode", "ADVISORY"), ("mode", "advisory"),
+    ("mode", "dry_run_analytical"), ("posture", "advisory_only"),
+)
+
+_SCENE_READER = """from spa_core.utils.atomic import atomic_save
+
+
+VERDICT_FILE = "scene_verdict.json"
+
+
+def _read_json(base, name):
+    import json
+    import os
+    with open(os.path.join(base, name), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def decide(base):
+    verdict = _read_json(base, VERDICT_FILE)
+    return verdict.get("decision")
+"""
+
+_SCENE_WRITER_ONLY = """from spa_core.utils.atomic import atomic_save
+
+
+VERDICT_FILE = "scene_verdict.json"
+PRODUCES = ("data/scene_verdict.json",)
+
+
+def publish(base, doc):
+    atomic_save(doc, base + "/" + VERDICT_FILE)
+"""
+
+
+def _label_behaviour_scene(tmp: str, body: str) -> str:
+    """Одноразовое дерево: money-path из ОДНОГО модуля + каталог данных с ярлыком."""
+    root = os.path.join(tmp, "tree")
+    mp = os.path.join(root, "spa_core", "paper_trading")
+    os.makedirs(mp)
+    with open(os.path.join(mp, "scene_decider.py"), "w", encoding="utf-8") as fh:
+        fh.write(body)
+    data = os.path.join(root, "data")
+    os.makedirs(data)
+    with open(os.path.join(data, "scene_verdict.json"), "w", encoding="utf-8") as fh:
+        json.dump({"generated_at": "2026-12-06T00:00:00+00:00", "mode": "SHADOW",
+                   "decision": "ACT"}, fh)
+    return root
+
+
+def _probe_label_behaviour_class_population_is_measured(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """Карточка `inbox-izmerit-naselenie-klassa-yarlyk-artefakt`, ADR-1196: население
+    класса «ярлык артефакта спорит с тем, что артефакт ДЕЛАЕТ» обязано быть ИЗМЕРЕНО
+    прибором — вилкой, с названным охватом, и обе известные двери класса (ADR-1194,
+    ADR-1195) обязаны быть прибору ВИДНЫ.
+
+    Меряется ИСХОДОМ на НАСТОЯЩЕМ приборе, а не структурой: проба строит одноразовые
+    деревья и спрашивает, ЧТО прибор о них скажет.
+
+    **Поправка к прозе карточки, и она ИЗМЕРЕНА.** Карточка просит, чтобы известные
+    двери лежали «внутри ПРЕДМЕТА». Предмет — величина НЕМОНОТОННАЯ: починка двери
+    ВЫВОДИТ её из предмета, и такой порог краснел бы на ВЕРНОМ состоянии (замер
+    2026-12-06: `allocation_rationale_balanced.json` — артефакт двери ADR-1195 —
+    несёт сегодня честный `mode='paper'` и членом класса больше НЕ является).
+    Поэтому спрашивается ВИДИМОСТЬ двери на поверхности прибора, а вердикт по ней
+    ПЕЧАТАЕТСЯ как замер.
+
+    Пять звеньев, и проба падает на КАЖДОМ порванном с названным звеном:
+
+    * ярлык судится ОБЪЯВЛЕННЫМ словарём и РОЛЬЮ КЛЮЧА, а не подстрокой — отрицание,
+      склейка и чужой ключ заявлением «ничего не двигал» НЕ являются;
+    * обратная половина: заявления, которые писатели ДЕЙСТВИТЕЛЬНО пишут, читаются;
+    * поведение РАЗЛИЧАЕТ: один и тот же артефакт в дереве, где money-path его ЧИТАЕТ,
+      — член; в дереве, где его только ПИШУТ, — не член;
+    * ответ есть ВИЛКА с НАЗВАННЫМ охватом, а не скаляр;
+    * обе известные двери ВИДНЫ прибору на РЕАЛЬНОМ дереве и РЕАЛЬНЫХ данных.
+
+    Исходы: прибора нет вовсе ⇒ `not_satisfied` (население не мерит НИЧЕГО — это
+    определённое «нет», а не неизвестность); прибор есть и не ввозится либо сцена не
+    строится ⇒ `unmeasured` с причиной; звено порвано ⇒ `not_satisfied`; все пять ⇒
+    `satisfied`.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    try:
+        from spa_core.analytics import label_behaviour_census as lbc
+    except ImportError as exc:
+        # И `ModuleNotFoundError`, и «cannot import name …» — одно и то же состояние
+        # мира: меры в дереве НЕТ. Ловить только первое значило бы отвечать
+        # «НЕ ИЗМЕРЕНО» о дереве, где прибора заведомо нет.
+        if "label_behaviour_census" in str(exc):
+            return NOT_SATISFIED, (
+                "прибора `spa_core.analytics.label_behaviour_census` в дереве НЕТ — "
+                "население класса «ярлык спорит с поведением» не мерит ничем ни одна "
+                "дверь, и это определённое «нет», а не неизвестность")
+        return UNMEASURED, f"прибор не ввезён: {exc} — НЕ ИЗМЕРЕНО"
+    except Exception as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор не ввезён: {type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО"
+
+    for need in ("classify_label", "run", "KNOWN_DOORS", "Refused"):
+        if not hasattr(lbc, need):
+            return UNMEASURED, (f"у прибора нет двери {need} — мерить нечем, "
+                                "НЕ ИЗМЕРЕНО")
+
+    # ── звено 1: подстрока и чужой ключ заявлением НЕ являются ────────────────
+    wrong = []
+    for key, value in _LABEL_SCENES_NOT_A_CLAIM:
+        try:
+            kind, _why = lbc.classify_label(value, key)
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, f"дверь ярлыка отказала на {key}={value!r}: {exc}"
+        if kind == "claims_not_deciding":
+            wrong.append(f"{key}={value!r} -> {kind}")
+    if wrong:
+        return NOT_SATISFIED, ("звено «ярлык судится объявленным словарём и ролью "
+                               "КЛЮЧА» порвано: прибор принял за заявление «ничего не "
+                               f"двигал» — {', '.join(wrong)}")
+
+    # ── звено 2: обратная половина — настоящие заявления читаются ─────────────
+    deaf = []
+    for key, value in _LABEL_SCENES_IS_A_CLAIM:
+        kind, _why = lbc.classify_label(value, key)
+        if kind != "claims_not_deciding":
+            deaf.append(f"{key}={value!r} -> {kind}")
+    if deaf:
+        return NOT_SATISFIED, ("звено «настоящее заявление читается» порвано: дверь "
+                               "перестала понимать слова самих писателей — "
+                               f"{', '.join(deaf)}")
+
+    # ── звено 3: поведение РАЗЛИЧАЕТ читателя от писателя ─────────────────────
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            reads_root = _label_behaviour_scene(tmp, _SCENE_READER)
+            doc_reads = lbc.run(root=reads_root,
+                                data_dir=os.path.join(reads_root, "data"),
+                                lineage_candidates=(reads_root,),
+                                known_doors=())
+    except getattr(lbc, "Refused") as exc:
+        return NOT_SATISFIED, (f"прибор ОТКАЗАЛ на сцене читателя: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена читателя не построена: {type(exc).__name__}: {exc} "
+                            "— НЕ ИЗМЕРЕНО")
+    if "scene_verdict.json" not in doc_reads.get("members", []):
+        return NOT_SATISFIED, (
+            "звено «поведение различает» порвано со стороны ЧИТАТЕЛЯ: артефакт "
+            "подписан SHADOW, money-path читает его дверью чтения и потребляет "
+            "прочитанное, а прибор членом класса его не назвал — "
+            f"предмет {doc_reads.get('population')}, строки "
+            f"{[(r['artifact'], r['label_kind'], r['behaviour_kind']) for r in doc_reads.get('rows', [])]}")
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_root = _label_behaviour_scene(tmp, _SCENE_WRITER_ONLY)
+            doc_writes = lbc.run(root=write_root,
+                                 data_dir=os.path.join(write_root, "data"),
+                                 lineage_candidates=(write_root,),
+                                 known_doors=())
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена писателя не построена: {type(exc).__name__}: {exc} "
+                            "— НЕ ИЗМЕРЕНО")
+    if "scene_verdict.json" in doc_writes.get("members", []):
+        return NOT_SATISFIED, (
+            "звено «поведение различает» порвано со стороны ПИСАТЕЛЯ: money-path "
+            "артефакт только ПИШЕТ и объявляет в манифесте производимого, а прибор "
+            "назвал его членом класса — «называет» выдано за «читает», и население "
+            "завышено в сторону находки")
+
+    # ── звено 4: ответ есть ВИЛКА с НАЗВАННЫМ охватом ────────────────────────
+    pop = doc_reads.get("population")
+    cov = doc_reads.get("coverage") or {}
+    if not isinstance(pop, dict) or "lower" not in pop or "upper" not in pop:
+        return NOT_SATISFIED, ("звено «ответ есть вилка» порвано: прибор отдал "
+                               f"{pop!r} вместо нижней и верхней границы — одно число "
+                               "выдало бы неизвестное за ноль")
+    for field in ("surface", "money_path", "data_dir", "repo_root"):
+        if not cov.get(field):
+            return NOT_SATISFIED, ("звено «охват НАЗВАН» порвано: в отчёте нет "
+                                   f"coverage.{field} — «предмет N» без охвата есть "
+                                   "утверждение о поверхности, которой читатель не "
+                                   "видел")
+
+    # ── звено 5: обе известные двери ВИДНЫ на РЕАЛЬНОМ дереве ────────────────
+    root = repo_root or getattr(lbc, "REPO_ROOT")
+    data = data_dir or os.path.join(root, "data")
+    try:
+        live = lbc.run(root=root, data_dir=data)
+    except getattr(lbc, "Refused") as exc:
+        return NOT_SATISFIED, (
+            "звено «известные двери видны» порвано — прибор САМ отказал на живом "
+            f"дереве: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"живой замер не снят ({root} / {data}): "
+                            f"{type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО")
+    if live.get("known_doors_unmeasured"):
+        return UNMEASURED, (
+            "вопрос о видимости известных дверей НЕ ИЗМЕРЕН: "
+            + " · ".join(live["known_doors_unmeasured"])
+            + f" — замер шёл по каталогу {data}; живой `data/` передаётся входом "
+              "`--data-dir`, и «не тот каталог» не есть «критерий не выполнен»")
+    if live.get("known_doors_asked") != live.get("known_doors_declared"):
+        return NOT_SATISFIED, (
+            "звено «известные двери видны» порвано у СЕБЯ: живой замер задал вопрос "
+            f"про {live.get('known_doors_asked')} двер(ь/и) из "
+            f"{live.get('known_doors_declared')} объявленных — «вопрос не задан» "
+            "нельзя выдавать за «двери на месте»")
+    seen = {d.get("artifact"): d for d in live.get("known_doors", [])}
+    missing = [f"{d['adr']}/{d['artifact']}" for d in lbc.KNOWN_DOORS
+               if d["artifact"] not in seen or not seen[d["artifact"]].get("verdict")]
+    if missing:
+        return NOT_SATISFIED, ("звено «известные двери видны» порвано: прибор не "
+                               f"напечатал вердикта по {', '.join(missing)}")
+    verdicts = " · ".join(f"{d['adr']}/{d['artifact']}: "
+                          f"{'ЧЛЕН' if seen[d['artifact']]['is_member'] else 'не член'}"
+                          for d in lbc.KNOWN_DOORS)
+    return SATISFIED, (
+        f"население класса ИЗМЕРЕНО вилкой {pop['lower']}…{pop['upper']} на сцене и "
+        f"{live['population']['lower']}…{live['population']['upper']} на живом дереве "
+        f"({live['counts']['artifacts_with_a_label']} артефакт(ов) с ярлыком из "
+        f"{live['coverage']['artifacts_scanned']}, money-path "
+        f"{live['coverage']['money_path_modules']} модул(ь/я/ей)); ярлык судится "
+        f"объявленным словарём и ролью ключа, поведение различает читателя от "
+        f"писателя, обе известные двери ВИДНЫ — {verdicts}")
+
+
+def _probe_artifact_label_matches_its_behaviour(
+        arg: str | None, *, repo_root: str | None = None,
+        data_dir: str | None = None) -> tuple[str, str]:
+    """ОДИН названный артефакт: его ярлык НЕ спорит с тем, что артефакт делает.
+
+    Аргумент — имя артефакта `data/` (точку в `.json` разрешает `_ARG_RE`; без
+    расширения оно дописывается). Карточка-находка закрывается ТОЛЬКО этой пробой:
+    общая перепись населения (`label_behaviour_class_population_is_measured`) отвечает
+    о КЛАССЕ, а находка — о КОНКРЕТНОМ файле, и подменять одно другим значило бы
+    закрывать карточку чужим вердиктом.
+
+    Критерий исполнен ДВУМЯ РАЗНЫМИ способами, и оба честны (дословно «как понять, что
+    готово» карточки `inbox-tretya-dver-klassa-yarlyk-sporit-s-poved`):
+
+    * ярлык больше не заявляет «ничего не двигал» (запись переподписана), ЛИБО
+    * ось ПОВЕДЕНИЯ показывает, что вердикт до решения money-path не доезжает, и тогда
+      член снимается с НАЗВАННОЙ причиной, а не правкой ярлыка.
+
+    Три исхода: прибора нет ⇒ `not_satisfied`; артефакта нет на поверхности прибора или
+    прибор отказал ⇒ `unmeasured` с причиной (ответ о КАТАЛОГЕ, а не о мире); артефакт
+    на поверхности ЕСТЬ и назван ЧЛЕНОМ ⇒ `not_satisfied`.
+    """
+    if not arg:
+        return UNMEASURED, ("пробе нужен аргумент — имя артефакта `data/`, о котором "
+                            "спрашивает карточка; без него она отвечала бы о классе, "
+                            "а не о находке")
+    name = arg if arg.endswith(".json") else f"{arg}.json"
+    try:
+        from spa_core.analytics import label_behaviour_census as lbc
+    except ImportError as exc:
+        if "label_behaviour_census" in str(exc):
+            return NOT_SATISFIED, (
+                "прибора `spa_core.analytics.label_behaviour_census` в дереве НЕТ — "
+                "спор ярлыка с поведением не мерит ничем ни одна дверь")
+        return UNMEASURED, f"прибор не ввезён: {exc} — НЕ ИЗМЕРЕНО"
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор не ввезён: {type(exc).__name__}: {exc} — НЕ ИЗМЕРЕНО"
+    root = repo_root or getattr(lbc, "REPO_ROOT")
+    data = data_dir or os.path.join(root, "data")
+    try:
+        doc = lbc.run(root=root, data_dir=data)
+    except getattr(lbc, "Refused") as exc:
+        return UNMEASURED, f"прибор ОТКАЗАЛ: {exc} — НЕ ИЗМЕРЕНО"
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"замер не снят ({root} / {data}): {type(exc).__name__}: "
+                            f"{exc} — НЕ ИЗМЕРЕНО")
+    row = next((r for r in doc.get("rows", []) if r.get("artifact") == name), None)
+    if row is None:
+        return UNMEASURED, (f"артефакта {name!r} на поверхности прибора нет (каталог "
+                            f"{data}, артефактов с ярлыком "
+                            f"{doc['counts']['artifacts_with_a_label']} из "
+                            f"{doc['coverage']['artifacts_scanned']}) — это ответ о "
+                            "КАТАЛОГЕ, а не о мире: НЕ ИЗМЕРЕНО")
+    if name in doc.get("members", []):
+        return NOT_SATISFIED, (f"{name}: ярлык СПОРИТ с поведением — "
+                               f"{row['label_evidence']}; {row['behaviour_reason']}; "
+                               f"причина {row['cause_kind']} — {row['cause_reason']}")
+    if row["label_kind"] != "claims_not_deciding":
+        return SATISFIED, (f"{name}: ярлык больше не заявляет «ничего не двигал» — "
+                           f"{row['label_evidence']}")
+    return SATISFIED, (f"{name}: член СНЯТ по оси ПОВЕДЕНИЯ с названной причиной — "
+                       f"ярлык {row['label_kind']} ({row['label_evidence']}), но "
+                       f"поведение {row['behaviour_kind']}: {row['behaviour_reason']}; "
+                       f"читателей money-path {len(row['readers'])}, "
+                       f"писателей {len(row['writers'])}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "label_behaviour_class_population_is_measured":
+        _probe_label_behaviour_class_population_is_measured,
+    "artifact_label_matches_its_behaviour":
+        _probe_artifact_label_matches_its_behaviour,
     "portal_mode_is_declared_not_guessed":
         _probe_portal_mode_is_declared_not_guessed,
     "collision_guard_names_pytest_by_token":

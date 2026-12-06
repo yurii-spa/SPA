@@ -324,6 +324,7 @@
 | ADR-1193 | ADR-1193 — счёт headless-сессий спрашивает ПРИНАДЛЕЖНОСТЬ, а не упоминание: последняя дверь класса ADR-1188 закрыта (1 → 0 членов, вилка 0…0) | Accepted | [ADR-1193](ADR-1193-headless-session-count-asks-ownership-not-mention.md) |
 | ADR-1194 | ADR-1194 — Запись ВЗВЕДЁННОЙ книги перестаёт подписываться тенью, и взвод становится ПОЛЕМ | Accepted | [ADR-1194](ADR-1194-armed-book-record-must-not-be-signed-shadow.md) |
 | ADR-1195 | ADR-1195 — Портал владельца берёт режим ИЗ ОБЪЯВЛЕНИЯ, а не угадывает по подстроке; взвод книги становится ВТОРЫМ вопросом | Accepted | [ADR-1195](ADR-1195-portal-mode-is-declared-not-guessed.md) |
+| ADR-1196 | ADR-1196 — Население класса «ярлык артефакта спорит с тем, что артефакт ДЕЛАЕТ» ИЗМЕРЕНО: предмет 1…1, и третья «дверь» ОПРОВЕРГНУТА заме́ром | Accepted | [ADR-1196](ADR-1196-artifact-label-class-population-is-measured.md) |
 
 ## Соглашения
 
