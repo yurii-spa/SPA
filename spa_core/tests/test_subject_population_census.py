@@ -443,5 +443,173 @@ class WiredAtBirth(unittest.TestCase):
         self.assertIn("data/subject_population_census.json", paths)
 
 
+class TheRecallRoadIsNotGatedByASuffixWhitelist(unittest.TestCase):
+    """ADR-1203. Дорога B объявлена ПОЛНОТНОЙ, то есть НАДмножеством A.
+
+    До 06.12 её отбор файлов требовал, помимо зова чтения, упоминания
+    расширения из белого списка `_SOURCE_SUFFIXES`. Дорога A суффиксов не
+    знает ВОВСЕ — она судит по пометке чтения, — поэтому лишнее условие у B
+    ломало `A ⊆ B` ПО ПОСТРОЕНИЮ, и ошибалось оно только в сторону «чисто».
+    Класс сработал ТРИЖДЫ: `.astro` (15.09, ADR-395), затем `.css`/`.js`
+    (06.12, `test_mission_ui_design_v3.py:21` — красный тест на чистом
+    `origin/main`, замер `a_not_in_b = 1`).
+
+    Расширение сцены ниже — ВЫДУМАННОЕ (`.zzz`). Это не стиль, а срок службы
+    контроля: любое настоящее расширение однажды допишут в список, и тест
+    позеленеет, ничего не измерив. Выдуманного в белом списке быть не может
+    никогда, поэтому контроль краснеет в тот же миг, когда условие вернут.
+    """
+
+    #: Расширения, которого НЕТ и не может быть ни в одном белом списке.
+    INVENTED = ".zzz"
+
+    @staticmethod
+    def _scene(root: Path, body: str, neighbour: str, text: str = "a = 1\n") -> None:
+        (root / "spa_core" / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "spa_core" / neighbour).write_text(text, encoding="utf-8")
+        (root / "spa_core" / "tests" / "test_scene.py").write_text(
+            body, encoding="utf-8")
+
+    def _roads(self, root: Path) -> tuple:
+        a, _ = C.forward_sites(root)
+        b = C.call_form_sites(root)
+        return ({(s["file"], s["line"]) for s in a},
+                {(s["file"], s["line"]) for s in b})
+
+    def test_a_site_reading_an_unlisted_suffix_is_in_the_recall_road(self) -> None:
+        """Положительный контроль: авария 06.12, проигранная заново.
+
+        Красный до ADR-1203 — ровно потому, что `.zzz` не в белом списке.
+        """
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            self._scene(root, (
+                "import re\n"
+                "from pathlib import Path\n"
+                f"SRC = (Path(__file__).resolve().parents[1] / 'n{self.INVENTED}')"
+                ".read_text(encoding='utf-8')\n"
+                "def test_a():\n"
+                "    names = re.findall(r'(\\\\w+) = ', SRC)\n"
+                "    assert names\n"
+            ), f"n{self.INVENTED}")
+            a_keys, b_keys = self._roads(root)
+        self.assertEqual(
+            set(), a_keys - b_keys,
+            "дорога A нашла сайт вне дороги B — отбор файлов у B снова УЖЕ, "
+            "чем у A (белый список расширений вернулся?)")
+        self.assertTrue(a_keys, "сцена не произвела сайта — предпосылка не обеспечена")
+
+    def test_the_read_door_still_stands(self) -> None:
+        """Обратная сторона. Без неё критерий выполнила бы дорога B, берущая ВСЁ.
+
+        Снятие белого списка не означает снятия ЕДИНСТВЕННОГО условия: файл,
+        не читающий ничего, стогом соседа располагать не может, и его зов
+        `findall` на литерале в полнотную дорогу не входит.
+        """
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "spa_core" / "tests").mkdir(parents=True)
+            (root / "spa_core" / "tests" / "test_scene.py").write_text(
+                "import re\n"
+                "def test_a():\n"
+                "    assert re.findall(r'(\\\\w+)', 'a b c')\n",
+                encoding="utf-8")
+            _, b_keys = self._roads(root)
+        self.assertEqual(set(), b_keys,
+                         "дорога B взяла файл, который не читает НИЧЕГО — "
+                         "дверь чтения снята, и полнотная дорога стала «всё»")
+
+    def test_the_declared_data_boundary_moved_into_a_NAMED_reason(self) -> None:
+        """Граница не потеряна, у неё сменилось место — и это проверяемо.
+
+        `.json` намеренно не считался исходником соседа («артефакт — данные, а
+        вопрос о ТЕКСТЕ кода»). Пока граница стояла в ОТБОРЕ ФАЙЛОВ, она
+        молча вычитала файлы из знаменателя; теперь такой зов в дорогу B
+        ВХОДИТ и получает НАЗВАННУЮ причину остатка. Разница между «спрятали»
+        и «назвали» — инв. #17, и без этой проверки снятие гейта выглядело бы
+        как утрата объявленной границы.
+        """
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            self._scene(root, (
+                "import re\n"
+                "from pathlib import Path\n"
+                "DATA = (Path(__file__).resolve().parents[1] / 'd.json')"
+                ".read_text(encoding='utf-8')\n"
+                "def test_a():\n"
+                "    assert re.findall(r'(\\\\w+)', 'literal haystack')\n"
+            ), "d.json", text='{"k": 1}\n')
+            a_keys, b_keys = self._roads(root)
+            residue = [s for s in C.call_form_sites(root)
+                       if (s["file"], s["line"]) not in a_keys]
+            reasons = [C._residue_reason(root, s) for s in residue]
+        self.assertTrue(b_keys, "зов не попал в дорогу B — граница снова ГЕЙТ, а не причина")
+        self.assertEqual(set(), a_keys, "сцена не должна была дать сайта дороге A")
+        self.assertTrue(reasons and all(reasons),
+                        f"остаток дороги B без НАЗВАННОЙ причины: {residue}")
+
+    def test_the_file_gate_of_road_B_asks_no_more_than_road_A(self) -> None:
+        """Структурное утверждение, а не поведенческое: условий РОВНО одно.
+
+        Поведенческие контроли выше ловят каждое ИЗВЕСТНОЕ сужение. Это —
+        ловит НЕИЗВЕСТНОЕ: любое второе условие в отборе файлов дороги B
+        (белый список, каталог, имя, размер) есть условие, которого нет у
+        дороги A, то есть `A ⊆ B` перестаёт держаться по построению.
+        Спрашивается AST самой двери, а не её текст: подстрока не знает, что
+        стои́т за ней (урок `test_the_office_step_declares_its_schema`).
+        """
+        src = Path(str(C.__file__)).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        fn = next(n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef) and n.name == "call_form_sites")
+        # `continue`-охранники в теле обхода файлов — это и есть условия отбора.
+        guards = [n for n in ast.walk(fn)
+                  if isinstance(n, ast.If)
+                  and any(isinstance(b, ast.Continue) for b in n.body)]
+        tests = [ast.unparse(g.test) for g in guards]
+        self.assertEqual(
+            2, len(tests),
+            "у отбора файлов дороги B не ДВА охранника, а "
+            f"{len(tests)}: {tests}. Их ровно два — «файл не прочитан» и "
+            "«файл ничего не читает»; третий означает условие, которого нет у "
+            "дороги A, и `A ⊆ B` больше не держится по построению (ADR-1203)")
+
+        # Имя `_SOURCE_SUFFIXES` спрашивается у ПРИВЯЗКИ, а не у текста: первая
+        # редакция этой проверки звала `assertNotIn` по всему исходнику и
+        # покраснела на СВОЁМ ЖЕ комментарии, объясняющем снятие списка. Это
+        # дословно урок соседней проверки про схему шага 0-офис — подстрока не
+        # знает, что стои́т за ней, — и он сработал внутри собственной приёмки.
+        bound = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+        self.assertNotIn(
+            "_SOURCE_SUFFIXES", bound,
+            "белый список расширений вернулся ПРИВЯЗКОЙ — это ровно тот класс, "
+            "который ADR-1203 закрыл (ошибка в сторону СУЖЕНИЯ)")
+
+        # Список под ДРУГИМ именем проверкой выше не ловится, поэтому у дороги
+        # спрашивается ещё и то, НА ЧТО она смотрит: перечень МОДУЛЬНЫХ
+        # величин, которыми она пользуется, замкнут. Их ровно две, и роли
+        # разные: `_SOURCE_READS` — дверь чтения, ТА ЖЕ, что у дороги A
+        # (`_is_source_read`), и именно она держит `A ⊆ B`; `_CALL_FORM` —
+        # форма зова в СТРОКЕ, то есть не отбор файлов вовсе. Третья
+        # модульная величина и есть второе условие — хоть белым списком, хоть
+        # под любым новым именем.
+        #
+        # Перечень берётся из `tree.body`, а не обходом всего дерева: обход
+        # собрал бы и привязки внутри ЧУЖИХ функций, и в перечень попали бы
+        # локальные `src`/`reads`/`out` — мерка ответила бы о СЕБЕ, а не о
+        # модуле (первая редакция так и сделала).
+        module_consts = {t.id for n in tree.body if isinstance(n, ast.Assign)
+                         for t in n.targets if isinstance(t, ast.Name)}
+        used = {n.id for n in ast.walk(fn)
+                if isinstance(n, ast.Name)} & module_consts
+        self.assertEqual(
+            {"_SOURCE_READS", "_CALL_FORM"}, used,
+            f"дорога B пользуется модульными величинами {sorted(used)}; их "
+            "обязано быть РОВНО две — дверь чтения (та же, что у дороги A) и "
+            "форма зова в строке. Любая третья есть второе условие отбора, то "
+            "есть сужение полнотной дороги под новым именем (ADR-1203)")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

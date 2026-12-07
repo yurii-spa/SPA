@@ -30471,7 +30471,145 @@ def _probe_shared_read_lever_reaches_a_live_reader(
         f"он НЕ дописан")
 
 
+def _probe_recall_road_is_not_gated_by_a_suffix_whitelist(
+        arg: str | None) -> tuple[str, str]:
+    """Критерий: ПОЛНОТНАЯ дорога переписи сайтов не сужается белым списком
+    расширений (ADR-1203, карточка
+    `inbox-doroga-polnoty-perepisi-saitov-suzilas-b`).
+
+    `subject_population_census` мерит население ДВУМЯ дорогами: точной (A, по
+    AST, судит по пометке чтения и суффиксов не знает ВОВСЕ) и полнотной (B, по
+    форме зова). Приёмка стои́т на `A ⊆ B`. До 06.12 отбор файлов у B требовал,
+    помимо зова чтения, упоминания расширения из белого списка — условия,
+    которого у A нет, — и ломал подмножество ПО ПОСТРОЕНИЮ. Класс сработал
+    ТРИЖДЫ: `.astro` (ADR-395), затем `.css`/`.js` (красный тест на чистом
+    `origin/main`, `a_not_in_b = 1`). Белый список у РЕКОЛЛ-дороги умеет
+    ошибаться только в сторону СУЖЕНИЯ, то есть в опасную: знаменатель молча
+    занижается.
+
+    Проба мерит ИСХОД живого прибора на ОДНОРАЗОВЫХ сценах, и у неё ТРИ замера
+    с контролем в обе стороны:
+
+    1. **положительный контроль, проигрывающий аварию 06.12.** Сцена читает
+       соседа ВЫДУМАННОГО расширения (`.zzz`) — такого в белом списке быть не
+       может никогда, поэтому контроль не стареет, в отличие от любого
+       настоящего расширения, которое однажды допишут. Дорога A сайт находит;
+       дорога B обязана найти его ТОЖЕ (`A \\ B` пусто);
+    2. **обратная сторона** — файл, не читающий НИЧЕГО, в дорогу B не входит.
+       Без неё критерий выполнила бы дорога B, берущая всё: снятие белого
+       списка не есть снятие единственного законного условия;
+    3. **объявленная граница данных НЕ потеряна, а НАЗВАНА.** `.json`
+       намеренно не считается исходником соседа; пока граница стояла в отборе
+       файлов, она молча вычитала файлы из знаменателя. Теперь такой зов в B
+       ВХОДИТ и получает НАЗВАННУЮ причину остатка — разница между «спрятали»
+       и «назвали» (инв. #17). Остаток без причины есть «не измерено»,
+       выданное за «чисто».
+
+    Подстрокой проба НЕ проходит (ADR-333): все три ответа спрашиваются у
+    НАСТОЯЩИХ `forward_sites` / `call_form_sites` / `_residue_reason` на
+    настоящем одноразовом дереве, а не у текста прибора.
+
+    Третий исход СВОЙ: прибор не ввозится или не несёт одной из трёх дверей ⇒
+    `UNMEASURED` с названной причиной, а не «не выполнено».
+    """
+    import tempfile as _tf
+    from pathlib import Path as _Path
+
+    try:
+        from spa_core.monitoring import subject_population_census as _C
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор переписи не ввозится: {type(exc).__name__}: {exc}"
+
+    missing = [n for n in ("forward_sites", "call_form_sites", "_residue_reason")
+               if not hasattr(_C, n)]
+    if missing:
+        return UNMEASURED, (
+            f"прибор не несёт двер(и/ей) {', '.join(missing)} — спросить исход нечем")
+
+    def _roads(root: _Path):
+        a, _ = _C.forward_sites(root)
+        b = _C.call_form_sites(root)
+        return ({(s["file"], s["line"]) for s in a},
+                {(s["file"], s["line"]) for s in b}, b)
+
+    def _scene(root: _Path, body: str, neighbour: str, text: str) -> None:
+        (root / "spa_core" / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "spa_core" / neighbour).write_text(text, encoding="utf-8")
+        (root / "spa_core" / "tests" / "test_scene.py").write_text(body, encoding="utf-8")
+
+    # ── 1. выдуманное расширение: A ⊆ B обязано держаться ──
+    with _tf.TemporaryDirectory() as td:
+        root = _Path(td)
+        _scene(root, (
+            "import re\n"
+            "from pathlib import Path\n"
+            "SRC = (Path(__file__).resolve().parents[1] / 'n.zzz')"
+            ".read_text(encoding='utf-8')\n"
+            "def test_a():\n"
+            "    assert re.findall(r'(\\w+) = ', SRC)\n"
+        ), "n.zzz", "a = 1\n")
+        a_keys, b_keys, _ = _roads(root)
+    if not a_keys:
+        return UNMEASURED, (
+            "сцена не произвела сайта дороге A — предпосылка не обеспечена, "
+            "и судить о подмножестве нечем")
+    narrowed = sorted(f"{f}:{l}" for f, l in (a_keys - b_keys))
+    if narrowed:
+        return NOT_SATISFIED, (
+            f"полнотная дорога УЖЕ точной на выдуманном расширении `.zzz`: {narrowed} "
+            f"— отбор файлов дороги B спрашивает условие, которого нет у дороги A "
+            f"(белый список расширений вернулся?)")
+
+    # ── 2. обратная сторона: дверь чтения стои́т ──
+    with _tf.TemporaryDirectory() as td:
+        root = _Path(td)
+        (root / "spa_core" / "tests").mkdir(parents=True)
+        (root / "spa_core" / "tests" / "test_scene.py").write_text(
+            "import re\n"
+            "def test_a():\n"
+            "    assert re.findall(r'(\\w+)', 'a b c')\n", encoding="utf-8")
+        _, b_only, _ = _roads(root)
+    if b_only:
+        return NOT_SATISFIED, (
+            f"дорога B взяла файл, который не читает НИЧЕГО ({sorted(b_only)}) — "
+            f"дверь чтения снята, и полнотная дорога стала «всё»: критерий выполнил "
+            f"бы и прибор, не отбирающий ничего")
+
+    # ── 3. граница данных: в B входит, причина НАЗВАНА ──
+    with _tf.TemporaryDirectory() as td:
+        root = _Path(td)
+        _scene(root, (
+            "import re\n"
+            "from pathlib import Path\n"
+            "DATA = (Path(__file__).resolve().parents[1] / 'd.json')"
+            ".read_text(encoding='utf-8')\n"
+            "def test_a():\n"
+            "    assert re.findall(r'(\\w+)', 'literal haystack')\n"
+        ), "d.json", '{"k": 1}\n')
+        a_data, b_data, b_sites = _roads(root)
+        residue = [s for s in b_sites if (s["file"], s["line"]) not in a_data]
+        unnamed = [f"{s['file']}:{s['line']}" for s in residue
+                   if not _C._residue_reason(root, s)]
+    if not b_data:
+        return NOT_SATISFIED, (
+            "зов в файле, читающем ТОЛЬКО данные, в дорогу B не вошёл — объявленная "
+            "граница снова стои́т ГЕЙТОМ, а не причиной остатка: файл вычтен из "
+            "знаменателя молча")
+    if unnamed:
+        return NOT_SATISFIED, (
+            f"остаток дороги B без НАЗВАННОЙ причины: {unnamed} — «не измерено», "
+            f"выданное за «чисто» (инв. #17)")
+
+    return SATISFIED, (
+        f"полнотная дорога не сужена: на выдуманном расширении `.zzz` дорога A "
+        f"({len(a_keys)} сайт(а/ов)) целиком внутри B; файл без чтения в B НЕ взят; "
+        f"зов из файла, читающего только данные, в B ВХОДИТ и несёт названную "
+        f"причину остатка ({len(residue)} остат(ок/ка))")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "recall_road_is_not_gated_by_a_suffix_whitelist":
+        _probe_recall_road_is_not_gated_by_a_suffix_whitelist,
     "shared_read_lever_reaches_a_live_reader":
         _probe_shared_read_lever_reaches_a_live_reader,
     "studio_search_names_every_decision":
