@@ -2,15 +2,16 @@
 trackerStatus:
   type: inbox
 title: "Восемь приборов замера осиротели: храповик неподключённых скриптов красен, и лекарство прошлых раз (дописать в базу) есть сам класс"
-status: in-progress
+status: done
 source: nimbalyst
 created: 2026-12-07
 priority: medium
 acceptance_probe: door_census_reaches_a_live_reader
 twin_key: "sha256:4a64ed84231d5e28dde8f033b6a5148119b7bb618853d8bda59a672c05bbd0b9"
+intake_kind: task
 status_trail:
   - "2026-12-07T04:33:17.403843+00:00 new -> in-progress · queue.set_status · cycle-99156"
-intake_kind: task
+  - "2026-12-07T05:15:44.153546+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1365/evidence:ADR-1205, коммит 9bf19169: проба door_census_reaches_a_live_reader satisfied (шаг 0-офис зовёт перепись и называет ВСЕ ТРИ дерева; храповик прибор сиротой больше не числит — 8 → 7, замер 1 failed/31 p · cycle-99156"
 ---
 
 ## Что измерено (цикл #1365, 07.12)

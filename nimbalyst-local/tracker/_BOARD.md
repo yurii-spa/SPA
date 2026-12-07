@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-07T04:54:22Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-07T05:15:53Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (db8575f72) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (38afd961f) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1774** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -500,7 +500,6 @@
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
-- Восемь приборов замера осиротели: храповик неподключённых скриптов красен, и лекарство прошлых раз (дописать в базу) есть сам класс  ·  `inbox-vosem-priborov-zamera-osiroteli-hrapovik.md` · 2026-12-07
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -1034,6 +1033,7 @@
 - Вопросы владельцу снова уезжают БЕЗ кнопок — две карточки 'починено' стоят done, а замер 21.08 показывает обратное  ·  `inbox-voprosy-vladeltsu-snova-uezzhayut-bez-kn.md` · 2026-08-21
 - Восемь блоков публикуют число отсутствия, и не читает его никто (ADR-856, замер #974)  ·  `inbox-vosem-blokov-publikuyut-chislo-otsutstvi.md` · 2026-10-29
 - Восемь карточек всё ещё ждут владельца БЕЗ КНОПОК — разобрать остаток  ·  `inbox-vosem-kartochek-vse-esche-zhdut-vladelts.md` · 2026-08-10
+- Восемь приборов замера осиротели: храповик неподключённых скриптов красен, и лекарство прошлых раз (дописать в базу) есть сам класс  ·  `inbox-vosem-priborov-zamera-osiroteli-hrapovik.md` · 2026-12-07
 - Восемь вопросов владельцу живут только на origin — отправитель считает очередь по ПРОД-дереву и не видел их ни разу  ·  `inbox-vosem-voprosov-vladeltsu-zhivut-tolko-na.md` · 2026-08-21
 - Вот обе задачи, оформленные подробно и по отдельности — в стиле карточек проект…  ·  `inbox-vot-obe-zadachi-oformlennye-podrobno-i-p.md` · 2026-08-05
 - Возраст наблюдения бывает ОТРИЦАТЕЛЬНЫМ, и порог свежести на нём не срабатывает никогда (замер −89119.5 мин при пороге 1560; население НЕ ИЗМЕРЕНО)  ·  `inbox-vozrast-nablyudeniya-byvaet-otritsatelny.md` · 2026-11-23
