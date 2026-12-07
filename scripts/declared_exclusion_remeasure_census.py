@@ -86,6 +86,11 @@ ROAD_KEYS = "keys"
 ROAD_NONE = "no_reader"
 ROAD_UNMEASURED = "unmeasured"
 
+#: Слово третьего исхода — ОДНО на весь прибор. Живой читатель (шаг 0-офис,
+#: ADR-1210) ищет находки глазами по тексту, и две разные формулировки
+#: «не измерено» в одном отчёте читаются как два разных состояния.
+UNMEASURED_WORD = "НЕ ИЗМЕРЕНО"
+
 REASON_ABSENT = "ПРИЧИНЫ У СТРОКИ НЕТ"
 REASON_PRESENT = "причина у строки есть"
 MEASURE_ABSENT = "МЕРКИ НЕТ"
@@ -1265,6 +1270,119 @@ def control_line(known: dict[str, str], roads: dict[str, str]) -> str:
             f"стороны в таблице: {', '.join(sides) or '—'}{tail}")
 
 
+#: Предел печати предмета и неизмеренного у живого читателя. Сегмент шага
+#: 0-офис печатается КАЖДЫЙ цикл, и полный отчёт (≈60 строк) утопил бы
+#: соседние находки; полный перечень остаётся у `render()` и у `--json`.
+REPORT_LIMIT = 6
+
+
+def verdict(verdicts: list["Verdict"], unmeasured: list[str],
+            roads: dict[str, str]) -> tuple[int, str]:
+    """ЕДИНСТВЕННАЯ дверь вердикта: `(код, причина словами)`.
+
+    **Зачем дверь, если правило в одну строку.** До ADR-1210 правило жило в
+    ДВУХ копиях — в `render()` и в json-ветке `main()`, — и у второй копии не
+    было ни одного читателя, кроме `--json`. Две копии расходятся МОЛЧА: та же
+    форма дефекта, что у ADR-1209 (`report()` против своего сравнения в
+    `main()`) и у ADR-1206. Живой читатель (шаг 0-офис) обязан судить тем же
+    кодом, которым судит CLI, иначе «сегмент зелен» и «прибор зелен» станут
+    разными утверждениями об одном дереве.
+
+    Три исхода различимы (инв. #17):
+
+    * **2** — контроль ИЗВЕСТНЫХ ЧЛЕНОВ не сошёлся ⇒ НЕ ИЗМЕРЕНО: мера,
+      потерявшая известного члена, класс не сужает, а ПОДМЕНЯЕТ (ADR-1074), и
+      ни одного числа о классе выдавать нельзя. Стои́т ПЕРВЫМ намеренно —
+      «предмет 0» при сломанном контроле был бы ответом о мерке, не о мире.
+    * **1** — предмет есть ЛИБО что-то не разобрано. Эти два слагаемых
+      СКЛАДЫВАТЬ в одно число запрещено, и причина их не смешивает: предмет —
+      находка, неразобранное — названная граница меры.
+    * **0** — предмет пуст И разобрано всё, то есть ИЗМЕРЕННЫЙ ноль.
+    """
+    broken = check_known_members(verdicts, roads)
+    if broken:
+        return 2, ("контроль ИЗВЕСТНЫХ ЧЛЕНОВ не сошёлся "
+                   f"({len(broken)} расхождени(я/й)) — числа о классе не выдаются")
+    subject = [v for v in verdicts if v.bucket == "subject"]
+    if subject or unmeasured:
+        return 1, (f"предмет {len(subject)} · НЕ РАЗОБРАНО {len(unmeasured)} "
+                   f"(слагаемые РАЗНОГО рода, в одно число не складываются)")
+    return 0, "ИЗМЕРЕННЫЙ ноль: предмет пуст и неразобранного нет"
+
+
+def subject_fork(verdicts: list["Verdict"],
+                 unmeasured: list[str]) -> tuple[int, int]:
+    """ВИЛКА населения предмета — ЕДИНСТВЕННОЙ дверью, как и вердикт.
+
+    Нижний край — доказанный предмет; верхний прибавляет РОВНО то, что нулём не
+    считается (инв. #17): неразобранное, СИРОТЫ (`nameless_no_reader`) и «ответ
+    о другом наборе» (`value_read_elsewhere`). Слагаемые названы здесь ОДИН раз
+    намеренно: вторая копия этой суммы у читателя дала бы два разных числа об
+    одном замере — у первой редакции ADR-1210 проба печатала `0…10`, а отчёт
+    `0…11`, и ни одна проверка не спрашивала, почему.
+    """
+    low = sum(1 for v in verdicts if v.bucket == "subject")
+    nulls_not_zero = sum(1 for v in verdicts
+                         if v.bucket in ("nameless_no_reader", "value_read_elsewhere"))
+    return low, low + len(unmeasured) + nulls_not_zero
+
+
+def report(verdicts: list["Verdict"], unmeasured: list[str],
+           roads: dict[str, str], root: pathlib.Path) -> list[str]:
+    """Компактные строки для ЖИВОГО читателя (шаг 0-офис, ADR-1210).
+
+    Своего вердикта не считает ни одной строкой — спрашивает `verdict()`.
+    Дерево ПЕЧАТАЕТСЯ (§ поправка #1031 `.claude/rules/deployment.md`): замер
+    есть свойство ЭТОГО дерева, а не проекта, и молча подставленный корень
+    хуже ошибки — читатель не узнал бы, о чьих базах ему ответили.
+
+    **Охват печатается ДО любой ветки** (ADR-1180): «предмет 0» без охвата
+    есть ответ об ОХВАТЕ, а не о мире.
+    """
+    code, reason = verdict(verdicts, unmeasured, roads)
+    subject = [v for v in verdicts if v.bucket == "subject"]
+    remeasured = [v for v in verdicts if v.bucket == "remeasured"]
+    value_read = [v for v in verdicts if v.bucket == "value_read"]
+
+    lines = [f"причина объявленного исключения ПЕРЕМЕРЯЕТСЯ? "
+             f"(ADR-1120, схема {SCHEMA})",
+             f"   дерево: {root}  (ВЫБОР НАПЕЧАТАН, не угадан)",
+             f"   охват: {', '.join(GUARD_GLOBS)}"]
+    if code == 2:
+        lines.append(f"   🚨 [{UNMEASURED_WORD}] {reason}")
+        for row in check_known_members(verdicts, roads)[:REPORT_LIMIT]:
+            lines.append(f"      ✗ {row}")
+        return lines
+
+    lines.append(f"   носителей в поверхности: {len(verdicts)} · "
+                 f"ПРЕДМЕТ {len(subject)} · перемеряется {len(remeasured)} · "
+                 f"значение читают {len(value_read)} · "
+                 f"НЕ РАЗОБРАНО {len(unmeasured)}")
+    # ВИЛКА, а не скаляр: неразобранное, сироты и «ответ о другом наборе»
+    # нулём не считаются (инв. #17), и верхний край обязан быть виден
+    # читателю, иначе «предмет 0» прочтётся как «класса нет». Считает
+    # ЕДИНСТВЕННАЯ дверь — своя сумма здесь разошлась бы с пробой молча.
+    _low, _high = subject_fork(verdicts, unmeasured)
+    lines.append(f"   ВИЛКА населения предмета: {_low} … {_high}")
+    for v in subject[:REPORT_LIMIT]:
+        lines.append(f"   🚨 [ПРЕДМЕТ] {v.key} — {v.detail}")
+    if len(subject) > REPORT_LIMIT:
+        lines.append(f"   🚨 … и ещё {len(subject) - REPORT_LIMIT} в предмете "
+                     f"(полный перечень — `--json`)")
+    # Неразобранное печатается СВОИМ словом и НЕ под знаком находки: это
+    # названная граница меры, а не дефект дерева. Красить её значило бы
+    # запереть чужую починку краснотой на ВЕРНОМ состоянии (урок ADR-1073).
+    for row in unmeasured[:REPORT_LIMIT]:
+        lines.append(f"   ? [{UNMEASURED_WORD}] {row}")
+    if len(unmeasured) > REPORT_LIMIT:
+        lines.append(f"   ? … и ещё {len(unmeasured) - REPORT_LIMIT} "
+                     f"неразобранных (полный перечень — `--json`)")
+    lines.append(f"   вердикт прибора: код {code} — {reason}")
+    lines.append("   ADVISORY: прибор только ЧИТАЕТ (ни одной базы, ни одного "
+                 "сторожа не правит)")
+    return lines
+
+
 def render(root: pathlib.Path) -> tuple[str, int]:
     verdicts, unmeasured, roads = census(root)
     lines = [f"перепись «исключение объявлено СЛОВОМ, а не замером» (схема {SCHEMA})",
@@ -1287,7 +1405,10 @@ def render(root: pathlib.Path) -> tuple[str, int]:
             lines.append(f"   ✗ {row}")
         lines.append("   Форма, потерявшая известного члена, класс не сужает, "
                      "а ПОДМЕНЯЕТ (урок ADR-1074).")
-        return "\n".join(lines), 2
+        # Код спрашивается у ЕДИНСТВЕННОЙ двери, а не ставится литералом
+        # (ADR-1210): своя копия правила здесь и была одной из двух, которые
+        # разошлись бы молча.
+        return "\n".join(lines), verdict(verdicts, unmeasured, roads)[0]
     lines.append(control_line(KNOWN_MEMBERS, KNOWN_VALUE_ROAD))
 
     buckets: dict[str, list[Verdict]] = {}
@@ -1372,15 +1493,19 @@ def render(root: pathlib.Path) -> tuple[str, int]:
             lines.append(f"  ? {row}")
 
     lines.append("")
-    lines.append(f"ВИЛКА населения предмета: {len(subject)} … "
-                 f"{len(subject) + len(unmeasured) + len(no_reader) + len(elsewhere)}"
+    # ЕДИНСТВЕННАЯ дверь вилки (ADR-1210): здесь стояла копия суммы, и вторая
+    # родилась у живого читателя — два числа об одном замере, 0…10 против 0…11.
+    _rlow, _rhigh = subject_fork(verdicts, unmeasured)
+    lines.append(f"ВИЛКА населения предмета: {_rlow} … {_rhigh}"
                  f" — неразобранное, СИРОТЫ и «ответ о другом наборе» нулём не "
                  f"считаются")
     lines.append("ДОЛГ НАЗВАН: полнота перечня Python-носителей НЕ ИЗМЕРЕНА — "
                  "«модульный словарь освобождённых» структурно неотличим от любого "
                  "другого словаря, перечислением не добывается.")
     lines.append("Прибор только ЧИТАЕТ: ни одной базы, ни одного сторожа не правит.")
-    code = 1 if (subject or unmeasured) else 0
+    # ЕДИНСТВЕННАЯ дверь вердикта (ADR-1210). Здесь стояла копия правила, и
+    # вторая жила в json-ветке `main()`: расхождение было бы молчаливым.
+    code, _reason = verdict(verdicts, unmeasured, roads)
     return "\n".join(lines), code
 
 
@@ -1403,16 +1528,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         verdicts, unmeasured, roads = census(root)
         broken = check_known_members(verdicts, roads)
+        # Код и причина — у ЕДИНСТВЕННОЙ двери `verdict()` (ADR-1210). До неё
+        # json-ветка несла СВОЮ копию правила, и её вердикт мог молча
+        # разойтись с вердиктом `render()` на одном и том же дереве.
+        code, reason = verdict(verdicts, unmeasured, roads)
         payload = {"schema": SCHEMA, "root": str(root),
                    "known_member_control_broken": broken,
                    "verdicts": [v.as_dict() for v in verdicts],
                    "value_road": roads,
-                   "unmeasured": unmeasured}
+                   "unmeasured": unmeasured,
+                   "exit_code": code, "verdict_reason": reason}
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-        if broken:
-            return 2
-        subject = [v for v in verdicts if v.bucket == "subject"]
-        return 1 if (subject or unmeasured) else 0
+        return code
 
     text, code = render(root)
     print(text)

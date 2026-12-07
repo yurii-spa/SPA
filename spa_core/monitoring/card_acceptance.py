@@ -31822,8 +31822,273 @@ def _probe_hook_class_census_reaches_a_live_reader(
         f"храповик прибор сиротой больше не называет и в базу он НЕ дописан")
 
 
+def _probe_declared_exclusion_census_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1210: перепись «исключение объявлено СЛОВОМ, а не замером» доходит до
+    ЧИТАТЕЛЯ, читатель НАЗЫВАЕТ ей дерево ШАГА, и вердикт прибора считает
+    ЕДИНСТВЕННАЯ дверь.
+
+    Предмет — `scripts/declared_exclusion_remeasure_census.py` (ADR-1120):
+    прибор отвечает, несёт ли строка базы исключений ПРИЧИНУ и ПЕРЕМЕРЯЕТ ли её
+    хоть один сторож дерева. Со дня рождения 27.11 его не звал НИКТО — храповик
+    `test_unwired_scripts_ratchet` числил его сиротой, одним из трёх остававшихся.
+
+    **Мерка — ИСХОД, и у неё ЧЕТЫРЕ звена, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | ввоз ОБЕИХ дверей у шага 0-офис | своя копия замера или печати разошлась бы с прибором молча |
+    | зов двери замера с деревом ШАГА | дерево, не происходящее от `args.root`, отвечает о ДРУГОМ носителе (класс ADR-1081/559) |
+    | зов двери ПЕЧАТИ | замер сделан, а ответа не напечатал никто — проводка читает ВХОЛОСТУЮ |
+    | `verdict()` зовут И `render`, И json-ветка | копий правила снова две, и расходятся они МОЛЧА (дословно ADR-1209/1206) |
+
+    **Дерево судится по ЗНАЧЕНИЮ, а не по наличию имени.** `census(root)` принимает
+    дерево ОБЯЗАТЕЛЬНЫМ аргументом, поэтому «имя названо» здесь зелено по
+    построению и мерой не является (урок «имена дверей без ЗНАЧЕНИЙ — половина
+    вопроса»). Проба прослеживает ЗНАЧЕНИЕ: переданное имя обязано быть связано в
+    `main()` выражением, которое упоминает `args.root` — дерево, которым исполняется
+    шаг. `receipt_root` (родитель `data/`) и литерал этой мерки НЕ проходят.
+
+    **Зов ищется разбором AST по ФОРМЕ, а не именем в тексте.** Детектор храповика
+    считает проводкой упоминание стема модуля в любом не-тестовом файле, то есть
+    гасится голым `import`; подстрочная мерка зачла бы ровно то ложное усиление,
+    против которого проба написана (дословно урок ADR-1202).
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / нет двери `census`, `report` либо `verdict` ⇒
+      `unmeasured` (нечем измерить ≠ «исполнено»);
+    * сам замер объявил себя НЕ ИЗМЕРЕННЫМ (код 2 — контроль известных членов не
+      сошёлся) ⇒ `unmeasured` с его же причиной: это ответ о ДЕРЕВЕ, не о проводке;
+    * исходник читателя или прибора не разбирается ⇒ `unmeasured`;
+    * звено порвано · храповик всё ещё числит прибор сиротой · имя дописано в базу
+      ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ переписи.
+
+    **Чего мерка НЕ говорит.** Что предмет класса пуст НАВСЕГДА: сегодня он 0 при
+    вилке 0…11, и `НЕ РАЗОБРАНО 10` — названная граница меры, а не дефект дерева;
+    требовать её закрытия здесь значило бы запереть карточку проводки чужой работой
+    (урок ADR-1073). И она не говорит, что ОСМЫСЛЕННО то чтение причины, которое
+    прибор зачёл: присутствие чтения и его верность — разные вопросы, и второй сам
+    прибор объявляет вне своего вердикта.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "declared_exclusion_remeasure_census.py")
+    census_path = os.path.join(root, census_rel)
+    spec = importlib.util.spec_from_file_location("_dex_census_for_probe", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор переписи не ввезти из {census_path}"
+    try:
+        _dx = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_dx)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор переписи не ввозится: {exc!r}"
+    for door in ("census", "report", "verdict", "subject_fork"):
+        if not callable(getattr(_dx, door, None)):
+            return UNMEASURED, (f"у прибора нет двери {door!r} — проводку мерить "
+                                "нечем")
+
+    # ── звено 4: вердикт считает ЕДИНСТВЕННАЯ дверь, и зовут её ОБА пути ────
+    # Спрашивается ИСХОДНИК прибора, а не читателя: правило кода жило в двух
+    # копиях (`render` и json-ветка `main`), и расхождение было бы молчаливым.
+    try:
+        ctree = _ast.parse(open(census_path, encoding="utf-8").read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник прибора {census_path} не разобран: {exc!r}"
+    doors = [f for f in _ast.walk(ctree)
+             if isinstance(f, _ast.FunctionDef) and f.name == "verdict"]
+    if len(doors) != 1:
+        return UNMEASURED, (f"определений двери `verdict` у прибора {len(doors)}, "
+                            "а обязано быть РОВНО ОДНО: мерить нечем")
+    for holder in ("render", "main"):
+        fns = [f for f in _ast.walk(ctree)
+               if isinstance(f, _ast.FunctionDef) and f.name == holder]
+        if len(fns) != 1:
+            return UNMEASURED, (f"функций {holder!r} у прибора {len(fns)} — "
+                                "паритет путей мерить нечем")
+
+    # Делегирование судится ПО ЗНАЧЕНИЮ, а не по наличию зова. Первая редакция
+    # пробы искала `Call` к `verdict` внутри `render`/`main` — и мутация
+    # «вернуть литеральное правило в КОНЦЕ `render`» её ПЕРЕЖИЛА: зов остался в
+    # ранней ветке «контроль не сошёлся», мерка увидела его и успокоилась. Это
+    # ровно половина вопроса (урок «имена дверей без ЗНАЧЕНИЙ»).
+    #
+    # Поэтому дверь подменяется часовым и спрашивается ОТВЕТ обоих путей. Замер
+    # при этом НЕ идёт: подменяется и `census`, то есть проверка мгновенна и
+    # живого дерева не читает. Сцен ДВЕ — здоровая и со сломанным контролем, —
+    # потому что в `render` путей кода тоже два, и мутация любого из них обязана
+    # краснеть: при одной сцене вторая ветка не исполнялась бы НИ РАЗУ (урок
+    # G1168 п. 4).
+    import pathlib as _pl
+    _SENTINEL = 97
+    _healthy = [_dx.Verdict(k, "json", b, 1, "часовой делегирования")
+                for k, b in getattr(_dx, "KNOWN_MEMBERS", {}).items()]
+    _roads = dict(getattr(_dx, "KNOWN_VALUE_ROAD", {}))
+    _real_census, _real_verdict = _dx.census, _dx.verdict
+    _seen: dict[str, object] = {}
+    try:
+        import contextlib as _ctx
+        import io as _io
+        _dx.verdict = lambda *_a, **_k: (_SENTINEL, "часовой делегирования")
+        for _scene, _rows in (("здоровая", _healthy), ("контроль сломан", [])):
+            _dx.census = lambda _r, _rows=_rows: (_rows, [], _roads)
+            _seen[f"render/{_scene}"] = _dx.render(_pl.Path(root).resolve())[1]
+            with _ctx.redirect_stdout(_io.StringIO()):
+                _seen[f"json/{_scene}"] = _dx.main(
+                    ["--repo-root", root, "--json"])
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"часовой делегирования не прошёл: {exc!r}"
+    finally:
+        _dx.census, _dx.verdict = _real_census, _real_verdict
+    _astray = {k: v for k, v in _seen.items() if v != _SENTINEL}
+    if _astray:
+        return NOT_SATISFIED, (
+            f"путь прибора не спрашивает дверь `verdict`, а несёт СВОЮ копию "
+            f"правила кода: часовой вернул {_SENTINEL}, пути ответили {_astray} — "
+            "две копии правила расходятся МОЛЧА (дословно класс ADR-1209)")
+
+    # ── звенья 1-3: ввоз обеих дверей, зов замера с деревом ШАГА, зов печати ─
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    office_path = os.path.join(root, office_rel)
+    try:
+        tree = _ast.parse(open(office_path, encoding="utf-8").read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {office_path} не разобран: {exc!r}"
+    module_name = "scripts.declared_exclusion_remeasure_census"
+    census_aliases: set[str] = set()
+    report_aliases: set[str] = set()
+    import_lines: list[int] = []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "census":
+                    census_aliases.add(alias.asname or alias.name)
+                if alias.name == "report":
+                    report_aliases.add(alias.asname or alias.name)
+    if not census_aliases or not report_aliases:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} не ввозит у прибора обе двери "
+            f"(`census` {sorted(census_aliases)} · `report` {sorted(report_aliases)}): "
+            "своя копия замера или печати разошлась бы с прибором молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора у читателя {len(import_lines)} (строки {import_lines}), "
+            "а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in census_aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери замера у читателя {len(calls)}, а обязан быть РОВНО ОДИН: "
+            "упоминание имени зовом не является (детектор храповика гасится голым "
+            "`import`, и подстрочная мерка зачла бы это ложное усиление)")
+    prints = [c for c in _ast.walk(tree)
+              if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+              and c.func.id in report_aliases]
+    if len(prints) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери ПЕЧАТИ у читателя {len(prints)}, а обязан быть РОВНО ОДИН: "
+            "замер без напечатанного ответа есть чтение ВХОЛОСТУЮ, а два зова — два "
+            "места разойтись печатью об одном замере")
+
+    # ── дерево судится по ЗНАЧЕНИЮ: оно обязано происходить от `args.root` ──
+    passed: list[_ast.expr] = list(calls[0].args) + [
+        k.value for k in calls[0].keywords if k.arg == "root"]
+    if len(passed) != 1:
+        return NOT_SATISFIED, (
+            f"дерево замеру передано {len(passed)} раз(а) — одно и ровно одно: "
+            "иначе непонятно, о чьём дереве ответ")
+    target = passed[0]
+    names = {n.id for n in _ast.walk(target) if isinstance(n, _ast.Name)}
+
+    def _mentions_step_tree(node: _ast.AST) -> bool:
+        """Упоминает ли выражение `args.root` — дерево, которым исполняется шаг."""
+        for sub in _ast.walk(node):
+            if (isinstance(sub, _ast.Attribute) and sub.attr == "root"
+                    and isinstance(sub.value, _ast.Name) and sub.value.id == "args"):
+                return True
+        return False
+
+    if not _mentions_step_tree(target):
+        # Переданное — имя: прослеживаем ЕДИНСТВЕННОЕ его связывание в `main()`.
+        mains = [f for f in _ast.walk(tree)
+                 if isinstance(f, _ast.FunctionDef) and f.name == "main"]
+        binds = [a for f in mains for a in _ast.walk(f)
+                 if isinstance(a, _ast.Assign)
+                 and any(isinstance(t, _ast.Name) and t.id in names
+                         for t in a.targets)]
+        if len(binds) != 1:
+            return NOT_SATISFIED, (
+                f"связываний дерева {sorted(names)} в `main()` читателя {len(binds)}, "
+                "а обязано быть РОВНО ОДНО: значение, собранное в двух местах, "
+                "отвечает о том дереве, которое победило последним")
+        if not _mentions_step_tree(binds[0].value):
+            return NOT_SATISFIED, (
+                "дерево замера НЕ происходит от `args.root` — шаг отвечал бы о "
+                "ДРУГОМ носителе, чем тот, которым он исполнен: и базы, и сторожа "
+                "суть КОД, а `receipt_root` есть родитель `data/` (класс ADR-1081/559)")
+
+    # ── звено 5: храповик больше не числит прибор сиротой, и НЕ базой ───────
+    # Порядок существен: вопросы о ПРОВОДКЕ (звенья 1-5) задаются ДО замера
+    # ДЕРЕВА. Замер стоит ~48 с и на неполном дереве честно отвечает «контроль
+    # известных членов не сошёлся» ⇒ `unmeasured`, то есть при обратном
+    # порядке ни одно порванное звено не было бы различимо на одноразовой
+    # сцене — красное про звено стало бы неотличимо от неполноты сцены.
+    stem = "declared_exclusion_remeasure_census"
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        base_doc = _json.loads(open(base_path, encoding="utf-8").read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+        from spa_core.tests._unwired import unwired_scripts as _unwired
+        orphans = set(_unwired(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"храповик неподключённых скриптов не опрошен: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+    if stem in orphans:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {stem} сиротой: "
+                               "вызывающего в проде нет")
+    # ── ПОСЛЕДНИМ: замер дерева. Его НЕ ИЗМЕРЕНО — ответ о ДЕРЕВЕ, не о проводке ─
+    try:
+        verdicts, unmeasured, roads = _dx.census(_pl.Path(root).resolve())
+        code, reason = _dx.verdict(verdicts, unmeasured, roads)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь замера упала: {exc!r}"
+    if code == 2:
+        return UNMEASURED, (f"дверь замера ответила НЕ ИЗМЕРЕНО: {reason} — это "
+                            f"ответ о дереве {root}, а не о проводке")
+
+    remeasured = [v for v in verdicts if getattr(v, "bucket", None) == "remeasured"]
+    # ВИЛКА спрашивается у двери прибора, а не считается здесь: своя сумма и
+    # была вторым числом об одном замере (первая редакция печатала `0…10` при
+    # `0…11` в отчёте того же прибора).
+    low, high = _dx.subject_fork(verdicts, unmeasured)
+    return SATISFIED, (
+        f"перепись доходит до читателя: шаг 0-офис ввозит ОБЕ двери РОВНО ОДИН раз, "
+        f"зовёт замер с деревом ШАГА (`args.root`) и печатает ответ дверью прибора; "
+        f"вердикт считает ЕДИНСТВЕННАЯ дверь `verdict`, и спрашивают её ОБА пути "
+        f"(`render` и json); носителей в поверхности {len(verdicts)} — ПРЕДМЕТ "
+        f"{low}, причина перемеряется у {len(remeasured)}, НЕ РАЗОБРАНО "
+        f"{len(unmeasured)}, вилка предмета {low}…{high} дверью `subject_fork` "
+        f"(код прибора {code}); храповик прибор сиротой больше не называет и в базу "
+        f"он НЕ дописан")
+
+
 
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "declared_exclusion_census_reaches_a_live_reader":
+        _probe_declared_exclusion_census_reaches_a_live_reader,
     "hook_class_census_reaches_a_live_reader":
         _probe_hook_class_census_reaches_a_live_reader,
     "memory_claim_reaches_step_0a":
