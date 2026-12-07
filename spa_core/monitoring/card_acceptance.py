@@ -31025,7 +31025,334 @@ def _probe_chronicle_share_reaches_the_card_index(
         f"держит батарея — зов стои́т 34 с, и шаг 0-офис его не платит){tail}")
 
 
+def _probe_s50_candidate_census_reaches_the_rollup(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1207: перепись КАНДИДАТОВ §50 доходит до сводки §50, и сводка
+    называет ей ТЕ ЖЕ деревья и ТУ ЖЕ дверь разбора, которыми судила сама.
+
+    Предмет — `scripts/s50_measure_candidate_census.py` (ADR-1137, цикл #1284):
+    прибор отвечает, у какого критерия §50 «мерки нет» ПРИ уже живой пробе его
+    предмета, то есть долг равен ОДНОЙ строке объявления, а не работе. Со дня
+    рождения 29.11 его не звал НИКТО, и храповик
+    `test_unwired_scripts_ratchet::test_no_NEW_unwired_script_appears` честно
+    числил его сиротой — одной из шести.
+
+    **Хозяин выбран по ПРЕДМЕТУ, а не по удобству:** вопрос прибора — О
+    НАСЕЛЕНИИ §50, и живой читатель этого населения в проекте ОДИН —
+    `scripts/cio_dod_rollup.py`, сводка §50, которую стоячий приказ владельца
+    велит звать КАЖДЫМ циклом (заказ G1165 п. 0). Сам прибор на это и
+    указывает: его строка «НЕ ДОКЛАДЫВАЕТ … выполнен ли критерий (это
+    scripts/cio_dod_rollup.py)» называет будущего хозяина по имени.
+
+    **Мерка — ИСХОД, и у неё ШЕСТЬ звеньев, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | зов у сводки | прибор не зовут вовсе: ответа нет ни у кого |
+    | `ref` в зове | перепись сравнивает копии карточки с ДРУГОЙ веткой, чем сводка |
+    | `doors` ПЕРВОЙ называет собственную дверь разбора §50 | перепись ввозит `cio_dod_rollup` сама, по `sys.path`, и §50 ей разбирает ДРУГОЙ объект модуля |
+    | ЗНАЧЕНИЯ дерева и ветки внутри двери строк | имя названо, а подано чужое: мерка по ИМЕНАМ это пропускает (урок ADR-1205 п. 3) |
+    | ПАРИТЕТ с собственным разбором сводки | раздел отвечал бы о другом дереве, чем вердикты рядом (класс ADR-1081) |
+    | ИСХОД на настоящем зове | зов есть, а читателю не печатается ничего |
+
+    **Цена `doors` ИЗМЕРЕНА, а не выведена из чтения** (замер цикла #1368, две
+    копии сводки в одном процессе, у второй другой анкер населения):
+
+    | зов | критериев §50 | без мерки |
+    |---|---|---|
+    | `doors` НАЗВАНЫ (дверь = позванная сводка) | **20** | **0** |
+    | `doors` НЕ названы (имя занято копией из другого дерева) | **23** | **3** |
+
+    То есть зов без `doors` печатал бы фантомный долг в ТРИ критерия о
+    населении, которого сводка рядом не судила.
+
+    **Паритет меряется ОДНИМ хопом, и хоп ИЗМЕРЯЕТСЯ, а не пропускается:**
+    выражения, поданные в `s50_candidate_lines(...)` у `main`, обязаны быть ТЕМИ
+    ЖЕ, что поданы в `measure(...)` — сверяется `ast.dump` узлов, а не их текст.
+    Своей копии «а как бы я вычислил дерево» у пробы нет: это было бы вторым
+    местом правды.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / у него нет двери `census` либо `render` ⇒ `unmeasured`;
+    * исходник читателя не разобран / читателя не ввезти ⇒ `unmeasured`;
+    * свой разбор сводки не найден однозначно ⇒ `unmeasured` (паритет мерить нечем);
+    * сцена упала / база храповика не прочитана ⇒ `unmeasured`;
+    * зова нет · зовов не один · `ref`/`doors` не названы · `doors` называет не
+      сам модуль · значения внутри двери строк не свои · паритет с `measure`
+      нарушен · на сцене раздел не назвал кандидата либо назвал его на
+      контрольном дереве · имя дописано в базу храповика ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с числами живого замера.
+
+    **Вердикт самого детектора храповика здесь НЕ спрашивается, и это
+    НАЗВАННЫЙ выбор** (тот же, что у `chronicle_share_reaches_the_card_index`):
+    один зов `unwired_scripts` стои́т десятки секунд, а реестр проб зовётся
+    КАЖДЫЙ цикл шагом 0-офис, чей хвост уже был аварией (ADR-925). Его держит
+    батарея `spa_core/tests/test_s50_candidate_in_rollup.py::TheProberIsNoLongerAnOrphan`
+    — CI платит эту цену ОДИН раз. Дешёвая половина инв. #16 остаётся здесь:
+    имя не дописано в базу.
+
+    **Чего мерка НЕ говорит.** ВЕРНЫ ли кандидаты по существу: ширину
+    совпадения прибор не судит и сам об этом говорит — это граница ПРИБОРА, а
+    не проводки. И что остальные пять сирот подключены: они берутся ПО ОДНОМУ
+    (заказ CIO G1165 п. 9).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import contextlib
+    import importlib.util
+    import io
+    import os
+    import tempfile
+    root = repo_root or REPO_ROOT
+    stem = "s50_measure_candidate_census"
+    reader_rel = os.path.join("scripts", "cio_dod_rollup.py")
+
+    # ── прибор: обе двери есть ──────────────────────────────────────────────
+    census_path = os.path.join(root, "scripts", f"{stem}.py")
+    spec = importlib.util.spec_from_file_location("_s50cand_for_probe", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор переписи не ввезти из {census_path}"
+    try:
+        _cc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_cc)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор переписи не ввозится: {exc!r}"
+    for door in ("census", "render"):
+        if not callable(getattr(_cc, door, None)):
+            return UNMEASURED, (f"у прибора нет двери `{door}` — проводку мерить "
+                                "нечем")
+
+    # ── звенья 1-5: разбор исходника читателя ───────────────────────────────
+    reader_path = os.path.join(root, reader_rel)
+    try:
+        with open(reader_path, encoding="utf-8") as fh:
+            reader_src = fh.read()
+        tree = _ast.parse(reader_src)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {reader_path} не разобран: {exc!r}"
+
+    aliases, import_lines = set(), []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Import):
+            for alias in node.names:
+                if alias.name == stem:
+                    import_lines.append(node.lineno)
+                    aliases.add(alias.asname or alias.name)
+    if not aliases:
+        return NOT_SATISFIED, (
+            f"читатель {reader_rel} не ввозит прибор {stem}: своя копия замера "
+            "разошлась бы с ним молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора у читателя {len(import_lines)} (строки {import_lines}), "
+            "а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+
+    def _door_calls(name: str) -> list:
+        return [c for c in _ast.walk(tree)
+                if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Attribute)
+                and c.func.attr == name and isinstance(c.func.value, _ast.Name)
+                and c.func.value.id in aliases]
+
+    census_calls, render_calls = _door_calls("census"), _door_calls("render")
+    for name, calls in (("census", census_calls), ("render", render_calls)):
+        if len(calls) != 1:
+            return NOT_SATISFIED, (
+                f"зовов двери `{name}` у читателя {len(calls)}, а обязан быть РОВНО "
+                "ОДИН: упоминание имени зовом не является (детектор храповика "
+                "гасится голым `import`, и подстрочная мерка зачла бы это ложное "
+                "усиление)")
+    call = census_calls[0]
+    named = {k.arg: k.value for k in call.keywords if k.arg}
+    for key in ("ref", "doors"):
+        if key not in named:
+            return NOT_SATISFIED, (
+                f"зов переписи не назвал `{key}`: без `ref` сравнение копий "
+                "карточки идёт с ДРУГОЙ веткой, чем у сводки; без `doors` перепись "
+                "ввозит `cio_dod_rollup` сама по `sys.path`, и §50 ей разбирает "
+                "ДРУГОЙ объект модуля (замер #1368: 23 критерия и 3 «без мерки» "
+                "против настоящих 20 и 0)")
+    if not call.args:
+        return NOT_SATISFIED, (
+            "зов переписи не подал дерево карточки первым позиционным входом: "
+            "перепись ответила бы о дереве СВОЕГО файла, а сводка — о "
+            "`--repo-root` (класс ADR-1081)")
+
+    doors = named["doors"]
+    if not (isinstance(doors, _ast.Tuple) and doors.elts):
+        return NOT_SATISFIED, (
+            "`doors` подан не перечнем дверей: первой обязана стоять собственная "
+            "дверь разбора §50")
+    first = doors.elts[0]
+    if not isinstance(first, _ast.Name):
+        return NOT_SATISFIED, (
+            "первая дверь `doors` подана выражением, а не ИМЕНЕМ: имя нужно, чтобы "
+            "сверить ЗНАЧЕНИЕ — что эта дверь ЕСТЬ разбор §50 этого же файла "
+            "(урок ADR-1205 п. 3: мерка по форме пропускает чужую дверь)")
+    own_door_name = first.id
+
+    # ЗНАЧЕНИЯ внутри двери строк — свои параметры, а не чужие выражения.
+    holder = None
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.FunctionDef) and any(
+                c is call for c in _ast.walk(node)):
+            holder = node
+            break
+    if holder is None:
+        return UNMEASURED, ("зов переписи не лежит ни в одной функции читателя: "
+                            "паритет значений мерить нечем")
+    own_args = [a.arg for a in holder.args.args] + [
+        a.arg for a in holder.args.kwonlyargs]
+    tree_given = call.args[0]
+    if not (isinstance(tree_given, _ast.Name) and tree_given.id in own_args):
+        return NOT_SATISFIED, (
+            f"дерево карточки подано в перепись не параметром двери "
+            f"`{holder.name}` (подано {_ast.dump(tree_given)[:80]}): имя входа "
+            "названо, а ЗНАЧЕНИЕ чужое — мерка по именам это пропускает (ADR-1205 п. 3)")
+    ref_given = named["ref"]
+    if not (isinstance(ref_given, _ast.Name) and ref_given.id in own_args):
+        return NOT_SATISFIED, (
+            f"ветка подана в перепись не параметром двери `{holder.name}`: та же "
+            "форма дефекта, что у дерева")
+
+    # ПАРИТЕТ одного хопа: `main` подаёт двери строк ТЕ ЖЕ выражения, что `measure`.
+    hops = [c for c in _ast.walk(tree)
+            if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+            and c.func.id == holder.name]
+    if len(hops) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери строк `{holder.name}` у читателя {len(hops)}, а обязан "
+            "быть РОВНО ОДИН: два зова — два места разойтись с вердиктами")
+    measures = [c for c in _ast.walk(tree)
+                if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+                and c.func.id == "measure" and c.args]
+    if len(measures) != 1:
+        return UNMEASURED, (
+            f"свой разбор сводки не найден однозначно (зовов `measure`: "
+            f"{len(measures)}): паритет выражений мерить нечем")
+    hop, own = hops[0], measures[0]
+    own_kw = {k.arg: k.value for k in own.keywords if k.arg}
+    hop_kw = {k.arg: k.value for k in hop.keywords if k.arg}
+    if not hop.args or _ast.dump(hop.args[0]) != _ast.dump(own.args[0]):
+        return NOT_SATISFIED, (
+            "дерево, поданное в дверь строк, НЕ то же выражение, что подано в "
+            "`measure`: раздел отвечал бы о другом дереве, чем вердикты рядом "
+            "(класс ADR-1081)")
+    if ("ref" not in hop_kw or "ref" not in own_kw
+            or _ast.dump(hop_kw["ref"]) != _ast.dump(own_kw["ref"])):
+        return NOT_SATISFIED, (
+            "ветка, поданная в дверь строк, НЕ то же выражение, что подано в "
+            "`measure`: сравнение копий карточки у раздела и у вердиктов было бы "
+            "разным сравнением")
+
+    # ── звено 6: ИСХОД на НАСТОЯЩЕМ зове читателя ───────────────────────────
+    reader_spec = importlib.util.spec_from_file_location("_dod_for_probe",
+                                                         reader_path)
+    if reader_spec is None or reader_spec.loader is None:
+        return UNMEASURED, f"читателя не ввезти из {reader_path}"
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            _dd = importlib.util.module_from_spec(reader_spec)
+            reader_spec.loader.exec_module(_dd)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель не ввозится: {exc!r}"
+    door = getattr(_dd, holder.name, None)
+    if not callable(door):
+        return UNMEASURED, (f"у ввезённого читателя нет двери `{holder.name}` — "
+                            "исход мерить нечем")
+
+    # ЗНАЧЕНИЕ первой двери: она обязана БЫТЬ разбором §50 этого же файла.
+    # Форма (`sys.modules[__name__]`) мерой не является — на ней проводка и
+    # сломалась в первой редакции: у модуля, ввезённого ПО ПУТИ, своего имени в
+    # `sys.modules` нет, зов падал `KeyError`, и раздел печатал «НЕ ИЗМЕРЕНО»
+    # там, где измерить было чем. Поэтому спрашивается тождество функций.
+    own_door = getattr(_dd, own_door_name, None)
+    if own_door is None:
+        return NOT_SATISFIED, (
+            f"имя первой двери `{own_door_name}` у ввезённого читателя не "
+            "разрешается: подано имя, которого у модуля нет")
+    if getattr(own_door, "read_population", None) is not getattr(
+            _dd, "read_population", object()):
+        return NOT_SATISFIED, (
+            f"первая дверь `{own_door_name}` НЕ есть разбор §50 этого файла: "
+            "перепись разбирала бы население не тем кодом, которым сводка вынесла "
+            "вердикты рядом (замер #1368: 23 критерия и 3 «без мерки» против "
+            "настоящих 20 и 0)")
+    try:
+        card_rel = _dd.CARD_REL
+        with open(os.path.join(root, card_rel), encoding="utf-8") as fh:
+            card_text = fh.read()
+        cut = card_text.index(_dd.POPULATION_ANCHOR) + len(_dd.POPULATION_ANCHOR)
+        # Критерий сцены НЕ совпадает ни с одним объявленным (в §50 стои́т
+        # «обновлен», здесь — другая формулировка), поэтому мерки у него нет по
+        # построению, а §34 «Daily Report» с ним связывается двумя стемами.
+        planted = "Daily Report приведён в порядок."
+        doctored = card_text[:cut] + "\n" + planted + card_text[cut:]
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, os.path.dirname(card_rel)), exist_ok=True)
+            with open(os.path.join(tmp, card_rel), "w", encoding="utf-8") as fh:
+                fh.write(doctored)
+            with contextlib.redirect_stdout(io.StringIO()):
+                planted_lines = door(tmp)
+                control_lines = door(root)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена зова читателя упала: {exc!r}"
+    planted_text, control_text = "\n".join(planted_lines), "\n".join(control_lines)
+    if _dd.CANDIDATE_HEADING not in planted_text:
+        return NOT_SATISFIED, ("раздел переписи не напечатан вовсе: прибор зовут, а "
+                               "читателю не показывают ничего")
+    if planted not in planted_text:
+        return NOT_SATISFIED, (
+            "на сцене с ПОДСАЖЕННЫМ критерием без мерки раздел его не назвал: "
+            f"раздел = {planted_text[:400]!r}")
+    if planted in control_text:
+        return NOT_SATISFIED, (
+            "раздел назвал подсаженный критерий и на КОНТРОЛЬНОМ дереве, где его "
+            "нет: ответ не зависит от поданного дерева")
+
+    # ── инв. #16: имя НЕ дописано в базу храповика ──────────────────────────
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        with open(base_path, encoding="utf-8") as fh:
+            base_doc = _json.loads(fh.read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"база храповика не прочитана: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+
+    live = None
+    try:
+        live = _cc.census(root, ref=_dd.ORIGIN_REF,
+                          doors=(own_door, _dd.tz_census, _dd.ca_module))
+    except BaseException:  # noqa: BLE001 — живое число украшает вердикт, но не держит его
+        live = None
+    tail = ""
+    if live:
+        tail = (f"; на дереве {root} критериев §50 {live['criteria_total']}, без "
+                f"мерки {live['criteria_without_measure']}, кандидатов "
+                f"{len(live['candidates'])}, вилка "
+                f"{live['population_fork']['lower']}…"
+                f"{live['population_fork']['upper']}")
+    return SATISFIED, (
+        "перепись кандидатов §50 доходит до сводки §50: сводка зовёт `census` и "
+        "`render` РОВНО ОДИН раз каждую, называет дерево карточки, ветку второй "
+        "копии И первой дверью `doors` подаёт САМА СЕБЯ, а выражения дерева и "
+        "ветки — ТЕ ЖЕ, что поданы в `measure` рядом; на сцене с подсаженным "
+        "критерием без мерки раздел назвал его и НЕ назвал на контрольном дереве; "
+        "в базу храповика имя НЕ дописано (вердикт самого детектора держит "
+        f"батарея){tail}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "s50_candidate_census_reaches_the_rollup":
+        _probe_s50_candidate_census_reaches_the_rollup,
     "chronicle_share_reaches_the_card_index":
         _probe_chronicle_share_reaches_the_card_index,
     "door_census_reaches_a_live_reader":
