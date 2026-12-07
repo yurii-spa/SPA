@@ -2,7 +2,7 @@
 trackerStatus:
   type: inbox
 title: "Сирота храповика: перепись класса «наш хук трогает объект, который заменяет чужой» (ADR-1037) не звал никто со дня рождения"
-status: in-progress
+status: done
 source: nimbalyst
 created: 2026-12-07
 twin_key: "sha256:bfe0155b1563ef52278a0407a06cef135ebe0009eb940bf029108528b4d51746"
@@ -10,6 +10,7 @@ acceptance_probe: hook_class_census_reaches_a_live_reader
 intake_kind: task
 status_trail:
   - "2026-12-07T14:29:07.946903+00:00 new -> in-progress · queue.set_status · cycle-61908"
+  - "2026-12-07T15:11:16.887239+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1370/evidence:ADR-1209, коммит 92454263: проба hook_class_census_reaches_a_live_reader satisfied (шаг 1г зовёт ОБЕ двери прибора и подаёт замеру ТО ЖЕ дерево, что ось bombs; код сегмента складывается в вердикт шага · cycle-61908"
 ---
 
 ## Что измерено (цикл #1370, 07.12)
