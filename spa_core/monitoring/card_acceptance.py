@@ -31350,7 +31350,258 @@ def _probe_s50_candidate_census_reaches_the_rollup(
         f"батарея){tail}")
 
 
+def _probe_memory_claim_reaches_step_0a(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1208: притязание ПАМЯТИ спрашивается шагом 0a, и вердикт доходит до СЕССИИ.
+
+    **Предмет.** `scripts/memory_named_module_census.py` (ADR-1131) отвечает,
+    называет ли запись файловой памяти модуль Python, которого на базе НЕТ. Класс
+    — ЛОЖНОЕ УТВЕРЖДЕНИЕ О СОСТОЯНИИ МИРА, прочитанное каждой сессией ДО первой
+    строки работы («класс уже измерен прибором» ⇒ сессия его не мерит). Со дня
+    рождения 24.11 прибор не звал НИКТО.
+
+    **Хозяин выбран по ПРЕДМЕТУ, а не по удобству.** Шаг 0a
+    (`scripts/check_undelivered_work.py`) задаёт РОВНО тот же вопрос об РОВНО той
+    же ссылке — «названное есть на базе?» — и разнятся только НОСИТЕЛИ притязания:
+    журнал объявлений против каталога памяти. Замер, из которого прибор написан,
+    был про сам шаг 0a: запись называла
+    `spa_core/monitoring/undelivered_work_census.py` — прибор класса осиротевшей
+    недоставленной работы, сам пролежавший недоставленным 58 дней.
+
+    **Мерка — ИСХОД, и у неё ВОСЕМЬ звеньев, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | ввоз прибора у читателя | прибор не зовут вовсе: ответа нет ни у кого |
+    | `repo_root` в зове | прибор ответит о дереве СВОЕГО файла, а шаг 0a рядом — о `--root` (класс ADR-1081) |
+    | `ref` в зове | сверка идёт с умолчанием прибора, а не с базой шага 0a; на `--base` они разойдутся молча |
+    | каталог памяти подаётся УСЛОВНО | безусловная подстановка подменяет умолчание прибора чужим путём, и «выбор» перестаёт быть выбором |
+    | раздел заполняется ДО ранних возвратов | на прогоне с неразрешимой базой вердикт о памяти ПРОПАДАЕТ, не будучи названным причиной |
+    | `render` зовёт раздел | вердикт есть в `--json` и невидим человеку |
+    | `memory_part` зовётся из `prefix` | вердикт не доходит до ПРОМПТА — единственного места, которое читает сессия (дословно предмет ADR-1142) |
+    | раздел НЕ в перечне разделов находок | отчёт отстающего дерева объявлял бы «ШАГ 0a НЕ ИЗМЕРЕН» целиком, спрятав названную потерянную работу за advisory-вердиктом |
+
+    Исходы различимы (инв. #17): прибор не ввозится / у него нет двери либо имён
+    исходов ⇒ `unmeasured`; исходник читателя или классификатора не разобран ⇒
+    `unmeasured`; звено порвано ⇒ `not_satisfied`; живая сцена не различила четыре
+    исхода ⇒ `not_satisfied`; имя дописано в базу храповика ⇒ `not_satisfied`;
+    иначе ⇒ `satisfied`.
+
+    **Вердикт самого детектора сирот здесь НЕ спрашивается, и это НАЗВАННЫЙ
+    выбор** (тот же, что у соседних проб): один зов `unwired_scripts` стои́т
+    десятки секунд, а реестр проб зовётся КАЖДЫЙ цикл шагом 0-офис. Его держит
+    батарея `spa_core/tests/test_memory_claim_in_step0a.py`. Дешёвая половина
+    инв. #16 остаётся здесь: имя не дописано в базу.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util as _ilu
+    import json as _json
+    import os as _os
+    root = repo_root or REPO_ROOT
+    stem = "memory_named_module_census"
+    reader_rel = _os.path.join("scripts", "check_undelivered_work.py")
+    prefix_rel = _os.path.join("scripts", "lib", "undelivered_prefix.py")
+
+    def _mod(name, path):
+        spec = _ilu.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            return None, f"модуль не ввезти из {path}"
+        try:
+            m = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(m)
+        except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+            return None, f"{path} не ввозится: {exc!r}"
+        return m, None
+
+    prober, why = _mod("_memcensus_for_probe", _os.path.join(root, "scripts", f"{stem}.py"))
+    if prober is None:
+        return UNMEASURED, why
+    if not callable(getattr(prober, "build_report", None)):
+        return UNMEASURED, "у прибора нет двери `build_report` — проводку мерить нечем"
+    for nm in ("OUT_EXISTS", "OUT_ABSENT", "OUT_UNMEASURED"):
+        if not isinstance(getattr(prober, nm, None), str):
+            return UNMEASURED, (f"у прибора нет имени исхода `{nm}` — проводка молча "
+                                "ушла бы в ветку «НЕ ИЗМЕРЕНО»")
+
+    reader, why = _mod("_step0a_for_probe", _os.path.join(root, reader_rel))
+    if reader is None:
+        return UNMEASURED, why
+    try:
+        with open(_os.path.join(root, reader_rel), encoding="utf-8") as fh:
+            tree = _ast.parse(fh.read())
+        with open(_os.path.join(root, prefix_rel), encoding="utf-8") as fh:
+            ptree = _ast.parse(fh.read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя или классификатора не разобран: {exc!r}"
+
+    # ── звено 1: ввоз прибора РОВНО ОДИН ────────────────────────────────────
+    imports = [n.lineno for n in _ast.walk(tree) if isinstance(n, _ast.Import)
+               and any(a.name == stem for a in n.names)]
+    if len(imports) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора {stem} у читателя {len(imports)} (строки {imports}), а "
+            "обязан быть РОВНО ОДИН: ноль — прибора не зовут вовсе, два — два места "
+            "разойтись")
+
+    # ── звенья 2-4: ЧТО подано прибору (словарь входов внутри `memory_claims`)
+    holder = next((f for f in _ast.walk(tree) if isinstance(f, _ast.FunctionDef)
+                   and f.name == "memory_claims"), None)
+    if holder is None:
+        return NOT_SATISFIED, ("у читателя нет функции `memory_claims` — вопрос о "
+                               "памяти задавать нечем")
+    named_keys, conditional = set(), False
+    for node in _ast.walk(holder):
+        if (isinstance(node, _ast.Assign) and isinstance(node.value, _ast.Dict)
+                and any(isinstance(t, _ast.Name) and t.id == "kwargs"
+                        for t in node.targets)):
+            named_keys |= {k.value for k in node.value.keys
+                           if isinstance(k, _ast.Constant) and isinstance(k.value, str)}
+        if isinstance(node, _ast.If):
+            for sub in _ast.walk(node):
+                if (isinstance(sub, _ast.Subscript) and isinstance(sub.value, _ast.Name)
+                        and sub.value.id == "kwargs"
+                        and isinstance(sub.slice, _ast.Constant)
+                        and sub.slice.value == "memory_dir"):
+                    conditional = True
+    for key in ("repo_root", "ref"):
+        if key not in named_keys:
+            return NOT_SATISFIED, (
+                f"зов прибора не назвал `{key}`: без `repo_root` прибор ответит о "
+                "дереве СВОЕГО файла, без `ref` — о своём умолчании, и две строки "
+                "одного отчёта будут о РАЗНЫХ деревьях (класс ADR-1081)")
+    if not conditional:
+        return NOT_SATISFIED, (
+            "каталог памяти подаётся БЕЗУСЛОВНО: тогда умолчание прибора подменено "
+            "чужим путём молча, а «названа входом / УМОЛЧАНИЕ» перестаёт различать")
+
+    # ── звено 5: раздел заполняется ДО ранних возвратов ─────────────────────
+    br = next((f for f in _ast.walk(tree) if isinstance(f, _ast.FunctionDef)
+               and f.name == "build_report"), None)
+    if br is None:
+        return UNMEASURED, "у читателя нет `build_report` — порядок мерить нечем"
+    fills = [n.lineno for n in _ast.walk(br) if isinstance(n, _ast.Assign)
+             and any(isinstance(t, _ast.Subscript)
+                     and isinstance(t.slice, _ast.Name)
+                     and t.slice.id == "MEMORY_CLAIM_KEY" for t in n.targets)]
+    returns = [n.lineno for n in _ast.walk(br) if isinstance(n, _ast.Return)
+               and isinstance(n.value, _ast.Name) and n.value.id == "report"]
+    if not fills:
+        return NOT_SATISFIED, ("`build_report` не заполняет раздел о памяти — вердикта "
+                               "в отчёте нет вовсе")
+    if not returns or min(fills) > min(returns):
+        return NOT_SATISFIED, (
+            f"раздел заполняется позже ПЕРВОГО возврата (заполнение {min(fills)}, "
+            f"возврат {min(returns) if returns else '—'}): на прогоне с неразрешимой "
+            "базой вердикт о памяти ПРОПАДАЛ бы, не будучи названным ни одной "
+            "причиной (инв. #17)")
+
+    # ── звено 6: раздел печатается человеку ─────────────────────────────────
+    rnd = next((f for f in _ast.walk(tree) if isinstance(f, _ast.FunctionDef)
+                and f.name == "render"), None)
+    if rnd is None or not any(
+            isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+            and c.func.id == "render_memory_claims" for c in _ast.walk(rnd)):
+        return NOT_SATISFIED, ("`render` не зовёт `render_memory_claims`: вердикт лежал "
+                               "бы в `--json` и был бы невидим человеку")
+
+    # ── звенья 7-8: вердикт доходит до ПРОМПТА, и раздел НЕ в находках ──────
+    pmod, why = _mod("_prefix_for_probe", _os.path.join(root, prefix_rel))
+    if pmod is None:
+        return UNMEASURED, why
+    pfx = next((f for f in _ast.walk(ptree) if isinstance(f, _ast.FunctionDef)
+                and f.name == "prefix"), None)
+    if pfx is None or not any(
+            isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+            and c.func.id == "memory_part" for c in _ast.walk(pfx)):
+        return NOT_SATISFIED, (
+            "`prefix` не зовёт `memory_part`: вердикт не доходит до ПРОМПТА — "
+            "единственного места, которое читает сессия (дословно предмет ADR-1142)")
+    section = getattr(pmod, "MEMORY_SECTION", None)
+    finding_sections = getattr(pmod, "FINDING_SECTIONS", None)
+    if not isinstance(section, str) or not isinstance(finding_sections, tuple):
+        return UNMEASURED, ("у классификатора нет `MEMORY_SECTION` либо "
+                            "`FINDING_SECTIONS` — границу разделов мерить нечем")
+    if section in finding_sections:
+        return NOT_SATISFIED, (
+            f"раздел {section!r} внесён в перечень разделов находок: отчёт "
+            "отстающего дерева объявил бы «ШАГ 0a НЕ ИЗМЕРЕН» ЦЕЛИКОМ, спрятав "
+            "названную потерянную работу за advisory-вердиктом о записке")
+    if section != getattr(reader, "MEMORY_CLAIM_KEY", object()):
+        return NOT_SATISFIED, (
+            f"имя раздела у классификатора ({section!r}) и у читателя "
+            f"({getattr(reader, 'MEMORY_CLAIM_KEY', None)!r}) РАЗНЫЕ — классификатор "
+            "читал бы отсутствующий ключ и всегда отвечал «НЕ ИЗМЕРЕНО»")
+
+    # ── живая сцена: четыре исхода различимы на НАСТОЯЩЕМ читателе ──────────
+    class _Fake:
+        def __init__(self, outcome, why=None, findings=()):
+            self._d = {"memory_dir": "/M", "clone_depth": "полный", "notes_total": 1,
+                       "notes_naming_a_module": 1, "modules_named": 1,
+                       "placeholders_skipped": 0, "declared_absent": 0,
+                       "findings": list(findings), "outcome": outcome, "why": why}
+
+        def build_report(self, **kw):
+            return self._d
+
+    try:
+        seen = {
+            "ok": reader.memory_claims("/t", "refs/heads/x",
+                                       prober=_Fake(prober.OUT_EXISTS))["outcome"],
+            "findings": reader.memory_claims("/t", "refs/heads/x", prober=_Fake(
+                prober.OUT_ABSENT,
+                findings=[{"note": "n.md", "absent": ["scripts/gone.py"]}]))["outcome"],
+            "unmeasured": reader.memory_claims("/t", "refs/heads/x", prober=_Fake(
+                prober.OUT_UNMEASURED, why="каталог не прочитан"))["outcome"],
+            "unknown": reader.memory_claims("/t", "refs/heads/x",
+                                            prober=_Fake("обнулено"))["outcome"],
+        }
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живая сцена не исполнилась: {exc!r}"
+    want = {"ok": reader.MEMORY_CLAIM_OK, "findings": reader.MEMORY_CLAIM_FINDINGS,
+            "unmeasured": reader.MEMORY_CLAIM_UNMEASURED,
+            "unknown": reader.MEMORY_CLAIM_UNMEASURED}
+    if seen != want:
+        return NOT_SATISFIED, (f"живая сцена НЕ различила исходы: получено {seen}, "
+                               f"ожидалось {want} — незнакомый исход обязан быть "
+                               "fail-CLOSED, а не «чисто»")
+
+    # ── дешёвая половина инв. #16: имя не дописано в базу храповика ─────────
+    try:
+        with open(_os.path.join(root, "spa_core", "tests",
+                                "unwired_scripts_baseline.json"), encoding="utf-8") as fh:
+            base_doc = _json.loads(fh.read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"база храповика не прочитана: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+
+    tail = ""
+    try:
+        live = reader.memory_claims(root, "origin/main")
+        tail = (f"; на дереве {root} исход `{live['outcome']}`, записей "
+                f"{live['notes_total']}, названных модулей {live['modules_named']}, "
+                f"притязаний {len(live['findings'])}")
+    except BaseException:  # noqa: BLE001 — живое число украшает вердикт, но не держит его
+        tail = ""
+    return SATISFIED, (
+        "притязание памяти доходит до шага 0a и до ПРОМПТА: читатель ввозит прибор "
+        "РОВНО ОДИН раз, называет ему СВОЁ дерево и СВОЮ базу, каталог памяти "
+        "подаёт УСЛОВНО (умолчание печатается), заполняет раздел ДО ранних "
+        "возвратов, печатает его человеку, а классификатор зовёт `memory_part` и "
+        "держит раздел ВНЕ перечня находок (иначе отстающее дерево гасило бы весь "
+        "шаг 0a); живая сцена различила ЧЕТЫРЕ исхода, незнакомый — fail-CLOSED; в "
+        f"базу храповика имя НЕ дописано (вердикт детектора держит батарея){tail}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "memory_claim_reaches_step_0a":
+        _probe_memory_claim_reaches_step_0a,
     "s50_candidate_census_reaches_the_rollup":
         _probe_s50_candidate_census_reaches_the_rollup,
     "chronicle_share_reaches_the_card_index":

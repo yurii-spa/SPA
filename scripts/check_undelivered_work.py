@@ -10,6 +10,18 @@
 теряется вместе с `/tmp`-worktree; осиротевший фикс успевает разойтись с тестами (цикл #44:
 доставленный «как есть», он сделал бы CI на main красным).
 
+**ВТОРОЙ НОСИТЕЛЬ ТОГО ЖЕ ПРИТЯЗАНИЯ — ПАМЯТЬ (ADR-1208).** Шаг 0a спрашивает «сессия
+ОБЪЯВИЛА путь — доехал ли он до базы?». Ровно тот же вопрос об той же ссылке задаётся
+каталогу файловой памяти, который грузится в КАЖДУЮ сессию как фон: «запись НАЗЫВАЕТ модуль
+Python — есть ли он на базе?». Прибор — `scripts/memory_named_module_census.py` (ADR-1131),
+он лежал без вызывающего со дня рождения 24.11, а замер, из которого написан, был РОВНО про
+этот шаг: запись памяти называла `spa_core/monitoring/undelivered_work_census.py` — прибор
+класса осиротевшей недоставленной работы, сам пролежавший недоставленным 58 дней. Вердикт
+живёт разделом отчёта (:func:`render_memory_claims`), едет в `--json` ключом
+`memory_claims` и доходит до сессии ОТДЕЛЬНОЙ строкой префикса
+(`scripts/lib/undelivered_prefix.py`). **Код возврата он НЕ держит** — названный выбор, см.
+:func:`memory_claims`.
+
 **Что делает.** Детерминированно, read-only, только stdlib, **без сети** (`git fetch` не
 вызывается — базовый ref берётся таким, каким он лежит локально):
 
@@ -2767,10 +2779,213 @@ def add_witness(record, who) -> bool:
     return True
 
 
+#: Заголовок раздела о притязаниях ПАМЯТИ. Печатается ВСЕГДА, в том числе на
+#: ИЗМЕРЕННОМ нуле: пустой раздел читался бы как «не спрашивали» (инв. #17).
+MEMORY_CLAIM_HEADING = "ПАМЯТЬ НАЗЫВАЕТ МОДУЛЬ, КОТОРОГО НЕТ НА БАЗЕ"
+
+#: Ключ раздела в `--json`. Его отсутствие классификатор промпта читает как
+#: «вердикт о памяти НЕ ИЗМЕРЕН», а НЕ как «притязаний нет» (ADR-1208).
+MEMORY_CLAIM_KEY = "memory_claims"
+
+MEMORY_CLAIM_OK = "ok"
+MEMORY_CLAIM_FINDINGS = "findings"
+MEMORY_CLAIM_UNMEASURED = "unmeasured"
+
+
+def memory_claim_prober():
+    """(модуль прибора притязаний памяти, причина-если-не-ввезён).
+
+    **Дверь берётся ИЗ ДЕРЕВА ЗАПУЩЕННОГО ФАЙЛА и сверяется ЗНАЧЕНИЕМ, а не
+    формой записи** (урок ADR-1207: `sys.modules[__name__]` не отвечает у модуля,
+    ввезённого по пути, — проверять надо, чем код ДЕЙСТВИТЕЛЬНО разбирает).
+    `sys.path` в живом прогоне несёт чужие каталоги (прод-дерево, зеркало,
+    `PYTHONPATH` обёртки), и прибор, ввезённый оттуда, ответил бы о коде ДРУГОГО
+    дерева — ровно класс ADR-796, только у читателя, а не у пушера. Поэтому после
+    ввоза спрашивается `__file__` ввезённого объекта: каталог не наш ⇒ это НЕ
+    ИЗМЕРЕНО с НАЗВАННЫМИ обоими путями, а не тихий ответ чужого прибора.
+
+    Импорт ЛЕНИВЫЙ и ошибка ловится ШИРОКО — тем же порядком, что у
+    :func:`reap_explained`: шаг 0a читает КАЖДЫЙ цикл до выбора задачи, и падение
+    advisory-прибора не вправе лишить сессию вердикта о потерянной работе.
+    """
+    import sys
+    own_dir = str(Path(__file__).resolve().parent)
+    if own_dir not in sys.path:
+        sys.path.insert(0, own_dir)
+    try:
+        import memory_named_module_census as prober
+    except BaseException as exc:               # noqa: BLE001 — «не ввезён» это измерение
+        return None, (f"прибор scripts/memory_named_module_census.py не ввезён "
+                      f"({type(exc).__name__}: {exc})")
+    why = prober_tree_mismatch(prober, own_dir)
+    return (None, why) if why else (prober, None)
+
+
+def prober_tree_mismatch(prober, own_dir):
+    """Причина, по которой ввезённый прибор НЕ из нашего дерева, либо ``None``.
+
+    Вынесено отдельной функцией намеренно: у проверки обязаны быть сцены на
+    КАЖДУЮ ветку (у прибора нет ``__file__`` · каталог чужой · каталог наш), а
+    третью из них через настоящий импорт не построить — настоящий модуль
+    ``__file__`` всегда имеет. Сцена, которой нет, оставила бы мутацию живой по
+    построению (урок #1202/#1217: мутация без РАЗЛИЧАЮЩЕЙ сцены выживает).
+    """
+    got = getattr(prober, "__file__", None)
+    if not got:
+        return ("у ввезённого прибора нет __file__ — из какого дерева он отвечает, "
+                "измерить нечем")
+    got_dir = str(Path(got).resolve().parent)
+    if got_dir != str(own_dir):
+        return (f"прибор ввезён из ЧУЖОГО дерева {got_dir} вместо {own_dir} — "
+                f"ответ был бы о коде другого дерева")
+    return None
+
+
+def memory_claims(root, base_ref, memory_dir=None, prober=None):
+    """Притязания файловой памяти на модули Python — вердикт для раздела отчёта.
+
+    **Почему это ЗДЕСЬ, у шага 0a** (ADR-1208, выбор хозяина по ПРЕДМЕТУ). Шаг 0a
+    спрашивает: «сессия ОБЪЯВИЛА путь — доехал ли он до базы?». Прибор
+    `scripts/memory_named_module_census.py` (ADR-1131) спрашивает: «запись памяти
+    НАЗЫВАЕТ модуль — есть ли он на базе?». Это один и тот же вопрос об одной и той
+    же ссылке, разнятся лишь НОСИТЕЛИ притязания: журнал объявлений против каталога
+    памяти, который грузится в КАЖДУЮ сессию как фон. Второго живого читателя у
+    класса «названное отсутствует на базе» в проекте нет, а замер, из которого
+    прибор написан, был РОВНО про шаг 0a: запись памяти называла
+    `spa_core/monitoring/undelivered_work_census.py` — прибор класса осиротевшей
+    недоставленной работы, сам пролежавший недоставленным 58 дней.
+
+    **Три входа названы, и первые два несущие:**
+
+    * ``root`` — дерево, у которого спрашивается вершина. Не назови его — прибор
+      ответит о дереве СВОЕГО файла, а шаг 0a рядом отвечает о ``--root``: две
+      строки одного отчёта о РАЗНЫХ деревьях (класс ADR-1081).
+    * ``base_ref`` — та же ссылка, с которой шаг 0a сверяет объявленную работу.
+      Умолчание прибора (`origin/main`) совпало бы с нею СЛУЧАЙНО, и на прогоне с
+      ``--base`` они разошлись бы молча.
+    * ``memory_dir`` — каталог памяти. Не назван ⇒ берётся умолчание прибора, и
+      ВЫБОР ПЕЧАТАЕТСЯ (`memory_dir_named`): молча подставить чужой каталог хуже
+      ошибки — читатель не узнает, о чьей памяти ему ответили.
+
+    **Вердикт НЕ держит код возврата шага 0a, и это НАЗВАННЫЙ выбор.** Шкала кода
+    здесь уже перегружена: код 2 («что-то не измерено») ПЕРЕБИВАЕТ код 1 («есть
+    находки»), и 29.11 шаг вышел двойкой, НЕСЯ 17 находок (ADR-1142). Второй
+    предикат на том же коде сделал бы «память врёт» неотличимым от «работа
+    потеряна» — то есть повторил бы дефект, из-за которого классификатор промпта и
+    читает структурный отчёт, а не код. Поэтому вердикт доходит до сессии
+    ОТДЕЛЬНОЙ строкой префикса (`scripts/lib/undelivered_prefix.py`), а код
+    возврата остаётся вердиктом о недоставленной работе.
+
+    **Исходы различимы** (инв. #17): притязания названы ПОИМЁННО · ИЗМЕРЕННЫЙ ноль
+    (каждый названный модуль есть на базе) · НЕ ИЗМЕРЕНО с НАЗВАННОЙ причиной
+    (прибор не ввезён · ввезён из чужого дерева · каталог памяти не прочитан ·
+    запись не декодируется · ссылка не прочитана).
+    """
+    record = {
+        "outcome": MEMORY_CLAIM_UNMEASURED,
+        "why": None,
+        "prober": None,
+        "repo_root": str(root),
+        "ref": base_ref,
+        "memory_dir": None,
+        "memory_dir_named": memory_dir is not None,
+        "clone_depth": None,
+        "notes_total": None,
+        "notes_naming_a_module": None,
+        "modules_named": None,
+        "placeholders_skipped": None,
+        "declared_absent": None,
+        "findings": [],
+        # Печатается, чтобы читатель не искал этот вердикт в коде возврата.
+        "holds_exit_code": False,
+    }
+    if prober is None:
+        prober, why = memory_claim_prober()
+        if prober is None:
+            record["why"] = why
+            return record
+    record["prober"] = str(getattr(prober, "__file__", "") or "") or None
+
+    kwargs = {"repo_root": str(root), "ref": base_ref}
+    if memory_dir is not None:
+        kwargs["memory_dir"] = str(memory_dir)
+    try:
+        report = prober.build_report(**kwargs)
+    except BaseException as exc:               # noqa: BLE001 — «нечем измерить» ≠ «чисто»
+        record["why"] = (f"прибор не ответил: {type(exc).__name__}: {exc}")
+        return record
+    if not isinstance(report, dict):
+        record["why"] = (f"ответ прибора не объект, а {type(report).__name__} — "
+                         f"разобрать вердикт нечем")
+        return record
+
+    for key in ("memory_dir", "clone_depth", "notes_total", "notes_naming_a_module",
+                "modules_named", "placeholders_skipped", "declared_absent"):
+        record[key] = report.get(key)
+    record["findings"] = [r for r in (report.get("findings") or []) if isinstance(r, dict)]
+
+    outcome = report.get("outcome")
+    if outcome == getattr(prober, "OUT_UNMEASURED", "unmeasured"):
+        record["why"] = (str(report.get("why") or "").strip()
+                         or "прибор объявил НЕ ИЗМЕРЕНО и причины не назвал")
+        return record
+    if outcome == getattr(prober, "OUT_ABSENT", "absent"):
+        record["outcome"] = MEMORY_CLAIM_FINDINGS
+        return record
+    if outcome == getattr(prober, "OUT_EXISTS", "exists"):
+        record["outcome"] = MEMORY_CLAIM_OK
+        return record
+    record["why"] = (f"прибор вернул незнакомый исход {outcome!r} — вердикт о классе "
+                     f"не выдаётся (fail-CLOSED)")
+    return record
+
+
+def render_memory_claims(record) -> list:
+    """Строки раздела о притязаниях памяти. Раздела НЕТ в отчёте ⇒ это НЕ «чисто»."""
+    if not isinstance(record, dict):
+        return ["", f"🧠 {MEMORY_CLAIM_HEADING}",
+                "  ⚠️ НЕ ИЗМЕРЕНО: раздела нет в отчёте — версия шага 0a в дереве не та, "
+                "которую ждёт читатель. Это НЕ «притязаний нет»"]
+    out = ["", f"🧠 {MEMORY_CLAIM_HEADING} — тот же вопрос, что у шага 0a, но носитель "
+                "притязания ДРУГОЙ: каталог памяти, который грузится в КАЖДУЮ сессию"]
+    chosen = ("названа входом" if record.get("memory_dir_named") else "УМОЛЧАНИЕ прибора")
+    out.append(f"  каталог памяти: {record.get('memory_dir') or '?'} ({chosen}) · "
+               f"дерево {record.get('repo_root')} · ссылка `{record.get('ref')}` · "
+               f"клон {record.get('clone_depth') or 'НЕ ИЗМЕРЕН'} · "
+               f"прибор {record.get('prober') or 'НЕ ВВЕЗЁН'}")
+    outcome = record.get("outcome")
+    if outcome == MEMORY_CLAIM_UNMEASURED:
+        out.append(f"  ⚠️ НЕ ИЗМЕРЕНО: {record.get('why') or 'причина не названа'} — "
+                   f"нулём это не считается")
+        return out
+    out.append(f"  записей {record.get('notes_total')} · называют модуль "
+               f"{record.get('notes_naming_a_module')} · названных модулей "
+               f"{record.get('modules_named')} · заполнителей отброшено "
+               f"{record.get('placeholders_skipped')} · отсутствий ОБЪЯВЛЕНО с причиной "
+               f"{record.get('declared_absent')}")
+    if outcome == MEMORY_CLAIM_FINDINGS:
+        rows = record.get("findings") or []
+        absent = sum(len(r.get("absent") or []) for r in rows)
+        out.append(f"  ❌ ПРИТЯЗАНИЯ: {len(rows)} запись(ей) называют {absent} модул(ь/я/ей), "
+                   f"которых на базе НЕТ — сессия читает это как «класс уже измерен прибором» "
+                   f"и класс не мерит")
+        for r in rows:
+            out.append(f"     · {r.get('note')} → {', '.join(r.get('absent') or [])}")
+        out.append("  Починка — у ЗАПИСИ: назвать то, что есть, либо доставить то, что названо.")
+    else:
+        out.append("  ✅ ИЗМЕРЕННЫЙ ноль: каждый названный модуль БЕЗ объявления отсутствия "
+                   "есть в дереве базы")
+    out.append(f"  код возврата шага 0a этот вердикт НЕ держит "
+               f"(holds_exit_code={record.get('holds_exit_code')}) — он доходит до сессии "
+               f"строкой префикса, чтобы «память врёт» не слилось с «работа потеряна»")
+    return out
+
+
 def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                  malformed_lines=0, log_path=None, now=None,
                  grace_hours=DEFAULT_GRACE_HOURS, self_session_trusted=True,
-                 shared_trees=None, cmd_probe=_ps_command):
+                 shared_trees=None, cmd_probe=_ps_command, memory_dir=None,
+                 memory_prober=None):
     root = Path(root)
     now = now or datetime.now(timezone.utc)
     grace = timedelta(hours=grace_hours)
@@ -2819,6 +3034,14 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         "unannounced": [],
         "exit_code": 0,
     }
+
+    # Притязания ПАМЯТИ спрашиваются СРАЗУ, до любого раннего возврата: ранние
+    # возвраты (ссылка не разрешилась, деревья не перечислились) оставили бы
+    # раздел ОТСУТСТВУЮЩИМ, а отсутствие раздела читатель обязан понять как «НЕ
+    # ИЗМЕРЕНО» — то есть на каждом таком прогоне вердикт о памяти пропадал бы,
+    # не будучи названным ни одной причиной (инв. #17).
+    report[MEMORY_CLAIM_KEY] = memory_claims(
+        root, base_ref, memory_dir=memory_dir, prober=memory_prober)
 
     if ledger_error:
         unmeasured.append({"session": None, "path": None,
@@ -3891,6 +4114,11 @@ def render(report) -> str:
         out.append("✅ измерено полностью, всё доставлено" if not explained
                    else "✅ измерено полностью, потерянной работы нет (недоставленное — "
                         + "; ".join(explained) + ", разделы выше)")
+
+    # Раздел про ПАМЯТЬ идёт ПОСЛЕ вердикта о доставке и своей строкой: верхний
+    # вердикт говорит о РАБОТЕ, этот — о ПРИТЯЗАНИИ, и слить их в одну оценку
+    # значило бы потерять оба. Печатается на любом исходе, включая ИЗМЕРЕННЫЙ ноль.
+    out += render_memory_claims(report.get(MEMORY_CLAIM_KEY))
     return "\n".join(out)
 
 
@@ -3909,6 +4137,10 @@ def main(argv=None) -> int:
     ap.add_argument("--grace-hours", type=float, default=DEFAULT_GRACE_HOURS,
                     help="сколько часов после объявления считать работу возможно идущей "
                          f"(по умолчанию {DEFAULT_GRACE_HOURS})")
+    ap.add_argument("--memory-dir", default=None,
+                    help="каталог файловой памяти сессии для раздела о притязаниях "
+                         "(ADR-1208). Не назван ⇒ берётся умолчание прибора, и ВЫБОР "
+                         "ПЕЧАТАЕТСЯ: молча подставить чужой каталог хуже ошибки")
     ap.add_argument("--json", action="store_true", help="машинный вывод")
     args = ap.parse_args(argv)
 
@@ -3926,6 +4158,10 @@ def main(argv=None) -> int:
                                              + (f"; главное рабочее дерево не определено: "
                                                 f"{root_error}" if root_error else "")}],
                    "exit_code": 2}
+        # Вопрос о притязаниях памяти от журнала объявлений НЕ зависит — он задаётся
+        # и на этой ветке, иначе «журнала нет» заодно гасило бы вердикт о памяти.
+        payload[MEMORY_CLAIM_KEY] = memory_claims(root, args.base,
+                                                  memory_dir=args.memory_dir)
         print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else render(payload))
         return 2
 
@@ -3942,7 +4178,10 @@ def main(argv=None) -> int:
                           # ГЛАВНОЕ дерево, а не `root`: `--root` может указывать на worktree,
                           # и тогда исключилось бы не то дерево. Не измерено ⇒ None ⇒ родство
                           # по дереву выключено целиком (fail-CLOSED).
-                          shared_trees=(str(shared_root),) if shared_root else None)
+                          shared_trees=(str(shared_root),) if shared_root else None,
+                          # Каталог памяти — ВХОД, а не окружение: названный уезжает
+                          # прибору, умолчание ПЕЧАТАЕТСЯ разделом (ADR-1208).
+                          memory_dir=args.memory_dir)
     # Чужие ОБЪЯВЛЕННЫЕ клоны — отдельным проходом: внутри `build_report` им места нет, он
     # по построению судит ОДНО дерево и его worktree.
     report["sibling_clones"] = sibling_clone_reports(
