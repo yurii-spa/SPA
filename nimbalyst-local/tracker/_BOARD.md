@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-07T02:56:28Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-07T04:54:22Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (2b1828688) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (db8575f72) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1773** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1774** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -464,7 +464,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1057)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1058)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -500,6 +500,7 @@
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
+- Восемь приборов замера осиротели: храповик неподключённых скриптов красен, и лекарство прошлых раз (дописать в базу) есть сам класс  ·  `inbox-vosem-priborov-zamera-osiroteli-hrapovik.md` · 2026-12-07
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31

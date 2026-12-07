@@ -30607,7 +30607,191 @@ def _probe_recall_road_is_not_gated_by_a_suffix_whitelist(
         f"причину остатка ({len(residue)} остат(ок/ка))")
 
 
+def _probe_door_census_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1205: перепись ДВЕРЕЙ К ДЕРЕВУ у реестра проб доходит до ЧИТАТЕЛЯ, и
+    читатель НАЗЫВАЕТ ей деревья.
+
+    Предмет — `scripts/probe_numbers_door_census.py` (ADR-1177): прибор отвечает
+    на вопрос «скольким пробам ось „дерево ЧИСЕЛ“ отвечает НЕ ИЗМЕРЕНО», и со
+    дня рождения 03.12 его не звал НИКТО — храповик
+    `test_unwired_scripts_ratchet` числил его сиротой, одним из восьми.
+
+    **Мерка — ИСХОД, и у неё ТРИ звена, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | зов у шага 0-офис | прибор не зовут вовсе: ответа нет ни у кого |
+    | ВСЕ ТРИ дерева в зове | перепись отвечает «дерево МОДУЛЯ» у 137 проб из 207 и о названном дереве не говорит НИЧЕГО — проводка читает ВХОЛОСТУЮ |
+    | храповик больше не числит сиротой | имя дописали в базу (инв. #16) либо зов сняли |
+
+    **Зов ищется разбором AST по ФОРМЕ, а не именем в тексте.** Детектор
+    храповика считает проводкой упоминание стема модуля в любом не-тестовом
+    файле, то есть гасится голым `import`; мерка, спрашивающая подстроку, зачла
+    бы ровно то ложное усиление, против которого проба написана (дословно урок
+    ADR-1202). Поэтому форма: `Call`, чья функция — имя, под которым ввезена
+    дверь `census` ИМЕННО этого модуля, и у зова названы все три ключа
+    `data_dir` · `repo_root` · `tracker_dir`.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / у него нет двери `census` либо `report` ⇒
+      `unmeasured` (нечем измерить ≠ «исполнено»);
+    * сам замер объявил себя НЕ ИЗМЕРЕННЫМ ⇒ `unmeasured` с его же причиной —
+      это ответ о ДЕРЕВЕ, а не о проводке;
+    * исходник читателя не разбирается ⇒ `unmeasured`;
+    * зова нет · зов не назвал всех трёх деревьев · ввоз двери печати не
+      единственный · храповик всё ещё числит прибор сиротой либо имя дописано
+      в базу ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ переписи.
+
+    **Чего мерка НЕ говорит.** Что `no_door` и `other_door` равны нулю: 70 проб
+    не принимают ни одной двери к дереву, 77 принимают не `data_dir` — это
+    ДАВНЕЕ состояние, его правка есть работа у 147 проб, и требовать её здесь
+    значило бы запереть карточку проводки чужой работой (урок ADR-1073). И она
+    не говорит, что проба ПРОЧТЁТ числа из дошедшего дерева: это ВТОРОЙ вопрос,
+    и сам прибор объявляет его НЕ ИЗМЕРЕННЫМ.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "probe_numbers_door_census.py")
+    census_path = os.path.join(root, census_rel)
+    spec = importlib.util.spec_from_file_location("_door_census_for_probe",
+                                                  census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор переписи не ввезти из {census_path}"
+    try:
+        _dc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_dc)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор переписи не ввозится: {exc!r}"
+    for door in ("census", "report"):
+        if not callable(getattr(_dc, door, None)):
+            return UNMEASURED, (f"у прибора нет двери {door!r} — проводку мерить "
+                                "нечем")
+    tracker = os.path.join(root, "nimbalyst-local", "tracker")
+    data_dir = os.path.join(root, "data")
+    try:
+        named = _dc.census(data_dir=data_dir, repo_root=root, tracker_dir=tracker)
+        bare = _dc.census()
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь замера упала: {exc!r}"
+    if named.get("state") != "measured":
+        return UNMEASURED, (f"дверь замера ответила НЕ ИЗМЕРЕНО: "
+                            f"{named.get('reason')} — это ответ о дереве {root}")
+
+    # ── звено 1-2: зов у читателя, и в зове названы ВСЕ ТРИ дерева ──────────
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    office_path = os.path.join(root, office_rel)
+    try:
+        tree = _ast.parse(open(office_path, encoding="utf-8").read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {office_path} не разобран: {exc!r}"
+    module_name = "scripts.probe_numbers_door_census"
+    census_aliases, report_aliases, import_lines = set(), set(), []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "census":
+                    census_aliases.add(alias.asname or alias.name)
+                if alias.name == "report":
+                    report_aliases.add(alias.asname or alias.name)
+    if not census_aliases or not report_aliases:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} не ввозит у прибора обе двери "
+            f"(`census` {sorted(census_aliases)} · `report` {sorted(report_aliases)}): "
+            "своя копия замера или печати разошлась бы с прибором молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора у читателя {len(import_lines)} (строки {import_lines}), "
+            "а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in census_aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери замера у читателя {len(calls)}, а обязан быть РОВНО ОДИН: "
+            "упоминание имени зовом не является (детектор храповика гасится голым "
+            "`import`, и подстрочная мерка зачла бы это ложное усиление)")
+    given = {k.arg for k in calls[0].keywords if k.arg}
+    want = {"data_dir", "repo_root", "tracker_dir"}
+    if not want <= given:
+        return NOT_SATISFIED, (
+            f"зов не назвал деревья {sorted(want - given)}: перепись без имён "
+            f"отвечает `module_tree` у {bare.get('by_state', {}).get('module_tree')} "
+            f"проб из {bare.get('scanned')} и о названном дереве не говорит ничего — "
+            "проводка читала бы ВХОЛОСТУЮ")
+
+    # ── те же деревья, что у соседнего раздела (ADR-1081), а не любые ───────
+    # Имена дверей без их ЗНАЧЕНИЙ — половина вопроса: зов, назвавший
+    # `repo_root=` трекером, мерку по именам проходит, а отвечает о другом
+    # дереве. Сверяется ПАРИТЕТ с соседним сегментом ADR-208 (`audit`): дерево
+    # ЧИСЕЛ и дерево СТАТУСОВ у двух разделов обязаны быть ОДНИМИ, иначе две
+    # строки одного шага отвечают о разных носителях — ровно класс ADR-1081.
+    audits = [c for c in _ast.walk(tree)
+              if isinstance(c, _ast.Call)
+              and ((isinstance(c.func, _ast.Attribute) and c.func.attr == "audit")
+                   or (isinstance(c.func, _ast.Name) and c.func.id == "audit"))]
+    peer = [c for c in audits
+            if c.args and any(k.arg == "data_dir" for k in c.keywords)]
+    if len(peer) != 1:
+        return UNMEASURED, (
+            f"соседний раздел ADR-208 не найден однозначно (зовов `audit` с "
+            f"деревьями {len(peer)}): паритет деревьев мерить нечем")
+    def _name(node) -> str | None:
+        return node.id if isinstance(node, _ast.Name) else None
+    peer_trees = {"tracker_dir": _name(peer[0].args[0])}
+    peer_trees.update({k.arg: _name(k.value) for k in peer[0].keywords
+                       if k.arg == "data_dir"})
+    mine = {k.arg: _name(k.value) for k in calls[0].keywords if k.arg in want}
+    for key, expect in peer_trees.items():
+        if expect is None or mine.get(key) != expect:
+            return NOT_SATISFIED, (
+                f"дерево `{key}` у переписи ({mine.get(key)!r}) не то же, что у "
+                f"соседнего раздела ADR-208 ({expect!r}): две строки одного шага "
+                "отвечали бы о РАЗНЫХ носителях (класс ADR-1081)")
+
+    # ── звено 3: храповик больше не числит прибор сиротой, и НЕ базой ───────
+    stem = "probe_numbers_door_census"
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        base_doc = _json.loads(open(base_path, encoding="utf-8").read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+        from spa_core.tests._unwired import unwired_scripts as _unwired
+        orphans = set(_unwired(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"храповик неподключённых скриптов не опрошен: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+    if stem in orphans:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {stem} сиротой: "
+                               "вызывающего в проде нет")
+    by = named.get("by_state", {})
+    return SATISFIED, (
+        f"перепись доходит до читателя: шаг 0-офис зовёт её РОВНО ОДИН раз и "
+        f"называет ВСЕ ТРИ дерева, печать идёт дверью прибора; реестр проб "
+        f"{named.get('scanned')} — дерево НАЗВАНО `data_dir` у {by.get('named', 0)}, "
+        f"другой дверью у {by.get('other_door', 0)}, дверей НЕТ у "
+        f"{by.get('no_door', 0)}, НЕ ИЗМЕРЕНО у {by.get('unmeasured', 0)}; без имён "
+        f"деревьев та же перепись отвечала `module_tree` у "
+        f"{bare.get('by_state', {}).get('module_tree', 0)} — то есть имена деревьев "
+        f"ответ МЕНЯЮТ; храповик прибор сиротой больше не называет и в базу он НЕ "
+        f"дописан")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "door_census_reaches_a_live_reader":
+        _probe_door_census_reaches_a_live_reader,
     "recall_road_is_not_gated_by_a_suffix_whitelist":
         _probe_recall_road_is_not_gated_by_a_suffix_whitelist,
     "shared_read_lever_reaches_a_live_reader":

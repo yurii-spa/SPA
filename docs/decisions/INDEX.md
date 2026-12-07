@@ -333,6 +333,7 @@
 | ADR-1202 | ADR-1202 — Сторож-сирота `shared_read_door_leverage` получает ЖИВОГО читателя: одна проводка сняла ДВА красных с чистого `origin/main` | Accepted | [ADR-1202](ADR-1202-shared-read-door-lever-gets-a-live-reader.md) |
 | ADR-1203 | ADR-1203 — Полнотная дорога, гейтимая белым списком расширений, ошибается только в сторону «чисто»: `A ⊆ B` держится ПО ПОСТРОЕНИЮ | Accepted | [ADR-1203](ADR-1203-recall-road-must-not-be-gated-by-a-suffix-whitelist.md) |
 | ADR-1204 | ADR-1204 — Храповик инварианта #17 зеленеет ПОЧИНКОЙ ДВУХ ПИСАТЕЛЕЙ, а не дописыванием в базу | Accepted | [ADR-1204](ADR-1204-absent-observation-ratchet-goes-green-by-fixing-two-writers.md) |
+| ADR-1205 | ADR-1205 — Перепись дверей к дереву получает ЖИВОГО читателя, и читатель НАЗЫВАЕТ ей деревья: без имён она отвечала «дерево МОДУЛЯ» у 138 проб из 208 | Accepted | [ADR-1205](ADR-1205-door-census-gets-a-live-reader.md) |
 
 ## Соглашения
 
