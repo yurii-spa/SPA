@@ -2,13 +2,16 @@
 trackerStatus:
   type: inbox
 title: "Сирота храповика: перепись «причина объявленного исключения ПЕРЕМЕРЯЕТСЯ или нет» (ADR-1120) не звал никто со дня рождения"
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-07
 intake_kind: task
 priority: medium
 acceptance_probe: declared_exclusion_census_reaches_a_live_reader
 twin_key: "sha256:f426ab792fb76ec6582cbb2440bbb35939e9ce6c40738555914cb83e91a6a8dd"
+status_trail:
+  - "2026-12-07T17:57:52.080343+00:00 new -> in-progress · queue.set_status · cycle-5866"
+  - "2026-12-07T17:57:53.208262+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1371/evidence:ADR-1210, коммит 6abe910ad: проба declared_exclusion_census_reaches_a_live_reader satisfied (шаг 0-офис ввозит ОБЕ двери, зовёт замер с деревом ШАГА и печатает ответ дверью прибора; сегмент проверен Ж · cycle-5866"
 ---
 
 ## Что измерено (цикл #1371, 07.12)
