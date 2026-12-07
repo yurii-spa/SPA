@@ -31599,7 +31599,233 @@ def _probe_memory_claim_reaches_step_0a(
         f"базу храповика имя НЕ дописано (вердикт детектора держит батарея){tail}")
 
 
+def _probe_hook_class_census_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1209: перепись класса «наш хук трогает объект, который ПОЗЖЕ заменяет
+    чужая реализация того же хука» доходит до ЖИВОГО читателя — шага 1г.
+
+    Предмет — `scripts/hook_arg_mutation_census.py` (ADR-1037, цикл #1176): прибор
+    отвечает на вопрос, из-за которого шард дважды терял исход у 4320 тестов
+    (прогоны 39003158532 и 43933147333), и со дня рождения 17.11 его не звал
+    НИКТО — храповик `test_unwired_scripts_ratchet` числил его сиротой, одним из
+    четырёх остатка.
+
+    **Хозяин выбран по ПРЕДМЕТУ, и выбор ИЗМЕРЕН.** Прибор поднимает дочерний
+    `pytest`, а `.claude/rules/deployment.md` § «БАЙТЫ, КОТОРЫЕ НЕ ЯВЛЯЮТСЯ
+    КОДОМ» п. 1 запрещает долгому прогону жить в дереве доставки. Из 26
+    объявленных шагов цикла долгий дочерний прогон поднимает РОВНО ОДИН —
+    шаг 1г, — и он ЕДИНСТВЕННЫЙ умеет НАЗВАТЬ дерево входом (замер
+    `scripts/delivery_tree_input_census.py`, ADR-933). Любой другой хозяин родил
+    бы второго члена ТОГО класса.
+
+    **Мерка — ИСХОД, и у неё ЧЕТЫРЕ звена, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | обе двери прибора ввезены у читателя | своя копия замера или слов разошлась бы с прибором молча |
+    | зов РОВНО ОДИН у каждой двери | упоминание имени зовом не является (детектор храповика гасится голым `import`) |
+    | дерево под замером — ВХОД сегмента И ТО ЖЕ, что у соседней оси | `census(ROOT)` мерку по ИМЕНАМ проходит и отвечает о ДРУГОМ дереве, чем ось бомб (класс ADR-1081) |
+    | храповик больше не числит прибор сиротой | имя дописали в базу (инв. #16) либо зов сняли |
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / у него нет двери `census` либо `report` ⇒
+      `unmeasured` (нечем измерить ≠ «исполнено»);
+    * сам замер объявил себя НЕ ИЗМЕРЕННЫМ ⇒ `unmeasured` с его же причиной —
+      это ответ о ДЕРЕВЕ, а не о проводке;
+    * исходник читателя не разбирается ⇒ `unmeasured`;
+    * любое из четырёх звеньев порвано ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ переписи.
+
+    **Чего мерка НЕ говорит.** Что код сегмента ДОХОДИТ до вердикта шага
+    поведением: проверяется ФОРМА (второй член результата сегмента — операнд
+    `max` в `main`), а не исход. Поведение стóит двух дочерних прогонов по
+    минутам, и мерить его здесь значило бы сделать шаг 0-офис таким же дорогим.
+    Цена самой пробы — дочерний `pytest --collect-only` (замер 07.12: ~11 с), и
+    она названа ВСЛУХ: это не бесплатная проба.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "hook_arg_mutation_census.py")
+    census_path = os.path.join(root, census_rel)
+    spec = importlib.util.spec_from_file_location("_hook_census_for_probe", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор переписи не ввезти из {census_path}"
+    try:
+        _hc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_hc)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор переписи не ввозится: {exc!r}"
+    for door in ("census", "report"):
+        if not callable(getattr(_hc, door, None)):
+            return UNMEASURED, f"у прибора нет двери {door!r} — проводку мерить нечем"
+    try:
+        from pathlib import Path as _Path
+        measured = _hc.census(_Path(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь замера упала: {exc!r}"
+    if measured.get("verdict") != "measured":
+        return UNMEASURED, (f"дверь замера ответила НЕ ИЗМЕРЕНО: "
+                            f"{measured.get('reasons')} — это ответ о дереве {root}")
+
+    reader_rel = os.path.join("scripts", "import_time_anchor_bombs.py")
+    reader_path = os.path.join(root, reader_rel)
+    try:
+        with open(reader_path, encoding="utf-8") as fh:
+            tree = _ast.parse(fh.read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {reader_path} не разобран: {exc!r}"
+
+    # ── звено 1: обе двери ввезены, и ввоз РОВНО ОДИН ───────────────────────
+    module_name = "scripts.hook_arg_mutation_census"
+    census_aliases, report_aliases, import_lines = set(), set(), []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "census":
+                    census_aliases.add(alias.asname or alias.name)
+                if alias.name == "report":
+                    report_aliases.add(alias.asname or alias.name)
+    if not census_aliases or not report_aliases:
+        return NOT_SATISFIED, (
+            f"читатель {reader_rel} не ввозит у прибора обе двери (`census` "
+            f"{sorted(census_aliases)} · `report` {sorted(report_aliases)}): своя "
+            "копия замера или печати разошлась бы с прибором молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора у читателя {len(import_lines)} (строки {import_lines}), "
+            "а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+
+    # ── звено 2: зов РОВНО ОДИН у каждой двери ──────────────────────────────
+    def _calls(names: set) -> list:
+        return [c for c in _ast.walk(tree)
+                if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+                and c.func.id in names]
+    census_calls, report_calls = _calls(census_aliases), _calls(report_aliases)
+    for door, calls in (("census", census_calls), ("report", report_calls)):
+        if len(calls) != 1:
+            return NOT_SATISFIED, (
+                f"зовов двери `{door}` у читателя {len(calls)}, а обязан быть РОВНО "
+                "ОДИН: упоминание имени зовом не является (детектор храповика "
+                "гасится голым `import`, и подстрочная мерка зачла бы это ложное "
+                "усиление)")
+
+    # ── звено 3: дерево под замером — ВХОД сегмента И ТО ЖЕ, что у соседа ───
+    # Имя двери без ЗНАЧЕНИЯ — половина вопроса: `census(ROOT)` назвал бы дерево
+    # ПРИБОРА, прошёл бы мерку по форме и ответил бы о другом дереве, чем ось
+    # бомб того же шага (ровно класс ADR-1081 — две строки одного шага о разных
+    # носителях). Поэтому сверяется ПАРИТЕТ с осью `bombs`.
+    def _enclosing(node):
+        for fn in _ast.walk(tree):
+            if isinstance(fn, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                if any(n is node for n in _ast.walk(fn)):
+                    return fn
+        return None
+    segment = _enclosing(census_calls[0])
+    if segment is None:
+        return NOT_SATISFIED, ("зов двери замера лежит вне функции — дерево под "
+                               "замером не может быть ВХОДОМ")
+    given = census_calls[0].args[0] if census_calls[0].args else None
+    tree_name = given.id if isinstance(given, _ast.Name) else None
+    params = [a.arg for a in (list(getattr(segment.args, "posonlyargs", []))
+                              + list(segment.args.args)
+                              + list(segment.args.kwonlyargs))]
+    if tree_name is None or tree_name not in params:
+        return NOT_SATISFIED, (
+            f"дерево под замером ({tree_name!r}) не ВХОД сегмента "
+            f"`{segment.name}` (входы {params}): перепись отвечала бы о дереве, "
+            "которого вызывающий не называл")
+    main_fn = next((f for f in _ast.walk(tree)
+                    if isinstance(f, _ast.FunctionDef) and f.name == "main"), None)
+    if main_fn is None:
+        return NOT_SATISFIED, "у читателя нет `main` — паритет деревьев мерить нечем"
+    bomb_calls = [c for c in _ast.walk(main_fn)
+                  if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+                  and c.func.id == "bombs"]
+    seg_calls = [c for c in _ast.walk(main_fn)
+                 if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+                 and c.func.id == segment.name]
+    if len(bomb_calls) != 1 or len(seg_calls) != 1:
+        return UNMEASURED, (f"у `main` зовов соседней оси {len(bomb_calls)} и "
+                            f"сегмента {len(seg_calls)} — паритет деревьев мерить "
+                            "нечем однозначно")
+    def _names(call) -> set:
+        out = {a.id for a in call.args if isinstance(a, _ast.Name)}
+        out |= {k.value.id for k in call.keywords
+                if k.arg and isinstance(k.value, _ast.Name)}
+        return out
+    bomb_trees, seg_trees = _names(bomb_calls[0]), _names(seg_calls[0])
+    shared = bomb_trees & seg_trees
+    if not shared:
+        return NOT_SATISFIED, (
+            f"сегмент получает дерево {sorted(seg_trees)}, а соседняя ось `bombs` — "
+            f"{sorted(bomb_trees)}: две оси ОДНОГО шага отвечали бы о РАЗНЫХ "
+            "деревьях (класс ADR-1081)")
+    # Код сегмента обязан ДОЙТИ до вердикта шага. Это утверждение о ФОРМЕ, и
+    # сказано вслух в докстринге: поведение стóит двух прогонов по минутам.
+    assigned = [n for n in _ast.walk(main_fn)
+                if isinstance(n, _ast.Assign) and isinstance(n.value, _ast.Call)
+                and isinstance(n.value.func, _ast.Name)
+                and n.value.func.id == segment.name]
+    code_name = None
+    for node in assigned:
+        target = node.targets[0]
+        if isinstance(target, _ast.Tuple) and len(target.elts) == 2 \
+                and isinstance(target.elts[1], _ast.Name):
+            code_name = target.elts[1].id
+    if code_name is None:
+        return NOT_SATISFIED, (f"результат сегмента `{segment.name}` не разложен на "
+                               "строки и КОД — вердикт сегмента никуда не идёт")
+    folded = [c for c in _ast.walk(main_fn)
+              if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+              and c.func.id == "max"
+              and any(isinstance(a, _ast.Name) and a.id == code_name for a in c.args)]
+    if not folded:
+        return NOT_SATISFIED, (
+            f"код сегмента `{code_name}` не входит ни в один `max` у `main`: шаг "
+            "печатал бы находку и возвращал бы ноль — «нашли и никто не действует»")
+
+    # ── звено 4: храповик больше не числит прибор сиротой, и НЕ базой ───────
+    stem = "hook_arg_mutation_census"
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        with open(base_path, encoding="utf-8") as fh:
+            base_doc = _json.loads(fh.read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+        from spa_core.tests._unwired import unwired_scripts as _unwired
+        orphans = set(_unwired(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"храповик неподключённых скриптов не опрошен: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+    if stem in orphans:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {stem} сиротой: "
+                               "вызывающего в проде нет")
+    notes = len(measured.get("source_notes") or ())
+    return SATISFIED, (
+        f"перепись доходит до читателя: шаг 1г зовёт ОБЕ двери прибора по РАЗУ и "
+        f"подаёт замеру ТО ЖЕ дерево `{sorted(shared)[0]}`, что и соседняя ось "
+        f"`bombs`, а код сегмента складывается в вердикт шага через `max`; замер на "
+        f"дереве {root}: наших реализаций в живом наборе "
+        f"{measured.get('ours_total')} у {measured.get('hooks_seen')} хуков, состав "
+        f"класса {len(measured.get('members') or ())}, споров двери пути {notes}; "
+        f"храповик прибор сиротой больше не называет и в базу он НЕ дописан")
+
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "hook_class_census_reaches_a_live_reader":
+        _probe_hook_class_census_reaches_a_live_reader,
     "memory_claim_reaches_step_0a":
         _probe_memory_claim_reaches_step_0a,
     "s50_candidate_census_reaches_the_rollup":

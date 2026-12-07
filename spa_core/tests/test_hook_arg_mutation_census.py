@@ -404,3 +404,104 @@ def test_live_tree_still_names_the_adr_1036_shape(capsys):
     assert "spa_core/ci/pytest_stream_record.py::pytest_runtest_makereport#pytest_runtest_makereport" in keys, (
         f"прибор перестал видеть форму ADR-1036 на живом коде: {sorted(keys)}")
     _ = capsys.readouterr()
+
+
+# ─────────── звено 9: путь реализации — ЗАГРУЖЕННЫЙ, а не из байт-кода (ADR-1209) ───────────
+
+def test_impl_source_judges_the_loaded_path_and_names_the_dispute():
+    """Три направления у двери `impl_source`, и ни одно не молчит.
+
+    Замер 07.12: `inspect.getsourcefile` отвечает по `co_filename`, то есть по
+    пути, записанному в БАЙТ-КОД при компиляции. Клон дерева (`cp -Rc`) несёт и
+    `__pycache__`, и mtime исходников — кэш выглядит годным, а путь в нём
+    указывает на дерево-ОРИГИНАЛ.
+    """
+    same = {"plugin": "p", "func": "f", "file": "/t/a.py", "origin": "/t/a.py"}
+    path, note = TOOL.impl_source(same)
+    assert (path, note) == ("/t/a.py", None), (path, note)
+
+    stale = {"plugin": "p", "func": "f", "file": "/ДРУГОЕ/a.py", "origin": "/t/a.py"}
+    path, note = TOOL.impl_source(stale)
+    assert path == "/t/a.py", path
+    assert note and "ЗАГРУЖЕННЫЙ" in note and "/ДРУГОЕ/a.py" in note, note
+
+    blind = {"plugin": "p", "func": "f", "file": "/t/a.py", "origin": None}
+    path, note = TOOL.impl_source(blind)
+    assert path == "/t/a.py", path
+    assert note and "origin" in note, (
+        "дверь `origin` не ответила, и прибор промолчал — «не измерено» стало бы "
+        f"неотличимо от «спора не было»: {note}")
+
+
+def test_a_clone_carrying_foreign_bytecode_still_finds_the_member(tmp_path):
+    """Положительный контроль АВАРИИ 07.12 на настоящем приборе, а не на словах.
+
+    Сцена `A` прогоняется первой и оставляет в себе `__pycache__` с
+    `co_filename`, указывающим в `A`. Копия `B` (с сохранением mtime, как это
+    делает `cp -Rc` для одноразового дерева чтения) этот кэш уносит с собой, и
+    до ADR-1209 перепись в `B` теряла НАШИ реализации: в живом дереве клона
+    `ours_total` падал с 23 до 3, а вердикт становился «ОБЪЯВЛЕННОЕ ИСЧЕЗЛО» —
+    находкой, которой в мире НЕТ. Ошибка шла в ОПАСНУЮ сторону дважды: и
+    вердиктом, и чтением исходника (по `co_filename` читались бы байты ЧУЖОГО
+    дерева).
+    """
+    import shutil
+    a = _scene(tmp_path, {"bomb_plugin": BOMB})
+    first = _run_census(a, ("bomb_plugin",))
+    assert first["verdict"] == "measured", first.get("reasons")
+    assert any(m["key"].startswith("bomb_plugin.py::") for m in first["members"]), (
+        f"предпосылка НЕ ОБЕСПЕЧЕНА: член класса не найден и в ИСХОДНОЙ сцене: "
+        f"{[m['key'] for m in first['members']]}")
+    assert list((a / "__pycache__").glob("bomb_plugin*.pyc")), (
+        "предпосылка НЕ ОБЕСПЕЧЕНА: сцена не оставила байт-кода, и подменить "
+        "дерево его памяти нечем")
+
+    b = tmp_path / "clone"
+    shutil.copytree(a, b)                       # copy2 внутри: mtime сохраняется
+    second = _run_census(b, ("bomb_plugin",))
+    assert second["verdict"] == "measured", second.get("reasons")
+    keys = {m["key"] for m in second["members"]}
+    assert "bomb_plugin.py::pytest_sessionstart#pytest_sessionstart" in keys, (
+        f"клон с чужим байт-кодом потерял член класса — вердикт о СОСТАВЕ стал "
+        f"ложным в сторону находки: {sorted(keys)}")
+    assert second["ours_total"] == first["ours_total"], (
+        f"в клоне опознано {second['ours_total']} наших реализаций против "
+        f"{first['ours_total']} в исходной сцене")
+    disputes = second.get("source_notes") or ()
+    assert any(str(a) in note for note in disputes), (
+        f"спор дверей к пути НЕ НАЗВАН: в дереве лежит кэш {a}, а прибор молчит — "
+        f"{disputes}")
+
+
+def test_report_distinguishes_three_outcomes(tmp_path):
+    """Дверь `report()` — ЕДИНСТВЕННАЯ, и три исхода у неё различимы (инв. #17).
+
+    Её зовут ДВА читателя: свой `main()` и шаг 1г (ADR-1209). Своей копии
+    сравнения ни у одного нет — разойдись формат, рука и шаг отвечали бы РАЗНОЕ
+    об одном составе.
+    """
+    declaration = tmp_path / "declared.json"
+    declaration.write_text(json.dumps({"members": ["a.py::f#h"]}), encoding="utf-8")
+
+    unmeasured = {"verdict": "unmeasured", "reasons": ["дочерний pytest молчал"],
+                  "members": [], "rows": [], "source_notes": []}
+    out, err, code = TOOL.report(unmeasured, declaration)
+    assert code == TOOL.EXIT_UNMEASURED, (code, out, err)
+    assert any("НЕ ИЗМЕРЕНО" in line for line in err), err
+
+    measured = {"verdict": "measured", "members": [{"key": "a.py::f#h",
+                                                    "paths": ["x.y"],
+                                                    "replaced_by": ["z"]}],
+                "rows": [], "source_notes": []}
+    out, err, code = TOOL.report(measured, declaration)
+    assert code == TOOL.EXIT_OK, (code, out, err)
+    assert err == [], err
+
+    drifted = {"verdict": "measured", "members": [], "rows": [], "source_notes": []}
+    out, err, code = TOOL.report(drifted, declaration)
+    assert code == TOOL.EXIT_FINDINGS, (code, out, err)
+    assert any("ОБЪЯВЛЕННОЕ ИСЧЕЗЛО" in line for line in err), err
+
+    # Вопрос НЕ ЗАДАВАЛИ — это не «расхождений нет».
+    out, err, code = TOOL.report(drifted, None)
+    assert code == TOOL.EXIT_OK and err == [], (code, err)

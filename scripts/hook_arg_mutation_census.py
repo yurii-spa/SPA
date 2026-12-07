@@ -109,10 +109,24 @@ def pytest_collection_finish(session):
                 src = inspect.getsourcefile(fn)
             except Exception as exc:                       # pragma: no cover
                 src = "UNREADABLE: %s: %s" % (type(exc).__name__, exc)
+            # ОТКУДА МОДУЛЬ ЗАГРУЖЕН — второй, независимый вопрос (ADR-1209).
+            # `inspect.getsourcefile` отвечает по `co_filename`, то есть по пути,
+            # записанному в БАЙТ-КОД при компиляции; клон дерева (`cp -Rc`) несёт
+            # и `__pycache__`, и mtime исходников, поэтому кэш выглядит годным, а
+            # путь в нём указывает на ДЕРЕВО-ОРИГИНАЛ. `__spec__.origin` этого не
+            # знает: его ставит ЗАГРУЗЧИК по найденному файлу.
+            origin = None
+            try:
+                mod = sys.modules.get(getattr(fn, "__module__", "") or "")
+                origin = getattr(getattr(mod, "__spec__", None), "origin", None) \
+                    or getattr(mod, "__file__", None)
+            except Exception as exc:                       # pragma: no cover
+                origin = "UNREADABLE: %s: %s" % (type(exc).__name__, exc)
             rows.append({
                 "plugin": str(impl.plugin_name),
                 "func": getattr(fn, "__name__", "?"),
                 "file": src,
+                "origin": origin,
                 "module": getattr(fn, "__module__", "?"),
                 "wrapper": bool(getattr(impl, "wrapper", False)),
                 "hookwrapper": bool(getattr(impl, "hookwrapper", False)),
@@ -387,16 +401,60 @@ def assigned_paths(src: _Source, path: str, func: str, argnames, is_wrapper: boo
 
 # ─────────────────────────── ось 3: соединение ───────────────────────────
 
+def impl_source(impl: dict) -> tuple[str, str | None]:
+    """Путь, по которому СУДИТСЯ реализация, и ЗАМЕЧАНИЕ, если двери к нему спорят.
+
+    Дверей к пути ДВЕ, и они отвечают на РАЗНЫЕ вопросы (ADR-1209):
+
+    * ``file`` — ``inspect.getsourcefile``, то есть ``co_filename``: путь,
+      записанный в БАЙТ-КОД при компиляции;
+    * ``origin`` — ``__spec__.origin``: путь, по которому модуль НАШЁЛ ЗАГРУЗЧИК
+      в ЭТОМ прогоне.
+
+    **Судится ЗАГРУЖЕННЫЙ, и это не вкус, а замер 07.12.** Клон дерева
+    (``cp -Rc``, порядок заказа G1167 п. 5 для одноразовых деревьев чтения)
+    несёт вместе с исходниками и ``__pycache__``, и их mtime — кэш выглядит
+    годным, а ``co_filename`` в нём указывает на ДЕРЕВО-ОРИГИНАЛ. В клоне
+    ``/private/tmp/spa_c1370run`` из-за этого НИ ОДНА наша реализация, кроме
+    одной, не была опознана как наша (``ours_total`` 3 против 24 в дереве без
+    кэша), и перепись доложила «ОБЪЯВЛЕННОЕ ИСЧЕЗЛО» — находку, которой в мире
+    НЕТ. Ошибка шла в ОПАСНУЮ сторону дважды: и вердиктом, и чтением исходника
+    (по ``co_filename`` читались бы байты ЧУЖОГО дерева, а не того, о котором
+    спросили).
+
+    Спор дверей не глотается: он ВОЗВРАЩАЕТСЯ замечанием, и читатель его
+    печатает. Молчание сделало бы «в дереве лежит чужой байт-код» неотличимым
+    от «дверей спора не было» — а это разные утверждения (инв. #17).
+    """
+    compiled = impl.get("file") or ""
+    origin = impl.get("origin") or ""
+    if origin and not origin.startswith("UNREADABLE"):
+        if compiled and compiled != origin and not compiled.startswith("UNREADABLE"):
+            return origin, (f"{impl.get('plugin')}::{impl.get('func')}: загружен из "
+                            f"{origin}, а байт-код помнит {compiled} — судится "
+                            f"ЗАГРУЖЕННЫЙ (в дереве лежит кэш другого дерева)")
+        return origin, None
+    if compiled and not compiled.startswith("UNREADABLE"):
+        return compiled, (f"{impl.get('plugin')}::{impl.get('func')}: дверь `origin` "
+                          f"не ответила — судится путь из байт-кода {compiled}")
+    return compiled, None
+
+
 def census(repo_root: Path, extra_plugins=(), targets=PROBE_TARGETS,
            plugins=SHARD_PLUGINS) -> dict:
     root = str(repo_root.resolve())
     payload, why = measure_call_order(repo_root, extra_plugins, targets, plugins)
     if payload is None:
-        return {"verdict": "unmeasured", "reasons": [why], "members": [], "rows": []}
+        return {"verdict": "unmeasured", "reasons": [why], "members": [], "rows": [],
+                "source_notes": []}
 
     src = _Source()
     unmeasured: list[str] = []
     boundaries: list[str] = []
+    #: Споры двух дверей к пути реализации (`impl_source`). НАЗВАННОЕ состояние,
+    #: а не находка: перепись уже судит по ЗАГРУЖЕННОМУ пути, и вердикт верен —
+    #: но молчать о чужом байт-коде в дереве нельзя (инв. #17).
+    source_notes: list[str] = []
     rows = []
     members = []
     ours_total = 0
@@ -407,7 +465,9 @@ def census(repo_root: Path, extra_plugins=(), targets=PROBE_TARGETS,
         impls = [i for i in all_impls if i.get("plugin") != OBSERVER_PLUGIN]
         observer_seen += len(all_impls) - len(impls)
         for position, impl in enumerate(impls):
-            file = impl.get("file") or ""
+            file, note = impl_source(impl)
+            if note:
+                source_notes.append(note)
             if not file.startswith(root + os.sep) and file != root:
                 continue
             ours_total += 1
@@ -418,7 +478,9 @@ def census(repo_root: Path, extra_plugins=(), targets=PROBE_TARGETS,
             boundaries.extend(bound)
             later = []
             for other in impls[position + 1:]:
-                other_file = other.get("file") or ""
+                other_file, other_note = impl_source(other)
+                if other_note:
+                    source_notes.append(other_note)
                 if other_file.startswith(root + os.sep):
                     continue                        # чужая = НЕ наша
                 if other_file.startswith("UNREADABLE"):
@@ -451,7 +513,8 @@ def census(repo_root: Path, extra_plugins=(), targets=PROBE_TARGETS,
 
     verdict = "unmeasured" if unmeasured else "measured"
     return {"verdict": verdict, "reasons": sorted(set(unmeasured)),
-            "boundaries": sorted(set(boundaries)), "rows": rows,
+            "boundaries": sorted(set(boundaries)),
+            "source_notes": sorted(set(source_notes)), "rows": rows,
             "members": sorted(members, key=lambda m: m["key"]),
             "ours_total": ours_total, "observer_impls_subtracted": observer_seen,
             "pluggy": payload.get("pluggy"), "pytest": payload.get("pytest"),
@@ -466,6 +529,74 @@ def _load_baseline(path: Path):
     if not isinstance(data, dict) or not isinstance(data.get("members"), list):
         return None, f"объявление класса не в объявленной форме ({path})"
     return data, None
+
+
+def report(result: dict, baseline_path=None) -> tuple[list[str], list[str], int]:
+    """ЕДИНСТВЕННАЯ дверь ВЕРДИКТА о составе класса: ``(stdout, stderr, код)``.
+
+    Зовут её ДВА читателя — свой ``main()`` и шаг 1г
+    (``scripts/import_time_anchor_bombs.py``, ADR-1209). Своей копии сравнения или
+    слов ни у одного нет намеренно: разойдись формат — читатель молча печатал бы
+    не то, что мерил прибор (дословно урок ADR-1205).
+
+    **Почему ДВА списка, а не один.** Потоки здесь часть договора CLI: находка и
+    «НЕ ИЗМЕРЕНО» уходят в ``stderr``, состав — в ``stdout``, и на этом стоят
+    проверки батареи. Один список заставил бы читателя угадывать поток по
+    значку — то есть завёл бы ВТОРОЕ место, где решается, что есть находка.
+
+    Три исхода различимы (инв. #17): состав ИЗМЕРЕН и совпал с объявленным
+    (``EXIT_OK``) · состав РАЗОШЁЛСЯ с объявленным, в любую из двух сторон
+    (``EXIT_FINDINGS``) · НЕ ИЗМЕРЕНО с названной причиной, включая
+    НЕПРОЧИТАННОЕ объявление (``EXIT_UNMEASURED``, fail-CLOSED).
+
+    ``baseline_path=None`` — «состав назвать, с объявлением НЕ сверять»
+    (``--no-baseline``); это НЕ «расхождений нет», и зелёный код здесь означает
+    ровно «вопрос не задавали».
+    """
+    out: list[str] = []
+    err: list[str] = []
+    if result.get("verdict") == "unmeasured":
+        for reason in result.get("reasons") or ():
+            err.append(f"❌ НЕ ИЗМЕРЕНО: {reason}")
+        if not err:
+            err.append("❌ НЕ ИЗМЕРЕНО: замер объявил себя неизмеренным и причины "
+                       "не назвал — молчание причины тоже не ответ")
+        return out, err, EXIT_UNMEASURED
+
+    # Спор дверей к пути — НАЗВАННОЕ состояние, печатается ДО состава: без него
+    # «в дереве чужой байт-код» неотличимо от «спора не было» (инв. #17).
+    for note in result.get("source_notes") or ():
+        out.append(f"⚠️ ПУТЬ: {note}")
+    observed = sorted(m["key"] for m in result["members"])
+    if not observed:
+        out.append("✅ ИЗМЕРЕНО И РАВНО НУЛЮ: ни одна наша реализация не трогает поле, "
+                   "которое присваивает идущая позже чужая реализация того же хука")
+    else:
+        out.append(f"состав класса (ИЗМЕРЕН): {len(observed)}")
+        for member in result["members"]:
+            out.append(f"  • {member['key']} — {', '.join(member['paths'])} "
+                       f"← заменяет {', '.join(member['replaced_by'])}")
+
+    if baseline_path is None:
+        return out, err, EXIT_OK
+
+    path = Path(baseline_path)
+    baseline, why = _load_baseline(path)
+    if baseline is None:
+        err.append(f"❌ НЕ ИЗМЕРЕНО: {why}")
+        return out, err, EXIT_UNMEASURED
+    declared = sorted(str(m) for m in baseline["members"])
+    came = [k for k in observed if k not in declared]
+    gone = [k for k in declared if k not in observed]
+    if came or gone:
+        if came:
+            err.append(f"❌ ПРИШЛО НОВОЕ ({len(came)}): " + ", ".join(came))
+        if gone:
+            err.append(f"❌ ОБЪЯВЛЕННОЕ ИСЧЕЗЛО ({len(gone)}): " + ", ".join(gone))
+        err.append(f"   объявление: {path}")
+        return out, err, EXIT_FINDINGS
+    out.append(f"✅ состав РОВНО совпал с объявленным ({len(declared)}): {path.name}")
+    return out, err, EXIT_OK
 
 
 def main(argv=None) -> int:
@@ -531,42 +662,19 @@ def main(argv=None) -> int:
         for line in result.get("boundaries", []):
             print(f"  ГРАНИЦА ОСИ: {line}")
 
-    if result["verdict"] == "unmeasured":
-        for reason in result["reasons"]:
-            print(f"❌ НЕ ИЗМЕРЕНО: {reason}", file=sys.stderr)
-        return EXIT_UNMEASURED
-
-    observed = sorted(m["key"] for m in result["members"])
-    if not observed:
-        print("✅ ИЗМЕРЕНО И РАВНО НУЛЮ: ни одна наша реализация не трогает поле, "
-              "которое присваивает идущая позже чужая реализация того же хука")
-    else:
-        print(f"состав класса (ИЗМЕРЕН): {len(observed)}")
-        for member in result["members"]:
-            print(f"  • {member['key']} — {', '.join(member['paths'])} "
-                  f"← заменяет {', '.join(member['replaced_by'])}")
-
-    if args.no_baseline:
-        return EXIT_OK
-
-    baseline_path = Path(args.baseline) if args.baseline else (
+    # Вердикт о составе — ЕДИНСТВЕННОЙ дверью `report()`, той же, которой его
+    # читает шаг 1г (ADR-1209). Своей копии сравнения здесь больше нет: две
+    # копии разошлись бы молча, и тогда рука и шаг отвечали бы РАЗНОЕ об одном
+    # составе.
+    baseline_path = None if args.no_baseline else (
+        Path(args.baseline) if args.baseline else
         root / "spa_core" / "tests" / "hook_arg_mutation_class_baseline.json")
-    baseline, why = _load_baseline(baseline_path)
-    if baseline is None:
-        print(f"❌ НЕ ИЗМЕРЕНО: {why}", file=sys.stderr)
-        return EXIT_UNMEASURED
-    declared = sorted(str(m) for m in baseline["members"])
-    came = [k for k in observed if k not in declared]
-    gone = [k for k in declared if k not in observed]
-    if came or gone:
-        if came:
-            print(f"❌ ПРИШЛО НОВОЕ ({len(came)}): " + ", ".join(came), file=sys.stderr)
-        if gone:
-            print(f"❌ ОБЪЯВЛЕННОЕ ИСЧЕЗЛО ({len(gone)}): " + ", ".join(gone), file=sys.stderr)
-        print(f"   объявление: {baseline_path}", file=sys.stderr)
-        return EXIT_FINDINGS
-    print(f"✅ состав РОВНО совпал с объявленным ({len(declared)}): {baseline_path.name}")
-    return EXIT_OK
+    out_lines, err_lines, code = report(result, baseline_path)
+    for line in out_lines:
+        print(line)
+    for line in err_lines:
+        print(line, file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":
