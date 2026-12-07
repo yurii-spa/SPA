@@ -30,9 +30,19 @@
 идёт БОСАЯ — тот же `_run_bounded` без шима, — и если ответ о слепоте у них разный, вердикт есть
 НЕ ИЗМЕРЕНО с названной причиной, а не число.
 
-Код возврата: **0** — измерено (вердикт напечатан, в том числе находка: известная слепота есть
-предмет замера, а не его провал — ADR-1015 § 7е о том, почему она не вправе краснить чужой
-прогон) · **2** — НЕ ИЗМЕРЕНО с названной причиной. Третьего исхода «тихий ноль» у прибора нет.
+**Осей у прибора ДВЕ, и вторая добавлена ADR-1212.** Первая («ГДЕ ТЕРЯЕТСЯ ОТСЧЁТ») спрашивает,
+СОВРАЛ ли исход, и место потери ищет только у совравших строк. Вторая («БЮДЖЕТ») спрашивает,
+УЛОЖИЛСЯ ли зов в свой предел, и задаётся КАЖДОЙ строке. Сводить вторую к первой нельзя: честный
+`timeout` приходит от НЕУСТАНОВЛЕННОГО флага, а не от соблюдённого бюджета, и замер 07.12 на
+этом Маке показал ровно такую пару — `ok` 0/10 (первая ось вышла «НЕ ИЗМЕРЕНО»), а бюджет пробит
+10/10 в 12…83× внутри `Thread.start()`. Девять дней это число ПЕЧАТАЛОСЬ и не входило ни в один
+вердикт.
+
+Код возврата (единственная дверь — `exit_code_of`, её зовут и CLI, и читатель шага 0-офис):
+**0** — измерено, находок нет · **1** — измерено, НАХОДКА (бюджет пробит) · **2** — НЕ ИЗМЕРЕНО
+с названной причиной, если не снята ХОТЬ ОДНА из двух осей (fail-CLOSED). Известная слепота
+первой оси кодом по-прежнему НЕ краснит (ADR-1015 § 7е): названное место даёт 0, если бюджет
+соблюдён. Третьего исхода «тихий ноль» у прибора нет.
 """
 
 from __future__ import annotations
@@ -83,6 +93,26 @@ _C_OK, _C_PERTURBED, _C_ABSENT = CANARY_VERDICTS
 #: один объект» (`.claude/rules/adapters.md`, цикл #274).
 HOST_BUSY_VERDICTS = ("HOST_LIMIT_BLIND", "HOST_LIMIT_BITES", "HOST_LIMIT_UNMEASURED")
 _H_BLIND, _H_BITES, _H_UNMEASURED = HOST_BUSY_VERDICTS
+
+#: Вердикт БЮДЖЕТА — ВТОРАЯ ось прибора (ADR-1212), и к первой она НЕ сводится.
+#:
+#: Первая ось спрашивает «СОВРАЛ ли исход» (`ok` при превышении) и место потери отсчёта ищет
+#: ТОЛЬКО у совравших строк. Эта спрашивает «УЛОЖИЛСЯ ли зов в свой предел» и задаётся КАЖДОЙ
+#: строке, соврала она или нет. Два предиката, и совпадать они не обязаны: честный `timeout`
+#: приходит от НЕУСТАНОВЛЕННОГО флага, а не от соблюдённого бюджета.
+#:
+#: Замер 07.12 на этом Маке и есть причина словаря: сторона `busy_under_limit` дала `ok` 0/10 —
+#: первая ось сказала `COUNTDOWN_UNMEASURED` и вышла кодом 2, — а в той же печати стояло
+#: `предел 0.001 с · start() 0.012440 … 0.082721 с`, то есть бюджет пробит в 12…83× на 10 из 10
+#: строк. Число было НАПЕЧАТАНО и не входило НИ В ОДИН вердикт.
+BUDGET_VERDICTS = ("BUDGET_HONOURED", "BUDGET_BLOWN", "BUDGET_UNMEASURED")
+_B_HONOURED, _B_BLOWN, _B_UNMEASURED = BUDGET_VERDICTS
+
+#: КУДА ушёл пробитый бюджет у ОДНОЙ строки. Порядок — порядок дверей ПО ВРЕМЕНИ, как у
+#: `PLACES`: каждая следующая спрашивается только если предыдущая одна предела не превысила.
+#: `spread` — честный пятый исход «ни один отрезок предела не превысил, а сумма превысила»;
+#: назвать его одним из отрезков значило бы указать на невиновного.
+BUDGET_PLACES = ("in_start", "in_wait", "after_wait", "spread")
 
 #: Сцена по умолчанию. Числа взяты у ADR-1015 § «Замер» (занят 0.05 с при пределе 0.001 с —
 #: в 50× дольше предела, `ok` 18 из 20): прибор обязан смотреть на ТУ сцену, которая находку и
@@ -669,6 +699,131 @@ def verdict_of_series(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {**doc, "verdict": _PLACE_TO_VERDICT[hit[0]]}
 
 
+def classify_budget_row(row: Dict[str, Any]) -> Any:
+    """УЛОЖИЛСЯ ли зов в свой предел и КУДА ушёл бюджет — у ОДНОЙ строки.
+
+    Чистая функция: ни часов, ни потоков, ни ссылок на бегуна. Возвращает тройку
+    ``(состояние, место, причина)``, и три состояния НЕ сливаются (инв. #17):
+
+    * ``"honoured"`` — стена не больше предела. Места у такой строки нет, и это НЕ «не
+      измерено»: вопрос «куда ушёл пробой» ей не задаётся, потому что пробоя нет;
+    * ``"blown"`` — стена больше предела. Место названо по порядку дверей ВО ВРЕМЕНИ; у БОСОЙ
+      строки (без шима) отрезков нет вовсе, поэтому место остаётся `None` с НАЗВАННОЙ причиной,
+      а состояние измерено — «куда» и «пробит ли» суть разные вопросы;
+    * ``"unmeasured"`` — нет отметки предела или стены. Подставить здесь ноль значило бы
+      объявить бюджет соблюдённым, ничего не измерив.
+
+    Границы берутся КОНСЕРВАТИВНО: сравнение строгое (`wall > limit`), то есть ровно-в-предел
+    считается соблюдённым. Отрезок «после ожидания» считается вычитанием, а не своей отметкой:
+    у него нет собственной двери, и выдумывать ей замер было бы притязанием.
+    """
+    limit, wall = row.get("limit_s"), row.get("wall_s")
+    missing = [n for n, v in (("limit_s", limit), ("wall_s", wall)) if v is None]
+    if missing:
+        return "unmeasured", None, (
+            f"НЕ ИЗМЕРЕНО: нет отметок {missing} — без предела и стены вопрос «уложился ли» "
+            f"задать нечем, а ноль здесь объявил бы бюджет соблюдённым")
+    if wall <= limit:
+        return "honoured", None, None
+    over_x = round(wall / limit, 1) if limit > 0 else None
+    start_s, gap_s, wait_s = (row.get("start_cost_s"), row.get("gap_to_wait_s"),
+                              row.get("wait_s"))
+    if start_s is None or gap_s is None or wait_s is None:
+        return "blown", None, (
+            f"бюджет пробит: стена {round(wall, 6)} с при пределе {limit} с (в {over_x}× "
+            f"дольше); КУДА он ушёл — не спрашивается: строка БОСАЯ, отрезков у неё нет")
+    after_s = wall - start_s - gap_s - wait_s
+    if start_s > limit:
+        return "blown", BUDGET_PLACES[0], (
+            f"бюджет пробит ВНУТРИ `Thread.start()`: один он простоял {round(start_s, 6)} с "
+            f"при пределе {limit} с (в {round(start_s / limit, 1)}× дольше) — ожидание получило "
+            f"бы отрицательный остаток ещё до своего зова, и правка примитива тут бесполезна")
+    if wait_s > limit:
+        return "blown", BUDGET_PLACES[1], (
+            f"бюджет пробит ВНУТРИ ожидания: `start()` простоял {round(start_s, 6)} с, а само "
+            f"ожидание — {round(wait_s, 6)} с при пределе {limit} с")
+    if after_s > limit:
+        return "blown", BUDGET_PLACES[2], (
+            f"бюджет пробит ПОСЛЕ выхода из ожидания: {round(after_s, 6)} с при пределе "
+            f"{limit} с — ни `start()` ({round(start_s, 6)} с), ни ожидание "
+            f"({round(wait_s, 6)} с) предела по одному не превысили")
+    return "blown", BUDGET_PLACES[3], (
+        f"бюджет пробит СУММОЙ: стена {round(wall, 6)} с при пределе {limit} с, и ни один "
+        f"отрезок предела по одному не превысил (start {round(start_s, 6)} с · старт→wait "
+        f"{round(gap_s, 6)} с · ожидание {round(wait_s, 6)} с · после {round(after_s, 6)} с)")
+
+
+def verdict_of_budget(shim_rows: List[Dict[str, Any]],
+                      bare_rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Вердикт БЮДЖЕТА по ряду — ВТОРАЯ ось (ADR-1212), и первой она не подчинена.
+
+    Предмет существует у КАЖДОЙ строки, а не только у совравшей: «исход не соврал» и «бюджет
+    соблюдён» — разные утверждения, и сводить второе к первому значило бы объявить предел
+    соблюдённым оттого, что зов не сказал `ok`.
+
+    **Утверждение обязано держаться у ДВУХ наблюдений.** Отметки добавляет шим, и его цена
+    сама могла бы пробить бюджет — поэтому рядом судится БОСАЯ сторона (`trace_bare`, без
+    шима). Разошлись — ответа нет ни у одной (`BUDGET_UNMEASURED`): мерка, сверяющая себя с
+    собой, подтверждение отдаёт даром (класс ADR-913).
+
+    **Любая пробитая строка есть находка, и доля НАЗЫВАЕТСЯ.** В отличие от вопроса «ГДЕ
+    потерян отсчёт» (там исход гонки за GIL не детерминирован и единогласие обязательно),
+    «уложился ли зов в предел» решается у каждой строки отдельно и одно `да` ответа не
+    отменяет. Единогласие требуется только у МЕСТА: разные места у разных строк означают, что
+    одна правка класс не закроет, и место остаётся НЕНАЗВАННЫМ при стоящей находке.
+    """
+    def _judge(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+        states = [classify_budget_row(r) for r in rows]
+        return {"n": len(rows),
+                "blown_n": sum(1 for s, _, _ in states if s == "blown"),
+                "honoured_n": sum(1 for s, _, _ in states if s == "honoured"),
+                "unmeasured_n": sum(1 for s, _, _ in states if s == "unmeasured"),
+                "states": states}
+    shim, bare = _judge(shim_rows), _judge(bare_rows)
+    places = {p: sum(1 for s, pl, _ in shim["states"] if s == "blown" and pl == p)
+              for p in BUDGET_PLACES}
+    worst = max((r.get("wall_s") / r.get("limit_s")
+                 for r, (s, _, _) in zip(shim_rows, shim["states"])
+                 if s == "blown" and r.get("limit_s")), default=None)
+    doc = {"blown_n": shim["blown_n"], "total_n": shim["n"], "places": places,
+           "bare_blown_n": bare["blown_n"], "bare_total_n": bare["n"],
+           "unmeasured_rows": shim["unmeasured_n"],
+           "worst_over_x": round(worst, 1) if worst is not None else None,
+           "place": None, "reason": None}
+    if not shim_rows or not bare_rows:
+        return {**doc, "verdict": _B_UNMEASURED, "reason": (
+            f"ряд пуст (под шимом {shim['n']}, босых {bare['n']}): ноль наблюдений ответом о "
+            f"бюджете не является")}
+    if shim["unmeasured_n"] or bare["unmeasured_n"]:
+        first = next(r for s, _, r in shim["states"] + bare["states"] if s == "unmeasured")
+        return {**doc, "verdict": _B_UNMEASURED, "reason": (
+            f"строк без отметок {shim['unmeasured_n'] + bare['unmeasured_n']} из "
+            f"{shim['n'] + bare['n']}: {first}")}
+    if (shim["blown_n"] > 0) != (bare["blown_n"] > 0):
+        return {**doc, "verdict": _B_UNMEASURED, "reason": (
+            f"два наблюдения СПОРЯТ: под шимом пробито {shim['blown_n']}/{shim['n']}, у БОСОЙ "
+            f"стороны {bare['blown_n']}/{bare['n']} — пока они не согласны, утверждение о "
+            f"бюджете не доказано ни одной из них (цена отметок могла пробить его сама)")}
+    if shim["blown_n"] == 0:
+        return {**doc, "verdict": _B_HONOURED, "reason": (
+            f"бюджет СОБЛЮДЁН: ни одной пробитой строки из {shim['n']} под шимом и из "
+            f"{bare['n']} босых")}
+    hit = [p for p in BUDGET_PLACES if places[p]]
+    named = [pl for s, pl, _ in shim["states"] if s == "blown" and pl is None]
+    if len(hit) > 1 or named:
+        return {**doc, "verdict": _B_BLOWN, "reason": (
+            f"бюджет ПРОБИТ {shim['blown_n']}/{shim['n']} (босых {bare['blown_n']}/"
+            f"{bare['n']}), худшее превышение {doc['worst_over_x']}×, но МЕСТО не единогласно ("
+            + " · ".join(f"{p}={places[p]}" for p in hit)
+            + (f" · без места {len(named)}" if named else "")
+            + ") — одна правка закроет не весь класс")}
+    first_reason = next(r for s, _, r in shim["states"] if s == "blown")
+    return {**doc, "verdict": _B_BLOWN, "place": hit[0], "reason": (
+        f"бюджет ПРОБИТ {shim['blown_n']}/{shim['n']} (босых {bare['blown_n']}/{bare['n']}), "
+        f"худшее превышение {doc['worst_over_x']}× · место {hit[0]} единогласно · "
+        f"{first_reason}")}
+
+
 def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
             busy_over_limit_s: float = BUSY_OVER_LIMIT_S, sleep_s: float = SLEEP_S,
             sleep_limit_s: float = SLEEP_LIMIT_S,
@@ -692,6 +847,9 @@ def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
                         "reason": f"повторов {repeats}"}
         return {"verdict": _V_UNMEASURED,
                 "canary": {"verdict": _C_ABSENT, "reason": f"повторов {repeats}"},
+                # Вторая ось обязана быть в документе и на этом выходе: отсутствие ключа
+                # сделало бы «не измерено» неотличимым от «не спрашивали» (инв. #17).
+                "budget": verdict_of_budget([], []),
                 "sides": {}, "series": empty_series,
                 "controls": {"limit_honoured": {"ok": False, "reason": f"повторов {repeats}"},
                              "legal_ok": {"ok": False, "reason": f"повторов {repeats}"},
@@ -730,7 +888,13 @@ def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
     controls = {"limit_honoured": _control_limit_honoured(sides["sleep_under_limit"]),
                 "legal_ok": _control_legal_ok(sides["sleep_over_limit"]),
                 "primitive_quiet": _control_primitive_quiet(prim["sleep"])}
-    doc: Dict[str, Any] = {"sides": sides, "canary": can, "series": series,
+    # ВТОРАЯ ось (ADR-1212) считается ЗДЕСЬ, то есть ДО всех досрочных выходов ниже, и входит
+    # в `doc` — поэтому её ответ доживает до печати даже тогда, когда первая ось вышла
+    # «НЕ ИЗМЕРЕНО». Посчитай её после канарейки — и на этом хосте она пропала бы ровно в том
+    # случае, ради которого написана (замер 07.12: канарейка `CANARY_SUBJECT_ABSENT`, а бюджет
+    # пробит 10/10).
+    budget = verdict_of_budget(sides["busy_under_limit"], sides["bare_busy_under_limit"])
+    doc: Dict[str, Any] = {"sides": sides, "canary": can, "series": series, "budget": budget,
                            "controls": controls, "primitive": _primitive_verdict(prim),
                            "scene": {"busy_s": busy_s, "busy_limit_s": busy_limit_s,
                                      "busy_over_limit_s": busy_over_limit_s,
@@ -863,6 +1027,12 @@ def render(doc: Dict[str, Any]) -> str:
     out.append(f"НЕЗАВИСИМЫЙ ПРИМИТИВ: пересиживаний {pv.get('overstay_n')}/{pv.get('total_n')} "
                f"· {pv.get('places')} · худшее {pv.get('worst_s')} с "
                f"(в {pv.get('worst_over_x')}× срока)")
+    bud = doc.get("budget") or {}
+    out.append(f"БЮДЖЕТ: {bud.get('verdict', _B_UNMEASURED)} — пробито "
+               f"{bud.get('blown_n')}/{bud.get('total_n')} под шимом, "
+               f"{bud.get('bare_blown_n')}/{bud.get('bare_total_n')} босых · "
+               + " · ".join(f"{p}={(bud.get('places') or {}).get(p, 0)}" for p in BUDGET_PLACES)
+               + (f" · {bud['reason']}" if bud.get("reason") else ""))
     ser = doc["series"]
     out.append(f"РЯД: слепых {ser['blind_n']}/{ser['total_n']} · "
                + " · ".join(f"{p}={ser['places'][p]}" for p in PLACES)
@@ -896,7 +1066,41 @@ def render(doc: Dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def exit_code_of(doc: Dict[str, Any]) -> int:
+    """Код возврата по ОБЕИМ осям — ЕДИНСТВЕННАЯ дверь, и её зовут и CLI, и читатель.
+
+    Правило объявлено целиком, потому что осей теперь две и ни одна не поглощает другую:
+
+    * **2 — НЕ ИЗМЕРЕНО**, если хоть одна из спрошенных осей не снята (fail-CLOSED). Это
+      сохраняет СЕГОДНЯШНЕЕ поведение байт-в-байт: первая ось на этом хосте выходит
+      `COUNTDOWN_UNMEASURED`, и код остаётся 2 — находка второй оси при этом ПЕЧАТАЕТСЯ, а
+      не подменяет собой неснятый вопрос;
+    * **1 — НАХОДКА**, если измерено ВСЁ и бюджет пробит;
+    * **0** — измерено всё и находок нет.
+
+    Почему 1, а не 0, как было: прежний контракт знал ОДНУ ось и «измерено» у него означало
+    «вердикт напечатан». С двумя осями «измерено» перестало отвечать на вопрос «а есть ли
+    находка», и читатель, у которого нет этого различия, не отличит соблюдённый бюджет от
+    пробитого (ADR-1212). Известная слепота первой оси кодом по-прежнему НЕ краснит
+    (ADR-1015 § 7е): названное место даёт 0, если бюджет соблюдён.
+    """
+    budget = (doc.get("budget") or {}).get("verdict", _B_UNMEASURED)
+    if doc.get("verdict") == _V_UNMEASURED or budget == _B_UNMEASURED:
+        return 2
+    return 1 if budget == _B_BLOWN else 0
+
+
+def verdict(argv: Optional[List[str]] = None) -> Any:
+    """ОДНА дверь вердикта на оба читателя (урок ADR-1211) — `(код, строки, doc)`.
+
+    Своего `measure` и своей печати у читателя нет: второй путь был бы местом, где печать CLI
+    и печать шага расходятся молча.
+    """
+    doc = _measure_or_refuse(argv)
+    return exit_code_of(doc), render(doc).split("\n"), doc
+
+
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repeats", type=int, default=REPEATS)
@@ -905,27 +1109,40 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--sleep-s", type=float, default=SLEEP_S)
     ap.add_argument("--sleep-limit-s", type=float, default=SLEEP_LIMIT_S)
     ap.add_argument("--json", action="store_true")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def _measure_or_refuse(argv: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Замер ЛИБО названный отказ — ЕДИНСТВЕННАЯ дверь к `measure` для обоих читателей."""
+    args = _parser().parse_args(argv)
     try:
-        doc = measure(busy_s=args.busy_s, busy_limit_s=args.limit_s, sleep_s=args.sleep_s,
-                      sleep_limit_s=args.sleep_limit_s, repeats=args.repeats)
+        return measure(busy_s=args.busy_s, busy_limit_s=args.limit_s, sleep_s=args.sleep_s,
+                       sleep_limit_s=args.sleep_limit_s, repeats=args.repeats)
     except NotMeasured as exc:
-        doc = {"verdict": _V_UNMEASURED, "unmeasured_reason": str(exc), "sides": {},
-               "canary": {"verdict": _C_ABSENT, "reason": str(exc)},
-               "series": {"verdict": _V_UNMEASURED, "blind_n": 0, "total_n": 0,
-                          "places": {p: 0 for p in PLACES}, "reason": str(exc)},
-               "controls": {"limit_honoured": {"ok": False, "reason": str(exc)},
-                            "legal_ok": {"ok": False, "reason": str(exc)},
-                            "primitive_quiet": {"ok": False, "reason": str(exc)}},
-               "primitive": {"total_n": 0, "places": {}, "overstay_n": 0, "worst_s": None,
-                             "worst_over_x": None, "rows": [], "quiet_rows": []},
-               "scene": {"busy_s": args.busy_s, "busy_limit_s": args.limit_s,
-                         "busy_over_limit_s": BUSY_OVER_LIMIT_S, "sleep_s": args.sleep_s,
-                         "sleep_limit_s": args.sleep_limit_s,
-                         "sleep_over_limit_s": SLEEP_OVER_LIMIT_S, "repeats": args.repeats,
-                         "over_x": None, "switch_interval_s": sys.getswitchinterval()}}
-    print(json.dumps(doc, ensure_ascii=False, indent=2) if args.json else render(doc))
-    return 2 if doc["verdict"] == _V_UNMEASURED else 0
+        return {"verdict": _V_UNMEASURED, "unmeasured_reason": str(exc), "sides": {},
+                "canary": {"verdict": _C_ABSENT, "reason": str(exc)},
+                # Вторая ось обязана БЫТЬ и на этом выходе, иначе читатель не отличит
+                # «бюджет не спрашивали» от «бюджет соблюдён» (инв. #17).
+                "budget": verdict_of_budget([], []),
+                "series": {"verdict": _V_UNMEASURED, "blind_n": 0, "total_n": 0,
+                           "places": {p: 0 for p in PLACES}, "reason": str(exc)},
+                "controls": {"limit_honoured": {"ok": False, "reason": str(exc)},
+                             "legal_ok": {"ok": False, "reason": str(exc)},
+                             "primitive_quiet": {"ok": False, "reason": str(exc)}},
+                "primitive": {"total_n": 0, "places": {}, "overstay_n": 0, "worst_s": None,
+                              "worst_over_x": None, "rows": [], "quiet_rows": []},
+                "scene": {"busy_s": args.busy_s, "busy_limit_s": args.limit_s,
+                          "busy_over_limit_s": BUSY_OVER_LIMIT_S, "sleep_s": args.sleep_s,
+                          "sleep_limit_s": args.sleep_limit_s,
+                          "sleep_over_limit_s": SLEEP_OVER_LIMIT_S, "repeats": args.repeats,
+                          "over_x": None, "switch_interval_s": sys.getswitchinterval()}}
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    args = _parser().parse_args(argv)
+    code, lines, doc = verdict(argv)
+    print(json.dumps(doc, ensure_ascii=False, indent=2) if args.json else "\n".join(lines))
+    return code
 
 
 if __name__ == "__main__":

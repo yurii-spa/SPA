@@ -395,3 +395,331 @@ class CrossCheckOfTwoIndependentObservations(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ─── ВТОРАЯ ОСЬ: БЮДЖЕТ (ADR-1212) ────────────────────────────────────────────
+#
+# Батарея ниже написана по замеру 07.12: первая ось вышла `COUNTDOWN_UNMEASURED`, канарейка —
+# `CANARY_SUBJECT_ABSENT`, и ровно в той же печати стояло «предел 0.001 с · start() 0.012440 …
+# 0.082721 с». Каждая сцена здесь отличается от соседней РОВНО одним входом, а у каждого
+# печатаемого утверждения есть обратная половина: проверка, никогда не видевшая другого ответа,
+# различать два ответа не умеет (`.claude/rules/deployment.md` § «Проверка сторожа сторожей»).
+
+
+def _brow(*, limit_s=0.001, wall_s=0.05, start_cost_s=0.0, gap_to_wait_s=0.0, wait_s=0.0,
+          outcome="timeout", shim=True, **kw):
+    """Строка ДЛЯ ВОПРОСА О БЮДЖЕТЕ. Часов нет: отрезки набраны руками, как и у `_raw`."""
+    row = {"limit_s": limit_s, "wall_s": wall_s, "outcome": outcome, "shim": shim,
+           "start_cost_s": start_cost_s, "gap_to_wait_s": gap_to_wait_s, "wait_s": wait_s}
+    row.update(kw)
+    return row
+
+
+def _bare(*, limit_s=0.001, wall_s=0.05, outcome="timeout"):
+    """БОСАЯ строка: отрезков у неё нет ВОВСЕ — это не пропуск, а её устройство."""
+    return {"limit_s": limit_s, "wall_s": wall_s, "outcome": outcome, "shim": False}
+
+
+class BudgetRowSaysWhetherTheCallFitAndWhereItWent(unittest.TestCase):
+    """Три состояния строки и четыре места — и ни одно не сливается с другим (инв. #17)."""
+
+    def test_a_call_inside_its_limit_is_honoured_and_has_no_place(self):
+        state, place, reason = probe.classify_budget_row(_brow(limit_s=1.0, wall_s=0.5))
+        self.assertEqual(state, "honoured")
+        self.assertIsNone(place)
+        self.assertIsNone(reason)
+
+    def test_exactly_at_the_limit_is_honoured_not_blown(self):
+        # Граница берётся КОНСЕРВАТИВНО: ровно-в-предел находкой не является.
+        state, _, _ = probe.classify_budget_row(_brow(limit_s=0.05, wall_s=0.05))
+        self.assertEqual(state, "honoured")
+
+    def test_one_microsecond_past_the_limit_is_already_blown(self):
+        # Обратная половина соседа выше: порог РАБОТАЕТ, а не просто объявлен.
+        state, _, _ = probe.classify_budget_row(_brow(limit_s=0.05, wall_s=0.050001))
+        self.assertEqual(state, "blown")
+
+    def test_blown_inside_start_is_named_by_the_first_door_in_time(self):
+        state, place, reason = probe.classify_budget_row(
+            _brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049, wait_s=0.0005))
+        self.assertEqual((state, place), ("blown", "in_start"))
+        self.assertIn("Thread.start()", reason)
+
+    def test_blown_inside_the_wait_is_not_blamed_on_start(self):
+        state, place, _ = probe.classify_budget_row(
+            _brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.0005, wait_s=0.049))
+        self.assertEqual((state, place), ("blown", "in_wait"))
+
+    def test_blown_after_the_wait_is_its_own_place(self):
+        state, place, reason = probe.classify_budget_row(
+            _brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.0005, gap_to_wait_s=0.0,
+                  wait_s=0.0005))
+        self.assertEqual((state, place), ("blown", "after_wait"))
+        self.assertIn("ПОСЛЕ выхода из ожидания", reason)
+
+    def test_no_single_segment_over_the_limit_is_spread_not_a_scapegoat(self):
+        # Сумма 0.0032 > 0.001, а каждый отрезок по одному — нет. Назвать здесь любой из них
+        # значило бы указать на невиновного.
+        state, place, reason = probe.classify_budget_row(
+            _brow(limit_s=0.001, wall_s=0.0032, start_cost_s=0.0008, gap_to_wait_s=0.0008,
+                  wait_s=0.0008))
+        self.assertEqual((state, place), ("blown", "spread"))
+        self.assertIn("СУММОЙ", reason)
+
+    def test_a_bare_row_is_judged_blown_without_a_place_and_says_why(self):
+        state, place, reason = probe.classify_budget_row(_bare(limit_s=0.001, wall_s=0.05))
+        self.assertEqual((state, place), ("blown", None))
+        self.assertIn("БОСАЯ", reason)
+
+    def test_a_missing_limit_is_unmeasured_not_honoured(self):
+        row = _brow()
+        row["limit_s"] = None
+        state, place, reason = probe.classify_budget_row(row)
+        self.assertEqual((state, place), ("unmeasured", None))
+        self.assertIn("limit_s", reason)
+
+    def test_a_missing_wall_is_unmeasured_not_honoured(self):
+        row = _brow()
+        row["wall_s"] = None
+        state, _, reason = probe.classify_budget_row(row)
+        self.assertEqual(state, "unmeasured")
+        self.assertIn("wall_s", reason)
+
+    def test_every_place_has_its_own_word_and_the_vocabulary_is_closed(self):
+        self.assertEqual(probe.BUDGET_PLACES,
+                         ("in_start", "in_wait", "after_wait", "spread"))
+        self.assertEqual(len(set(probe.BUDGET_VERDICTS)), 3)
+        self.assertEqual(probe.BUDGET_VERDICTS,
+                         ("BUDGET_HONOURED", "BUDGET_BLOWN", "BUDGET_UNMEASURED"))
+
+
+class BudgetSeriesNeedsTwoAgreeingObservations(unittest.TestCase):
+    """Отметки добавляет шим, и его цена сама могла бы пробить бюджет — поэтому рядом судится
+    БОСАЯ сторона. Сцены отличаются РОВНО ответом босой стороны."""
+
+    def test_a_clean_series_is_honoured_and_says_so(self):
+        d = probe.verdict_of_budget([_brow(limit_s=1.0, wall_s=0.1)] * 3,
+                                    [_bare(limit_s=1.0, wall_s=0.1)] * 3)
+        self.assertEqual(d["verdict"], "BUDGET_HONOURED")
+        self.assertEqual((d["blown_n"], d["bare_blown_n"]), (0, 0))
+        self.assertIsNone(d["place"])
+
+    def test_a_unanimous_blown_series_names_its_place_and_the_worst_overrun(self):
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049)] * 2,
+            [_bare(limit_s=0.001, wall_s=0.05)] * 2)
+        self.assertEqual(d["verdict"], "BUDGET_BLOWN")
+        self.assertEqual(d["place"], "in_start")
+        self.assertEqual(d["worst_over_x"], 50.0)
+        self.assertEqual(d["places"]["in_start"], 2)
+
+    def test_the_worst_overrun_is_taken_from_the_blown_rows_only(self):
+        # Сцена РАЗЛИЧАЮЩАЯ: строка, уложившаяся в предел, имеет МЕНЬШЕЕ отношение
+        # «стена/предел», и взять максимум по всему ряду было бы тем же числом. Поэтому
+        # уложившаяся строка здесь имеет БО́ЛЬШИЙ предел: максимум по всему ряду дал бы
+        # 0.5, а по пробитым — 50.0. Без такой сцены мутация «считать по всем строкам»
+        # выжила бы.
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049),
+             _brow(limit_s=10.0, wall_s=5.0, start_cost_s=0.0)],
+            [_bare(limit_s=0.001, wall_s=0.05), _bare(limit_s=10.0, wall_s=5.0)])
+        self.assertEqual(d["verdict"], "BUDGET_BLOWN")
+        self.assertEqual((d["blown_n"], d["total_n"]), (1, 2))
+        self.assertEqual(d["worst_over_x"], 50.0)
+        self.assertEqual(d["place"], "in_start")
+
+    def test_a_blown_series_with_two_places_keeps_the_finding_and_drops_the_place(self):
+        # «Где» не единогласно ⇒ одна правка класс не закроет. Находка при этом СТОИТ.
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049),
+             _brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.0005, wait_s=0.049)],
+            [_bare(limit_s=0.001, wall_s=0.05)] * 2)
+        self.assertEqual(d["verdict"], "BUDGET_BLOWN")
+        self.assertIsNone(d["place"])
+        self.assertIn("МЕСТО не единогласно", d["reason"])
+
+    def test_a_blown_row_without_a_place_also_withholds_the_place(self):
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049), _bare()],
+            [_bare(limit_s=0.001, wall_s=0.05)] * 2)
+        self.assertEqual(d["verdict"], "BUDGET_BLOWN")
+        self.assertIsNone(d["place"])
+        self.assertIn("без места 1", d["reason"])
+
+    def test_disagreeing_observations_give_no_answer_at_all(self):
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.05, start_cost_s=0.049)] * 2,
+            [_bare(limit_s=0.001, wall_s=0.0005)] * 2)
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("СПОРЯТ", d["reason"])
+
+    def test_the_disagreement_is_symmetric(self):
+        # Обратная половина: спор в ДРУГУЮ сторону тоже есть «не измерено», а не «соблюдён».
+        d = probe.verdict_of_budget(
+            [_brow(limit_s=0.001, wall_s=0.0005)] * 2,
+            [_bare(limit_s=0.001, wall_s=0.05)] * 2)
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("СПОРЯТ", d["reason"])
+
+    def test_an_empty_shim_series_is_unmeasured_not_zero(self):
+        d = probe.verdict_of_budget([], [_bare()])
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("ноль наблюдений", d["reason"])
+
+    def test_an_empty_bare_series_is_unmeasured_too(self):
+        # Без босой стороны утверждение сверялось бы само с собой (класс ADR-913).
+        # ПРИЧИНА утверждается наравне с вердиктом: мутация «не спрашивать босой ряд»
+        # оставляет `BUDGET_UNMEASURED`, но называет ДРУГУЮ причину («СПОРЯТ» вместо
+        # «ноль наблюдений») — и такая подмена есть дефект (инв. #17 о НАЗВАННОЙ причине).
+        # Мутант M10 первого прогона выжил ровно на этом: вердикт сверялся, причина нет.
+        d = probe.verdict_of_budget([_brow()], [])
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("ноль наблюдений", d["reason"])
+
+    def test_an_empty_bare_series_never_yields_honoured(self):
+        # Вторая половина того же мутанта, и она ОПАСНЕЕ: ряд, уложившийся в предел, при
+        # пустой босой стороне дал бы `BUDGET_HONOURED` — «бюджет соблюдён» без единого
+        # перекрёстного наблюдения, то есть fail-OPEN тише красного теста.
+        d = probe.verdict_of_budget([_brow(limit_s=1.0, wall_s=0.1)], [])
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("ноль наблюдений", d["reason"])
+
+    def test_a_row_without_stamps_poisons_the_series_loudly(self):
+        bad = _brow()
+        bad["wall_s"] = None
+        d = probe.verdict_of_budget([_brow(), bad], [_bare(), _bare()])
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("без отметок", d["reason"])
+
+    def test_an_unmeasured_bare_row_poisons_it_as_well(self):
+        bad = _bare()
+        bad["limit_s"] = None
+        d = probe.verdict_of_budget([_brow(), _brow()], [_bare(), bad])
+        self.assertEqual(d["verdict"], "BUDGET_UNMEASURED")
+        self.assertIn("без отметок", d["reason"])
+
+
+class TheExitCodeAnswersForBothAxesAtOnce(unittest.TestCase):
+    """Код возврата — функция ОБЕИХ осей, и ни одна не поглощает другую."""
+
+    @staticmethod
+    def _doc(countdown, budget):
+        return {"verdict": countdown, "budget": {"verdict": budget}}
+
+    def test_an_unmeasured_countdown_keeps_code_two_even_with_a_measured_budget(self):
+        # Это СЕГОДНЯШНЕЕ состояние хоста: находка второй оси печатается, но неснятый вопрос
+        # первой она собой не подменяет.
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_UNMEASURED", "BUDGET_BLOWN")), 2)
+
+    def test_an_unmeasured_budget_gives_code_two_even_with_a_measured_countdown(self):
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_UNMEASURED")), 2)
+
+    def test_a_blown_budget_with_everything_measured_is_a_finding(self):
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_BLOWN")), 1)
+
+    def test_a_honoured_budget_with_everything_measured_is_clean(self):
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_HONOURED")), 0)
+
+    def test_a_document_without_the_budget_key_is_unmeasured_not_clean(self):
+        # Ключа нет ⇒ «не спрашивали», и выдать это за «соблюдён» было бы fail-OPEN.
+        self.assertEqual(probe.exit_code_of({"verdict": "COUNTDOWN_LATE_IN_START"}), 2)
+
+
+class TheBudgetSurvivesEveryEarlyRefusalOfTheFirstAxis(unittest.TestCase):
+    """Положительный контроль НАХОДКИ 07.12: канарейка отказала, а бюджет ИЗМЕРЕН и ПРОБИТ.
+
+    Посчитай вторую ось после канарейки — и она пропала бы ровно в том случае, ради которого
+    написана. Сцена рукотворная: живого GIL здесь нет, и исход не зависит от удачи хозяина.
+    """
+
+    @staticmethod
+    def _trace(*, kind, work_s, limit_s):
+        # Исход НЕ лжёт (`timeout` у занятого под пределом), а бюджет пробит в `start()`.
+        timed_out = limit_s < work_s
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if timed_out else "ok",
+                "wait_result": not timed_out, "free_at_ask": False, "shim": True,
+                "place": None if timed_out else "within_limit", "place_reason": "—",
+                "wait_s": 0.00001, "timed_acquire_s": 0.00001, "start_cost_s": work_s,
+                "gap_to_wait_s": 0.0, "child_work_s": work_s, "wall_s": work_s,
+                "at": {n: 0.0 for n in probe.STAMPS}, "exc": None}
+
+    @staticmethod
+    def _bare_door(*, kind, work_s, limit_s):
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if limit_s < work_s else "ok",
+                "exc": None, "wall_s": work_s, "shim": False}
+
+    @staticmethod
+    def _prim(*, kind, work_s, limit_s, repeats):
+        p = "honoured" if kind == "sleep" else "overstay"
+        return [{"kind": kind, "work_s": work_s, "limit_s": limit_s, "got": p != "honoured",
+                 "seconds": 0.02, "place": p, "over_x": 20.0} for _ in range(repeats)]
+
+    def _measure(self):
+        return probe.measure(repeats=2, busy_s=0.05, busy_limit_s=0.001, busy_over_limit_s=5.0,
+                             sleep_s=0.05, sleep_limit_s=0.001, sleep_over_limit_s=5.0,
+                             trace_door=self._trace, bare_door=self._bare_door,
+                             primitive_door=self._prim)
+
+    def test_the_canary_refuses_and_the_budget_still_answers(self):
+        doc = self._measure()
+        self.assertEqual(doc["canary"]["verdict"], "CANARY_SUBJECT_ABSENT")
+        self.assertEqual(doc["verdict"], "COUNTDOWN_UNMEASURED")
+        self.assertEqual(doc["budget"]["verdict"], "BUDGET_BLOWN")
+        self.assertEqual(doc["budget"]["place"], "in_start")
+
+    def test_the_printed_report_carries_the_budget_line(self):
+        out = probe.render(self._measure())
+        self.assertIn("БЮДЖЕТ: BUDGET_BLOWN", out)
+        # И первая ось продолжает говорить своё: одна строка другую не вытеснила.
+        self.assertIn("ГДЕ ТЕРЯЕТСЯ ОТСЧЁТ: COUNTDOWN_UNMEASURED", out)
+
+    def test_zero_repeats_still_carries_a_budget_key(self):
+        doc = probe.measure(repeats=0)
+        self.assertEqual(doc["budget"]["verdict"], "BUDGET_UNMEASURED")
+
+
+class TheVerdictDoorIsSingleAndBothReadersUseIt(unittest.TestCase):
+    """Своего `measure` и своей печати у читателя нет: второй путь был бы местом, где печать
+    CLI и печать шага расходятся молча (урок ADR-1211)."""
+
+    def test_the_door_returns_the_code_the_rule_computes(self):
+        seen = {}
+
+        def fake(argv=None):
+            seen["called"] = True
+            return {"verdict": "COUNTDOWN_LATE_IN_START",
+                    "budget": {"verdict": "BUDGET_BLOWN", "blown_n": 2, "total_n": 2,
+                               "bare_blown_n": 2, "bare_total_n": 2,
+                               "places": {p: 0 for p in probe.BUDGET_PLACES},
+                               "place": None, "reason": "—"},
+                    "canary": {"verdict": "CANARY_TRANSPARENT"},
+                    "series": {"blind_n": 2, "total_n": 2,
+                               "places": {p: 0 for p in probe.PLACES}},
+                    "controls": {}, "primitive": {}, "sides": {},
+                    "scene": {"busy_s": 0.05, "busy_limit_s": 0.001, "over_x": 50.0,
+                              "repeats": 2, "switch_interval_s": 0.005}}
+
+        real = probe._measure_or_refuse
+        probe._measure_or_refuse = fake
+        try:
+            code, lines, doc = probe.verdict([])
+        finally:
+            probe._measure_or_refuse = real
+        self.assertTrue(seen["called"])
+        self.assertEqual(code, probe.exit_code_of(doc))
+        self.assertEqual(code, 1)
+        self.assertTrue(any(ln.startswith("БЮДЖЕТ:") for ln in lines))
+
+    def test_the_cli_takes_its_code_from_the_same_door(self):
+        real = probe.verdict
+        probe.verdict = lambda argv=None: (7, ["строка"], {"verdict": "x"})
+        try:
+            self.assertEqual(probe.main([]), 7)
+        finally:
+            probe.verdict = real

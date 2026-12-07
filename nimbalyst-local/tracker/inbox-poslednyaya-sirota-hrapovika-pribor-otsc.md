@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: "Последняя сирота храповика: прибор отсчёта предела отвечает «НЕ ИЗМЕРЕНО» на этом хосте — читателя выбирать, зная это"
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-07
 twin_key: "sha256:d207a90e38ed31921989d7418d6824ef5f2a26cf4850d273c14d68ef8e506aa1"
+acceptance_probe: budget_axis_reaches_a_live_reader
+status_trail:
+  - "2026-12-07T22:03:10.431357+00:00 new -> in-progress · queue.set_status · cycle-43717"
+  - "2026-12-07T22:03:18.978223+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1373/evidence:ADR-1212: выбран ИСХОД 1 карточки (живой читатель), и он перестал быть выбором в пользу тишины — у прибора появилась ВТОРАЯ ось (BUDGET_*), которая на этом хосте ИЗМЕРЕНА: BUDGET_BLOWN 10/10 под шимом · cycle-43717"
 ---
 
 ## Что случилось и почему это важно

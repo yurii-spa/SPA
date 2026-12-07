@@ -32352,7 +32352,271 @@ def _probe_rebuildable_census_reaches_a_live_reader(
         f"{len(report['control_distinct'])}; храповик прибор сиротой больше не "
         f"называет и в базу он НЕ дописан")
 
+def _probe_budget_axis_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1212: ось БЮДЖЕТА прибора «где теряется отсчёт предела» существует,
+    ПЕРЕЖИВАЕТ досрочный отказ первой оси, и её ответ доходит до ЖИВОГО читателя.
+
+    Предмет — `scripts/bounded_countdown_probe.py` (ADR-1017). У срока
+    `_run_bounded` ДВА разных вопроса, и прибор задавал ОДИН: «СОВРАЛ ли исход»
+    (`ok` при превышении). Второй — «УЛОЖИЛСЯ ли зов в свой предел» — не задавал
+    никто, и цена измерена 07.12 на этом Маке: первая ось вышла
+    `COUNTDOWN_UNMEASURED` + код 2, а в её же печати стояло «предел 0.001 с ·
+    start() 0.012440 … 0.082721 с», то есть бюджет пробит в 12…83× на 10 из 10
+    строк. Число ПЕЧАТАЛОСЬ и не входило НИ В ОДИН вердикт. Прибор при этом был
+    ПОСЛЕДНЕЙ сиротой храповика `test_unwired_scripts_ratchet`: отказ fail-CLOSED
+    без читателя неотличим от тишины (урок ADR-1211).
+
+    **Мерка — ИСХОД, и у неё ШЕСТЬ звеньев, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у прибора ЕСТЬ двери второй оси | нет двери — нечем задать второй вопрос |
+    | ось считается ДО досрочных выходов первой | канарейка отказала ⇒ ответ пропал ровно там, ради чего написан |
+    | строка оси ДОХОДИТ до печати | замер сделан, никто его не напечатал |
+    | код возврата — fail-CLOSED по ОБЕИМ осям | «измерено» одной оси выдало бы себя за обе |
+    | читатель ввозит и зовёт дверь РОВНО ОДИН раз | два пути — два места разойтись молча |
+    | ответ двери доходит до `print` читателя | чтение ВХОЛОСТУЮ: замер идёт, шаг молчит |
+
+    **Второе звено — несущее, и проверяется ОНО, а не наличие ключа.** Сцена
+    рукотворная: двери замера инъектируются (`trace_door`/`bare_door`/
+    `primitive_door`), поэтому ни одного живого потока проба не поднимает и от
+    удачи с GIL не зависит (`.claude/rules/deployment.md` § «ЛИЧНОСТЬ ПРОЦЕССА»).
+    В сцене исход НЕ лжёт, а бюджет пробит — ровно пара, найденная 07.12.
+
+    **Дерева проба прибору НЕ передаёт, и это НАЗВАННЫЙ выбор.** Предмет второй
+    оси — не файлы, а ЭТА МАШИНА и её планировщик; `--repo-root` ответил бы о
+    носителе, которого вопрос не касается (обратная сторона класса ADR-1081/559).
+    Поэтому звена «дерево названо входом» у этой мерки нет вовсе.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / нет двери ⇒ `unmeasured` (нечем измерить ≠ «исполнено»);
+    * исходник прибора или читателя не разбирается ⇒ `unmeasured`;
+    * звено порвано · храповик всё ещё числит прибор сиротой · имя дописано в
+      базу ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ живого замера.
+
+    **Чего мерка НЕ говорит.** Правду ли говорит сам бюджет (пробой — свойство
+    ХОЗЯИНА, и на другой машине вердикт будет другим, это не дефект) · каким
+    должна быть правка `_run_bounded` (она money-path, ADR-1015 § 7а, и идёт
+    ОТДЕЛЬНО с `pre_cutover_gate`) · снята ли ПЕРВАЯ ось: её «НЕ ИЗМЕРЕНО» на
+    этом хосте ВЕРНО, и требовать здесь её закрытия значило бы требовать от
+    хозяина воспроизвести слепоту.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    probe_rel = os.path.join("scripts", "bounded_countdown_probe.py")
+    probe_path = os.path.join(root, probe_rel)
+    spec = importlib.util.spec_from_file_location("_bcp_for_acceptance", probe_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор отсчёта не ввезти из {probe_path}"
+    try:
+        _bp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_bp)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор отсчёта не ввозится: {exc!r}"
+
+    # ── звено 1: двери второй оси СУЩЕСТВУЮТ ────────────────────────────────
+    for door in ("verdict", "exit_code_of", "verdict_of_budget",
+                 "classify_budget_row", "measure", "render", "main"):
+        if not callable(getattr(_bp, door, None)):
+            return UNMEASURED, f"у прибора нет двери {door!r} — вторую ось мерить нечем"
+    for word in ("BUDGET_VERDICTS", "BUDGET_PLACES"):
+        if not isinstance(getattr(_bp, word, None), tuple):
+            return UNMEASURED, f"у прибора нет словаря {word!r} — род ответа не объявлен"
+
+    # ── звено 2 (НЕСУЩЕЕ): ось считается ДО досрочных выходов первой оси ────
+    # Сцена: исход НЕ лжёт (`timeout` у занятого под пределом) ⇒ канарейка
+    # обязана отказать, а бюджет обязан быть ИЗМЕРЕН и ПРОБИТ. Посчитай ось
+    # после канарейки — и здесь её не будет вовсе.
+    def _trace(*, kind, work_s, limit_s):
+        timed_out = limit_s < work_s
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if timed_out else "ok",
+                "wait_result": not timed_out, "free_at_ask": False, "shim": True,
+                "place": None if timed_out else "within_limit", "place_reason": "—",
+                "wait_s": 0.00001, "timed_acquire_s": 0.00001, "start_cost_s": work_s,
+                "gap_to_wait_s": 0.0, "child_work_s": work_s, "wall_s": work_s,
+                "at": {n: 0.0 for n in _bp.STAMPS}, "exc": None}
+
+    def _bare(*, kind, work_s, limit_s):
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if limit_s < work_s else "ok",
+                "exc": None, "wall_s": work_s, "shim": False}
+
+    def _prim(*, kind, work_s, limit_s, repeats):
+        place = "honoured" if kind == "sleep" else "overstay"
+        return [{"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                 "got": place != "honoured", "seconds": 0.02, "place": place,
+                 "over_x": 20.0} for _ in range(repeats)]
+
+    try:
+        scene = _bp.measure(repeats=2, busy_s=0.05, busy_limit_s=0.001,
+                            busy_over_limit_s=5.0, sleep_s=0.05, sleep_limit_s=0.001,
+                            sleep_over_limit_s=5.0, trace_door=_trace,
+                            bare_door=_bare, primitive_door=_prim)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"рукотворная сцена не собралась: {exc!r}"
+    if scene.get("canary", {}).get("verdict") != "CANARY_SUBJECT_ABSENT":
+        return UNMEASURED, (
+            "рукотворная сцена не воспроизвела отказ первой оси "
+            f"(канарейка {scene.get('canary', {}).get('verdict')!r}) — без него звено "
+            "«ось переживает досрочный выход» не проверяется ничем")
+    if "budget" not in scene:
+        return NOT_SATISFIED, (
+            "ось БЮДЖЕТА пропала из ответа, когда первая ось вышла досрочно: ключа "
+            "`budget` в документе НЕТ — то есть ось посчитана ПОСЛЕ канарейки и "
+            "исчезает ровно в том случае, ради которого написана (ADR-1212)")
+    if scene["budget"].get("verdict") != "BUDGET_BLOWN":
+        return NOT_SATISFIED, (
+            f"ось БЮДЖЕТА на сцене находки ответила {scene['budget'].get('verdict')!r} "
+            "вместо `BUDGET_BLOWN`: стена 0.05 с при пределе 0.001 с есть пробой, и "
+            "не назвать его значило бы объявить предел соблюдённым")
+
+    # ── звено 3: строка оси ДОХОДИТ до печати прибора ──────────────────────
+    try:
+        printed = _bp.render(scene)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"печать прибора упала: {exc!r}"
+    if "БЮДЖЕТ:" not in printed:
+        return NOT_SATISFIED, (
+            "ответ оси БЮДЖЕТА не доходит до печати прибора: замер идёт, а читатель "
+            "о нём молчит — чтение ВХОЛОСТУЮ")
+
+    # ── звено 4: код возврата fail-CLOSED по ОБЕИМ осям ────────────────────
+    # Три сцены, и каждая отличается от соседней РОВНО одним входом: иначе
+    # «измерено одной осью» выдало бы себя за «измерено обеими».
+    _codes = {
+        "первая ось не снята": _bp.exit_code_of(
+            {"verdict": "COUNTDOWN_UNMEASURED", "budget": {"verdict": "BUDGET_BLOWN"}}),
+        "вторая ось не снята": _bp.exit_code_of(
+            {"verdict": "COUNTDOWN_LATE_IN_START",
+             "budget": {"verdict": "BUDGET_UNMEASURED"}}),
+        "обе сняты, бюджет пробит": _bp.exit_code_of(
+            {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_BLOWN"}}),
+        "обе сняты, бюджет соблюдён": _bp.exit_code_of(
+            {"verdict": "COUNTDOWN_LATE_IN_START",
+             "budget": {"verdict": "BUDGET_HONOURED"}}),
+    }
+    _want = {"первая ось не снята": 2, "вторая ось не снята": 2,
+             "обе сняты, бюджет пробит": 1, "обе сняты, бюджет соблюдён": 0}
+    _astray = {k: v for k, v in _codes.items() if v != _want[k]}
+    if _astray:
+        return NOT_SATISFIED, (
+            f"код возврата не fail-CLOSED по обеим осям: объявлено {_want}, ответило "
+            f"{_astray} — неснятый вопрос одной оси подменялся бы ответом другой")
+
+    # ── звено 5-6: читатель ввозит и зовёт дверь РОВНО ОДИН раз, ответ ПЕЧАТАЕТ ─
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    office_path = os.path.join(root, office_rel)
+    try:
+        tree = _ast.parse(open(office_path, encoding="utf-8").read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {office_path} не разобран: {exc!r}"
+    module_name = "scripts.bounded_countdown_probe"
+    aliases: set[str] = set()
+    import_lines: list[int] = []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "verdict":
+                    aliases.add(alias.asname or alias.name)
+    if not aliases:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} не ввозит у прибора ОТСЧЁТА дверь `verdict` (ADR-1212): "
+            "своя копия замера или печати разошлась бы с прибором молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора ОТСЧЁТА у читателя {len(import_lines)} (строки "
+            f"{import_lines}), а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери вердикта ОТСЧЁТА у читателя {len(calls)}, а обязан быть РОВНО "
+            "ОДИН: упоминание имени зовом не является (детектор храповика гасится "
+            "голым `import`, и подстрочная мерка зачла бы это ложное усиление)")
+    holder = None
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Assign) and node.value in calls:
+            holder = node
+            break
+    if holder is None:
+        return NOT_SATISFIED, (
+            "ответ двери вердикта ОТСЧЁТА никуда не связан — зов, чей результат "
+            "выброшен, есть чтение ВХОЛОСТУЮ: замер идёт, а шаг о нём молчит")
+    bound: set[str] = set()
+    for target in holder.targets:
+        for sub in _ast.walk(target):
+            if isinstance(sub, _ast.Name):
+                bound.add(sub.id)
+    reached: set[str] = set()
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name)
+                and node.func.id == "print"):
+            reached |= {n.id for a in node.args for n in _ast.walk(a)
+                        if isinstance(n, _ast.Name)}
+        if isinstance(node, _ast.For):
+            reached |= {n.id for n in _ast.walk(node.iter) if isinstance(n, _ast.Name)}
+    if not (bound & reached):
+        return NOT_SATISFIED, (
+            f"ответ двери ОТСЧЁТА связан в {sorted(bound)}, и ни одно из этих имён не "
+            "доходит ни до `print`, ни до обхода циклом — шаг читает ВХОЛОСТУЮ")
+
+    # ── звено о храповике: прибор больше не сирота, и в базу НЕ дописан ────
+    stem = "bounded_countdown_probe"
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        base_doc = _json.loads(open(base_path, encoding="utf-8").read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+        from spa_core.tests._unwired import unwired_scripts as _unwired
+        orphans = set(_unwired(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"храповик неподключённых скриптов не опрошен (ADR-1212): "
+                            f"{exc!r}")
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика (ADR-1212) — это "
+                               "запрещено (инв. #16), сторож замолчал бы о живой сироте")
+    if stem in orphans:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {stem} сиротой (ADR-1212): "
+                               "вызывающего в проде нет")
+
+    # ── ПОСЛЕДНИМ: ЖИВОЙ замер. Он стои́т ~11 с и отвечает о ХОЗЯИНЕ, не о проводке ─
+    try:
+        code, lines, live = _bp.verdict([])
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь вердикта упала на живом замере: {exc!r}"
+    bud = live.get("budget") or {}
+    if bud.get("verdict") == _bp.BUDGET_VERDICTS[2]:
+        return UNMEASURED, (
+            f"живой замер объявил вторую ось НЕ ИЗМЕРЕННОЙ: {bud.get('reason')} — это "
+            f"ответ о ХОЗЯИНЕ, а не о проводке")
+    return SATISFIED, (
+        f"ось БЮДЖЕТА есть, ПЕРЕЖИВАЕТ досрочный отказ первой оси (сцена: канарейка "
+        f"`CANARY_SUBJECT_ABSENT`, бюджет `BUDGET_BLOWN`), доходит до печати и до ЖИВОГО "
+        f"читателя: шаг 0-офис ввозит дверь `verdict` РОВНО ОДИН раз, зовёт её РОВНО ОДИН "
+        f"раз и ПЕЧАТАЕТ её ответ; код возврата fail-CLOSED по ОБЕИМ осям (проверено "
+        f"четырьмя сценами по ЗНАЧЕНИЮ). Живой замер на этом хозяине: первая ось "
+        f"{live.get('verdict')}, вторая {bud.get('verdict')} — пробито "
+        f"{bud.get('blown_n')}/{bud.get('total_n')} под шимом и {bud.get('bare_blown_n')}/"
+        f"{bud.get('bare_total_n')} босых, место {bud.get('place')!r}, худшее превышение "
+        f"{bud.get('worst_over_x')}× (код прибора {code}); храповик прибор сиротой больше "
+        f"не называет и в базу он НЕ дописан")
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "budget_axis_reaches_a_live_reader":
+        _probe_budget_axis_reaches_a_live_reader,
     "declared_exclusion_census_reaches_a_live_reader":
         _probe_declared_exclusion_census_reaches_a_live_reader,
     "rebuildable_census_reaches_a_live_reader":
