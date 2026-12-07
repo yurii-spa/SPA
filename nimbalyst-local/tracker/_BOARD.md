@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-07T05:15:53Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-07T07:10:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (38afd961f) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (a04ed1c85) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1774** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1775** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -49,8 +49,16 @@
 - **Прогон тестов переписывает СОРОК git-tracked файлов в data/ (карточка #225/#226 считает, что их три) — среди них журнал исполнения** — держит `cycle-352` · с 2026-08-23T03:25:59Z  ·  `inbox-progon-testov-perepisyvaet-sorok-otslezhivaemyh-failov-data.md`
 - **Производители устаревших чисел сайта: дата go-live из API, сверка NAV до цикла, протухшие артефакты, молчащие стражи сайта** — держит `pid20023` · с 2026-09-08T21:15:05Z  ·  `inbox-proizvoditeli-ustarevshih-chisel-saita-d.md`
 - **Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты** — держит `cycle-84821` · с 2026-08-30T00:50:53Z  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md`
-- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-63491` · с 2026-12-07T00:33:06Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-67744` · с 2026-12-07T06:35:54Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
+
+## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
+
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1775 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1755 · НЕ ИЗМЕРЕНО 0.
+
+- **61.8% хроники** · 113364 симв. · записей 6  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+
+> Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
 ## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (405)
 
@@ -464,7 +472,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1058)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1059)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -494,7 +502,7 @@
 - Сторож переходов статусов ждёт первого улова: назвать немого писателя и встроить прогон в агента  ·  `inbox-storozh-perehodov-statusov-zhdet-pervogo.md` · 2026-08-09
 - Сторож тира судит подстрокой: имя куратора в ДАННЫХ читается как потребление отчёта  ·  `inbox-storozh-tira-sudit-podstrokoi-imya-kurat.md` · 2026-11-25
 - Сторож срока ключа следит за ЗАПИСАННОЙ датой и не спрашивает GitHub, жив ли ключ  ·  `inbox-strazh-sroka-klyucha-ne-sprashivaet-github.md` · 2026-11-24
-- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-63491`
+- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-67744`
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
@@ -852,6 +860,7 @@
 - Правило atomic_writes объявляет пропуск тестов, а мерит ИМЯ файла — 64 помощника в spa_core/tests/ сканируются  ·  `inbox-pravilo-atomic-writes-obyavlyaet-propusk.md` · 2026-11-24
 - Предел модуля аналитики СЛЕП к вычисляющему модулю: статус ok при превышении в 50 раз  ·  `inbox-predel-modulya-analitiki-slep-k-vychisly.md` · 2026-11-15
 - Предписанный приёмочный прогон встаёт на полчаса на одном тесте: он читает ЖИВОЕ прод-дерево (журнал 52 МБ)  ·  `inbox-predpisannyi-priemochnyi-progon-vstaet-n.md` · 2026-10-17
+- Прибор доли хроники в карточке осиротел: индекс карточек не спрашивает «читается ли она за один приём»  ·  `inbox-pribor-doli-hroniki-v-kartochke-osirotel.md` · 2026-12-07
 - Прибор heir_all_rows_price молчит на всех наследниках: 10 красных тестов, предмет снят ADR-395  ·  `inbox-pribor-heir-all-rows-price-molchit-na-vs.md` · 2026-09-26
 - Прибор мутационного замера выбрасывается каждый цикл: «убито 12» не может перемерить никто  ·  `inbox-pribor-mutatsionnogo-zamera-vybrasyvaets.md` · 2026-10-15
 - Причина пробела набрана литералом: измерить население класса (заказ G1142 п. 5)  ·  `inbox-prichina-probela-nabrana-literalom-izmerit.md` · 2026-12-04

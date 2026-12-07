@@ -134,9 +134,18 @@ def card_row(path: str, door) -> dict:
     }
 
 
-def census(root: str, share_floor: float, chars_ceiling: int) -> dict:
+def census(root: str, share_floor: float, chars_ceiling: int,
+           *, tracker_dir: "str | None" = None) -> dict:
+    """Перепись о НАЗВАННОМ каталоге карточек.
+
+    ``tracker_dir`` — вход для ЧИТАТЕЛЯ (ADR-1206): живой читатель знает каталог,
+    который разобрал САМ (`build_tracker_board --tracker-dir`), и он не обязан
+    лежать внутри ``root``. Умолчание — `<root>/nimbalyst-local/tracker`, то есть
+    поведение CLI не меняется ни одним вызовом. Выбор ПЕЧАТАЕТСЯ: ответ «класс
+    пуст» есть утверждение ОБ ЭТОМ каталоге, и подменить его молча хуже ошибки.
+    """
     door = chronicle_door()
-    tracker = os.path.join(root, TRACKER_REL)
+    tracker = os.path.abspath(tracker_dir) if tracker_dir else os.path.join(root, TRACKER_REL)
     try:
         names = sorted(n for n in os.listdir(tracker) if n.endswith(".md"))
     except OSError as exc:
@@ -167,6 +176,7 @@ def census(root: str, share_floor: float, chars_ceiling: int) -> dict:
     return {
         "measured": True,
         "repo_root": root,
+        "tracker_dir": tracker,
         "door_tree": INSTRUMENT_ROOT,
         "share_floor": share_floor,
         "chars_ceiling": chars_ceiling,
@@ -185,6 +195,7 @@ def census(root: str, share_floor: float, chars_ceiling: int) -> dict:
 def render(report: dict) -> str:
     lines = [
         f"дерево КАРТОЧЕК: {report['repo_root']}",
+        f"каталог КАРТОЧЕК (разобран): {report.get('tracker_dir', '— НЕ НАЗВАН')}",
         f"дерево ДВЕРИ (разбор записи цикла): {report['door_tree']}",
         "НАСЕЛЕНИЕ КЛАССА «карточка-тетрадь» — ДОЛЯ хроники × НЕЧИТАЕМОСТЬ",
         f"  карточек: {report['population']}  ·  с записями цикла: {report['with_records']}"
@@ -241,6 +252,11 @@ def main(argv=None) -> int:
         help="дерево, о котором отвечает перепись (умолчание — дерево этого файла; "
              "выбор ПЕЧАТАЕТСЯ). Прод-копия трекера для этого вопроса не годится",
     )
+    parser.add_argument(
+        "--tracker-dir", default=None,
+        help="каталог карточек НАПРЯМУЮ (умолчание — <repo-root>/nimbalyst-local/tracker). "
+             "Нужен читателю, который разобрал каталог вне дерева; выбор ПЕЧАТАЕТСЯ",
+    )
     parser.add_argument("--share", type=float, default=DEFAULT_SHARE_FLOOR)
     parser.add_argument("--chars", type=int, default=DEFAULT_CHARS_CEILING)
     parser.add_argument("--json", action="store_true")
@@ -248,7 +264,7 @@ def main(argv=None) -> int:
 
     root = os.path.abspath(args.repo_root)
     try:
-        report = census(root, args.share, args.chars)
+        report = census(root, args.share, args.chars, tracker_dir=args.tracker_dir)
     except NotMeasured as exc:
         payload = {"measured": False, "reason": str(exc), "repo_root": root}
         if args.json:

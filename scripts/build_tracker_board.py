@@ -38,6 +38,21 @@ if str(REPO) not in sys.path:
 if str(REPO / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO / "scripts"))
 from spa_core.owner_queue.queue import load_card_text, resolve_tracker_type  # noqa: E402
+# Прибор доли хроники (ADR-1066/G1055) со дня рождения 19.11 не звал НИКТО: он печатал
+# население класса «карточка-тетрадь» в журнал цикла, и ответ после этого не читал никто —
+# храповик `test_unwired_scripts_ratchet` числил его сиротой. Хозяин выбран по ПРЕДМЕТУ
+# (ADR-1206): доска есть ЕДИНСТВЕННЫЙ индекс карточек, который `CLAUDE.md` велит читать
+# ПЕРВЫМ, «не открывая 56 файлов», — а карточка-тетрадь это ровно «эту за один приём не
+# прочесть». Дверь ввозится ОДИН раз и своей копии разбора у доски нет: разойдись она с
+# прибором — доска называла бы тетрадью то, чего прибор не видит, и наоборот.
+from scripts.tracker_chronicle_share_census import (  # noqa: E402
+    DEFAULT_CHARS_CEILING as CHRONICLE_CHARS_CEILING,
+    DEFAULT_SHARE_FLOOR as CHRONICLE_SHARE_FLOOR,
+    NotMeasured as ChronicleNotMeasured,
+    census as chronicle_census,
+)
+# Пороги ВВОЗЯТСЯ у прибора, а не набраны здесь: своя копия числа разошлась бы с ним
+# молча, и доска печатала бы порог, по которому никто не мерил (класс ADR-1081).
 
 # порядок и человекочитаемые имена типов
 TYPE_ORDER = ["owner-decision", "inbox", "agent-task"]
@@ -347,8 +362,75 @@ def origin_note(verdict: dict | None) -> str:
     return " · ".join(bits) + "."
 
 
+#: Заголовок раздела тетрадей. `board_status_map` сбрасывает статус на ЛЮБОМ `## `,
+#: поэтому строки этого раздела не могут быть зачтены за статус карточки — проверено
+#: сценой `test_the_section_does_not_feed_the_status_map`.
+CHRONICLE_HEADING = "## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)"
+
+
+def _where(path: str) -> str:
+    """Каталог для ЧИТАТЕЛЯ доски: внутри репозитория — относительный, иначе абсолютный.
+
+    Доска УЕЗЖАЕТ в git, и абсолютного пути в ней нет ни одного (замер 07.12 на
+    `origin/main`: 0). Напечатай здесь путь worktree — и в общий индекс уедет адрес
+    дерева, которого ни у кого больше нет, то есть «названный каталог» перестанет
+    быть названным для читателя. Каталог ВНЕ репозитория печатается целиком: это
+    сцена теста или чужое дерево, и сокращать там нечего.
+    """
+    try:
+        return str(Path(path).relative_to(REPO))
+    except ValueError:
+        return path
+
+
+def chronicle_section(report: dict | None) -> list[str]:
+    """Раздел «карточки-тетради» — ТРИ исхода, и они различимы (инв. #17).
+
+    * ``report`` с ``measured=True`` ⇒ члены названы поимённо либо сказано «класс
+      ПУСТ по пересечению осей» — это ИЗМЕРЕННЫЙ ноль, а не молчание;
+    * ``report`` с ``measured=False`` ⇒ «НЕ ИЗМЕРЕНО» с ПРИЧИНОЙ прибора;
+    * ``None`` ⇒ «вопрос НЕ ЗАДАН». Пустой раздел читался бы как «тетрадей нет»,
+      то есть «не измерено» стало бы неотличимо от измеренного нуля.
+
+    Раздел НЕ судит, тетрадь ли это по существу: пороги объявлены и напечатаны,
+    а ширину находки решает читатель (ровно граница самого прибора).
+    """
+    out = [CHRONICLE_HEADING, ""]
+    if report is None:
+        out += ["> ВОПРОС НЕ ЗАДАН: доска собрана без переписи доли хроники "
+                "(`scripts/tracker_chronicle_share_census.py`) — это НЕ «тетрадей нет».", ""]
+        return out
+    if not report.get("measured"):
+        out += [f"> ❓ НЕ ИЗМЕРЕНО: {report.get('reason', 'причина не названа')} — "
+                "нулём это не считается.", ""]
+        return out
+    out.append(
+        f"> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по "
+        f"ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ {report['share_floor']:.0%} И более "
+        f"{report['chars_ceiling']} символов. Каталог: `{_where(str(report.get('tracker_dir')))}`. "
+        f"Карточек {report['population']} · с записями цикла {report['with_records']} · "
+        f"записей нет ВОВСЕ (не «0 %») {report['not_applicable']} · НЕ ИЗМЕРЕНО "
+        f"{len(report['unmeasured'])}."
+    )
+    out.append("")
+    members = report.get("members") or []
+    if not members:
+        out += ["_Класс ПУСТ по пересечению осей — это ИЗМЕРЕННЫЙ ноль об ЭТОМ каталоге "
+                "и ЭТИХ двух порогах, а не об остальных карточках проекта._", ""]
+        return out
+    for row in members:
+        out.append(
+            f"- **{row['share']:.1%} хроники** · {row['chars']} симв. · записей "
+            f"{row['records']}  ·  `{row['card']}`"
+        )
+    out += ["", "> Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), "
+            "а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.", ""]
+    return out
+
+
 def render_board(cards: list[dict], now: datetime | None = None,
-                 origin: dict | None = None) -> str:
+                 origin: dict | None = None,
+                 chronicle: dict | None = None) -> str:
     """Текст доски. `now` — ВХОД, а не окружение (правило про время в тестах).
 
     Доска ОБЯЗАНА называть свою дату: она производна и может отстать от карточек, а §1
@@ -409,6 +491,7 @@ def render_board(cards: list[dict], now: datetime | None = None,
             lines.append(f"- **{c['title']}** — держит `{c['claimed_by']}`{when}  ·  `{c['file']}`")
         lines.append("")
 
+    lines.extend(chronicle_section(chronicle))
     # по типам
     ordered_types = TYPE_ORDER + [t for t in by_type if t not in TYPE_ORDER]
     for t in ordered_types:
@@ -556,7 +639,19 @@ def main(argv=None) -> int:
         # неотличимость, ради которой вердикт вообще заведён.
         origin = {"state": ORIGIN_UNMEASURED,
                   "reason": "сверка не запрашивалась (--no-origin-check)"}
-    content = render_board(cards, origin=origin)
+    # Дерево НАЗЫВАЕТСЯ, и называется РОВНО то, которое разобрала сама доска
+    # (`collect_cards(tracker, …)` выше): имя двери без её ЗНАЧЕНИЯ — половина вопроса
+    # (урок ADR-1205), а две строки одного файла, отвечающие о РАЗНЫХ каталогах, и есть
+    # класс ADR-1081. Отказ прибора доску не роняет: она собирается и ГОВОРИТ, чего не знает.
+    try:
+        chronicle = chronicle_census(str(REPO), CHRONICLE_SHARE_FLOOR,
+                                     CHRONICLE_CHARS_CEILING,
+                                     tracker_dir=str(tracker))
+    except ChronicleNotMeasured as exc:
+        chronicle = {"measured": False, "reason": str(exc)}
+    except Exception as exc:  # noqa: BLE001 — сборку доски роняет только карточка, не раздел
+        chronicle = {"measured": False, "reason": f"перепись упала: {exc!r}"}
+    content = render_board(cards, origin=origin, chronicle=chronicle)
     atomic_write(out, content)
     # Доска может быть перенацелена на другой каталог (`--tracker-dir`, песочница теста) —
     # тогда её пути нет внутри репозитория. Статусная СТРОКА не имеет права ронять сборку:

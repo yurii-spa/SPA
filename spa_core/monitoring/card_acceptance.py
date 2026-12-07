@@ -30789,7 +30789,245 @@ def _probe_door_census_reaches_a_live_reader(
         f"дописан")
 
 
+def _probe_chronicle_share_reaches_the_card_index(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1206: перепись ДОЛИ ХРОНИКИ доходит до ИНДЕКСА КАРТОЧЕК, и индекс
+    называет ей ТО ЖЕ дерево, которое разобрал сам.
+
+    Предмет — `scripts/tracker_chronicle_share_census.py` (ADR-1066 / заказ
+    G1055 п. 3): прибор отвечает, у каких карточек хроника вытеснила
+    содержание, и со дня рождения 19.11 его не звал НИКТО — храповик
+    `test_unwired_scripts_ratchet` числил его сиротой, одним из семи.
+
+    **Хозяин выбран по ПРЕДМЕТУ, а не по удобству:** доска
+    `nimbalyst-local/tracker/_BOARD.md` есть ЕДИНСТВЕННЫЙ индекс карточек,
+    который `CLAUDE.md` велит читать ПЕРВЫМ, «не открывая 56 файлов», — а
+    карточка-тетрадь это ровно «эту за один приём не прочесть».
+
+    **Мерка — ИСХОД, и у неё ЧЕТЫРЕ звена, каждое рвётся по-своему:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | зов у сборки доски | прибор не зовут вовсе: ответа нет ни у кого |
+    | `tracker_dir` в зове | перепись отвечает о дереве СВОЕГО файла, а доска — о `--tracker-dir`: две строки одного прогона о РАЗНЫХ каталогах (класс ADR-1081) |
+    | ЗНАЧЕНИЕ `tracker_dir` — тот самый каталог, что разобрала доска | имя двери названо, а подан другой каталог: мерка по ИМЕНАМ это пропускает (урок ADR-1205 п. 3) |
+    | тетрадь НАЗВАНА в тексте доски | раздел собран, а члена класса в нём нет: читатель видит индекс без находки |
+
+    **Звено «значение» меряется ПАРИТЕТОМ с собственным разбором доски:**
+    `tracker_dir=` обязан быть тем же именем, что первый аргумент
+    `collect_cards(...)`. Своя копия «а как бы я вычислил каталог» здесь была
+    бы вторым местом правды.
+
+    **Исход проверяется НА НАСТОЯЩЕЙ сборке**, а не разбором текста: в
+    одноразовом каталоге лежат ДВЕ карточки — тетрадь (хроника выше обеих осей)
+    и обычная, — и доска обязана назвать первую и НЕ назвать вторую. Проба,
+    спрашивающая только AST, зеленела бы на зове, который ничего не печатает.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / у него нет двери `census` ⇒ `unmeasured`;
+    * исходник читателя не разбирается / читателя не ввезти ⇒ `unmeasured`;
+    * сборка доски упала на сцене ⇒ `unmeasured` (нечем измерить ≠ «не сделано»);
+    * база храповика не прочитана ⇒ `unmeasured`;
+    * зова нет · зов не назвал `tracker_dir` · ЗНАЧЕНИЕ не то же, что у разбора
+      доски · тетрадь не названа · названа обычная карточка · имя дописано в базу
+      храповика ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с числами живого замера.
+
+    **Вердикт самого детектора здесь НЕ спрашивается, и это НАЗВАННЫЙ выбор:**
+    один зов `unwired_scripts` стои́т 34 с — больше, чем вся остальная проба, — а
+    реестр проб зовётся КАЖДЫЙ цикл шагом 0-офис, чей хвост уже был аварией
+    (ADR-925). Его держит батарея
+    `test_chronicle_share_in_board.py::TheProberIsNoLongerAnOrphan`: CI платит
+    эти 34 с ОДИН раз. Здесь остаётся дешёвая половина инв. #16 — имя не дописано
+    в базу.
+
+    **Чего мерка НЕ говорит.** Что названная карточка ДЕЙСТВИТЕЛЬНО тетрадь по
+    существу: пороги объявлены и напечатаны, а ширину находки решает читатель —
+    ровно граница самого прибора. И что остальные шесть сирот подключены: они
+    берутся ПО ОДНОМУ (заказ CIO G1163 п. 6).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import contextlib
+    import importlib.util
+    import io
+    import os
+    import tempfile
+    root = repo_root or REPO_ROOT
+    stem = "tracker_chronicle_share_census"
+
+    # ── прибор: дверь есть и она отвечает ───────────────────────────────────
+    census_path = os.path.join(root, "scripts", f"{stem}.py")
+    spec = importlib.util.spec_from_file_location("_chronicle_census_for_probe",
+                                                  census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор переписи не ввезти из {census_path}"
+    try:
+        _cc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_cc)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «исполнено»
+        return UNMEASURED, f"прибор переписи не ввозится: {exc!r}"
+    if not callable(getattr(_cc, "census", None)):
+        return UNMEASURED, "у прибора нет двери `census` — проводку мерить нечем"
+
+    # ── звенья 1-3: зов у читателя, имя дерева И его ЗНАЧЕНИЕ ───────────────
+    reader_rel = os.path.join("scripts", "build_tracker_board.py")
+    reader_path = os.path.join(root, reader_rel)
+    try:
+        with open(reader_path, encoding="utf-8") as fh:
+            reader_src = fh.read()
+        tree = _ast.parse(reader_src)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {reader_path} не разобран: {exc!r}"
+    module_name = f"scripts.{stem}"
+    aliases, import_lines = set(), []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "census":
+                    aliases.add(alias.asname or alias.name)
+    if not aliases:
+        return NOT_SATISFIED, (
+            f"читатель {reader_rel} не ввозит у прибора дверь `census`: своя копия "
+            "замера разошлась бы с прибором молча")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора у читателя {len(import_lines)} (строки {import_lines}), "
+            "а обязан быть РОВНО ОДИН: два ввоза — два места разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери замера у читателя {len(calls)}, а обязан быть РОВНО ОДИН: "
+            "упоминание имени зовом не является (детектор храповика гасится голым "
+            "`import`, и подстрочная мерка зачла бы это ложное усиление)")
+    named = {k.arg: k.value for k in calls[0].keywords if k.arg}
+    if "tracker_dir" not in named:
+        return NOT_SATISFIED, (
+            "зов не назвал `tracker_dir`: перепись ответила бы о каталоге СВОЕГО "
+            "файла, а доска — о `--tracker-dir`, то есть две строки одного прогона "
+            "о РАЗНЫХ каталогах (класс ADR-1081)")
+
+    def _stringified(node):
+        """Имя, чьё значение подано в дверь: `str(x)` и `x` — одно и то же имя."""
+        if isinstance(node, _ast.Name):
+            return node.id
+        if (isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name)
+                and node.func.id == "str" and len(node.args) == 1):
+            return _stringified(node.args[0])
+        return None
+
+    collects = [c for c in _ast.walk(tree)
+                if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+                and c.func.id == "collect_cards" and c.args]
+    own = {_stringified(c.args[0]) for c in collects} - {None}
+    if len(own) != 1:
+        return UNMEASURED, (
+            f"свой разбор доски не найден однозначно (каталогов у `collect_cards`: "
+            f"{sorted(own)}): паритет ЗНАЧЕНИЙ мерить нечем")
+    want = own.pop()
+    given = _stringified(named["tracker_dir"])
+    if given != want:
+        return NOT_SATISFIED, (
+            f"`tracker_dir` подан как {given!r}, а доска разбирает {want!r}: имя двери "
+            "названо, а ЗНАЧЕНИЕ другое — мерка по именам это пропускает (ADR-1205 п. 3)")
+
+    # ── звено 4: ИСХОД на настоящей сборке ──────────────────────────────────
+    reader_spec = importlib.util.spec_from_file_location("_board_for_probe",
+                                                         reader_path)
+    if reader_spec is None or reader_spec.loader is None:
+        return UNMEASURED, f"читателя не ввезти из {reader_path}"
+    try:
+        _bb = importlib.util.module_from_spec(reader_spec)
+        reader_spec.loader.exec_module(_bb)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель не ввозится: {exc!r}"
+    head = "---\ntrackerStatus:\n  type: inbox\ntitle: \"сцена\"\nstatus: new\n---\n"
+    notebook = head + "содержание\n\n## Цикл #9001\n\n" + ("х" * 40000) + "\n"
+    plain = head + "короткая карточка без хроники\n"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "inbox-scene-notebook.md"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(notebook)
+            with open(os.path.join(tmp, "inbox-scene-plain.md"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(plain)
+            # Сцена не имеет права писать в отчёт шага 0-офис: строка «wrote …»
+            # про одноразовый каталог читалась бы как настоящая сборка доски.
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = _bb.main(["--tracker-dir", tmp, "--no-origin-check"])
+            with open(os.path.join(tmp, "_BOARD.md"), encoding="utf-8") as fh:
+                board = fh.read()
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сборка доски на сцене упала: {exc!r}"
+    if code != 0:
+        return UNMEASURED, f"сборка доски на сцене ответила кодом {code}"
+    section = board.split(_bb.CHRONICLE_HEADING)[-1].split("\n## ")[0] \
+        if _bb.CHRONICLE_HEADING in board else ""
+    if not section:
+        return NOT_SATISFIED, (
+            "в тексте доски нет раздела тетрадей: прибор зовут, а читателю не "
+            "показывают ничего")
+    if "inbox-scene-notebook.md" not in section:
+        return NOT_SATISFIED, (
+            "доска не назвала тетрадь, лежавшую в каталоге сцены (хроника 40 000 "
+            f"символов, обе оси пройдены): раздел = {section.strip()[:300]!r}")
+    if "inbox-scene-plain.md" in section:
+        return NOT_SATISFIED, (
+            "доска назвала тетрадью обычную карточку без хроники: раздел красит "
+            "честную работу")
+
+    # ── инв. #16: имя НЕ дописано в базу храповика ──────────────────────────
+    # Сам вердикт детектора («числит ли он прибор сиротой») здесь НЕ спрашивается,
+    # и это НАЗВАННЫЙ выбор, а не упущение: один зов `unwired_scripts` стои́т 34 с —
+    # больше, чем вся остальная проба, — а шаг 0-офис зовёт реестр проб КАЖДЫЙ цикл,
+    # и его хвост уже был аварией (ADR-925: такт мерили 1022 с при «ПРИЧИНА хвоста
+    # НЕ ИЗМЕРЕНА»). Вердикт детектора держит батарея
+    # `spa_core/tests/test_chronicle_share_in_board.py::TheProberIsNoLongerAnOrphan`,
+    # то есть CI платит эти 34 с ОДИН раз. Дешёвая половина остаётся здесь: база —
+    # это файл, и ложное усиление (имя дописали, сторож замолчал) видно без замера.
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        with open(base_path, encoding="utf-8") as fh:
+            base_doc = _json.loads(fh.read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"база храповика не прочитана: {exc!r}"
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16), сторож замолчал бы о живой сироте")
+
+    live = None
+    try:
+        live = _cc.census(root, _cc.DEFAULT_SHARE_FLOOR, _cc.DEFAULT_CHARS_CEILING,
+                          tracker_dir=os.path.join(root, "nimbalyst-local", "tracker"))
+    except BaseException:  # noqa: BLE001 — живое число украшает вердикт, но не держит его
+        live = None
+    tail = ""
+    if live:
+        tail = (f"; на дереве {root} перепись видит карточек {live['population']}, "
+                f"с записями цикла {live['with_records']}, членов класса "
+                f"{len(live['members'])}")
+    return SATISFIED, (
+        "перепись доли хроники доходит до индекса карточек: сборка доски зовёт её "
+        "РОВНО ОДИН раз, называет `tracker_dir` И подаёт в него ТОТ ЖЕ каталог, что "
+        "разобрала сама; на сцене из двух карточек доска назвала тетрадь и не "
+        "назвала обычную; в базу храповика имя НЕ дописано (вердикт самого детектора "
+        f"держит батарея — зов стои́т 34 с, и шаг 0-офис его не платит){tail}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "chronicle_share_reaches_the_card_index":
+        _probe_chronicle_share_reaches_the_card_index,
     "door_census_reaches_a_live_reader":
         _probe_door_census_reaches_a_live_reader,
     "recall_road_is_not_gated_by_a_suffix_whitelist":
