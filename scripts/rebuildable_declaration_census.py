@@ -166,6 +166,32 @@ CONTROL: dict[str, dict] = {
                "один из них объявлением ЭТОЙ меры не является — верхняя граница охвата "
                "завышает, и завышение ИЗМЕРЕНО, а не предположено",
     },
+    # ── двери, спрашивающие свой вопрос у БАЙТОВ, а не у объявления (ADR-1211) ──
+    # Происхождение ожидания — ТЕКСТ РЕШЕНИЯ, а не сегодняшний ответ оси: у этих
+    # трёх дверей объявления на диске НЕТ ВОВСЕ, потому что вопрос задаётся
+    # уезжающим байтам через `read_delivery_bytes`. Пересобирать нечего, и
+    # инструмент, который мера спрашивает, — `scripts/push_to_github.py`, шим в
+    # 60 строк без единого зова записи (ПРОВЕРЕНО 07.12 той же дверью
+    # `write_sites`). Поэтому ждём `no_write_at_all`, и это не тавтология:
+    # утверждение выводится из решения ДО замера и замером ПОДТВЕРЖДАЕТСЯ.
+    "ADR-886": {
+        "guard": "test_delivery_syntax_gate.py",
+        "expect": NO_WRITE_AT_ALL,
+        "why": "текст решения: `enforce_delivery_compiles` спрашивает `compile()` у "
+               "УЕЗЖАЮЩИХ БАЙТОВ — объявления на диске нет вовсе, пересобирать нечего",
+    },
+    "ADR-1126": {
+        "guard": "test_delivery_ci_claim_identity_gate.py",
+        "expect": NO_WRITE_AT_ALL,
+        "why": "текст решения: `enforce_delivery_ci_claim_identity` спрашивает НОМЕР "
+               "ПРОГОНА у сегмента самой претензии — базы на диске у двери нет",
+    },
+    "ADR-1200": {
+        "guard": "test_delivery_declared_python.py",
+        "expect": NO_WRITE_AT_ALL,
+        "why": "текст решения: версия ИЗМЕРЯЕТСЯ у воркфлоу, а разбор идёт по тем же "
+               "уезжающим байтам — объявления-базы у двери нет ни одного",
+    },
 }
 
 #: Запись на диск. Вопрос «пишет ли инструмент ВООБЩЕ» и вопрос «какой путь он
@@ -623,12 +649,42 @@ def measure(root: pathlib.Path) -> dict:
     declared, register_read = dqc.register_doors(root)
     control: dict[str, dict] = {}
     missing: list[str] = []
+    # Сторож, который УЖЕ представляет чей-то номер в контроле.
+    #
+    # Фильтра «сторож в поверхности» здесь НЕТ НАМЕРЕННО, и это не упущение:
+    # первая редакция его несла, мутация «снять фильтр» ПЕРЕЖИЛА свою сцену, и
+    # замер 07.12 показал ПОЧЕМУ — равенство ИЗМЕРЕНО, а не предположено
+    # (полные отчёты прибора на живом дереве с фильтром и без него совпали
+    # ПОБАЙТОВО). Ключи, по которым идёт поиск ниже, берутся из `inside`, то есть
+    # УЖЕ лежат в `by_path`; фильтр не мог изменить ни одного ответа. Строка,
+    # читающаяся как защита и ничего не защищающая, хуже её отсутствия: она
+    # обещает мерку, которой нет (избыточный гейт СНИМАЮТ, а не объясняют).
+    claimed = {f"spa_core/tests/{want['guard']}": num for num, want in CONTROL.items()}
     for number, info in sorted(declared.items()):
         inside = [g for g in info["guards"] if f"spa_core/tests/{g}" in by_path]
         if not inside:
             control[number] = {"state": "вне охвата прибора класса — граница ОХВАТА"}
             continue
         if number not in CONTROL:
+            # ТРЕТИЙ ИСХОД ПОЛНОТЫ (ADR-1211), и он НАЗВАН, а не пропущен молча.
+            # Реестр называет дверью по ФОРМЕ ЗАГОЛОВКА, поэтому в список попадает
+            # и решение, которое дверью не является, а лишь НАЗЫВАЕТ сторожей чужих
+            # членов в своём теле (измеренный свидетель — ADR-1130, решение, которое
+            # САМО мерило класс: все три его сторожа в охвате уже стоят в контроле
+            # под ADR-889 / ADR-1073 / ADR-1112). Требовать для такого номера СВОЮ
+            # строку значило бы ЗАВЕСТИ ДУБЛЬ существующего ожидания под вторым
+            # номером: независимости он не добавляет, а ширину контроля делает
+            # фикцией — ровно та болезнь закрытого перечня, против которой написан
+            # ADR-1113. Условие ЖЁСТКОЕ: представлен, только если КАЖДЫЙ его сторож
+            # в охвате уже является сторожем другого члена; хоть один свой — отказ.
+            reps = sorted({claimed[f"spa_core/tests/{g}"] for g in inside
+                           if f"spa_core/tests/{g}" in claimed})
+            if all(f"spa_core/tests/{g}" in claimed for g in inside):
+                control[number] = {"state": (
+                    "ПРЕДСТАВЛЕНА чужими членами (" + ", ".join(reps) + ") — все "
+                    f"{len(inside)} сторож(а/ей) в охвате уже несут ожидание под своими "
+                    "номерами; своя строка была бы ДУБЛЕМ, а не независимым контролем")}
+                continue
             missing.append(number)
             continue
         want = CONTROL[number]
@@ -696,6 +752,26 @@ def render(report: dict, names: bool, limit: int) -> str:
     unreachable = subject.get(NO_WRITE_AT_ALL, 0) + subject.get(NO_PRODUCER, 0)
     unknown = subject.get(WRITES_UNRESOLVED, 0)
     out.append("")
+    if not total:
+        # НАЗВАННЫЙ исход, а не падение в делении на ноль. До ADR-1211 печать
+        # звал только CLI на полном дереве, где предмет непуст; у двери
+        # `verdict` читателей стало два, и пустой предмет приходил бы к шагу
+        # цикла КРАХОМ, то есть «не измерено» без причины вместо ответа.
+        out.append("⇒ ПРЕДМЕТ класса ПУСТ в этом дереве — общей двери накрывать "
+                   "нечего. Это ответ о ДЕРЕВЕ, а не о классе: доли считать не от "
+                   "чего, и ноль процентов здесь был бы выдумкой")
+        out.append("")
+        out.append("положительный контроль (полноту перечня ставит РЕЕСТР):")
+        for number, info in sorted(report["control"].items()):
+            if "got" in info:
+                mark = "✅" if info["ok"] else "❌"
+                out.append(f"  {mark} {number}: {info['guard']} → {info['got']} "
+                           f"(ждали {info['expect']}) · {info['why']}")
+            else:
+                out.append(f"  · {number}: {info['state']}")
+        out.append("— прибор только ЧИТАЕТ: ни дверей доставки, ни баз, ни data/ "
+                   "не меняет —")
+        return "\n".join(out)
     out.append(f"⇒ ОБЩАЯ ДВЕРЬ накрывает НЕ БОЛЬШЕ {covers} из {total} мер предмета "
                f"({100.0 * covers / total:.1f} %) — и это ВЕРХНЯЯ граница, завышенная: "
                "засчитан любой спрошенный инструмент, который пишет ХОТЬ КАКОЙ-ТО путь "
@@ -743,6 +819,31 @@ def render(report: dict, names: bool, limit: int) -> str:
     return "\n".join(out)
 
 
+#: Заголовок сегмента. ОДНА строка на оба читателя — у CLI и у шага цикла не
+#: может быть двух разных имён одного вопроса.
+TITLE = "пересобираемо ли объявление меры класса ADR-1127 (ADR-1130 → ADR-1211)"
+
+
+def verdict(root: pathlib.Path, names: bool = False, limit: int = 20) -> tuple:
+    """ЕДИНСТВЕННАЯ дверь вердикта: `(код, строки, замер | None)`.
+
+    Дверь одна потому, что читателей ДВА — CLI и шаг 0-офис, — и второй путь
+    «измерить и напечатать» был бы местом, где две печати расходятся молча
+    (урок ADR-1210: у прибора обязана быть одна дверь вердикта). `main()`
+    своего `measure`/`render` больше не зовёт ни одной строкой; это
+    СВЕРЯЕТСЯ пробой приёмки и батареей, а не обещается комментарием.
+
+    Исходы различимы (инв. #17): **1** — предмет НАЗВАН (есть меры, которых
+    общая дверь не накрывает) · **0** — накрыт целиком · **2** — НЕ ИЗМЕРЕНО
+    с названной причиной. Третьего «тихого нуля» у двери нет.
+    """
+    try:
+        report = measure(root)
+    except NotMeasured as exc:
+        return 2, [TITLE, f"   [НЕ ИЗМЕРЕНО] {exc}"], None
+    return (report["code"], [TITLE] + render(report, names, limit).splitlines(), report)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--repo-root", default=None, help="дерево, которое мерить")
@@ -760,16 +861,18 @@ def main(argv=None) -> int:
         root = pathlib.Path(__file__).resolve().parent.parent
         print(f"дерево НЕ НАЗВАНО — беру дерево прибора: {root}", file=sys.stderr)
 
-    try:
-        report = measure(root)
-    except NotMeasured as exc:
-        print(f"НЕ ИЗМЕРЕНО: {exc}", file=sys.stderr)
+    # Своего `measure`/`render` у CLI НЕТ ни одной строкой: вердикт берётся
+    # ЕДИНСТВЕННОЙ дверью, иначе шаг цикла и CLI могли бы разойтись молча.
+    code, lines, report = verdict(root, args.names, args.limit)
+    if code == 2:
+        print(f"НЕ ИЗМЕРЕНО: {lines[-1].strip().removeprefix('[НЕ ИЗМЕРЕНО] ')}",
+              file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
     else:
-        print(render(report, args.names, args.limit))
-    return report["code"]
+        print("\n".join(lines[1:]))
+    return code
 
 
 if __name__ == "__main__":

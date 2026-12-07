@@ -613,6 +613,278 @@ class ControlIsNotDecorative(unittest.TestCase):
             self.assertTrue(entry.get("why"), f"{number}: ожидание без происхождения")
             self.assertTrue(entry["guard"].startswith("test_"), number)
 
+class RepresentationIsNamedNotSkipped(unittest.TestCase):
+    """ADR-1211: реестр называет дверью по ФОРМЕ ЗАГОЛОВКА, и в список попадает
+    решение, которое дверью не является, а лишь НАЗЫВАЕТ сторожей чужих членов.
+
+    Измеренный свидетель — ADR-1130, решение, которое САМО мерило класс: все
+    три его сторожа в охвате уже стоят в контроле под ADR-889 / ADR-1073 /
+    ADR-1112. Требовать для него СВОЮ строку значило бы завести ДУБЛЬ
+    существующего ожидания под вторым номером — независимости он не добавляет,
+    а ширину контроля делает фикцией (ровно болезнь закрытого перечня,
+    ADR-1113). Поэтому исход НАЗВАН третьим, а не пропущен молча.
+    """
+
+    @staticmethod
+    def _two_members(root):
+        """Сцена с ДВУМЯ живыми членами контроля: `test_a.py` и `test_b.py`."""
+        guards = [
+            _guard("spa_core/tests/test_a.py", verdict="gated", producers=["writer.py"]),
+            _guard("spa_core/tests/test_b.py", verdict="gated", producers=["silent.py"]),
+            _guard("spa_core/tests/test_c.py", verdict="gated", producers=["silent.py"]),
+        ]
+        return guards, {
+            "docs/decl.md": "x\n",
+            "scripts/writer.py": ('from pathlib import Path\n'
+                                  'P = Path("docs/decl.md")\n'
+                                  'P.write_text("x")\n'),
+            "scripts/silent.py": "x = 1\n",
+            "spa_core/tests/test_a.py": "x = 1\n",
+            "spa_core/tests/test_b.py": "x = 1\n",
+            "spa_core/tests/test_c.py": "x = 1\n",
+        }
+
+    def test_a_door_represented_by_other_members_is_named_and_does_not_refuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            guards, extra = self._two_members(root)
+            _scene(root, guards=guards,
+                   register={"ADR-1": ["test_a.py"], "ADR-2": ["test_b.py"],
+                             "ADR-9": ["test_a.py", "test_b.py"]},
+                   extra=extra)
+            rdc.CONTROL["ADR-1"] = {"guard": "test_a.py",
+                                    "expect": rdc.PRODUCER_WRITES, "why": "сцена"}
+            rdc.CONTROL["ADR-2"] = {"guard": "test_b.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            try:
+                report = rdc.measure(root)
+            finally:
+                rdc.CONTROL.pop("ADR-1", None)
+                rdc.CONTROL.pop("ADR-2", None)
+            state = report["control"]["ADR-9"].get("state", "")
+            self.assertIn("ПРЕДСТАВЛЕНА", state,
+                          "дверь, все сторожа которой уже несут чужие ожидания, "
+                          "обязана получить НАЗВАННЫЙ третий исход")
+            self.assertIn("ADR-1", state)
+            self.assertIn("ADR-2", state)
+            self.assertNotIn("got", report["control"]["ADR-9"],
+                             "представленная дверь своего ожидания не получает — "
+                             "иначе это дубль под вторым номером")
+            # И она ПЕЧАТАЕТСЯ: пропуск молча был бы той же тишиной, что и отказ
+            # без читателя (предмет ADR-1211).
+            self.assertIn("ПРЕДСТАВЛЕНА", rdc.render(report, False, 20))
+
+    def test_a_door_with_even_one_unclaimed_guard_still_refuses(self):
+        """ОБРАТНАЯ ПОЛОВИНА той же пары, и без неё первая зелена по построению:
+        условие обязано быть ЖЁСТКИМ — хоть один свой сторож ⇒ отказ."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            guards, extra = self._two_members(root)
+            _scene(root, guards=guards,
+                   register={"ADR-1": ["test_a.py"], "ADR-2": ["test_b.py"],
+                             "ADR-9": ["test_a.py", "test_c.py"]},
+                   extra=extra)
+            rdc.CONTROL["ADR-1"] = {"guard": "test_a.py",
+                                    "expect": rdc.PRODUCER_WRITES, "why": "сцена"}
+            rdc.CONTROL["ADR-2"] = {"guard": "test_b.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            try:
+                with self.assertRaises(rdc.NotMeasured) as caught:
+                    rdc.measure(root)
+            finally:
+                rdc.CONTROL.pop("ADR-1", None)
+                rdc.CONTROL.pop("ADR-2", None)
+            self.assertIn("ADR-9", str(caught.exception))
+
+    def test_representation_names_exactly_the_representing_members(self):
+        """Строка исхода называет ТЕХ членов, что представляют дверь, и только их:
+        перечень «все номера контроля» был бы ответом о СПИСКЕ, а не о двери.
+
+        ЗДЕСЬ ЖЕ ЗАПИСАН ЭКВИВАЛЕНТНЫЙ МУТАНТ, найденный 07.12. Первая редакция
+        прибора фильтровала `claimed` условием «сторож в поверхности», и мутация
+        «снять фильтр» ПЕРЕЖИЛА свою сцену. Равенство ИЗМЕРЕНО: полные отчёты
+        прибора на живом дереве с фильтром и без него совпали ПОБАЙТОВО —
+        поиск идёт по ключам из `inside`, которые уже лежат в поверхности, и
+        фильтр не мог изменить ни одного ответа. Избыточный гейт СНЯТ, а не
+        объяснён сценой: строка, читающаяся как защита и ничего не защищающая,
+        обещает мерку, которой нет.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            guards, extra = self._two_members(root)
+            rdc.CONTROL["ADR-1"] = {"guard": "test_a.py",
+                                    "expect": rdc.PRODUCER_WRITES, "why": "сцена"}
+            rdc.CONTROL["ADR-2"] = {"guard": "test_b.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            rdc.CONTROL["ADR-3"] = {"guard": "test_c.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            _scene(root, guards=guards,
+                   register={"ADR-1": ["test_a.py"], "ADR-2": ["test_b.py"],
+                             "ADR-3": ["test_c.py"], "ADR-9": ["test_a.py", "test_b.py"]},
+                   extra=extra)
+            try:
+                report = rdc.measure(root)
+            finally:
+                for number in ("ADR-1", "ADR-2", "ADR-3"):
+                    rdc.CONTROL.pop(number, None)
+            state = report["control"]["ADR-9"]["state"]
+            self.assertIn("ADR-1", state)
+            self.assertIn("ADR-2", state)
+            self.assertNotIn("ADR-3", state,
+                             "член, сторожа которого дверь НЕ называет, её не "
+                             "представляет — иначе исход был бы ответом о списке")
+
+
+class VerdictIsTheOnlyDoor(unittest.TestCase):
+    """ADR-1211 (урок ADR-1210): у прибора ОДНА дверь вердикта, и спрашивают её
+    ВСЕ пути CLI. Два пути «измерить и напечатать» были бы местом, где печать
+    шага цикла и печать CLI расходятся МОЛЧА."""
+
+    def test_the_door_answers_code_two_with_a_named_reason_and_no_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            _tree(root, {"scene.json": "{}"})
+            code, lines, report = rdc.verdict(root)
+        self.assertEqual(code, 2)
+        self.assertIsNone(report, "НЕ ИЗМЕРЕНО не вправе отдавать замер")
+        self.assertEqual(lines[0], rdc.TITLE)
+        self.assertIn("НЕ ИЗМЕРЕНО", lines[-1])
+        self.assertIn("не ввезён", lines[-1], "причина обязана быть НАЗВАНА")
+
+    def test_the_door_answers_the_measured_code_and_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            guards = [
+                _guard("spa_core/tests/test_a.py", verdict="gated", producers=["writer.py"]),
+                _guard("spa_core/tests/test_b.py", verdict="gated", producers=["silent.py"]),
+                _guard("spa_core/tests/test_s.py", producers=["writer.py"]),
+            ]
+            _scene(root, guards=guards,
+                   register={"ADR-1": ["test_a.py"], "ADR-2": ["test_b.py"]},
+                   extra={"docs/decl.md": "x\n",
+                          "scripts/writer.py": ('from pathlib import Path\n'
+                                                'P = Path("docs/decl.md")\n'
+                                                'P.write_text("x")\n'),
+                          "scripts/silent.py": "x = 1\n",
+                          "spa_core/tests/test_a.py": "x = 1\n",
+                          "spa_core/tests/test_b.py": "x = 1\n",
+                          "spa_core/tests/test_s.py": "x = 1\n"})
+            rdc.CONTROL["ADR-1"] = {"guard": "test_a.py",
+                                    "expect": rdc.PRODUCER_WRITES, "why": "сцена"}
+            rdc.CONTROL["ADR-2"] = {"guard": "test_b.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            try:
+                code, lines, report = rdc.verdict(root)
+            finally:
+                rdc.CONTROL.pop("ADR-1", None)
+                rdc.CONTROL.pop("ADR-2", None)
+        self.assertIsNotNone(report)
+        self.assertEqual(code, report["code"])
+        self.assertEqual(lines[0], rdc.TITLE)
+        self.assertIn("ПРЕДМЕТ класса", "\n".join(lines))
+
+    def test_every_cli_path_asks_the_door_and_none_measures_on_its_own(self):
+        """Судится ЗНАЧЕНИЕМ, а не наличием зова: дверь подменяется ЧАСОВЫМ.
+        Сцен СТОЛЬКО, СКОЛЬКО У `main()` ВЕТВЕЙ (печать · json · код 2) —
+        при одной сцене ветка, которой не берут, не исполнилась бы НИ РАЗУ."""
+        import contextlib
+        import io
+        sentinel = 97
+        real = rdc.verdict
+        seen = {}
+        try:
+            for scene, code in (("печать", sentinel), ("json", sentinel), ("код 2", 2)):
+                rdc.verdict = (lambda *a, _c=code, **k:
+                               (_c, [rdc.TITLE, "   [НЕ ИЗМЕРЕНО] часовой"],
+                                {"часовой": True}))
+                argv = ["--repo-root", str(REPO)] + (["--json"] if scene == "json" else [])
+                with contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    seen[scene] = rdc.main(argv)
+        finally:
+            rdc.verdict = real
+        self.assertEqual(seen, {"печать": sentinel, "json": sentinel, "код 2": 2},
+                         "путь CLI, не спросивший дверь `verdict`, несёт СВОЮ копию "
+                         "замера, и две копии расходятся МОЛЧА")
+
+    def test_an_empty_subject_is_a_named_outcome_and_not_a_crash(self):
+        """ИЗМЕРЕННЫЙ дефект, найденный ЭТОЙ батареей 07.12: печать делила на
+        размер предмета, а у двери `verdict` читателей стало ДВА, и дерево с
+        пустым предметом приходило к шагу цикла `ZeroDivisionError` — то есть
+        «не измерено» БЕЗ причины вместо ответа о дереве."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            guards = [
+                _guard("spa_core/tests/test_a.py", verdict="gated", producers=["writer.py"]),
+                _guard("spa_core/tests/test_b.py", verdict="gated", producers=["silent.py"]),
+            ]
+            _scene(root, guards=guards,
+                   register={"ADR-1": ["test_a.py"], "ADR-2": ["test_b.py"]},
+                   extra={"docs/decl.md": "x\n",
+                          "scripts/writer.py": ('from pathlib import Path\n'
+                                                'P = Path("docs/decl.md")\n'
+                                                'P.write_text("x")\n'),
+                          "scripts/silent.py": "x = 1\n",
+                          "spa_core/tests/test_a.py": "x = 1\n",
+                          "spa_core/tests/test_b.py": "x = 1\n"})
+            rdc.CONTROL["ADR-1"] = {"guard": "test_a.py",
+                                    "expect": rdc.PRODUCER_WRITES, "why": "сцена"}
+            rdc.CONTROL["ADR-2"] = {"guard": "test_b.py",
+                                    "expect": rdc.NO_WRITE_AT_ALL, "why": "сцена"}
+            try:
+                code, lines, report = rdc.verdict(root)
+            finally:
+                rdc.CONTROL.pop("ADR-1", None)
+                rdc.CONTROL.pop("ADR-2", None)
+        self.assertEqual(report["subject_total"], 0)
+        self.assertEqual(code, 0, "пустой предмет находкой не является")
+        self.assertIn("ПРЕДМЕТ класса ПУСТ", "\n".join(lines))
+        self.assertIn("ответ о ДЕРЕВЕ", "\n".join(lines),
+                      "пустота обязана быть названа ответом О ДЕРЕВЕ, а не о классе")
+        self.assertIn("положительный контроль", "\n".join(lines),
+                      "контроль печатается и на пустом предмете — иначе исход о "
+                      "дереве прятал бы состояние мерки")
+
+    def test_the_source_defines_the_door_exactly_once(self):
+        source = (REPO / "scripts" / "rebuildable_declaration_census.py").read_text(
+            encoding="utf-8")
+        tree = ast.parse(source)
+        doors = [f for f in ast.walk(tree)
+                 if isinstance(f, ast.FunctionDef) and f.name == "verdict"]
+        self.assertEqual(len(doors), 1, "двери вердикта обязано быть РОВНО ОДНО "
+                                        "определение — иначе читателей два")
+
+
+class ControlNamesTheByteDoors(unittest.TestCase):
+    """ADR-1211: контроль полноты ставит РЕЕСТР, и дверь, объявленная им, обязана
+    быть названа. Три двери доставки спрашивают свой вопрос у УЕЗЖАЮЩИХ БАЙТОВ,
+    а не у объявления на диске, и ожидание `no_write_at_all` ВЫВОДИТСЯ из текста
+    решения ДО замера — иначе это была бы сверка оси с самой собой."""
+
+    BYTE_DOORS = ("ADR-886", "ADR-1126", "ADR-1200")
+
+    def test_each_byte_door_is_named_with_the_expectation_from_the_decision(self):
+        for number in self.BYTE_DOORS:
+            with self.subTest(number=number):
+                entry = rdc.CONTROL.get(number)
+                self.assertIsNotNone(entry, f"{number} объявлен реестром как дверь "
+                                            "доставки и обязан быть в контроле")
+                self.assertEqual(entry["expect"], rdc.NO_WRITE_AT_ALL)
+                self.assertIn("текст решения", entry["why"],
+                              "происхождение ожидания обязано быть НАЗВАНО: "
+                              "«померили и закрепили» и «следует из решения» — "
+                              "разные претензии")
+
+    def test_the_asked_tool_of_the_byte_doors_writes_nothing(self):
+        """Ожидание проверяемо и ЗАМЕРОМ: инструмент, который эти меры
+        спрашивают, — шим `scripts/push_to_github.py`, и зовов записи у него
+        НОЛЬ. Будь их больше нуля, верным вердиктом был бы `writes_unresolved`,
+        и ожидание в контроле стало бы ложным."""
+        sites = rdc.write_sites(ast.parse(
+            (REPO / "scripts" / "push_to_github.py").read_text(encoding="utf-8")))
+        self.assertEqual(list(sites), [], "у шима доставки появился зов записи — "
+                                          "ожидание трёх байтовых дверей надо "
+                                          "ПЕРЕМЕРИТЬ, а не оставить как есть")
 
 if __name__ == "__main__":
     unittest.main()
