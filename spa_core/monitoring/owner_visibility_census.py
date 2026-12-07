@@ -915,15 +915,28 @@ def format_report(report: Dict[str, Any], limit: int = 12) -> List[str]:
             lines.append(f"[ДОХОДИТ] {book}: "
                          + ", ".join(sorted(data["delivered_as_field"])))
     surfaces = observed(report, "surfaces", kind=dict) or {}
-    #: Третий исход двери НАСЕЛЕНИЯ печатается В ОБЕИХ ветках: число отсутствия,
-    #: которое публикуется и не читается никем, до вердикта не доезжает — свой
-    #: же класс, названный шагом 0-офис на этом самом файле.
-    blind_pop = surfaces.get("population_unmeasured") or {}
-    if blind_pop:
+    #: Исходов двери НАСЕЛЕНИЯ ТРИ, и печатается КАЖДЫЙ (инв. #17). Прежняя
+    #: форма `surfaces.get("population_unmeasured") or {}` склеивала второй с
+    #: третьим ПО ПОСТРОЕНИЮ: и «разобрано всё» (поле есть, пусто), и «поля нет
+    #: вовсе» (ранний отказ производителя — строки 541…546 и 603 его не несут)
+    #: печатали НИЧЕГО, то есть отсутствие наблюдения читалось как ноль. Член
+    #: класса `or_falsy` (замер цикла #1364 на чистом `origin/main` 2b1828688,
+    #: координата `owner_visibility_census.py:921`). Прежняя редакция этого
+    #: комментария утверждала «печатается В ОБЕИХ ветках» — утверждение было
+    #: ложным ровно о той ветке, которой не было.
+    blind_pop = observed(surfaces, "population_unmeasured", kind=dict)
+    if blind_pop is None:
+        lines.append(
+            "[НАСЕЛЕНИЕ ОСИ] НЕ ИЗМЕРЕНО: производитель не объявил "
+            "`population_unmeasured` — это НЕ ноль неразобранных файлов")
+    elif blind_pop:
         lines.append(
             f"[НАСЕЛЕНИЕ ОСИ] НЕ РАЗОБРАНО {len(blind_pop)} файл(ов) — «код или "
             f"проза» не измерено, и это НЕ ноль: "
             + "; ".join(f"{rel}: {why}" for rel, why in sorted(blind_pop.items())))
+    else:
+        lines.append(
+            "[НАСЕЛЕНИЕ ОСИ] НЕ РАЗОБРАНО 0 файл(ов) — измерено и равно нулю")
     if not surfaces.get("measured"):
         lines.append(f"[ПОВЕРХНОСТИ] НЕ ИЗМЕРЕНО — {surfaces.get('reason')}")
     else:

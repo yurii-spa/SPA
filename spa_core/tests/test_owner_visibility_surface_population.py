@@ -419,5 +419,96 @@ class TheThirdOutcomeOfTheAxisSurvives(unittest.TestCase):
                       "третий исход обязан быть назван третьим, а не нулём")
 
 
+def _measured_report(surfaces: dict) -> dict:
+    """МИНИМАЛЬНЫЙ ИЗМЕРЕННЫЙ отчёт — предмет здесь ПЕЧАТЬ, а не перепись.
+
+    Сцена ручная намеренно: ветки «поле есть и ПУСТО» и «поля НЕТ ВОВСЕ» живут
+    у форматирования, и добывать их настоящей переписью значило бы мерить не
+    то — у настоящей переписи `population_unmeasured` отсутствовать не может
+    (producer кладёт его во все три измеренных выхода), а ранние отказы до
+    этой строки не доходят вовсе.
+    """
+    return {"measured": True, "status": "OK", "subjects_total": 1,
+            "delivered_as_field": 1, "prose_only": 0, "absent": 0,
+            "subjects_unmeasured": 0, "recorded_but_not_delivered": 0,
+            "books": {}, "surfaces": surfaces}
+
+
+class TestPopulationDoorHasThreeNamedOutcomes(unittest.TestCase):
+    """Инв. #17 у ПЕЧАТИ населения: исходов ТРИ, и каждый НАЗВАН своим словом.
+
+    До цикла #1364 строка читала поле формой `surfaces.get(...) or {}`, и два
+    исхода из трёх печатали НИЧЕГО: «разобрано всё» (поле есть, пусто) было
+    неотличимо от «поля нет вовсе» (ранний отказ производителя — строки
+    541…546 и 603 его не несут). Это член класса `or_falsy` храповика
+    `test_absent_observation_ratchet` (координата
+    `owner_visibility_census.py:921`, замер #1364 на чистом `origin/main`
+    2b1828688).
+
+    Проверки спрашивают СЛОВА исхода, а не их РАЗЛИЧИЕ: «три строки разные» —
+    зелёный ответ и у мутации, снявшей ветку (урок памяти «различимость строк —
+    ещё не НАЗВАННЫЙ исход»), поэтому различие проверяется ВДОБАВОК, а не
+    вместо.
+    """
+
+    _MEASURED_SURFACES = {"measured": True, "endpoint": "/api/x",
+                          "callers": ["a.astro"], "mentions_only": []}
+
+    def _population_line(self, surfaces: dict) -> str:
+        lines = [l for l in ovc.format_report(_measured_report(surfaces))
+                 if l.startswith("[НАСЕЛЕНИЕ ОСИ]")]
+        self.assertEqual(len(lines), 1,
+                         f"строка населения обязана быть РОВНО одна: {lines}")
+        return lines[0]
+
+    def test_field_absent__says_NOT_MEASURED_and_names_the_field(self):
+        """Исход 1: производитель поля не объявил. Молчание здесь и было
+        дефектом: отсутствие наблюдения выходило наружу как ноль."""
+        line = self._population_line(dict(self._MEASURED_SURFACES))
+        self.assertIn("НЕ ИЗМЕРЕНО", line)
+        self.assertIn("population_unmeasured", line)
+        self.assertNotIn("НЕ РАЗОБРАНО 0", line)
+
+    def test_field_empty__says_MEASURED_ZERO_not_unmeasured(self):
+        """Исход 2: поле есть и пусто — «измерено и равно нулю». Назвать это
+        «НЕ ИЗМЕРЕНО» значило бы соврать в другую сторону."""
+        line = self._population_line(
+            {**self._MEASURED_SURFACES, "population_unmeasured": {}})
+        self.assertIn("НЕ РАЗОБРАНО 0", line)
+        self.assertIn("измерено и равно нулю", line)
+        self.assertNotIn("НЕ ИЗМЕРЕНО", line)
+
+    def test_field_nonempty__names_the_files_and_says_it_is_not_zero(self):
+        """Исход 3: есть неразобранные файлы — печатать и число, и имена."""
+        line = self._population_line(
+            {**self._MEASURED_SURFACES,
+             "population_unmeasured": {"scripts/broken.py": "синтаксис"}})
+        self.assertIn("НЕ РАЗОБРАНО 1", line)
+        self.assertIn("scripts/broken.py", line)
+        self.assertIn("НЕ ноль", line)
+
+    def test_the_three_outcomes_do_not_collapse_into_each_other(self):
+        """Обратная половина: три РАЗНЫЕ строки. Проверка вторична к словам
+        выше — она ловит склейку, которой слова по отдельности не видят."""
+        got = [
+            self._population_line(dict(self._MEASURED_SURFACES)),
+            self._population_line(
+                {**self._MEASURED_SURFACES, "population_unmeasured": {}}),
+            self._population_line(
+                {**self._MEASURED_SURFACES,
+                 "population_unmeasured": {"scripts/broken.py": "синтаксис"}}),
+        ]
+        self.assertEqual(len(set(got)), 3, got)
+
+    def test_a_field_of_the_WRONG_KIND_is_absence_not_zero(self):
+        """Мусор в поле замером не является (`observed(..., kind=dict)`):
+        список вместо словаря — это «не измерено», а не «разобрано всё»."""
+        line = self._population_line(
+            {**self._MEASURED_SURFACES, "population_unmeasured": []})
+        self.assertIn("НЕ ИЗМЕРЕНО", line)
+        self.assertNotIn("НЕ РАЗОБРАНО 0", line)
+
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

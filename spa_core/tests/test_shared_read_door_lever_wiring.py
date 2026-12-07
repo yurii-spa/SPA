@@ -202,6 +202,64 @@ def test_broken_link_label_outside_the_vocabulary__is_unmeasured(monkeypatch):
     assert "вне словаря" in (got["reason"] or ""), got
 
 
+def test_broken_link_counts_absent__is_unmeasured_not_a_measured_zero(monkeypatch):
+    """Звено 5 (цикл #1364): документ БЕЗ объявленного словаря `counts`.
+
+    Прежняя форма `doc.get("counts") or {}` склеивала этот исход с «счёт равен
+    нулю» ПО ПОСТРОЕНИЮ: оба печатали `calls_the_door: None`, то есть провал
+    контракта выходил наружу неотличимым от замера. Член класса `or_falsy`
+    храповика `test_absent_observation_ratchet` (координата
+    `architecture_conformance.py:642`).
+
+    Звено ДОСТИЖИМО, а не выдумано сценой: `measure(root, doc=...)` принимает
+    чужой документ входом, и `verdict` на документе без `counts` отвечает
+    `lever_empty` — то есть ВЕРДИКТ У ПРИБОРА ЕСТЬ, и дверь обязана отказать
+    САМА.
+    """
+    doc = {"schema": "shared-read-door-leverage/1", "root": str(_ROOT),
+           "producers_measurable": 3, "helpers": [], "best": None}
+    monkeypatch.setattr(lev, "measure", lambda root, **kw: doc)
+    assert lev.verdict(doc) in ac.LEVER_STATES, (
+        "предпосылка сцены: прибор на таком документе вердикт ВЫНОСИТ, "
+        "поэтому отказать обязана дверь, а не он")
+    got = ac.shared_read_door_lever(str(_ROOT))
+    assert got["status"] == "unmeasured", got
+    assert "counts" in (got["reason"] or ""), got
+
+
+def test_counts_of_the_WRONG_KIND_is_absence_not_a_crash(monkeypatch):
+    """Мусор в поле замером не является (`observed(..., kind=dict)`).
+
+    Без рода значения дверь приняла бы список за словарь и упала бы на
+    `counts.get` ВНУТРИ сторожа архитектуры — то есть исключение гостя убило бы
+    хозяина (ровно то, чего не допускает звено 2 выше).
+    """
+    doc = {"schema": "shared-read-door-leverage/1", "root": str(_ROOT),
+           "producers_measurable": 3, "helpers": [], "best": None,
+           "counts": []}
+    monkeypatch.setattr(lev, "measure", lambda root, **kw: doc)
+    got = ac.shared_read_door_lever(str(_ROOT))
+    assert got["status"] == "unmeasured", got
+    assert "counts" in (got["reason"] or ""), got
+
+
+def test_a_counts_of_zero_is_a_MEASURED_zero_not_unmeasured(monkeypatch):
+    """Обратная половина звена 5, без которой починка была бы разменом.
+
+    «Счёт измерен и равен нулю» обязано ОСТАТЬСЯ ответом о мире: отказ здесь
+    был бы той же болезнью наизнанку — краснотой на ВЕРНОМ состоянии.
+    """
+    doc = {"schema": "shared-read-door-leverage/1", "root": str(_ROOT),
+           "producers_measurable": 3, "helpers": [], "best": None,
+           "counts": {lev.C_CALLS: 0, lev.C_IMPORTS_ONLY: 0,
+                      lev.C_UNMEASURED: 0, "helpers": 0}}
+    monkeypatch.setattr(lev, "measure", lambda root, **kw: doc)
+    got = ac.shared_read_door_lever(str(_ROOT))
+    assert got["status"] == "lever_empty", got
+    assert got["calls_the_door"] == 0, got
+    assert got["reason"] is None, got
+
+
 def test_broken_link_tree_absent__is_unmeasured(tmp_path):
     """Звено 4: дерева нет. Прибор поднимает `Unmeasured`, и дверь обязана
     назвать это третьим исходом, а не нулём."""

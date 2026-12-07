@@ -332,6 +332,7 @@
 | ADR-1201 | ADR-1201 — Глобальный поиск Studio OS МОЛЧА терял 43 % решений компании: срез `[:600]` без счётчика | Accepted | [ADR-1201](ADR-1201-global-search-silently-dropped-43-percent-of-decisions.md) |
 | ADR-1202 | ADR-1202 — Сторож-сирота `shared_read_door_leverage` получает ЖИВОГО читателя: одна проводка сняла ДВА красных с чистого `origin/main` | Accepted | [ADR-1202](ADR-1202-shared-read-door-lever-gets-a-live-reader.md) |
 | ADR-1203 | ADR-1203 — Полнотная дорога, гейтимая белым списком расширений, ошибается только в сторону «чисто»: `A ⊆ B` держится ПО ПОСТРОЕНИЮ | Accepted | [ADR-1203](ADR-1203-recall-road-must-not-be-gated-by-a-suffix-whitelist.md) |
+| ADR-1204 | ADR-1204 — Храповик инварианта #17 зеленеет ПОЧИНКОЙ ДВУХ ПИСАТЕЛЕЙ, а не дописыванием в базу | Accepted | [ADR-1204](ADR-1204-absent-observation-ratchet-goes-green-by-fixing-two-writers.md) |
 
 ## Соглашения
 

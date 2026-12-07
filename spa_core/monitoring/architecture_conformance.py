@@ -639,8 +639,24 @@ def shared_read_door_lever(root: str | None = None) -> dict:
     if state not in LEVER_STATES:
         return {"status": "unmeasured",
                 "reason": f"прибор вернул ярлык вне словаря исходов: {state!r}"}
-    counts = doc.get("counts") or {}
-    best = doc.get("best") or None
+    #: Четвёртый выход двери, и он НЕ декорация (инв. #17): документ БЕЗ
+    #: объявленного словаря `counts` и документ, у которого счёт РАВЕН НУЛЮ, —
+    #: разные утверждения, а прежняя форма `doc.get("counts") or {}` склеивала
+    #: их ПО ПОСТРОЕНИЮ: оба исхода печатали `calls_the_door: None` как замер.
+    #: Член класса `or_falsy` (замер цикла #1364 на чистом `origin/main`
+    #: 2b1828688, координата `architecture_conformance.py:642`). Путь ДОСТИЖИМ:
+    #: `measure` принимает чужой документ входом `doc=`, то есть контракт может
+    #: быть нарушен не только отказом прибора.
+    counts = observed(doc, "counts", kind=dict)
+    if counts is None:
+        return {"status": "unmeasured",
+                "reason": ("прибор не вернул объявленного словаря `counts` — "
+                           "число отсутствия было бы неотличимо от нуля")}
+    #: `or None` здесь был пустышкой (`None or None`), а `{}` прибор не отдаёт
+    #: НИКОГДА: `_best` возвращает либо `None`, либо непустой словарь. Отсутствие
+    #: самого поля закрыто воротами `counts` выше — документ, прошедший их,
+    #: контрактный.
+    best = doc.get("best")
     return {
         "status": state,
         "root": doc.get("root"),
