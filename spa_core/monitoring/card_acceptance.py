@@ -33957,7 +33957,168 @@ def _probe_unnamed_unit_class_population_is_measured(
         f"ПОЧИНЕННОМ двойнике `wall_s × limit_s`; дверь разбора ВВЕЗЕНА у "
         f"ADR-1213; ответ доходит до шага 0-офис")
 
+def _probe_step_0a_names_the_direction_of_difference(arg: str | None) -> tuple[str, str]:
+    """Критерий: шаг 0a НАЗЫВАЕТ, в какую СТОРОНУ рабочая копия расходится с базой.
+
+    Карточка-заказчик — `inbox-shag-0a-zovet-podnyat-fail-kotoryi-v-pro` (замер #327, 21.08):
+    вердикт `differs` одинаков и когда дерево ВПЕРЕДИ базы (настоящая потеря работы), и когда
+    оно ОТСТАЛО. Для отставшей копии предписанное вердиктом действие («сверить руками и
+    поднять») не восстанавливает, а СТИРАЕТ: подъём целым файлом увёз бы на базу версию без
+    строк, которые там уже есть. Замер #1383: находок «НЕ ДОСТАВЛЕНО» 12, отставших — 12.
+
+    Проба мерит ИСХОД живой двери, а не наличие модуля, и у неё ТРИ сцены, отличающиеся
+    РОВНО направлением (НАСТОЯЩИЙ одноразовый git-репозиторий, живое дерево не трогается):
+
+    1. **отстал** — рабочая копия стои́т на СТАРОЙ вершине и несёт подмножество базовых строк
+       ⇒ род обязан быть `behind`;
+    2. **впереди** — рабочая копия равна базе плюс своя строка ⇒ род обязан быть `ahead`;
+    3. **не измерено** — содержимое базы не отдаётся ⇒ род обязан быть `unmeasured`, а не
+       «отстал» и не «впереди» (инв. #17).
+
+    Сверять ТЕКСТ отчёта подстрокой здесь нельзя (ADR-333): печать собрана из того же рода,
+    и подтверждала бы сама себя. Поэтому спрашиваются ПРИСУТСТВИЕ ключа `direction` в записи
+    находки, его ЗНАЧЕНИЕ на трёх сценах и ПОВЕДЕНИЕ (код возврата не обнуляется).
+
+    Третий исход СВОЙ: прибор не ввозится, git недоступен или сцена не собралась ⇒
+    `unmeasured`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path as _Path
+
+    if shutil.which("git") is None:
+        return UNMEASURED, "настоящего git нет в PATH — направление сравнить нечем"
+
+    guard_path = _Path(REPO_ROOT) / "scripts" / "check_undelivered_work.py"
+    try:
+        spec = _ilu.spec_from_file_location("_step_0a_direction_for_probe", guard_path)
+        guard = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(guard)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"шаг 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — ось НЕ ИЗМЕРЕНА")
+    for name in ("DIR_BEHIND", "DIR_AHEAD", "DIR_UNMEASURED", "difference_direction"):
+        if not hasattr(guard, name):
+            return NOT_SATISFIED, (f"у шага 0a нет двери направления: отсутствует `{name}` — "
+                                   "вердикт `differs` по-прежнему одинаков в обе стороны")
+
+    now = datetime(2026, 12, 8, 20, 0, tzinfo=timezone.utc)
+    rel = "docs/f.md"
+
+    def _git(cwd, *args):
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} → {p.returncode}: {p.stderr.strip()}")
+        return p.stdout.strip()
+
+    def _scene(tree_lines, stand_on_first):
+        """Одноразовый репозиторий → (род направления, код возврата) либо строка-причина.
+
+        Имя ветки объявлено (`git init -b main`): умолчание `init.defaultBranch` —
+        свойство ХОСТА (`.claude/rules/deployment.md` § GIT-ОКРУЖЕНИЕ).
+        """
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = _Path(tmp)
+                _git(root, "init", "-b", "main")
+                _git(root, "config", "user.email", "probe@example.invalid")
+                _git(root, "config", "user.name", "probe")
+                (root / "docs").mkdir()
+                (root / rel).write_text("L1\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "первая ревизия")
+                first = _git(root, "rev-parse", "HEAD")
+                (root / rel).write_text("L1\nL2\nL3\nL4\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "база ушла вперёд")
+                if stand_on_first:
+                    _git(root, "checkout", "--detach", first)
+                (root / rel).write_text("\n".join(tree_lines) + "\n", encoding="utf-8")
+                stamp = (now - timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                entry = {"ts": stamp, "session": "cycle-probe-scene", "summary": "сцена",
+                         "files": [str(root / rel)], "session_pid": 4242,
+                         "session_pid_start": stamp}
+                report = guard.build_report(
+                    entries=[entry], root=str(root), base_ref="main",
+                    self_session="cycle-probe", ps=lambda pid: (1, ""), now=now,
+                    memory_dir=str(root / "памяти-нет"))
+                rows = [f for f in report["findings"] if f["path"] == rel]
+                if len(rows) != 1:
+                    return f"сцена дала {len(rows)} находок по {rel} вместо одной"
+                if "direction" not in rows[0]:
+                    return "у находки НЕТ ключа `direction` — направление не публикуется"
+                return rows[0]["direction"], int(report["exit_code"])
+        except Exception as exc:  # noqa: BLE001 — сцена могла не собраться как угодно
+            return f"{type(exc).__name__}: {exc}"
+
+    behind = _scene(["L1", "L2"], stand_on_first=True)
+    if isinstance(behind, str):
+        return UNMEASURED, f"сцена «дерево отстало» не собралась: {behind}"
+    ahead = _scene(["L1", "L2", "L3", "L4", "СВОЯ СТРОКА"], stand_on_first=False)
+    if isinstance(ahead, str):
+        return UNMEASURED, f"сцена «дерево впереди» не собралась: {ahead}"
+    kind_behind, rc_behind = behind
+    kind_ahead, rc_ahead = ahead
+
+    if kind_behind == kind_ahead:
+        return NOT_SATISFIED, (
+            f"ось не РАЗЛИЧАЕТ направление: обе сцены дали «{kind_behind}» — отставшая копия "
+            "и настоящая потеря работы по-прежнему неотличимы")
+    if kind_behind != guard.DIR_BEHIND:
+        return NOT_SATISFIED, (
+            f"сцена «дерево отстало» названа «{kind_behind}», ожидалось "
+            f"«{guard.DIR_BEHIND}» — подъём по такой находке стёр бы строки базы")
+    if kind_ahead == guard.DIR_BEHIND:
+        return NOT_SATISFIED, (
+            "сцена «дерево ВПЕРЕДИ» названа отставшей — ось прячет настоящую потерю работы, "
+            "то есть хуже своего отсутствия")
+    if rc_behind == 0:
+        return NOT_SATISFIED, (
+            "род «отстал» ОБНУЛИЛ код возврата — дрейф дерева есть состояние, и молчать о "
+            "нём значит сказать «дрейфа нет»")
+
+    # Третья сцена — БЕЗ подставного `git`: содержимое базы не отдаёт САМ настоящий git,
+    # потому что в названной вершине этого пути ещё не существовало. Заглушка-обёртка здесь
+    # была бы НОВЫМ зовом, читающим ссылку недоказанной свежести, и 13-я дверь доставки
+    # отказала бы ВЕРНО (замер 08.12: она так и отказала первой редакции этой пробы).
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            _git(root, "init", "-b", "main")
+            _git(root, "config", "user.email", "probe@example.invalid")
+            _git(root, "config", "user.name", "probe")
+            (root / "docs").mkdir()
+            (root / "docs/other.md").write_text("иное\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "вершина БЕЗ этого пути")
+            without = _git(root, "rev-parse", "HEAD")
+            (root / rel).write_text("L1\nL2\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "путь появился")
+            # Вершина названа НАСТОЯЩЕЙ sha, дерево стои́т НЕ на ней (иначе сцена ушла бы в
+            # более ранний ответ о вершине и мерила бы НЕ то, что обещает её имя), файл в
+            # дереве ЕСТЬ — значит отказ придёт ровно от чтения содержимого базы.
+            kind_unmeasured, why_unmeasured = guard.difference_direction(
+                str(root), rel, str(root), "main", base_sha=without)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена «направление не измерено» не собралась: {exc}"
+    if kind_unmeasured != guard.DIR_UNMEASURED:
+        return NOT_SATISFIED, (
+            f"содержимое базы не отдано, а ось ответила «{kind_unmeasured}» вместо "
+            f"«{guard.DIR_UNMEASURED}» — неизвестное выдано за вердикт (инв. #17)")
+
+    return SATISFIED, (
+        f"ось направления работает: сцена «отстал» → «{kind_behind}» (код {rc_behind}), "
+        f"сцена «впереди» → «{kind_ahead}» (код {rc_ahead}), содержимое базы не отдано → "
+        f"«{kind_unmeasured}» ({why_unmeasured[:60]}…); ключ `direction` есть у находки")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "step_0a_names_the_direction_of_difference":
+        _probe_step_0a_names_the_direction_of_difference,
     "inbox_triage_names_what_origin_hides":
         _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":
