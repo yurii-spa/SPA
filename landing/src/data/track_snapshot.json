@@ -3,7 +3,7 @@
   "generator": "scripts/generate_track_snapshot.py",
   "note": "Build-time static fallback for the public pages. Live values come from api.earn-defi.com and override these client-side; this is the last honest snapshot for offline / crawlers. real_track_days = EVIDENCED bars only. Missing value => 'data unavailable', never a stale number.",
   "as_of": "2026-12-08",
-  "generated_at": "2026-12-08T07:01:26Z",
+  "generated_at": "2026-12-08T23:06:26Z",
   "degraded": false,
   "real_track_days": 168,
   "go_live_target": null,
@@ -12,15 +12,15 @@
   "days_needed": 30,
   "gates_passed": 29,
   "gates_total": 29,
-  "end_equity": 102273.31,
-  "nav_usd": 102273.31,
-  "paper_apy_pct": 4.6338,
+  "end_equity": 102273.2,
+  "nav_usd": 102273.2,
+  "paper_apy_pct": 4.6336,
   "max_drawdown_pct": -0.0393,
-  "total_return_pct": 2.2733,
+  "total_return_pct": 2.2732,
   "paper_start_date": "2026-06-10",
   "anchor_equity": 100150.66,
   "track_end_date": "2026-12-08",
-  "track_return_pct": 2.1195,
+  "track_return_pct": 2.1193,
   "track_period": {
     "state": "MEASURED",
     "method": "NAV_RATIO",
@@ -28,7 +28,7 @@
       "start_date": "2026-06-22",
       "end_date": "2026-12-08",
       "start_ts": null,
-      "end_ts": "2026-12-08T07:00:06.218131+00:00",
+      "end_ts": "2026-12-08T23:05:10.437258+00:00",
       "start_ts_reason": "the ledger records valuation dates, not run times",
       "days_act": 169,
       "convention": "ACT/365 Fixed on valuation dates",
@@ -36,12 +36,12 @@
       "accrual_bars": 167
     },
     "nav_start": 100150.66,
-    "nav_end": 102273.31,
+    "nav_end": 102273.2,
     "nav_start_basis": "close of the first evidenced bar",
-    "period_return_pct": 2.119457,
-    "twr_pct": 2.119457,
-    "mwr_pct": 2.119457,
-    "annualised_equivalent_pct": 4.633848,
+    "period_return_pct": 2.119347,
+    "twr_pct": 2.119347,
+    "mwr_pct": 2.119347,
+    "annualised_equivalent_pct": 4.633605,
     "annualised_formula": "(1 + R) ^ (365 / days_act) \u2212 1",
     "annualised_approval_required": true,
     "flows": {
@@ -93,9 +93,9 @@
       "status": "paper_test_running",
       "days_with_positions": 168,
       "days_funded": 168,
-      "apy_pct": 4.6338,
+      "apy_pct": 4.6336,
       "dd_pct": -0.0393,
-      "nav_usd": 102273.31,
+      "nav_usd": 102273.2,
       "positions_count": null,
       "evidence": "paper"
     },
@@ -187,14 +187,14 @@
     }
   },
   "package_status": {
-    "published_at": "2026-12-08T07:01:26Z",
-    "generated_at": "2026-12-08T07:01:26Z",
+    "published_at": "2026-12-08T23:06:26Z",
+    "generated_at": "2026-12-08T23:06:26Z",
     "mode": "PAPER",
     "live_capital_usd": 0,
     "code_identity": {
       "state": "IN_SYNC",
-      "origin_commit": "97e8a4244292",
-      "checked_at": "2026-12-08T07:00:06.120917+00:00",
+      "origin_commit": "489e021a9c7f",
+      "checked_at": "2026-12-08T23:05:10.342776+00:00",
       "age_h": 0.02
     },
     "status_colour_is_not_a_risk_grade": true,
@@ -207,31 +207,31 @@
         "experiment_id": "conservative-lending-v1@2026-06-22",
         "experiment_start_date": "2026-06-22",
         "new_version_pending": null,
-        "headline_en": "Paper test running \u00b7 168 valid days of the current version",
-        "headline_ru": "\u0411\u0443\u043c\u0430\u0436\u043d\u044b\u0439 \u0442\u0435\u0441\u0442 \u0438\u0434\u0451\u0442 \u00b7 \u0432\u0430\u043b\u0438\u0434\u043d\u044b\u0445 \u0434\u043d\u0435\u0439 \u0442\u0435\u043a\u0443\u0449\u0435\u0439 \u0432\u0435\u0440\u0441\u0438\u0438: 168",
+        "headline_en": "Paper test paused \u2014 stop rule HARD_KILL: the book is in cash",
+        "headline_ru": "\u0411\u0443\u043c\u0430\u0436\u043d\u044b\u0439 \u0442\u0435\u0441\u0442 \u043d\u0430 \u043f\u0430\u0443\u0437\u0435 \u2014 \u043f\u0440\u0430\u0432\u0438\u043b\u043e \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 HARD_KILL: \u043a\u043d\u0438\u0433\u0430 \u0432 \u043a\u044d\u0448\u0435",
         "mechanic_short_en": "unlevered stablecoin lending",
         "mechanic_short_ru": "\u043a\u0440\u0435\u0434\u0438\u0442\u043e\u0432\u0430\u043d\u0438\u0435 \u0441\u0442\u0435\u0439\u0431\u043b\u043a\u043e\u0438\u043d\u043e\u0432 \u0431\u0435\u0437 \u043f\u043b\u0435\u0447\u0430",
         "work": {
-          "state": "RUNNING",
-          "reason_en": null,
-          "reason_ru": null,
-          "last_run_at": "2026-12-08T07:00:06.218131+00:00",
-          "age_h": 0.02
+          "state": "PAUSED",
+          "reason_en": "stop rule HARD_KILL: the book is in cash",
+          "reason_ru": "\u043f\u0440\u0430\u0432\u0438\u043b\u043e \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 HARD_KILL: \u043a\u043d\u0438\u0433\u0430 \u0432 \u043a\u044d\u0448\u0435",
+          "last_run_at": "2026-12-08T23:05:10.437258+00:00",
+          "age_h": null
         },
         "data": {
           "state": "HEALTHY",
           "reason_en": null,
           "reason_ru": null,
-          "last_observation_at": "2026-12-08T07:00:06.218131+00:00",
+          "last_observation_at": "2026-12-08T23:05:10.437258+00:00",
           "missed_runs_24h": null,
           "observations": null
         },
         "decision": {
-          "state": "OPEN",
-          "position_en": "4 lending positions, cash $10,000",
-          "position_ru": "\u043f\u043e\u0437\u0438\u0446\u0438\u0439 \u043a\u0440\u0435\u0434\u0438\u0442\u043e\u0432\u0430\u043d\u0438\u044f: 4, \u043a\u044d\u0448 $10\u00a0000",
-          "reason_en": "no rebalance: the gain does not beat the cost band",
-          "reason_ru": "\u0431\u0435\u0437 \u0440\u0435\u0431\u0430\u043b\u0430\u043d\u0441\u0430: \u0432\u044b\u0438\u0433\u0440\u044b\u0448 \u043d\u0435 \u043f\u0435\u0440\u0435\u043a\u0440\u044b\u0432\u0430\u0435\u0442 \u043f\u043e\u0440\u043e\u0433 \u0438\u0437\u0434\u0435\u0440\u0436\u0435\u043a",
+          "state": "EXIT",
+          "position_en": "stop rule HARD_KILL: the book is moved to cash",
+          "position_ru": "\u043f\u0440\u0430\u0432\u0438\u043b\u043e \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 HARD_KILL: \u043a\u043d\u0438\u0433\u0430 \u043f\u0435\u0440\u0435\u0432\u0435\u0434\u0435\u043d\u0430 \u0432 \u043a\u044d\u0448",
+          "reason_en": "stop rule HARD_KILL engaged",
+          "reason_ru": "\u0441\u0440\u0430\u0431\u043e\u0442\u0430\u043b\u043e \u043f\u0440\u0430\u0432\u0438\u043b\u043e \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0438 HARD_KILL",
           "decision_date": "2026-12-08",
           "defect_en": null,
           "defect_ru": null
@@ -271,9 +271,9 @@
           "schedule_ru": "\u0435\u0436\u0435\u0434\u043d\u0435\u0432\u043d\u043e (\u0446\u0438\u043a\u043b \u0432 08:00 \u043f\u043e \u043c\u0435\u0441\u0442\u043d\u043e\u043c\u0443 \u0432\u0440\u0435\u043c\u0435\u043d\u0438)",
           "expected_every_h": 24.0,
           "stale_after_h": 26.0,
-          "last_successful_run_at": "2026-12-08T07:00:06.218131+00:00",
-          "source_observed_at": "2026-12-08T07:00:06.218131+00:00",
-          "stale_at": "2026-12-09T09:00:06Z"
+          "last_successful_run_at": "2026-12-08T23:05:10.437258+00:00",
+          "source_observed_at": "2026-12-08T23:05:10.437258+00:00",
+          "stale_at": "2026-12-10T01:05:10Z"
         }
       },
       "balanced": {
@@ -292,16 +292,16 @@
           "state": "RUNNING",
           "reason_en": null,
           "reason_ru": null,
-          "last_run_at": "2026-12-08T06:10:22.208390Z",
-          "age_h": 0.85
+          "last_run_at": "2026-12-08T22:10:58.849052Z",
+          "age_h": 0.92
         },
         "data": {
           "state": "HEALTHY",
           "reason_en": null,
           "reason_ru": null,
-          "last_observation_at": "2026-12-08T06:10:22Z",
+          "last_observation_at": "2026-12-08T22:10:58Z",
           "missed_runs_24h": 0,
-          "observations": 1591
+          "observations": 1607
         },
         "decision": {
           "state": "HOLD",
@@ -350,9 +350,9 @@
           "schedule_ru": "\u0435\u0436\u0435\u0447\u0430\u0441\u043d\u043e; \u043e\u0434\u043d\u0430 \u0443\u0447\u0451\u0442\u043d\u0430\u044f \u0441\u0442\u0440\u043e\u043a\u0430 \u0432 \u0434\u0435\u043d\u044c",
           "expected_every_h": 1.0,
           "stale_after_h": 2.5,
-          "last_successful_run_at": "2026-12-08T06:10:22.208390Z",
-          "source_observed_at": "2026-12-08T06:10:22Z",
-          "stale_at": "2026-12-08T08:40:22Z"
+          "last_successful_run_at": "2026-12-08T22:10:58.849052Z",
+          "source_observed_at": "2026-12-08T22:10:58Z",
+          "stale_at": "2026-12-09T00:40:58Z"
         }
       },
       "aggressive": {
@@ -371,21 +371,21 @@
           "state": "RUNNING",
           "reason_en": null,
           "reason_ru": null,
-          "last_run_at": "2026-12-08T06:17:56.897058Z",
-          "age_h": 0.72
+          "last_run_at": "2026-12-08T22:20:22.251127Z",
+          "age_h": 0.77
         },
         "data": {
           "state": "DEGRADED",
           "reason_en": "reason recorded in the book's log",
           "reason_ru": "\u043f\u0440\u0438\u0447\u0438\u043d\u0430 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u0430 \u0432 \u0436\u0443\u0440\u043d\u0430\u043b\u0435 \u043a\u043d\u0438\u0433\u0438",
-          "last_observation_at": "2026-12-08T06:17:56Z",
+          "last_observation_at": "2026-12-08T22:20:22Z",
           "missed_runs_24h": 0,
-          "observations": 1591
+          "observations": 1607
         },
         "decision": {
           "state": "OPEN",
-          "position_en": "simulated loop open \u00b7 debt $117,585 \u00b7 health factor 1.309 at the last check",
-          "position_ru": "\u0441\u0438\u043c\u0443\u043b\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u043f\u0435\u0442\u043b\u044f \u043e\u0442\u043a\u0440\u044b\u0442\u0430 \u00b7 \u0434\u043e\u043b\u0433 $117\u00a0585 \u00b7 \u0444\u0430\u043a\u0442\u043e\u0440 \u0437\u0434\u043e\u0440\u043e\u0432\u044c\u044f 1,309 \u043d\u0430 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0439 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0435",
+          "position_en": "simulated loop open \u00b7 debt $117,591 \u00b7 health factor 1.309 at the last check",
+          "position_ru": "\u0441\u0438\u043c\u0443\u043b\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u043f\u0435\u0442\u043b\u044f \u043e\u0442\u043a\u0440\u044b\u0442\u0430 \u00b7 \u0434\u043e\u043b\u0433 $117\u00a0591 \u00b7 \u0444\u0430\u043a\u0442\u043e\u0440 \u0437\u0434\u043e\u0440\u043e\u0432\u044c\u044f 1,309 \u043d\u0430 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0439 \u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0435",
           "reason_en": "inputs not measured",
           "reason_ru": "\u0432\u0445\u043e\u0434\u043d\u044b\u0435 \u0434\u0430\u043d\u043d\u044b\u0435 \u043d\u0435 \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u044b",
           "decision_date": "2026-12-08",
@@ -423,16 +423,16 @@
           "schedule_ru": "\u0435\u0436\u0435\u0447\u0430\u0441\u043d\u043e; \u043f\u0435\u0442\u043b\u044f \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u0442\u0441\u044f \u043a\u0430\u0436\u0434\u044b\u0439 \u0437\u0430\u043f\u0443\u0441\u043a, \u043e\u0434\u043d\u0430 \u0443\u0447\u0451\u0442\u043d\u0430\u044f \u0441\u0442\u0440\u043e\u043a\u0430 \u0432 \u0434\u0435\u043d\u044c",
           "expected_every_h": 1.0,
           "stale_after_h": 2.5,
-          "last_successful_run_at": "2026-12-08T06:17:56.897058Z",
-          "source_observed_at": "2026-12-08T06:17:56Z",
-          "stale_at": "2026-12-08T08:47:56Z"
+          "last_successful_run_at": "2026-12-08T22:20:22.251127Z",
+          "source_observed_at": "2026-12-08T22:20:22Z",
+          "stale_at": "2026-12-09T00:50:22Z"
         }
       }
     }
   },
   "book_exposure": {
     "state": "MEASURED",
-    "as_of": "2026-12-08T07:00:06.218131+00:00",
+    "as_of": "2026-12-08T23:05:10.437258+00:00",
     "base": "allocated paper capital = positions + cash",
     "base_usd": 100000.0,
     "cash_usd": 10000.0,
@@ -5970,20 +5970,20 @@
     {
       "date": "2026-12-08",
       "open_equity": 102264.64,
-      "close_equity": 102273.31,
-      "high_equity": 102273.31,
+      "close_equity": 102273.2,
+      "high_equity": 102273.2,
       "low_equity": 102264.64,
       "snapshots": 1,
-      "daily_return_pct": 0.008477,
-      "cumulative_return_pct": 2.273309,
+      "daily_return_pct": 0.00837,
+      "cumulative_return_pct": 2.2732,
       "drawdown_pct": 0.0,
-      "equity": 102273.31,
-      "apy_today": 3.094,
-      "apy_expected_pct": 3.094,
-      "daily_yield_usd": 8.6686,
+      "equity": 102273.2,
+      "apy_today": 3.0552,
+      "apy_expected_pct": 3.0549,
+      "daily_yield_usd": 8.56,
       "cost_usd": 0.0,
       "turnover_usd": 0.0,
-      "net_pnl_usd": 8.6686,
+      "net_pnl_usd": 8.56,
       "unobservable_pools": [],
       "yield_forgone_usd": 0.0,
       "positions": {
