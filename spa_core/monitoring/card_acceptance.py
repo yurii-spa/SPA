@@ -33734,11 +33734,236 @@ def _probe_inbox_triage_names_what_origin_hides(
         f"из показанных закрыты на ref {live.get('origin_phantom_new')}")
 
 
+
+def _probe_unnamed_unit_class_population_is_measured(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1217: население класса «величина БЕЗ единицы в ИМЕНИ мерке ADR-1213
+    невидима» ИЗМЕРЕНО, вилка НАЗВАНА, ЩЕДРОСТЬ верхней границы измерена, и
+    ответ доходит до ЖИВОГО читателя.
+
+    Класс назвал сам прибор ADR-1213 строкой «НЕ ДОКЛАДЫВАЕТ … величина, у
+    которой единицы в ИМЕНИ нет вовсе» и оставил вслух неизмеренным (карточка
+    `inbox-izmerit-naselenie-klassa-velichina-bez-e`). Опасность та же, что у
+    соседей: класс молчит в сторону «чисто» — величина рядом с порогом есть,
+    мерка ADR-1213 довольна, а пару она не видит ПО ПОСТРОЕНИЮ, потому что
+    единица объявлена в словаре как `_s`, а в имени стои́т `seconds`.
+
+    **Мерка — ИСХОД, и у неё ВОСЕМЬ звеньев:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у прибора ЕСТЬ двери и ОБЪЯВЛЕНЫ словари родов | нечем задать вопрос, род ответа не назван |
+    | дверь разбора ВВЕЗЕНА у ADR-1213, своей копии НЕТ | класс мерился бы по ЧУЖОМУ определению порога, и расхождение стало бы невидимым |
+    | прибор НАХОДИТ известного члена `seconds × limit_s` | мерка слепа, и «класс пуст» есть ответ О МЕРКЕ, а не о мире |
+    | прибор ТЕРЯЕТ находку на ПОЧИНЕННОМ двойнике `wall_s × limit_s` | мерка ошибается в сторону НАХОДКИ: объявит находкой то, что ADR-1213 видит сам |
+    | имя БЕЗ единицы вовсе идёт в ВЕРХНЮЮ границу, не в предмет | «называемое» и «непрочитываемое» слились, вилки нет |
+    | величина, выведенная ИЗ порога, названа СЦЕНОЙ | заглушка пробы пошла бы в предмет: из вердикта она выпасть не может |
+    | ВИЛКА печатается ДВУМЯ границами в СВОЕЙ строке | одно число выдало бы неизвестное за ноль (инв. #17) |
+    | ЩЕДРОСТЬ верхней границы ИЗМЕРЕНА и напечатана | читатель принял бы щедрую границу за население класса |
+
+    **Звенья 3-6 — несущие, и сцены у них СВОИ, а не прибора.** Спросить
+    калибровку прибора значило бы сверить прибор с самим собой —
+    подтверждение, отданное даром (класс ADR-913). Поэтому проба строит ЧЕТЫРЕ
+    сцены своими байтами, и они отличаются друг от друга РОВНО ОДНИМ входом —
+    ИМЕНЕМ либо ВЫРАЖЕНИЕМ величины.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / нет двери / нет словаря ⇒ `unmeasured`;
+    * сцена не разобралась ⇒ `unmeasured`;
+    * звено порвано ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ живого замера по объявленному охвату.
+
+    **Чего мерка НЕ говорит.** ОСМЫСЛЕННА ли пара (прибор спрашивает, НАЗЫВАЕМА
+    ли она) · население за ГРАНИЦАМИ охвата (`tests/`, `scripts/tests/`,
+    `studio_shell/`, `landing/`) · население за помощником ГЛУБЖЕ
+    строки-литерала · и она НЕ требует, чтобы предмет был ПУСТ: требовать этого
+    значило бы требовать починки чужого кода ради зелёной пробы, то есть
+    красноты на ВЕРНОМ состоянии (урок ADR-1073).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "unnamed_unit_quantity_census.py")
+    census_path = os.path.join(root, census_rel)
+    spec = importlib.util.spec_from_file_location("_uuq_for_acceptance", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор населения класса не ввезти из {census_path}"
+    try:
+        _uuq = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_uuq)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор населения класса не ввозится: {exc!r}"
+
+    # ── звено 1: двери и СЛОВАРИ РОДОВ объявлены у ПРОИЗВОДИТЕЛЯ ───────────
+    for door in ("verdict", "analyse", "load_door", "nature_of", "spelled_units",
+                 "derived_from", "looks_string_valued", "calibrate",
+                 "report_lines"):
+        if not callable(getattr(_uuq, door, None)):
+            return UNMEASURED, (f"у прибора нет двери {door!r} — класс «величина "
+                                "без единицы в имени» мерить нечем")
+    natures = getattr(_uuq, "NATURES", None)
+    if not isinstance(natures, tuple) or len(set(natures)) != 3:
+        return UNMEASURED, (
+            "у прибора нет словаря РОДОВ `NATURES` из трёх значений — род, "
+            "сверенный сам с собой, есть тавтология (урок ADR-1174)")
+    if "calibration_lost" not in getattr(_uuq, "UNMEASURED_NATURES", ()):
+        return NOT_SATISFIED, (
+            "третий исход не объявлен природой `calibration_lost`: форма, "
+            "потерявшая известного члена, стала бы неотличима от пустого класса")
+
+    # ── звено 2: дверь разбора ВВЕЗЕНА у ADR-1213, своей копии НЕТ ─────────
+    door_mod, why = _uuq.load_door(root)
+    if door_mod is None:
+        return UNMEASURED, f"дверь разбора ADR-1213 не ввезена: {why}"
+    if os.path.basename(getattr(door_mod, "__file__", "") or "") != \
+            "one_predicate_axis_census.py":
+        return NOT_SATISFIED, (
+            "дверь разбора строки взята НЕ у прибора ADR-1213: своя копия "
+            "классификации расходится молча, и «величина мерке невидима» стало бы "
+            "утверждением о копии, а не о мерке")
+    try:
+        with open(census_path, encoding="utf-8") as fh:
+            census_src = fh.read()
+        census_tree = _ast.parse(census_src)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник прибора не разобран: {exc!r}"
+    own_assigned = {t.id for node in census_tree.body
+                    if isinstance(node, _ast.Assign)
+                    for t in node.targets if isinstance(t, _ast.Name)}
+    if "UNITS" in own_assigned:
+        return NOT_SATISFIED, (
+            "прибор объявил СВОЙ словарь `UNITS`: второй словарь единиц означает, "
+            "что расхождение с ADR-1213 перестаёт быть видимым")
+
+    # ── звенья 3-6 (НЕСУЩИЕ): ЧЕТЫРЕ сцены ПРОБЫ, один вход — ВЕЛИЧИНА ────
+    _base = ("LIMIT_S = 0.01\n"
+             "\n"
+             "def trace(*, limit_s: float = LIMIT_S):\n"
+             "    t0 = clock()\n"
+             "    return {'limit_s': limit_s, 'got': bool(ok()),\n"
+             "            'NAME': VALUE}\n")
+
+    def _scene(name: str, value: str) -> str:
+        return _base.replace("NAME", name).replace("VALUE", value)
+
+    scenes = {}
+    try:
+        for label, text_ in (
+                # известный член: единица в имени ЕСТЬ, написания нет в словаре
+                ("member", _scene("seconds", "round(clock() - t0, 6)")),
+                # починенный двойник: единицу назвали так, как ADR-1213 её знает
+                ("named", _scene("wall_s", "round(clock() - t0, 6)")),
+                # единицы в имени нет ВОВСЕ — верхняя граница, не предмет
+                ("bare", _scene("elapsed", "round(clock() - t0, 6)")),
+                # величина выведена ИЗ порога — это СЦЕНА, а не наблюдение
+                ("derived", _scene("seconds", "limit_s * 20"))):
+            scenes[label] = _uuq.analyse(_ast.parse(text_), door_mod)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены пробы прибор не разобрал: {exc!r}"
+
+    member, named = scenes["member"], scenes["named"]
+    bare, derived = scenes["bare"], scenes["derived"]
+    if [r["quantity"] for r in member["subject"]] != ["seconds"]:
+        return NOT_SATISFIED, (
+            "прибор НЕ НАХОДИТ известного члена `seconds × limit_s` на сцене "
+            "ПРОБЫ: мерка слепа, и её «класс пуст» был бы ответом о себе, а не о "
+            "мире — форма, теряющая известного члена, класс ПОДМЕНЯЕТ (G1172 п. 5)")
+    if named["subject"] or named["band"] or named["scene"]:
+        return NOT_SATISFIED, (
+            "ПОЧИНЕННЫЙ двойник `wall_s × limit_s` назван находкой: эту пару "
+            "ADR-1213 видит САМ, и мерка ошибается в сторону НАХОДКИ — а такая "
+            "ошибка выглядит как успех прибора (урок G1174 п. 4)")
+    if bare["subject"] or [r["nature"] for r in bare["band"]] != [natures[1]]:
+        return NOT_SATISFIED, (
+            f"имя БЕЗ единицы вовсе («elapsed») попало не в верхнюю границу "
+            f"(предмет {len(bare['subject'])}, граница {len(bare['band'])}): "
+            "«пара НАЗЫВАЕМА» и «соизмеримость из имени не читается» слились, и "
+            "вилка перестаёт быть вилкой")
+    if derived["subject"] or derived["band"] or \
+            [r["nature"] for r in derived["scene"]] != [natures[2]]:
+        return NOT_SATISFIED, (
+            "величина, выведенная ИЗ порога (`limit_s * 20`), не названа СЦЕНОЙ: "
+            "заглушка пробы пошла бы в предмет, хотя из вердикта она выпасть не "
+            "может — она и ЕСТЬ вердикт, записанный числом")
+
+    # ── живой замер по ОБЪЯВЛЕННОМУ охвату ────────────────────────────────
+    try:
+        code, lines, doc = _uuq.verdict(root, _uuq.SURFACE_ROOTS)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер прибора не выполнен: {exc!r}"
+    if code == _uuq.EXIT_UNMEASURED:
+        return UNMEASURED, ("живой замер дал НЕ ИЗМЕРЕНО: "
+                            + "; ".join(str(r.get("reason"))
+                                        for r in (doc.get("unmeasured") or [])[:3]))
+    text = "\n".join(lines)
+    for key in ("subject", "band", "scene"):
+        if not isinstance(doc.get(key), list):
+            return UNMEASURED, (f"в ответе прибора нет населения {key!r} — класс "
+                                "не снят вовсе")
+    low = len(doc["subject"])
+    high = low + len(doc["band"])
+
+    # ── звено 7: ВИЛКА — в СВОЕЙ строке, обеими границами ─────────────────
+    fork_lines = [ln for ln in text.splitlines() if "ВИЛКА" in ln]
+    if not fork_lines:
+        return NOT_SATISFIED, (
+            "строки вилки в выводе нет вовсе: замер идёт, а читатель о нём не узнаёт")
+    if not any(f"{low}…{high}" in ln for ln in fork_lines):
+        return NOT_SATISFIED, (
+            f"вилка {low}…{high} не напечатана обеими границами в своей строке: "
+            "одно число выдало бы неизвестное за ноль (инв. #17)")
+
+    # ── звено 8: ЩЕДРОСТЬ верхней границы ИЗМЕРЕНА и напечатана ──────────
+    strings = sum(1 for row in doc["band"] if row.get("string_valued"))
+    if "ЩЕДРОСТЬ ВЕРХНЕЙ ГРАНИЦЫ ИЗМЕРЕНА" not in text:
+        return NOT_SATISFIED, (
+            "щедрость верхней границы не напечатана: читатель принял бы щедрую "
+            "границу за население класса")
+    if f"{strings} из {len(doc['band'])}" not in text:
+        return NOT_SATISFIED, (
+            f"число щедрости {strings} из {len(doc['band'])} в выводе не названо")
+
+    # ── ответ доходит до ЖИВОГО читателя ТОЙ ЖЕ дверью ────────────────────
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    try:
+        with open(os.path.join(root, office_rel), encoding="utf-8") as fh:
+            office_src = fh.read()
+        office_tree = _ast.parse(office_src)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель {office_rel} не прочитан: {exc!r}"
+    imported = {alias.name for node in _ast.walk(office_tree)
+                if isinstance(node, _ast.ImportFrom)
+                and (node.module or "").endswith("unnamed_unit_quantity_census")
+                for alias in node.names}
+    if "verdict" not in imported:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} не ввозит дверь вердикта прибора: замер без "
+            "читателя есть ТИШИНА (урок ADR-1211), и класс снова станет "
+            "неизмеренным молча")
+
+    return SATISFIED, (
+        f"население класса ИЗМЕРЕНО по объявленному охвату "
+        f"({' · '.join(_uuq.SURFACE_ROOTS)}): ВИЛКА {low}…{high} — предмет {low} "
+        f"(называемая пара), верхняя граница +{len(doc['band'])} (соизмеримость из "
+        f"имени не читается), сцен {len(doc['scene'])} (величина выведена из "
+        f"порога); щедрость верхней границы {strings} из {len(doc['band'])}; "
+        f"поверхность {len(doc['surface'])} модул(ь/я/ей); НЕ ИЗМЕРЕНО 0; форма "
+        f"калибрована на ИЗВЕСТНОМ ЧЛЕНЕ `seconds × limit_s` и на его "
+        f"ПОЧИНЕННОМ двойнике `wall_s × limit_s`; дверь разбора ВВЕЗЕНА у "
+        f"ADR-1213; ответ доходит до шага 0-офис")
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "inbox_triage_names_what_origin_hides":
         _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":
         _probe_one_predicate_class_population_is_measured,
+    "unnamed_unit_class_population_is_measured":
+        _probe_unnamed_unit_class_population_is_measured,
     "verdict_reachability_axis_population_is_measured":
         _probe_verdict_reachability_axis_population_is_measured,
     "budget_axis_reaches_a_live_reader":

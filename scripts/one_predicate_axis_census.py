@@ -251,27 +251,61 @@ def observation_rows(tree: ast.AST) -> Iterator[Dict[str, ast.expr]]:
             yield items
 
 
+def row_split(items: Dict[str, ast.expr], consts: Set[str],
+              declared_params: Set[str]) -> Dict[str, List[Tuple[str, str]]]:
+    """ЕДИНСТВЕННАЯ дверь разбора СТРОКИ НАБЛЮДЕНИЯ на три рода ключа.
+
+    Вынесено циклом #1380 (ADR-1217) ровно затем, чтобы у соседнего прибора
+    населения не было СВОЕЙ копии этой классификации: разойдись копия — сосед
+    мерил бы класс по другому определению порога, и «величина невидима мерке»
+    стало бы утверждением о его копии, а не о мерке ADR-1213.
+
+    Три рода, и третий — предмет ADR-1217:
+
+    * ``thresholds`` — ОБЪЯВЛЕННЫЙ порог с единицей в ИМЕНИ (пара ADR-1213);
+    * ``quantities`` — ИЗМЕРЕННАЯ величина с единицей в ИМЕНИ (пара ADR-1213);
+    * ``unitless`` — ИЗМЕРЕННАЯ величина, у которой единицы в имени НЕТ ВОВСЕ,
+      то есть :func:`unit_of` о ней молчит. Единица у неё пустая строка: имя
+      не назвало её ни одной. Этот род ADR-1213 не видит ПО ПОСТРОЕНИЮ, и
+      известный член класса — ``seconds`` рядом с ``limit_s`` у
+      ``scripts/bounded_countdown_probe.py::primitive_control``.
+
+    Порог и величина судятся ТЕМ ЖЕ предикатом, что и прежде; поведение
+    :func:`candidate_pairs` этой правкой не меняется ни на байт.
+    """
+    thresholds: List[Tuple[str, str]] = []
+    quantities: List[Tuple[str, str]] = []
+    unitless: List[Tuple[str, str]] = []
+    for key, value in items.items():
+        unit = unit_of(key)
+        if unit is None:
+            # Величина БЕЗ единицы в имени: предмет ADR-1217. Порогом такое
+            # имя не считаем — порог обязан быть ОБЪЯВЛЕН, а объявление
+            # неизмеримой единицы читателю не проверить.
+            if not is_threshold(key) and is_computed(value):
+                unitless.append((key, ""))
+            continue
+        if is_threshold(key):
+            declared = (isinstance(value, ast.Constant)
+                        or (isinstance(value, ast.Name)
+                            and (value.id in consts or value.id in declared_params
+                                 or value.id == key)))
+            if is_passthrough(value) and declared:
+                thresholds.append((key, unit))
+        elif is_computed(value):
+            quantities.append((key, unit))
+    return {"thresholds": thresholds, "quantities": quantities,
+            "unitless": unitless}
+
+
 def candidate_pairs(tree: ast.AST) -> Set[Tuple[str, str]]:
     """Пары «ИЗМЕРЕННАЯ величина × ОБЪЯВЛЕННЫЙ порог» одной единицы."""
     consts = module_numeric_constants(tree) if isinstance(tree, ast.Module) else set()
     declared_params = params_with_declared_default(tree, consts)
     pairs: Set[Tuple[str, str]] = set()
     for items in observation_rows(tree):
-        thresholds: List[Tuple[str, str]] = []
-        quantities: List[Tuple[str, str]] = []
-        for key, value in items.items():
-            unit = unit_of(key)
-            if unit is None:
-                continue
-            if is_threshold(key):
-                declared = (isinstance(value, ast.Constant)
-                            or (isinstance(value, ast.Name)
-                                and (value.id in consts or value.id in declared_params
-                                     or value.id == key)))
-                if is_passthrough(value) and declared:
-                    thresholds.append((key, unit))
-            elif is_computed(value):
-                quantities.append((key, unit))
+        split = row_split(items, consts, declared_params)
+        thresholds, quantities = split["thresholds"], split["quantities"]
         for threshold, t_unit in thresholds:
             for quantity, q_unit in quantities:
                 if t_unit != q_unit or quantity == threshold:
