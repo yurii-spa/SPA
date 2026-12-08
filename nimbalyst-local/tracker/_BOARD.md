@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-07T22:28:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-08T00:40:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (1dad78b47) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (c1ce4ef02) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1781** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1782** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -54,9 +54,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1781 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1761 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1782 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1762 · НЕ ИЗМЕРЕНО 0.
 
-- **72.6% хроники** · 148547 симв. · записей 7  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **65.0% хроники** · 116279 симв. · записей 7  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -472,7 +472,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1065)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1066)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -669,6 +669,7 @@
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1-2.md` · 2026-08-08
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1.md` · 2026-08-08
 - Измеренное отсутствие работника не доезжает до вердикта внутри окна свежести  ·  `inbox-izmerennoe-otsutstvie-rabotnika-ne-doezz.md` · 2026-10-14
+- Измерить население класса: мерка с ОДНИМ предикатом там, где их два («исход соврал» вместо «предел соблюдён»)  ·  `inbox-izmerit-naselenie-klassa-odin-predikat-na.md` · 2026-12-07
 - Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
 - Измерить население класса «ярлык спорит с поведением» ЗА канонической дверью (вне data/, не-JSON, глубже оси C)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sporit-s.md` · 2026-12-06
 - Карта «чей это тест» ВЫДУМЫВАЕТСЯ, если в том же дереве идёт второй прогон: атрибуция по совпадению во времени, без единой проверки, что писал именно этот тест  ·  `inbox-karta-chei-eto-test-vydumyvaetsya-pri-parallelnom-progone.md` · 2026-08-23
@@ -1226,7 +1227,6 @@
 - Измерить население класса «мера объявляет принадлежность по НАЛИЧИЮ ТЕКСТА»  ·  `inbox-izmerit-naselenie-klassa-mera-obyavlyaet.md` · 2026-12-05
 - Измерить население класса «мера спрашивает СОСТОЯНИЕ и не спрашивает СПОСОБНОСТЬ» (за пределами ключа GitHub)  ·  `inbox-izmerit-naselenie-klassa-mera-sprashivae.md` · 2026-11-27
 - Измерить население класса «обязательный шаг, чей вердикт до сессии не доходит»  ·  `inbox-izmerit-naselenie-klassa-obyazatelnyi-sh.md` · 2026-11-29
-- Измерить население класса: мерка с ОДНИМ предикатом там, где их два («исход соврал» вместо «предел соблюдён»)  ·  `inbox-izmerit-naselenie-klassa-odin-predikat-na.md` · 2026-12-07
 - Измерить население класса «печать называет меньше, чем замер содержит»  ·  `inbox-izmerit-naselenie-klassa-pechat-nazyvaet.md` · 2026-11-15
 - Измерить население класса «правка общего носителя двигает чужой критерий §50»  ·  `inbox-izmerit-naselenie-klassa-pravka-obschego.md` · 2026-12-02
 - Измерить население класса «прибор приказа CIO есть, а переносящей пробы нет»  ·  `inbox-izmerit-naselenie-klassa-pribor-prikaza.md` · 2026-11-28
@@ -1532,6 +1532,7 @@
 - Восемнадцать сторожей судят артефакты, которых конституция не знает — их пороги не способен проверить никто  ·  `inbox-vosemnadtsat-storozhei-sudyat-artefakty.md` · 2026-10-08
 - Воспроизводимость решения не спрошена у решателей двух третей капитала  ·  `inbox-vosproizvodimost-resheniya-ne-sproshena-u.md` · 2026-09-29
 - Воспроизводимость целевой функции §15 не измерена вовсе — мерка уже критерия  ·  `inbox-vosproizvodimost-tselevoi-funktsii-15-ne.md` · 2026-11-28
+- Дать вторую ось двум парам, названным замером ADR-1213 (child_work_s и timed_acquire_s против limit_s)  ·  `inbox-vtoraya-os-u-dvuh-nazvannyh-par-adr-1213.md` · 2026-12-08
 - Вторая запись о деньгах, позванная как предписано — из своего worktree, — не видит ту самую дыру, ради которой написана  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-ne-vi.md` · 2026-10-22
 - Вторая запись о деньгах из worktree печатает ЛОЖНУЮ дыру: журнал обрезан до 7 ходов из 34, а вывод выглядит находкой  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-pecha.md` · 2026-09-28
 - Вторая запись о деньгах из worktree судит о ЗАМОРОЖЕННОМ каноне git, и код возврата тот же  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-sudit.md` · 2026-10-24

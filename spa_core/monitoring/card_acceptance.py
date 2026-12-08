@@ -32614,7 +32614,270 @@ def _probe_budget_axis_reaches_a_live_reader(
         f"{bud.get('worst_over_x')}× (код прибора {code}); храповик прибор сиротой больше "
         f"не называет и в базу он НЕ дописан")
 
+def _probe_one_predicate_class_population_is_measured(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1213: население класса «мерка с ОДНИМ предикатом там, где их ДВА»
+    ИЗМЕРЕНО прибором, вилка НАЗВАНА, охват НАПЕЧАТАН, и ответ доходит до ЖИВОГО
+    читателя.
+
+    Класс назвал ADR-1212 и оставил вслух неизмеренным: прибор
+    `scripts/bounded_countdown_probe.py` спрашивал «СОВРАЛ ли исход» и не
+    спрашивал «УЛОЖИЛСЯ ли зов в предел», печатая при этом «предел 0.001 с ·
+    `start()` 0.022837 … 0.078231 с». Опасность класса в том, что он молчит в
+    сторону «чисто»: мерка с одним предикатом не краснеет, и красного теста у
+    класса нет ни одного — его находят ЗАМЕРОМ, а не прогоном.
+
+    **Мерка — ИСХОД, и у неё ШЕСТЬ звеньев:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у прибора ЕСТЬ двери и ОБЪЯВЛЕНЫ словари | нечем задать вопрос, род ответа не назван |
+    | прибор НАХОДИТ известного члена (форма до ADR-1212) | мерка слепа, «предмет 0» — ответ о мерке |
+    | прибор ТЕРЯЕТ его ПОСЛЕ починки | мерка не различает починку: находкой объявит что угодно |
+    | ОХВАТ печатается | «предмет N» было бы ответом об охвате, а не о мире (ADR-1179) |
+    | ВИЛКА печатается двумя границами | одно число выдало бы неизвестное за ноль (инв. #17) |
+    | читатель ввозит и зовёт дверь РОВНО ОДИН раз и ПЕЧАТАЕТ ответ | чтение ВХОЛОСТУЮ: замер идёт, шаг молчит |
+
+    **Звенья 2 и 3 — несущие, и сцены у них СВОИ, а не прибора.** Прибор несёт
+    собственную калибровку (`self_check`), и спросить её вместо своей сцены
+    значило бы сверить прибор с самим собой: подтверждение, отданное даром
+    (класс ADR-913). Поэтому проба строит обе сцены — «до починки» и «после» —
+    СВОИМИ байтами и смотрит, что находка ЕСТЬ у первой и НЕТ у второй.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / нет двери / нет словаря ⇒ `unmeasured`;
+    * исходник прибора или читателя не разбирается ⇒ `unmeasured`;
+    * звено порвано ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ живого замера по объявленному охвату.
+
+    **Чего мерка НЕ говорит.** ОСМЫСЛЕННА ли каждая найденная пара (величина
+    сцены, заведомо превышающая предел, от забытого бюджета неотличима — прибор
+    говорит это вслух, и найденное есть КАНДИДАТЫ) · доходит ли сравнение до
+    вердикта там, где оно есть · население за ОДНИМ хопом · и она не требует,
+    чтобы предмет был ПУСТ: требовать этого значило бы требовать починки чужого
+    прибора ради зелёной пробы, то есть красноты на ВЕРНОМ состоянии (урок
+    ADR-1073).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "one_predicate_axis_census.py")
+    census_path = os.path.join(root, census_rel)
+    spec = importlib.util.spec_from_file_location("_opc_for_acceptance", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор населения класса не ввезти из {census_path}"
+    try:
+        _opc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_opc)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор населения класса не ввозится: {exc!r}"
+
+    # ── звено 1: двери и СЛОВАРИ объявлены у ПРОИЗВОДИТЕЛЯ ─────────────────
+    for door in ("verdict", "surface", "analyse", "self_check", "report_lines",
+                 "is_threshold", "unit_of", "main"):
+        if not callable(getattr(_opc, door, None)):
+            return UNMEASURED, f"у прибора нет двери {door!r} — класс мерить нечем"
+    for word in ("SURFACE_ROOTS", "UNITS", "THRESHOLD_WORDS", "OUTCOME_KEYS",
+                 "UNMEASURED_NATURES", "VERDICTS"):
+        if not isinstance(getattr(_opc, word, None), tuple):
+            return UNMEASURED, (f"у прибора нет словаря {word!r} — род ответа и охват "
+                                "не объявлены, а сверенный сам с собой род есть "
+                                "тавтология")
+
+    # ── звенья 2-3 (НЕСУЩИЕ): сцены СВОИ, не прибора ───────────────────────
+    # Форма известного члена: исход в строке наблюдения · ОБЪЯВЛЕННЫЙ предел ·
+    # ИЗМЕРЕННАЯ величина той же единицы · печать рядом · сравнения НЕТ.
+    _member = (
+        "LIMIT_S = 0.002\n"
+        "\n"
+        "def trace(*, limit_s: float = LIMIT_S):\n"
+        "    t0 = clock()\n"
+        "    return {'outcome': 'ok', 'limit_s': limit_s,\n"
+        "            'wall_s': round(clock() - t0, 6)}\n"
+        "\n"
+        "def show(row):\n"
+        "    return f\"предел {row['limit_s']} с · стена {row['wall_s']} с\"\n")
+    _fixed = _member + (
+        "\n"
+        "def judge(row):\n"
+        "    wall, limit = row.get('wall_s'), row.get('limit_s')\n"
+        "    return 'honoured' if wall <= limit else 'blown'\n")
+    try:
+        before = _opc.analyse(_ast.parse(_member))
+        after = _opc.analyse(_ast.parse(_fixed))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцены пробы прибор не разобрал: {exc!r}"
+    before_n = len(before["subject"]) + len(before["band"])
+    after_n = len(after["subject"]) + len(after["band"])
+    if before_n < 1:
+        return NOT_SATISFIED, (
+            "прибор НЕ НАХОДИТ известного члена класса на сцене ПРОБЫ (форма ADR-1212 "
+            "до починки): мерка, потерявшая названного члена, класс не сужает, а "
+            "ПОДМЕНЯЕТ — её «предмет» был бы ответом о себе")
+    if after_n >= before_n:
+        return NOT_SATISFIED, (
+            f"прибор не различает починку: сцена ДО дала {before_n}, сцена ПОСЛЕ "
+            f"{after_n} — добавление ВТОРОГО предиката находку не снимает, то есть "
+            "прибор объявит находкой что угодно")
+
+    # ── живой замер по ОБЪЯВЛЕННОМУ охвату ────────────────────────────────
+    try:
+        code, lines, doc = _opc.verdict(root, _opc.SURFACE_ROOTS)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер прибора не выполнен: {exc!r}"
+    text = "\n".join(lines)
+
+    # ── звено 4: ОХВАТ напечатан НАБОРОМ, а не упомянут ───────────────────
+    if not all(r in text for r in _opc.SURFACE_ROOTS):
+        return NOT_SATISFIED, (
+            f"охват {list(_opc.SURFACE_ROOTS)} в выводе не назван: «предмет "
+            f"{len(doc['subject'])}» был бы ответом об охвате, а не о мире (ADR-1179)")
+
+    # ── звено 5: ВИЛКА напечатана ДВУМЯ границами ──────────────────────────
+    low = len(doc["subject"])
+    high = low + len(doc["band"])
+    # Требуются ОБЕ границы ВСЕГДА, в том числе когда они сошлись: вторая
+    # половина прежней редакции («границы равны ⇒ достаточно одного числа»)
+    # делала проверку почти пустой, и мутация «печатать „столько-то пар“»
+    # ПЕРЕЖИЛА её. Сошедшаяся вилка печатается как `N…N СОШЛАСЬ` — это
+    # утверждение о ЗАМЕРЕ, а голое `N` им не является.
+    if f"{low}…{high}" not in text:
+        return NOT_SATISFIED, (
+            f"вилка {low}…{high} в выводе не напечатана ни одной границей: одно "
+            "число выдало бы неизвестное за ноль либо за находку (инв. #17)")
+    if "НЕ ИЗМЕРЕНО" not in text:
+        return NOT_SATISFIED, (
+            "третий исход в выводе не назван вовсе: «не измерено» стало бы "
+            "неотличимо от «чисто»")
+
+    # ── третий исход fail-CLOSED: непрочитанный файл ≠ «чисто» ─────────────
+    import tempfile
+    with tempfile.TemporaryDirectory() as _tmp:
+        _broken_root = os.path.join(_tmp, "scripts")
+        os.makedirs(_broken_root)
+        with open(os.path.join(_broken_root, "broken.py"), "w", encoding="utf-8") as fh:
+            fh.write("def f(:\n")
+        try:
+            _bcode, _, _bdoc = _opc.verdict(_tmp, ("scripts",))
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, f"сцена третьего исхода не собралась: {exc!r}"
+    if _bcode != _opc.EXIT_UNMEASURED or not _bdoc["unmeasured"]:
+        return NOT_SATISFIED, (
+            f"неразобранный файл не даёт третьего исхода: код {_bcode}, "
+            f"не измерено {len(_bdoc['unmeasured'])} — «не измерено» выдаётся за «чисто»")
+    if any(i["nature"] not in _opc.UNMEASURED_NATURES for i in _bdoc["unmeasured"]):
+        return NOT_SATISFIED, (
+            "род третьего исхода не из словаря ПРОИЗВОДИТЕЛЯ "
+            f"{list(_opc.UNMEASURED_NATURES)}: род, не сверенный с каноном, есть "
+            "тавтология (урок ADR-1174)")
+
+    # ── звено 6: читатель ввозит и зовёт дверь РОВНО ОДИН раз и ПЕЧАТАЕТ ──
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    office_path = os.path.join(root, office_rel)
+    try:
+        with open(office_path, encoding="utf-8") as fh:
+            tree = _ast.parse(fh.read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {office_path} не разобран: {exc!r}"
+    module_name = "scripts.one_predicate_axis_census"
+    aliases: set[str] = set()
+    import_lines: list[int] = []
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.ImportFrom) and node.module == module_name:
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "verdict":
+                    aliases.add(alias.asname or alias.name)
+    if not aliases:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} не ввозит у прибора населения класса дверь "
+            "`verdict` (ADR-1213): своя копия замера или печати разошлась бы с "
+            "прибором МОЛЧА")
+    if len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"ввозов прибора населения у читателя {len(import_lines)} (строки "
+            f"{import_lines}), а обязан быть РОВНО ОДИН: два ввоза — два места "
+            "разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери вердикта населения у читателя {len(calls)}, а обязан быть "
+            "РОВНО ОДИН: упоминание имени зовом не является (голый `import` гасит "
+            "детектор храповика, и подстрочная мерка зачла бы это ложное усиление)")
+    holder = None
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Assign) and node.value in calls:
+            holder = node
+            break
+    if holder is None:
+        return NOT_SATISFIED, (
+            "ответ двери вердикта населения никуда не связан — зов, чей результат "
+            "выброшен, есть чтение ВХОЛОСТУЮ: замер идёт, а шаг о нём молчит")
+    bound: set[str] = set()
+    for target in holder.targets:
+        for sub in _ast.walk(target):
+            if isinstance(sub, _ast.Name):
+                bound.add(sub.id)
+    # «Дошло до печати» читается ТАК ЖЕ, как у соседа ADR-1212: домашний идиом
+    # шага — `for _ln in <ответ>: print(...)`, и обход циклом есть печать не
+    # меньше, чем прямой аргумент. Мерка, знающая РОВНО одну форму, отвечала бы
+    # о форме, а не о том, молчит ли шаг.
+    reached: set[str] = set()
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name)
+                and node.func.id == "print"):
+            reached |= {n.id for a in node.args for n in _ast.walk(a)
+                        if isinstance(n, _ast.Name)}
+        if isinstance(node, _ast.For):
+            reached |= {n.id for n in _ast.walk(node.iter) if isinstance(n, _ast.Name)}
+    if not (bound & reached):
+        return NOT_SATISFIED, (
+            f"ответ двери населения связан в {sorted(bound)}, и ни одно из этих имён не "
+            "доходит ни до `print`, ни до обхода циклом — шаг читает ВХОЛОСТУЮ")
+
+    # ── храповик сирот: прибор больше не сирота, и в базу НЕ дописан ───────
+    stem = "one_predicate_axis_census"
+    try:
+        import json as _json
+        base_path = os.path.join(root, "spa_core", "tests",
+                                 "unwired_scripts_baseline.json")
+        with open(base_path, encoding="utf-8") as fh:
+            base_doc = _json.loads(fh.read())
+        baseline = set(base_doc.get("scripts", ())) | set(
+            base_doc.get("revealed_by_stricter_detector", {}))
+        from spa_core.tests._unwired import unwired_scripts as _unwired
+        orphans = set(_unwired(root))
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, (f"храповик неподключённых скриптов не опрошен (ADR-1213): "
+                            f"{exc!r}")
+    if stem in baseline:
+        return NOT_SATISFIED, (f"{stem} дописан в базу храповика — это запрещено "
+                               "(инв. #16): сторож замолчал бы о живой сироте")
+    if stem in orphans:
+        return NOT_SATISFIED, (f"храповик всё ещё числит {stem} сиротой: отказ "
+                               "fail-CLOSED БЕЗ читателя неотличим от тишины "
+                               "(урок ADR-1211)")
+
+    return SATISFIED, (
+        f"население класса ИЗМЕРЕНО: охват {' · '.join(_opc.SURFACE_ROOTS)} "
+        f"(НАПЕЧАТАН), поверхность {len(doc['surface'])} модул(ь/я/ей), ПРЕДМЕТ вилка "
+        f"{low}…{high} пар, НЕ ИЗМЕРЕНО {len(doc['unmeasured'])} (код прибора {code}); "
+        f"известный член класса найден на сцене ПРОБЫ ({before_n}) и снят после "
+        f"починки ({after_n}) — мерка различает; третий исход fail-CLOSED проверен "
+        f"своей сценой; дверь вердикта ввезена читателем {office_rel} РОВНО ОДИН раз, "
+        f"её ответ связан {sorted(bound)} и доходит до `print`")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "one_predicate_class_population_is_measured":
+        _probe_one_predicate_class_population_is_measured,
     "budget_axis_reaches_a_live_reader":
         _probe_budget_axis_reaches_a_live_reader,
     "declared_exclusion_census_reaches_a_live_reader":
