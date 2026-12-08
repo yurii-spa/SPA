@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-08T11:13:08Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-08T11:48:51Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (41dd2358b) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (85f9b4f88) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1784** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -56,7 +56,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1784 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1764 · НЕ ИЗМЕРЕНО 0.
 
-- **64.4% хроники** · 114419 симв. · записей 8  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **65.0% хроники** · 116451 симв. · записей 8  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -487,7 +487,6 @@
 - Истории режимов рынка никто не пишет: RT-02 не может сработать, а §50 CIO — накопить условия  ·  `inbox-istorii-rezhimov-rynka-nikto-ne-pishet-r.md` · 2026-12-04
 - Измерить население класса: проба отдаёт НЕ ИЗМЕРЕНО при уже известном ложном члене конъюнкции  ·  `inbox-izmerit-naselenie-klassa-proba-otdaet-ne.md` · 2026-11-30
 - Измерить население класса «производный артефакт уехал без перемера»  ·  `inbox-izmerit-naselenie-klassa-proizvodnyi-art.md` · 2026-11-23
-- Измерить население класса «сравнение ЕСТЬ, но до ВЕРДИКТА не доезжает» (вторая граница прибора ADR-1213)  ·  `inbox-izmerit-naselenie-klassa-sravnenie-est-n.md` · 2026-12-08
 - Измерить население поверхностей ГЛАЗ владельца, где печатаются числа Yield Gap  ·  `inbox-izmerit-naselenie-poverhnostei-glaz-vlad.md` · 2026-11-30
 - Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
 - Критерий §49 «Architecture»: существует ли владелец решения на уровне ВСЕГО портфеля — не мерил никто  ·  `inbox-kriterii-49-architecture-suschestvuet-li.md` · 2026-09-28
@@ -672,6 +671,7 @@
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1.md` · 2026-08-08
 - Измеренное отсутствие работника не доезжает до вердикта внутри окна свежести  ·  `inbox-izmerennoe-otsutstvie-rabotnika-ne-doezz.md` · 2026-10-14
 - Измерить население класса: мерка с ОДНИМ предикатом там, где их два («исход соврал» вместо «предел соблюдён»)  ·  `inbox-izmerit-naselenie-klassa-odin-predikat-na.md` · 2026-12-07
+- Измерить население класса «сравнение ЕСТЬ, но до ВЕРДИКТА не доезжает» (вторая граница прибора ADR-1213)  ·  `inbox-izmerit-naselenie-klassa-sravnenie-est-n.md` · 2026-12-08
 - Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
 - Измерить население класса «ярлык спорит с поведением» ЗА канонической дверью (вне data/, не-JSON, глубже оси C)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sporit-s.md` · 2026-12-06
 - Карта «чей это тест» ВЫДУМЫВАЕТСЯ, если в том же дереве идёт второй прогон: атрибуция по совпадению во времени, без единой проверки, что писал именно этот тест  ·  `inbox-karta-chei-eto-test-vydumyvaetsya-pri-parallelnom-progone.md` · 2026-08-23
