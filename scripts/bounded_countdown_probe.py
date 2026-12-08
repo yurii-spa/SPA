@@ -38,11 +38,27 @@
 10/10 в 12…83× внутри `Thread.start()`. Девять дней это число ПЕЧАТАЛОСЬ и не входило ни в один
 вердикт.
 
+**ТРЕТЬЯ ось добавлена ADR-1215, и она про САМ ПРИМИТИВ.** Бюджет судит СТЕНУ зова, а стена
+включает в себя и `Thread.start()`, и голодание главного потока ДО обращения к ОС. Третья ось
+(«СРОК В ОС») спрашивает узкое: простоял ли сам таймированный зов дольше срока, который ему
+дали. Ответы расходятся в ОБЕ стороны, и это ИЗМЕРЕНО 08.12: на стороне `busy_under_limit`
+стена пробита 10/10 в 59.6×, а срок в ОС соблюдён 10/10 (0.000000 … 0.000001 с при 0.001 с);
+на стороне `sleep_under_limit`, которой ось бюджета не смотрит ВООБЩЕ, срок в ОС пересижен
+10/10 в 2.9…9.0× (0.028841 … 0.089676 с при 0.01 с). Это число ПЕЧАТАЛОСЬ строкой «срок в ОС
+простоял» и не входило ни в один вердикт; пару назвал замером ADR-1213.
+
+**Рядом с третьей осью идёт ПЕРЕМЕР ЭКВИВАЛЕНТНОСТИ второй названной пары** (`child_work_s` ×
+`limit_s`). Решение по ней — «эквивалентна», и принято оно ЗАМЕРОМ: числа нет ВОВСЕ ровно там,
+где предикат дал бы находку (20 строк из 40), а где оно есть — совпадает с объявлением сцены.
+Запись «эквивалентен» без живого читателя устаревает МОЛЧА (класс ADR-1185), поэтому
+утверждение перемеряется каждый прогон, и его устаревание есть НАХОДКА, а не тишина.
+
 Код возврата (единственная дверь — `exit_code_of`, её зовут и CLI, и читатель шага 0-офис):
-**0** — измерено, находок нет · **1** — измерено, НАХОДКА (бюджет пробит) · **2** — НЕ ИЗМЕРЕНО
-с названной причиной, если не снята ХОТЬ ОДНА из двух осей (fail-CLOSED). Известная слепота
-первой оси кодом по-прежнему НЕ краснит (ADR-1015 § 7е): названное место даёт 0, если бюджет
-соблюдён. Третьего исхода «тихий ноль» у прибора нет.
+**0** — измерено, находок нет · **1** — измерено, НАХОДКА (бюджет пробит · срок в ОС пересижен ·
+эквивалентность устарела) · **2** — НЕ ИЗМЕРЕНО с названной причиной, если не снята ХОТЬ ОДНА
+ось (fail-CLOSED). Известная слепота первой оси кодом по-прежнему НЕ краснит (ADR-1015 § 7е):
+названное место даёт 0, если прочие оси находок не дали. Третьего исхода «тихий ноль» у прибора
+нет.
 """
 
 from __future__ import annotations
@@ -113,6 +129,61 @@ _B_HONOURED, _B_BLOWN, _B_UNMEASURED = BUDGET_VERDICTS
 #: `spread` — честный пятый исход «ни один отрезок предела не превысил, а сумма превысила»;
 #: назвать его одним из отрезков значило бы указать на невиновного.
 BUDGET_PLACES = ("in_start", "in_wait", "after_wait", "spread")
+
+#: Вердикт СРОКА В ОС — ТРЕТЬЯ ось прибора (ADR-1215), и ни первой, ни второй она НЕ сводится.
+#:
+#: Первая ось спрашивает «СОВРАЛ ли исход», вторая — «уложилась ли СТЕНА зова в предел».
+#: Эта спрашивает третье: **простоял ли сам таймированный зов В ОС дольше срока, который ему
+#: дали.** Сводить её к бюджету нельзя в ОБЕ стороны: стена включает в себя `Thread.start()` и
+#: голодание главного потока ДО примитива, поэтому пробитая стена о примитиве не говорит ничего,
+#: а соблюдённая стена не означает, что срок в ОС соблюдён (предел мог быть щедрым).
+#:
+#: Замер 08.12 на этом Маке и есть причина словаря: ось БЮДЖЕТА смотрит ОДНУ сторону
+#: (`busy_under_limit`), и там `timed_acquire_s` 0.000000 … 0.000001 с при пределе 0.001 с —
+#: срок соблюдён. А на стороне `sleep_under_limit`, которую бюджет не смотрит ВОВСЕ,
+#: `timed_acquire_s` 0.028841 … 0.089676 с при пределе 0.01 с, то есть срок пересижен в
+#: 2.9…9.0× на 10 строках из 10. Число было НАПЕЧАТАНО (строка «срок в ОС простоял») и не
+#: входило НИ В ОДИН вердикт — ровно форма ADR-1212 на новой паре, названная замером ADR-1213
+#: (карточка `inbox-vtoraya-os-u-dvuh-nazvannyh-par-adr-1213`).
+DEADLINE_VERDICTS = ("DEADLINE_HONOURED", "DEADLINE_OVERSTAYED", "DEADLINE_UNMEASURED")
+_D_HONOURED, _D_OVERSTAYED, _D_UNMEASURED = DEADLINE_VERDICTS
+
+#: Исход СРОКА В ОС у ОДНОЙ строки. Четыре значения, и ни одно не сводится к соседу (инв. #17):
+#:
+#: * ``honoured`` — зов простоял не дольше срока;
+#: * ``overstayed`` — простоял дольше: ОС ответила об исходе уже после своего же срока;
+#: * ``not_asked`` — срок в ОС не попадал ни на мгновение, и у этого ДВЕ наблюдаемые формы:
+#:   замок был СВОБОДЕН в момент зова (`free_at_ask` истинно) ЛИБО таймированного зова не было
+#:   вовсе (ни отметки срока, ни наблюдения свободы — флаг прочитан уже установленным). Это НЕ
+#:   «соблюдён»: соблюдать было нечего, и подставить здесь `honoured` значило бы объявить срок
+#:   выдержанным, ничего не измерив;
+#: * ``unmeasured`` — нет предела ЛИБО зов БЫЛ (свобода замка наблюдена), а длины его нет.
+DEADLINE_STATES = ("honoured", "overstayed", "not_asked", "unmeasured")
+
+#: Стороны, у которых ось СРОКА спрашивается. ВСЕ четыре под шимом, и это несущая половина:
+#: находка живёт на `sleep_under_limit`, которую ось БЮДЖЕТА не смотрит вовсе, а две стороны
+#: `*_over_limit` дают ответ `honoured` — без них мерка умела бы только одно значение, то есть
+#: была бы украшением (`.claude/rules/deployment.md` § «Проверка сторожа сторожей»).
+#: Босая сторона здесь НЕ судится: отметок у неё нет по построению, и её `None` стал бы
+#: «не измерено» у каждой строки.
+DEADLINE_SIDES = ("busy_under_limit", "busy_over_limit",
+                  "sleep_under_limit", "sleep_over_limit")
+
+#: Вердикт ЭКВИВАЛЕНТНОСТИ пары `child_work_s` × `limit_s` (ADR-1215). Замер ADR-1213 назвал
+#: эту пару ВТОРЫМ кандидатом класса, и прибор сказал вслух, что осмысленность сравнения он не
+#: судит. Решение принято ЗАМЕРОМ: пара эквивалентна — её предикат не несёт ни одного бита
+#: сверх того, что уже объявлено СЦЕНОЙ.
+#:
+#: Утверждение, которое здесь перемеряется КАЖДЫЙ прогон: *у любой строки истинность
+#: `child_work_s > limit_s` либо НЕ НАБЛЮДАЕМА (числа нет вовсе), либо равна истинности
+#: объявления сцены `work_s > limit_s`.* Пока это так, сравнение отвечало бы о сцене, а не о
+#: мире. Перестало быть так — утверждение УСТАРЕЛО, и это находка, а не молчание: «эквивалентен»
+#: без живого читателя устаревает молча (класс ADR-1185).
+EQUIV_VERDICTS = ("EQUIV_HOLDS", "EQUIV_STALE", "EQUIV_UNMEASURED")
+_E_HOLDS, _E_STALE, _E_UNMEASURED = EQUIV_VERDICTS
+
+#: Исход эквивалентности у ОДНОЙ строки.
+EQUIV_STATES = ("absent", "agrees", "diverges", "unmeasured")
 
 #: Сцена по умолчанию. Числа взяты у ADR-1015 § «Замер» (занят 0.05 с при пределе 0.001 с —
 #: в 50× дольше предела, `ok` 18 из 20): прибор обязан смотреть на ТУ сцену, которая находку и
@@ -535,7 +606,11 @@ def primitive_control(*, kind: str, work_s: float, limit_s: float,
     отпускает; главный поток зовёт `lock.acquire(True, limit_s)` и смотрит на ответ и на часы.
 
     Ответ ряда двузначен по построению, и оба значения названы:
-    * `honoured` — вернулось «не взял»: срок соблюдён;
+    * `honoured` — вернулось «не взял», то есть зов ОТВЕТИЛ словом срока. **Это ярлык ИСХОДА, а
+      не длины:** замер 08.12 показал у спящего соседа `honoured` 10/10 и при этом пересиженный
+      по ДЛИНЕ срок тоже 10/10 (0.041739 … 0.089368 с при сроке 0.01 с). Длину спрашивает
+      ТРЕТЬЯ ось (:func:`bare_deadline_overstays`), и предикат ниже она не трогает ни байтом —
+      иначе это были бы два места для одного вопроса;
     * `overstay` — вернулось «взял» ПОЗЖЕ срока: примитив ответил об успехе после своего срока;
     * `instant` — вернулось «взял» В ПРЕДЕЛАХ срока: сцена не поймала окно (замок освободился
       раньше, чем главный поток дошёл до зова), и это не ответ о сроке, а промах сцены.
@@ -576,7 +651,11 @@ def primitive_control(*, kind: str, work_s: float, limit_s: float,
 
 def _primitive_place(got: bool, seconds: float, limit_s: float) -> str:
     """Исход ОДНОГО зова голой сцены. Вынесено в чистую функцию ради сцены: три её ветки
-    различаются входами, а не удачей с GIL, и мутация любой из них краснит свою проверку."""
+    различаются входами, а не удачей с GIL, и мутация любой из них краснит свою проверку.
+
+    Предикат судит ОТВЕТ (`got`); ДЛИНУ он не спрашивает ни в одной ветке, и это не недосмотр,
+    а граница: вопрос «простоял ли зов дольше срока» задаёт третья ось (ADR-1215), а один
+    вопрос с двумя мерками расходится молча (ADR-220)."""
     if not got:
         return "honoured"
     return "overstay" if seconds > limit_s else "instant"
@@ -824,6 +903,256 @@ def verdict_of_budget(shim_rows: List[Dict[str, Any]],
         f"{first_reason}")}
 
 
+def classify_deadline_row(row: Dict[str, Any]) -> Any:
+    """Простоял ли таймированный зов В ОС дольше своего срока — у ОДНОЙ строки.
+
+    Чистая функция: ни часов, ни потоков, ни ссылок на бегуна. Возвращает пару
+    ``(состояние, причина)``, и четыре состояния :data:`DEADLINE_STATES` НЕ сливаются
+    (инв. #17).
+
+    **Почему вопрос не сводится к бюджету.** Стена (`wall_s`) включает в себя
+    `Thread.start()` и голодание главного потока ДО примитива; срок в ОС
+    (`timed_acquire_s`) — только то, что ОС обещала выдержать сама. Замер 08.12:
+    `busy_under_limit` — стена пробита 10/10 в 59.6×, а срок в ОС соблюдён 10/10;
+    `sleep_under_limit` — срок в ОС пересижен 10/10 в 2.9…9.0×, и бюджет этой стороны не
+    смотрит вовсе. Два разных ответа об одном пределе.
+
+    **`free_at_ask` гейтит вопрос, и это несущая половина.** Замок, свободный в момент зова,
+    означает, что срок в ОС не попадал ни на мгновение (прямое наблюдение `_StampedWaiter`, а
+    не вывод из отметок). Такой строке вопрос «выдержан ли срок» задать НЕЧЕМ, и ответ
+    `honoured` был бы объявлением выдержки без наблюдения. Отдельное состояние `not_asked`.
+
+    Граница КОНСЕРВАТИВНА: сравнение строгое (`held > limit`), ровно-в-предел считается
+    соблюдённым — та же граница, что у оси бюджета.
+    """
+    limit, held = row.get("limit_s"), row.get("timed_acquire_s")
+    if limit is None:
+        return "unmeasured", (
+            "НЕ ИЗМЕРЕНО: нет отметки ['limit_s'] — без срока вопрос «выдержала ли ОС свой "
+            "срок» задать нечем, а ноль здесь объявил бы его выдержанным")
+    if held is None:
+        # Отсутствие отметки СРОКА и отсутствие наблюдения `free_at_ask` вместе означают
+        # ОДНО: таймированного зова не было вовсе. `_StampedWaiter` снимает отметку и тут же
+        # пишет `free_at_ask`, поэтому «нет ни того, ни другого» ⇒ `Condition.wait` не
+        # входился, то есть флаг прочитан уже установленным и срок в ОС не попадал ни на
+        # мгновение. Это ИЗМЕРЕННОЕ отсутствие вопроса (у первой оси ему отвечает место
+        # `deadline_never_asked`), а не «не измерено»: замер 08.12 поймал такую строку 1 из
+        # 40 на стороне с щедрым пределом, и объявить её «не измерено» значило бы запирать
+        # всю ось редкой гонкой планировщика. А вот отметка, пропавшая ПОСЛЕ наблюдения
+        # (`free_at_ask` есть, срока нет), — честное «не измерено»: зов БЫЛ, а длины нет.
+        if row.get("free_at_ask") is None:
+            return "not_asked", (
+                f"срок в ОС НЕ ЗАПРАШИВАЛСЯ: таймированного зова не было вовсе (ни отметки "
+                f"срока, ни наблюдения свободы замка) — флаг прочитан уже установленным, и "
+                f"срок {limit} с не попадал в ОС ни на мгновение")
+        return "unmeasured", (
+            f"НЕ ИЗМЕРЕНО: нет отметки ['timed_acquire_s'] при наблюдённой свободе замка "
+            f"{row.get('free_at_ask')!r} — зов БЫЛ, а длины его нет, и ноль здесь объявил бы "
+            f"срок {limit} с выдержанным")
+    if row.get("free_at_ask") is True:
+        return "not_asked", (
+            f"срок в ОС НЕ ЗАПРАШИВАЛСЯ: замок был свободен в момент зова, зов вернулся за "
+            f"{round(held, 6)} с — выдерживать было нечего, и назвать это соблюдением предела "
+            f"{limit} с значило бы объявить выдержку без наблюдения")
+    if held > limit:
+        over_x = round(held / limit, 1) if limit > 0 else None
+        return "overstayed", (
+            f"срок в ОС ПЕРЕСИЖЕН: таймированный зов простоял {round(held, 6)} с при сроке "
+            f"{limit} с (в {over_x}× дольше) — ОС ответила об исходе позже своего же срока, и "
+            f"это утверждение о примитиве, а не о стене вокруг него")
+    return "honoured", None
+
+
+def bare_deadline_overstays(prim_rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
+    """Пересиживает ли срок ГОЛАЯ сцена — ВТОРОЕ наблюдение того же вопроса, без шима.
+
+    Нужно оно против одного-единственного подозрения: отметки ставит шим, и его собственная
+    цена могла пересидеть срок за ОС. Голая сцена (:func:`primitive_control`) зовёт
+    ``lock.acquire(True, limit_s)`` напрямую — ни бегуна, ни шима, ни наблюдателя, — и её
+    `seconds` отвечают на тот же вопрос.
+
+    **`place` голой сцены здесь НЕ читается, и это выбор.** :func:`_primitive_place` — ПЕРВЫЙ
+    предикат той сцены, он судит ИСХОД (`got`) и ярлык `honoured` ставит по «не взял»; длину
+    он не спрашивает ни в одной ветке. Читать его ярлык как ответ о сроке значило бы повторить
+    ровно ту подмену, против которой написана эта ось. Поэтому длина спрашивается ЗДЕСЬ, а сам
+    предикат не тронут ни байтом (замер 08.12: ярлыков `honoured` у спящего соседа 10/10, а по
+    ДЛИНЕ пересижено тоже 10/10 — 0.041739 … 0.089368 с при сроке 0.01 с).
+    """
+    rows = [r for r in prim_rows if r.get("limit_s") is not None
+            and r.get("seconds") is not None]
+    over = [r for r in rows if r["seconds"] > r["limit_s"]]
+    worst = max((r["seconds"] / r["limit_s"] for r in over if r["limit_s"] > 0), default=None)
+    return {"total_n": len(rows), "over_n": len(over),
+            "worst_over_x": round(worst, 1) if worst is not None else None}
+
+
+def verdict_of_deadline(sides: Dict[str, List[Dict[str, Any]]],
+                        prim: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """Вердикт СРОКА В ОС по всем сторонам — ТРЕТЬЯ ось (ADR-1215).
+
+    Ни первой, ни второй оси она не подчинена и считается ДО всех досрочных выходов: посчитай
+    её после канарейки — и на этом хосте она пропала бы ровно в том случае, ради которого
+    написана (дословный урок ADR-1212).
+
+    **Сторон ЧЕТЫРЕ** (:data:`DEADLINE_SIDES`), потому что находка живёт не там, где смотрит
+    бюджет. Доля НАЗЫВАЕТСЯ по каждой стороне: «уложился ли зов в срок» решается у каждой
+    строки отдельно, и одно `да` находки не отменяет.
+
+    **Перекрёстная сверка односторонняя, и односторонность НАЗВАНА.** Подозрение здесь ровно
+    одно: пересиживание есть цена ШИМА. Поэтому вердикт отказывает, когда шим пересиживает, а
+    голая сцена не пересидела НИ РАЗУ. Обратное («голая пересидела, шим нет») подозрением не
+    является — цена шима не может СОКРАТИТЬ срок ОС, — и гейтить его значило бы требовать от
+    хозяина воспроизвести находку сразу в двух сценах.
+    """
+    judged: Dict[str, Dict[str, Any]] = {}
+    for name in DEADLINE_SIDES:
+        rows = sides.get(name) or []
+        states = [classify_deadline_row(r) for r in rows]
+        overs = [r.get("timed_acquire_s") / r.get("limit_s")
+                 for r, (s, _) in zip(rows, states)
+                 if s == "overstayed" and r.get("limit_s")]
+        judged[name] = {
+            "n": len(rows),
+            "limit_s": rows[0].get("limit_s") if rows else None,
+            "overstayed_n": sum(1 for s, _ in states if s == "overstayed"),
+            "honoured_n": sum(1 for s, _ in states if s == "honoured"),
+            "not_asked_n": sum(1 for s, _ in states if s == "not_asked"),
+            "unmeasured_n": sum(1 for s, _ in states if s == "unmeasured"),
+            "worst_over_x": round(max(overs), 1) if overs else None,
+            "states": states,
+        }
+    bare = bare_deadline_overstays(list(prim.get("busy") or []) + list(prim.get("sleep") or []))
+    total_n = sum(j["n"] for j in judged.values())
+    over_n = sum(j["overstayed_n"] for j in judged.values())
+    unmeasured_n = sum(j["unmeasured_n"] for j in judged.values())
+    not_asked_n = sum(j["not_asked_n"] for j in judged.values())
+    worst = max((j["worst_over_x"] for j in judged.values()
+                 if j["worst_over_x"] is not None), default=None)
+    hit = [n for n in DEADLINE_SIDES if judged[n]["overstayed_n"]]
+    doc = {"sides": judged, "total_n": total_n, "overstayed_n": over_n,
+           "not_asked_n": not_asked_n, "unmeasured_rows": unmeasured_n,
+           "worst_over_x": worst, "bare": bare, "overstayed_sides": hit, "reason": None}
+    empty = [n for n in DEADLINE_SIDES if not judged[n]["n"]]
+    if empty:
+        return {**doc, "verdict": _D_UNMEASURED, "reason": (
+            f"сторон без единой строки {len(empty)} ({', '.join(empty)}): ноль наблюдений "
+            f"ответом о сроке не является")}
+    if unmeasured_n:
+        first = next(r for n in DEADLINE_SIDES for s, r in judged[n]["states"]
+                     if s == "unmeasured")
+        return {**doc, "verdict": _D_UNMEASURED, "reason": (
+            f"строк без отметок {unmeasured_n} из {total_n}: {first}")}
+    if over_n and bare["total_n"] and not bare["over_n"]:
+        return {**doc, "verdict": _D_UNMEASURED, "reason": (
+            f"два наблюдения СПОРЯТ: под шимом срок пересижен {over_n}/{total_n}, а ГОЛАЯ "
+            f"сцена не пересидела ни разу из {bare['total_n']} — пока они не согласны, "
+            f"пересиживание могло быть ценой самих отметок, а не ответом ОС")}
+    if over_n and not bare["total_n"]:
+        return {**doc, "verdict": _D_UNMEASURED, "reason": (
+            f"срок пересижен {over_n}/{total_n} под шимом, а ГОЛОЙ сцены нет ни одной строки: "
+            f"второго наблюдения у утверждения нет, и мерка, сверяющая себя с собой, "
+            f"подтверждение отдаёт даром")}
+    if not over_n:
+        return {**doc, "verdict": _D_HONOURED, "reason": (
+            f"срок в ОС ВЫДЕРЖАН: ни одной пересиженной строки из {total_n} по "
+            f"{len(DEADLINE_SIDES)} сторонам (не запрашивался {not_asked_n})")}
+    first_reason = next(r for n in DEADLINE_SIDES for s, r in judged[n]["states"]
+                        if s == "overstayed")
+    return {**doc, "verdict": _D_OVERSTAYED, "reason": (
+        f"срок в ОС ПЕРЕСИЖЕН {over_n}/{total_n}, худшее превышение {worst}× · стороны "
+        + " · ".join(f"{n}={judged[n]['overstayed_n']}/{judged[n]['n']}" for n in hit)
+        + f" · голая сцена пересидела {bare['over_n']}/{bare['total_n']}"
+        + (f" (худшее {bare['worst_over_x']}×)" if bare["worst_over_x"] else "")
+        + f" · {first_reason}")}
+
+
+def classify_equiv_row(row: Dict[str, Any]) -> Any:
+    """ЭКВИВАЛЕНТНА ли пара `child_work_s` × `limit_s` у ОДНОЙ строки (ADR-1215).
+
+    Чистая функция. Пара названа замером ADR-1213 ВТОРЫМ кандидатом класса, и решение по ней
+    принято ЗАМЕРОМ, а не прочтением: предикат `child_work_s > limit_s` не несёт ни одного бита
+    сверх объявления СЦЕНЫ `work_s > limit_s`.
+
+    Три наблюдаемых исхода и один отказ:
+
+    * ``absent`` — числа нет ВОВСЕ. Так бывает ровно там, где предикат и дал бы находку:
+      ограниченный зов вернулся по сроку, ребёнок его пережил, и отметка `t_child_exit` не
+      снята никогда (замер 08.12: 20 строк из 40, обе стороны `*_under_limit`);
+    * ``agrees`` — число есть, и `child > limit` совпало с объявлением `work > limit`;
+    * ``diverges`` — НЕ совпало: наблюдение сказало о пределе то, чего объявление не говорит.
+      Вот здесь пара перестаёт быть пересказом сцены и становится настоящим кандидатом;
+    * ``unmeasured`` — нет предела или объявленной работы.
+    """
+    limit, work, child = row.get("limit_s"), row.get("work_s"), row.get("child_work_s")
+    missing = [n for n, v in (("limit_s", limit), ("work_s", work)) if v is None]
+    if missing:
+        return "unmeasured", (
+            f"НЕ ИЗМЕРЕНО: нет {missing} — сверять наблюдение с объявлением сцены нечем")
+    if child is None:
+        return "absent", (
+            f"числа нет: ограниченный зов вернулся раньше ребёнка, отметка выхода ребёнка не "
+            f"снята — предикат `child_work_s > {limit}` здесь не вычислим вовсе")
+    if (child > limit) != (work > limit):
+        return "diverges", (
+            f"наблюдение РАСХОДИТСЯ с объявлением сцены: работа ребёнка {round(child, 6)} с "
+            f"против предела {limit} с даёт {child > limit}, а объявленная работа {work} с "
+            f"против того же предела — {work > limit}. Пара перестала быть пересказом сцены: "
+            f"сравнение теперь несёт свой бит, и эквивалентность УСТАРЕЛА")
+    return "agrees", None
+
+
+def verdict_of_equivalence(sides: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+    """Держится ли ЭКВИВАЛЕНТНОСТЬ пары `child_work_s` × `limit_s` (ADR-1215).
+
+    **Зачем вердикт, если пара эквивалентна.** Эквивалентного мутанта записывают, а не
+    выдумывают ему сцену, — но запись без живого читателя устаревает МОЛЧА (класс ADR-1185).
+    Поэтому утверждение перемеряется каждый прогон, и его устаревание есть НАХОДКА, а не
+    тишина. Ровно этим ноль отличается от зафиксированного нуля.
+
+    Спрашивается у ТЕХ ЖЕ четырёх сторон, что и ось срока: обе стороны `*_under_limit`
+    объявляют работу ВЫШЕ предела, обе `*_over_limit` — ниже, то есть обе половины объявления
+    в сцене есть, и мерка умеет оба значения.
+    """
+    judged: Dict[str, Dict[str, Any]] = {}
+    for name in DEADLINE_SIDES:
+        rows = sides.get(name) or []
+        states = [classify_equiv_row(r) for r in rows]
+        judged[name] = {"n": len(rows),
+                        "declared_over": (rows[0].get("work_s") > rows[0].get("limit_s")
+                                          if rows and rows[0].get("work_s") is not None
+                                          and rows[0].get("limit_s") is not None else None),
+                        **{f"{st}_n": sum(1 for s, _ in states if s == st)
+                           for st in EQUIV_STATES},
+                        "states": states}
+    total_n = sum(j["n"] for j in judged.values())
+    absent_n = sum(j["absent_n"] for j in judged.values())
+    agrees_n = sum(j["agrees_n"] for j in judged.values())
+    diverges_n = sum(j["diverges_n"] for j in judged.values())
+    unmeasured_n = sum(j["unmeasured_n"] for j in judged.values())
+    doc = {"sides": judged, "total_n": total_n, "absent_n": absent_n, "agrees_n": agrees_n,
+           "diverges_n": diverges_n, "unmeasured_rows": unmeasured_n, "reason": None}
+    empty = [n for n in DEADLINE_SIDES if not judged[n]["n"]]
+    if empty:
+        return {**doc, "verdict": _E_UNMEASURED, "reason": (
+            f"сторон без единой строки {len(empty)} ({', '.join(empty)}): ноль наблюдений "
+            f"утверждением об эквивалентности не является")}
+    if unmeasured_n:
+        first = next(r for n in DEADLINE_SIDES for s, r in judged[n]["states"]
+                     if s == "unmeasured")
+        return {**doc, "verdict": _E_UNMEASURED,
+                "reason": f"строк без предела или объявленной работы {unmeasured_n} из "
+                          f"{total_n}: {first}"}
+    if diverges_n:
+        first = next(r for n in DEADLINE_SIDES for s, r in judged[n]["states"]
+                     if s == "diverges")
+        return {**doc, "verdict": _E_STALE, "reason": (
+            f"эквивалентность УСТАРЕЛА на {diverges_n} строк(ах) из {total_n}: {first}")}
+    return {**doc, "verdict": _E_HOLDS, "reason": (
+        f"эквивалентность ДЕРЖИТСЯ: числа нет вовсе у {absent_n} строк из {total_n} (там, где "
+        f"предикат и дал бы находку), у остальных {agrees_n} наблюдение совпало с объявлением "
+        f"сцены — своего бита у сравнения нет ни одного")}
+
+
 def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
             busy_over_limit_s: float = BUSY_OVER_LIMIT_S, sleep_s: float = SLEEP_S,
             sleep_limit_s: float = SLEEP_LIMIT_S,
@@ -848,8 +1177,11 @@ def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
         return {"verdict": _V_UNMEASURED,
                 "canary": {"verdict": _C_ABSENT, "reason": f"повторов {repeats}"},
                 # Вторая ось обязана быть в документе и на этом выходе: отсутствие ключа
-                # сделало бы «не измерено» неотличимым от «не спрашивали» (инв. #17).
+                # сделало бы «не измерено» неотличимым от «не спрашивали» (инв. #17). Третья
+                # ось и перемер эквивалентности — по той же причине и тем же порядком.
                 "budget": verdict_of_budget([], []),
+                "deadline": verdict_of_deadline({}, {}),
+                "equivalence": verdict_of_equivalence({}),
                 "sides": {}, "series": empty_series,
                 "controls": {"limit_honoured": {"ok": False, "reason": f"повторов {repeats}"},
                              "legal_ok": {"ok": False, "reason": f"повторов {repeats}"},
@@ -894,7 +1226,15 @@ def measure(*, busy_s: float = BUSY_S, busy_limit_s: float = BUSY_LIMIT_S,
     # случае, ради которого написана (замер 07.12: канарейка `CANARY_SUBJECT_ABSENT`, а бюджет
     # пробит 10/10).
     budget = verdict_of_budget(sides["busy_under_limit"], sides["bare_busy_under_limit"])
+    # ТРЕТЬЯ ось (ADR-1215) и перемер эквивалентности второй названной пары считаются ЗДЕСЬ же,
+    # то есть ДО всех досрочных выходов ниже, и по той же причине, что вторая: посчитай их
+    # после канарейки — и на этом хосте они пропали бы ровно в том случае, ради которого
+    # написаны (замер 08.12: канарейка `CANARY_SUBJECT_ABSENT`, а срок в ОС пересижен 10/10 на
+    # стороне, которой ось бюджета не смотрит).
+    deadline = verdict_of_deadline(sides, prim)
+    equivalence = verdict_of_equivalence(sides)
     doc: Dict[str, Any] = {"sides": sides, "canary": can, "series": series, "budget": budget,
+                           "deadline": deadline, "equivalence": equivalence,
                            "controls": controls, "primitive": _primitive_verdict(prim),
                            "scene": {"busy_s": busy_s, "busy_limit_s": busy_limit_s,
                                      "busy_over_limit_s": busy_over_limit_s,
@@ -941,10 +1281,17 @@ def _primitive_verdict(prim: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
 
 
 def _control_primitive_quiet(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Положительный контроль НЕЗАВИСИМОЙ сцены: у СПЯЩЕГО соседа срок обязан соблюдаться.
+    """Положительный контроль НЕЗАВИСИМОЙ сцены: у СПЯЩЕГО соседа зов обязан ОТВЕТИТЬ словом
+    срока («не взял»).
 
     Без него «примитив пересиживает» было бы утверждением прибора, который не видел ни одного
-    соблюдённого срока, то есть не умеет различить два ответа.
+    срока, прозвучавшего вовремя, то есть не умеет различить два ответа.
+
+    **Контроль судит ОТВЕТ, а не ДЛИНУ, и это измерено:** 08.12 у спящего соседа ответ звучал
+    10/10 (`honoured`), а по длине срок был пересижен тоже 10/10. Поэтому «держится» здесь
+    означает «сцена умеет показать прозвучавший срок», а не «срок выдержан» — выдержку судит
+    третья ось (ADR-1215). Предикат контроля не тронут ни байтом: прежняя редакция этого
+    докстринга утверждала выдержку, которой не мерила.
     """
     if not rows:
         return {"ok": False, "honoured_n": 0, "total_n": 0,
@@ -953,8 +1300,8 @@ def _control_primitive_quiet(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     ok = hon == len(rows)
     return {"ok": ok, "honoured_n": hon, "total_n": len(rows),
             "reason": None if ok else (
-                f"у СПЯЩЕГО соседа срок соблюдён {hon} из {len(rows)} — голая сцена не умеет "
-                f"показать соблюдённый срок, и её «пересиживание» ничего не доказывает")}
+                f"у СПЯЩЕГО соседа срок ПРОЗВУЧАЛ {hon} из {len(rows)} — голая сцена не умеет "
+                f"показать прозвучавший срок, и её «пересиживание» ничего не доказывает")}
 
 
 def _control_limit_honoured(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1033,6 +1380,19 @@ def render(doc: Dict[str, Any]) -> str:
                f"{bud.get('bare_blown_n')}/{bud.get('bare_total_n')} босых · "
                + " · ".join(f"{p}={(bud.get('places') or {}).get(p, 0)}" for p in BUDGET_PLACES)
                + (f" · {bud['reason']}" if bud.get("reason") else ""))
+    dl = doc.get("deadline") or {}
+    out.append(f"СРОК В ОС: {dl.get('verdict', _D_UNMEASURED)} — пересижено "
+               f"{dl.get('overstayed_n')}/{dl.get('total_n')} под шимом "
+               f"(не запрашивался {dl.get('not_asked_n')}, без отметок "
+               f"{dl.get('unmeasured_rows')}), голая сцена "
+               f"{(dl.get('bare') or {}).get('over_n')}/"
+               f"{(dl.get('bare') or {}).get('total_n')}"
+               + (f" · {dl['reason']}" if dl.get("reason") else ""))
+    eq = doc.get("equivalence") or {}
+    out.append(f"ЭКВИВАЛЕНТНОСТЬ child_work_s×limit_s: {eq.get('verdict', _E_UNMEASURED)} — "
+               f"числа нет {eq.get('absent_n')}/{eq.get('total_n')}, совпало "
+               f"{eq.get('agrees_n')}, разошлось {eq.get('diverges_n')}"
+               + (f" · {eq['reason']}" if eq.get("reason") else ""))
     ser = doc["series"]
     out.append(f"РЯД: слепых {ser['blind_n']}/{ser['total_n']} · "
                + " · ".join(f"{p}={ser['places'][p]}" for p in PLACES)
@@ -1067,9 +1427,20 @@ def render(doc: Dict[str, Any]) -> str:
 
 
 def exit_code_of(doc: Dict[str, Any]) -> int:
-    """Код возврата по ОБЕИМ осям — ЕДИНСТВЕННАЯ дверь, и её зовут и CLI, и читатель.
+    """Код возврата по ВСЕМ осям — ЕДИНСТВЕННАЯ дверь, и её зовут и CLI, и читатель.
 
-    Правило объявлено целиком, потому что осей теперь две и ни одна не поглощает другую:
+    **Осей с 08.12 ТРИ плюс перемер эквивалентности** (ADR-1215), и правило то же: ни одна ось
+    не поглощает другую, неснятый вопрос любой из них даёт 2 (fail-CLOSED), находка любой —
+    1. Третья ось спрашивает САМ примитив («выдержала ли ОС свой срок»), и её ответ отличается
+    от ответа бюджета о стене вокруг этого примитива: замер 08.12 — бюджет пробит 10/10 на
+    стороне, где срок в ОС соблюдён 10/10, и срок пересижен 10/10 на стороне, которой бюджет
+    не смотрит вовсе.
+
+    **Ключа оси в документе НЕТ ⇒ «не измерено», а не «не спрашивали».** Подставить здесь
+    «соблюдено» значило бы объявить предел выдержанным оттого, что о нём забыли, — ровно
+    дефект, против которого написана вся семья осей.
+
+    Правило объявлено целиком, потому что осей несколько и ни одна не поглощает другую:
 
     * **2 — НЕ ИЗМЕРЕНО**, если хоть одна из спрошенных осей не снята (fail-CLOSED). Это
       сохраняет СЕГОДНЯШНЕЕ поведение байт-в-байт: первая ось на этом хосте выходит
@@ -1085,9 +1456,14 @@ def exit_code_of(doc: Dict[str, Any]) -> int:
     (ADR-1015 § 7е): названное место даёт 0, если бюджет соблюдён.
     """
     budget = (doc.get("budget") or {}).get("verdict", _B_UNMEASURED)
-    if doc.get("verdict") == _V_UNMEASURED or budget == _B_UNMEASURED:
+    deadline = (doc.get("deadline") or {}).get("verdict", _D_UNMEASURED)
+    equiv = (doc.get("equivalence") or {}).get("verdict", _E_UNMEASURED)
+    if (doc.get("verdict") == _V_UNMEASURED or budget == _B_UNMEASURED
+            or deadline == _D_UNMEASURED or equiv == _E_UNMEASURED):
         return 2
-    return 1 if budget == _B_BLOWN else 0
+    if budget == _B_BLOWN or deadline == _D_OVERSTAYED or equiv == _E_STALE:
+        return 1
+    return 0
 
 
 def verdict(argv: Optional[List[str]] = None) -> Any:
@@ -1122,8 +1498,11 @@ def _measure_or_refuse(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         return {"verdict": _V_UNMEASURED, "unmeasured_reason": str(exc), "sides": {},
                 "canary": {"verdict": _C_ABSENT, "reason": str(exc)},
                 # Вторая ось обязана БЫТЬ и на этом выходе, иначе читатель не отличит
-                # «бюджет не спрашивали» от «бюджет соблюдён» (инв. #17).
+                # «бюджет не спрашивали» от «бюджет соблюдён» (инв. #17). Третья ось и
+                # перемер эквивалентности — тем же порядком и по той же причине.
                 "budget": verdict_of_budget([], []),
+                "deadline": verdict_of_deadline({}, {}),
+                "equivalence": verdict_of_equivalence({}),
                 "series": {"verdict": _V_UNMEASURED, "blind_n": 0, "total_n": 0,
                            "places": {p: 0 for p in PLACES}, "reason": str(exc)},
                 "controls": {"limit_honoured": {"ok": False, "reason": str(exc)},

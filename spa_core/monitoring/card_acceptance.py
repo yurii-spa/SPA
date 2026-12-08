@@ -32492,17 +32492,26 @@ def _probe_budget_axis_reaches_a_live_reader(
     # ── звено 4: код возврата fail-CLOSED по ОБЕИМ осям ────────────────────
     # Три сцены, и каждая отличается от соседней РОВНО одним входом: иначе
     # «измерено одной осью» выдало бы себя за «измерено обеими».
+    # Фон прочих осей назван ИЗМЕРЕННЫМ И ЧИСТЫМ во всех сценах: с 08.12 осей три плюс
+    # перемер эквивалентности (ADR-1215), и двухключевой документ описывал бы тот, которого
+    # прибор больше не производит, — то есть сцена сравнивала бы «не спрашивали» с
+    # «соблюдено». Утверждения этого звена не ослаблены ни одним: каждая сцена по-прежнему
+    # отличается от соседней РОВНО одним входом, и это ВХОД пары ADR-1212.
+    _bg = {"deadline": {"verdict": "DEADLINE_HONOURED"},
+           "equivalence": {"verdict": "EQUIV_HOLDS"}}
     _codes = {
         "первая ось не снята": _bp.exit_code_of(
-            {"verdict": "COUNTDOWN_UNMEASURED", "budget": {"verdict": "BUDGET_BLOWN"}}),
+            {"verdict": "COUNTDOWN_UNMEASURED", "budget": {"verdict": "BUDGET_BLOWN"},
+             **_bg}),
         "вторая ось не снята": _bp.exit_code_of(
             {"verdict": "COUNTDOWN_LATE_IN_START",
-             "budget": {"verdict": "BUDGET_UNMEASURED"}}),
+             "budget": {"verdict": "BUDGET_UNMEASURED"}, **_bg}),
         "обе сняты, бюджет пробит": _bp.exit_code_of(
-            {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_BLOWN"}}),
+            {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_BLOWN"},
+             **_bg}),
         "обе сняты, бюджет соблюдён": _bp.exit_code_of(
             {"verdict": "COUNTDOWN_LATE_IN_START",
-             "budget": {"verdict": "BUDGET_HONOURED"}}),
+             "budget": {"verdict": "BUDGET_HONOURED"}, **_bg}),
     }
     _want = {"первая ось не снята": 2, "вторая ось не снята": 2,
              "обе сняты, бюджет пробит": 1, "обе сняты, бюджет соблюдён": 0}
@@ -32613,6 +32622,359 @@ def _probe_budget_axis_reaches_a_live_reader(
         f"{bud.get('bare_total_n')} босых, место {bud.get('place')!r}, худшее превышение "
         f"{bud.get('worst_over_x')}× (код прибора {code}); храповик прибор сиротой больше "
         f"не называет и в базу он НЕ дописан")
+
+
+def _probe_os_deadline_axis_reaches_a_live_reader(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1215: ТРЕТЬЯ ось прибора ADR-1017 («СРОК В ОС») существует, НЕ сводится к
+    бюджету, переживает досрочный отказ первой оси, и её ответ доходит до ЖИВОГО
+    читателя; эквивалентность второй названной пары ПЕРЕМЕРЯЕТСЯ.
+
+    Предмет — две пары, названные замером ADR-1213 у
+    `scripts/bounded_countdown_probe.py`. Прибор печатал обе рядом со словом «предел» и
+    не сводил ни одним сравнением, а осмысленность сравнения он не судит и говорит это
+    вслух — решение принимает читатель пары. Решения приняты ЗАМЕРОМ 08.12, и они РАЗНЫЕ:
+
+    * `timed_acquire_s × limit_s` — ЧЛЕН класса. Сторона `sleep_under_limit` даёт срок в
+      ОС 0.028841 … 0.089676 с при пределе 0.01 с (пересижено 10/10 в 2.9…9.0×), и ось
+      БЮДЖЕТА этой стороны не смотрит ВООБЩЕ: она судит только `busy_under_limit`, где
+      срок в ОС соблюдён 10/10 при пробитой в 59.6× стене. Два разных ответа об одном
+      пределе — сводить их нельзя ни в одну сторону;
+    * `child_work_s × limit_s` — ЭКВИВАЛЕНТНА, и равенство ИЗМЕРЕНО: числа нет ВОВСЕ ровно
+      там, где предикат дал бы находку (20 строк из 40), а где есть — совпадает с
+      объявлением сцены.
+
+    **Мерка — ИСХОД, и у неё ВОСЕМЬ звеньев, каждое рвётся по-своему:**
+
+    | № | звено | как молчит, если порвано |
+    |---|---|---|
+    | 1 | у прибора ЕСТЬ двери третьей оси и ОБЪЯВЛЕНЫ её словари | нечем задать вопрос, род ответа не назван |
+    | 2 | охват оси объявлен ЧЕТЫРЬМЯ сторонами | сузь охват до стороны бюджета — находка 08.12 исчезнет молча |
+    | 3 | ось НЕ СВОДИТСЯ к бюджету | соблюдённая стена объявила бы срок выдержанным |
+    | 4 | спрошены ВСЕ объявленные стороны, доля по ним НАЗВАНА | одна правка объявлялась бы закрытием класса |
+    | 5 | ось считается ДО досрочных выходов первой | канарейка отказала ⇒ ответ пропал ровно там, ради чего написан |
+    | 6 | обе строки ДОХОДЯТ до печати | замер сделан, никто его не напечатал |
+    | 7 | код возврата fail-CLOSED по ВСЕМ осям | «измерено» одной оси выдало бы себя за все |
+    | 8 | эквивалентность ПЕРЕМЕРЯЕТСЯ, устаревание есть НАХОДКА | запись «эквивалентен» устарела бы МОЛЧА (класс ADR-1185) |
+
+    **Звенья 2 и 3 — несущие, и порядок между ними ВЫНУЖДЕННЫЙ.** Третье отвечает на «а
+    зачем третья ось, если есть бюджет»: сцена подаёт СОБЛЮДЁННУЮ стену и ПЕРЕСИЖЕННЫЙ
+    срок в ОС, и вердикт обязан быть находкой. Второе — на «а почему четыре стороны»:
+    находка 08.12 живёт на `sleep_under_limit`, которую бюджет не смотрит. Спроси третье
+    раньше второго — и сцена сужения охвата получила бы отказ с ЧУЖОЙ причиной (вердикт
+    верен, причина подменена), то есть ровно тот дефект, которым выжили мутанты
+    M10/M32/M33/M34 цикла #1373.
+
+    Сцены рукотворные: двери замера инъектируются (`trace_door`/`bare_door`/
+    `primitive_door`), ни одного живого потока проба не поднимает и от удачи с GIL не
+    зависит (`.claude/rules/deployment.md` § «ЛИЧНОСТЬ ПРОЦЕССА»).
+
+    **Дерева проба прибору НЕ передаёт, и это НАЗВАННЫЙ выбор** — тот же, что у пробы
+    ADR-1212: предмет оси не файлы, а ЭТА МАШИНА и её планировщик.
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввозится / нет двери / нет словаря ⇒ `unmeasured`;
+    * исходник прибора или читателя не разбирается ⇒ `unmeasured`;
+    * живой замер объявил третью ось НЕ ИЗМЕРЕННОЙ ⇒ `unmeasured` (ответ о ХОЗЯИНЕ);
+    * звено порвано ⇒ `not_satisfied`;
+    * иначе ⇒ `satisfied` с ЧИСЛАМИ живого замера.
+
+    **Чего мерка НЕ говорит.** Правду ли говорит сам срок (пересиживание — свойство
+    ХОЗЯИНА и его планировщика, на другой машине вердикт будет другим, и это не дефект) ·
+    ВИНОВАТ ли примитив stdlib (ось называет наблюдение, а не причину) · снята ли ПЕРВАЯ
+    ось: её «НЕ ИЗМЕРЕНО» на этом хосте ВЕРНО.
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    root = repo_root or REPO_ROOT
+    probe_path = os.path.join(root, "scripts", "bounded_countdown_probe.py")
+    spec = importlib.util.spec_from_file_location("_bcp_deadline_acceptance", probe_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор отсчёта не ввезти из {probe_path}"
+    try:
+        _bp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_bp)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор отсчёта не ввозится: {exc!r}"
+
+    # ── звено 1: двери третьей оси и словари СУЩЕСТВУЮТ ─────────────────────
+    for door in ("verdict", "exit_code_of", "verdict_of_deadline", "classify_deadline_row",
+                 "bare_deadline_overstays", "verdict_of_equivalence", "classify_equiv_row",
+                 "measure", "render"):
+        if not callable(getattr(_bp, door, None)):
+            return UNMEASURED, f"у прибора нет двери {door!r} — третью ось мерить нечем"
+    for word in ("DEADLINE_VERDICTS", "DEADLINE_STATES", "DEADLINE_SIDES",
+                 "EQUIV_VERDICTS", "EQUIV_STATES"):
+        if not isinstance(getattr(_bp, word, None), tuple):
+            return UNMEASURED, f"у прибора нет словаря {word!r} — род ответа не объявлен"
+
+    def _row(*, limit_s, held, work_s, child, free=False):
+        return {"kind": "sleep", "work_s": work_s, "limit_s": limit_s,
+                "timed_acquire_s": held, "child_work_s": child, "free_at_ask": free,
+                "outcome": "timeout", "shim": True}
+
+    def _four(**per_side):
+        out = {}
+        for name in _bp.DEADLINE_SIDES:
+            out[name] = per_side.get(name) or [
+                _row(limit_s=0.01, held=0.001, work_s=0.3, child=None)]
+        return out
+
+    _bare_ok = {"sleep": [{"kind": "sleep", "work_s": 0.3, "limit_s": 0.01, "got": False,
+                           "seconds": 0.05, "place": "honoured", "over_x": None}]}
+
+    # ── звено 2 (НЕСУЩЕЕ, и спрашивается ПЕРВЫМ): охват оси объявлен ЧЕТЫРЬМЯ сторонами ──
+    # Порядок здесь — не стиль. Сцена сужения охвата кладёт пересиживание на
+    # `sleep_under_limit`, и если спросить сначала «не сводится ли ось к бюджету», сужённая
+    # мерка ответит «выдержан» и отказ придёт с ЧУЖОЙ причиной: вердикт верен, причина
+    # подменена — ровно дефект, которым выжили мутанты M10/M32/M33/M34 цикла #1373.
+    if len(_bp.DEADLINE_SIDES) != 4:
+        return NOT_SATISFIED, (
+            f"объявленных сторон оси {len(_bp.DEADLINE_SIDES)} вместо четырёх "
+            f"({_bp.DEADLINE_SIDES}): находка 08.12 живёт на `sleep_under_limit`, которую "
+            f"ось бюджета не смотрит вовсе, и сужение охвата спрятало бы её молча")
+
+    # ── звено 3 (НЕСУЩЕЕ): ось НЕ СВОДИТСЯ к бюджету ────────────────────────
+    # Стена соблюдена, срок в ОС пересижен. Сведи третью ось ко второй — и вердикт стал бы
+    # «выдержан», то есть прибор объявил бы предел соблюдённым, ничего о нём не спросив.
+    try:
+        only_deadline = _bp.verdict_of_deadline(
+            _four(sleep_under_limit=[_row(limit_s=0.01, held=0.0897, work_s=0.3, child=None)]),
+            _bare_ok)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"рукотворная сцена третьей оси не собралась: {exc!r}"
+    if only_deadline.get("verdict") != _bp.DEADLINE_VERDICTS[1]:
+        return NOT_SATISFIED, (
+            f"ось СРОКА на сцене, где стена соблюдена, а срок в ОС пересижен, ответила "
+            f"{only_deadline.get('verdict')!r} вместо {_bp.DEADLINE_VERDICTS[1]!r}: "
+            f"0.0897 с при сроке 0.01 с есть пересиживание, и не назвать его значило бы "
+            f"свести третью ось ко второй")
+
+    # ── звено 4: спрошены ВСЕ объявленные стороны, и доля по ним НАЗВАНА ────
+    if sorted(only_deadline.get("sides") or {}) != sorted(_bp.DEADLINE_SIDES):
+        return NOT_SATISFIED, (
+            f"ось доложила о сторонах {sorted((only_deadline.get('sides') or {}))} вместо "
+            f"{sorted(_bp.DEADLINE_SIDES)} — спрошены не все объявленные")
+    if only_deadline.get("overstayed_sides") != ["sleep_under_limit"]:
+        return NOT_SATISFIED, (
+            f"ось назвала пересиженными стороны {only_deadline.get('overstayed_sides')} "
+            f"вместо ['sleep_under_limit']: доля по сторонам обязана НАЗЫВАТЬСЯ, иначе "
+            f"одна правка объявлялась бы закрытием всего класса")
+    missing_side = _four()
+    missing_side["sleep_under_limit"] = []
+    if (_bp.verdict_of_deadline(missing_side, _bare_ok).get("verdict")
+            != _bp.DEADLINE_VERDICTS[2]):
+        return NOT_SATISFIED, (
+            "сторона без единой строки не объявлена НЕ ИЗМЕРЕННОЙ: пустой ряд, прочитанный "
+            "как «соблюдено», и есть тот самый тихий ноль (инв. #17)")
+
+    # ── звено 5: ось считается ДО досрочных выходов первой оси ──────────────
+    def _trace(*, kind, work_s, limit_s):
+        timed_out = limit_s < work_s
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if timed_out else "ok",
+                "wait_result": not timed_out, "free_at_ask": False, "shim": True,
+                "place": None if timed_out else "within_limit", "place_reason": "—",
+                "wait_s": 0.00001,
+                # Срок в ОС пересижен ровно там, где его пересиживает ХОЗЯИН: предел
+                # меньше работы. Стена при этом равна работе, то есть бюджет тоже пробит —
+                # сцена отвечает на звено «ось ДОЖИЛА», а не на звено «не сводится».
+                "timed_acquire_s": limit_s * 9 if timed_out else 0.00001,
+                "start_cost_s": work_s, "gap_to_wait_s": 0.0,
+                "child_work_s": None if timed_out else work_s, "wall_s": work_s,
+                "at": {n: 0.0 for n in _bp.STAMPS}, "exc": None}
+
+    def _bare(*, kind, work_s, limit_s):
+        return {"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                "outcome": "timeout" if limit_s < work_s else "ok",
+                "exc": None, "wall_s": work_s, "shim": False}
+
+    def _prim(*, kind, work_s, limit_s, repeats):
+        place = "honoured" if kind == "sleep" else "overstay"
+        return [{"kind": kind, "work_s": work_s, "limit_s": limit_s,
+                 "got": place != "honoured", "seconds": limit_s * 20, "place": place,
+                 "over_x": 20.0} for _ in range(repeats)]
+
+    try:
+        scene = _bp.measure(repeats=2, busy_s=0.05, busy_limit_s=0.001,
+                            busy_over_limit_s=5.0, sleep_s=0.05, sleep_limit_s=0.001,
+                            sleep_over_limit_s=5.0, trace_door=_trace,
+                            bare_door=_bare, primitive_door=_prim)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"рукотворная сцена прибора не собралась: {exc!r}"
+    if scene.get("canary", {}).get("verdict") != "CANARY_SUBJECT_ABSENT":
+        return UNMEASURED, (
+            "рукотворная сцена не воспроизвела отказ первой оси "
+            f"(канарейка {scene.get('canary', {}).get('verdict')!r}) — без него звено "
+            "«ось переживает досрочный выход» не проверяется ничем")
+    if "deadline" not in scene or "equivalence" not in scene:
+        return NOT_SATISFIED, (
+            "ответ третьей оси или перемера эквивалентности пропал, когда первая ось вышла "
+            "досрочно: ключей `deadline`/`equivalence` в документе НЕТ — то есть они "
+            "посчитаны ПОСЛЕ канарейки и исчезают ровно в том случае, ради которого "
+            "написаны (дословный урок ADR-1212)")
+    if scene["deadline"].get("verdict") != _bp.DEADLINE_VERDICTS[1]:
+        return NOT_SATISFIED, (
+            f"третья ось на сцене находки ответила {scene['deadline'].get('verdict')!r} "
+            f"вместо {_bp.DEADLINE_VERDICTS[1]!r}: срок в ОС, простоявший в 9× дольше "
+            f"своего предела, есть пересиживание")
+
+    # ── звено 6: обе строки ДОХОДЯТ до печати прибора ───────────────────────
+    try:
+        printed = _bp.render(scene)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"печать прибора упала: {exc!r}"
+    for head in ("СРОК В ОС:", "ЭКВИВАЛЕНТНОСТЬ child_work_s×limit_s:"):
+        if head not in printed:
+            return NOT_SATISFIED, (
+                f"строка {head!r} не доходит до печати прибора: замер идёт, а читатель о "
+                f"нём молчит — чтение ВХОЛОСТУЮ")
+
+    # ── звено 7: код возврата fail-CLOSED по ВСЕМ осям, и судится ЗНАЧЕНИЕМ ──
+    # Сцены отличаются от фона РОВНО одним входом: иначе «измерено одной осью» выдало бы
+    # себя за «измерено всеми», а находка одной оси — за ответ другой.
+    _bg = {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_HONOURED"},
+           "deadline": {"verdict": _bp.DEADLINE_VERDICTS[0]},
+           "equivalence": {"verdict": _bp.EQUIV_VERDICTS[0]}}
+    _codes = {
+        "всё измерено, находок нет": _bp.exit_code_of(dict(_bg)),
+        "срок в ОС пересижен": _bp.exit_code_of(
+            {**_bg, "deadline": {"verdict": _bp.DEADLINE_VERDICTS[1]}}),
+        "срок в ОС не измерен": _bp.exit_code_of(
+            {**_bg, "deadline": {"verdict": _bp.DEADLINE_VERDICTS[2]}}),
+        "ключа третьей оси нет": _bp.exit_code_of(
+            {k: v for k, v in _bg.items() if k != "deadline"}),
+        "эквивалентность устарела": _bp.exit_code_of(
+            {**_bg, "equivalence": {"verdict": _bp.EQUIV_VERDICTS[1]}}),
+        "эквивалентность не измерена": _bp.exit_code_of(
+            {**_bg, "equivalence": {"verdict": _bp.EQUIV_VERDICTS[2]}}),
+        "ключа эквивалентности нет": _bp.exit_code_of(
+            {k: v for k, v in _bg.items() if k != "equivalence"}),
+        "неснятая ось старше находки другой": _bp.exit_code_of(
+            {**_bg, "budget": {"verdict": "BUDGET_BLOWN"},
+             "deadline": {"verdict": _bp.DEADLINE_VERDICTS[2]}}),
+    }
+    _want = {"всё измерено, находок нет": 0, "срок в ОС пересижен": 1,
+             "срок в ОС не измерен": 2, "ключа третьей оси нет": 2,
+             "эквивалентность устарела": 1, "эквивалентность не измерена": 2,
+             "ключа эквивалентности нет": 2, "неснятая ось старше находки другой": 2}
+    _astray = {k: v for k, v in _codes.items() if v != _want[k]}
+    if _astray:
+        return NOT_SATISFIED, (
+            f"код возврата не fail-CLOSED по всем осям: объявлено {_want}, ответило "
+            f"{_astray} — неснятый вопрос одной оси подменялся бы ответом другой")
+
+    # ── звено 8: эквивалентность ПЕРЕМЕРЯЕТСЯ, устаревание есть НАХОДКА ─────
+    held = _bp.verdict_of_equivalence(_four(
+        busy_under_limit=[_row(limit_s=0.001, held=0.001, work_s=0.05, child=None)],
+        busy_over_limit=[_row(limit_s=2.0, held=0.001, work_s=0.05, child=0.05)],
+        sleep_under_limit=[_row(limit_s=0.01, held=0.001, work_s=0.3, child=None)],
+        sleep_over_limit=[_row(limit_s=2.0, held=0.001, work_s=0.3, child=0.44)]))
+    if held.get("verdict") != _bp.EQUIV_VERDICTS[0]:
+        return NOT_SATISFIED, (
+            f"перемер эквивалентности на сцене, где числа нет там, где предикат дал бы "
+            f"находку, ответил {held.get('verdict')!r} вместо {_bp.EQUIV_VERDICTS[0]!r}: "
+            f"{held.get('reason')}")
+    stale = _bp.verdict_of_equivalence(_four(
+        busy_under_limit=[_row(limit_s=0.001, held=0.001, work_s=0.05, child=0.0005)]))
+    if stale.get("verdict") != _bp.EQUIV_VERDICTS[1]:
+        return NOT_SATISFIED, (
+            f"устаревшая эквивалентность не названа находкой: сцена, где наблюдение "
+            f"расходится с объявлением сцены, ответила {stale.get('verdict')!r} вместо "
+            f"{_bp.EQUIV_VERDICTS[1]!r} — запись «эквивалентен» устаревала бы МОЛЧА "
+            f"(класс ADR-1185)")
+
+    # ── звено о ЖИВОМ читателе: шаг 0-офис ввозит и зовёт дверь РОВНО ОДИН раз ─
+    office_rel = os.path.join("scripts", "consume_office_reports.py")
+    try:
+        tree = _ast.parse(open(os.path.join(root, office_rel), encoding="utf-8").read())
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник читателя {office_rel} не разобран: {exc!r}"
+    aliases: set[str] = set()
+    import_lines: list[int] = []
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.ImportFrom)
+                and node.module == "scripts.bounded_countdown_probe"):
+            import_lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "verdict":
+                    aliases.add(alias.asname or alias.name)
+    if not aliases or len(import_lines) != 1:
+        return NOT_SATISFIED, (
+            f"читатель {office_rel} ввозит дверь `verdict` прибора ОТСЧЁТА {len(aliases)} "
+            f"именем(ами) в {len(import_lines)} ввоз(ах), а обязан РОВНО один раз: третья "
+            f"ось доезжает до шага ТОЙ ЖЕ дверью, и второй путь был бы местом разойтись")
+    calls = [c for c in _ast.walk(tree)
+             if isinstance(c, _ast.Call) and isinstance(c.func, _ast.Name)
+             and c.func.id in aliases]
+    if len(calls) != 1:
+        return NOT_SATISFIED, (
+            f"зовов двери вердикта ОТСЧЁТА у читателя {len(calls)}, а обязан быть РОВНО "
+            f"ОДИН: упоминание имени зовом не является")
+    printed_names: set[str] = set()
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call) and isinstance(node.func, _ast.Name)
+                and node.func.id == "print"):
+            printed_names |= {n.id for a in node.args for n in _ast.walk(a)
+                              if isinstance(n, _ast.Name)}
+        if isinstance(node, _ast.For):
+            printed_names |= {n.id for n in _ast.walk(node.iter) if isinstance(n, _ast.Name)}
+    bound: set[str] = set()
+    for node in _ast.walk(tree):
+        if isinstance(node, _ast.Assign) and node.value in calls:
+            for target in node.targets:
+                bound |= {s.id for s in _ast.walk(target) if isinstance(s, _ast.Name)}
+    if not (bound & printed_names):
+        return NOT_SATISFIED, (
+            f"ответ двери ОТСЧЁТА связан в {sorted(bound)}, и ни одно из этих имён не "
+            f"доходит ни до `print`, ни до обхода циклом — шаг читает ВХОЛОСТУЮ, и строка "
+            f"третьей оси не увидела бы читателя")
+
+    # ── ПОСЛЕДНИМ: ЖИВОЙ замер. Он стои́т ~11 с и отвечает о ХОЗЯИНЕ, не о проводке ─
+    try:
+        code, _lines, live = _bp.verdict([])
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"дверь вердикта упала на живом замере: {exc!r}"
+    dl = live.get("deadline") or {}
+    eq = live.get("equivalence") or {}
+    if dl.get("verdict") == _bp.DEADLINE_VERDICTS[2]:
+        return UNMEASURED, (
+            f"живой замер объявил третью ось НЕ ИЗМЕРЕННОЙ: {dl.get('reason')} — это ответ "
+            f"о ХОЗЯИНЕ и его планировщике, а не о проводке")
+    if eq.get("verdict") == _bp.EQUIV_VERDICTS[2]:
+        return UNMEASURED, (
+            f"живой замер не смог перемерить эквивалентность: {eq.get('reason')} — ответ о "
+            f"ХОЗЯИНЕ, а не о проводке")
+    if eq.get("verdict") == _bp.EQUIV_VERDICTS[1]:
+        # Это НЕ ответ о хозяине: устаревшая эквивалентность означает, что записанное
+        # решение по паре `child_work_s × limit_s` («эквивалентна, своего бита у сравнения
+        # нет») БОЛЬШЕ НЕ ВЕРНО, то есть критерий карточки не выполнен. Выдать это за
+        # `satisfied` значило бы подтвердить запись, которую сам замер и опроверг.
+        return NOT_SATISFIED, (
+            f"живой замер объявил эквивалентность УСТАРЕВШЕЙ: {eq.get('reason')} — "
+            f"записанное решение по паре `child_work_s × limit_s` больше не верно, и пара "
+            f"стала настоящим кандидатом класса; ей нужна своя ось, а не запись")
+    return SATISFIED, (
+        f"ось СРОКА В ОС есть, к бюджету НЕ сводится (сцена: стена соблюдена, срок "
+        f"пересижен ⇒ {_bp.DEADLINE_VERDICTS[1]}), спрашивает ВСЕ {len(_bp.DEADLINE_SIDES)} "
+        f"объявленные стороны, ПЕРЕЖИВАЕТ досрочный отказ первой оси, доходит до печати и "
+        f"до ЖИВОГО читателя (шаг 0-офис ввозит дверь `verdict` РОВНО ОДИН раз, зовёт её "
+        f"РОВНО ОДИН раз и ПЕЧАТАЕТ ответ); код возврата fail-CLOSED по ВСЕМ осям "
+        f"(проверено восемью сценами по ЗНАЧЕНИЮ); эквивалентность пары "
+        f"`child_work_s×limit_s` ПЕРЕМЕРЯЕТСЯ, и её устаревание названо находкой. Живой "
+        f"замер на этом хозяине: срок {dl.get('verdict')} — пересижено "
+        f"{dl.get('overstayed_n')}/{dl.get('total_n')} под шимом (худшее "
+        f"{dl.get('worst_over_x')}×, стороны {dl.get('overstayed_sides')}), голая сцена "
+        f"{(dl.get('bare') or {}).get('over_n')}/{(dl.get('bare') or {}).get('total_n')}; "
+        f"эквивалентность {eq.get('verdict')} — числа нет {eq.get('absent_n')}/"
+        f"{eq.get('total_n')}, совпало {eq.get('agrees_n')}, разошлось "
+        f"{eq.get('diverges_n')} (код прибора {code})")
+
 
 def _probe_one_predicate_class_population_is_measured(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
@@ -33155,6 +33517,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_one_predicate_class_population_is_measured,
     "budget_axis_reaches_a_live_reader":
         _probe_budget_axis_reaches_a_live_reader,
+    "os_deadline_axis_reaches_a_live_reader":
+        _probe_os_deadline_axis_reaches_a_live_reader,
     "declared_exclusion_census_reaches_a_live_reader":
         _probe_declared_exclusion_census_reaches_a_live_reader,
     "rebuildable_census_reaches_a_live_reader":

@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-08T02:35:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-08T05:07:47Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (279dd1b5f) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (bd7c8d731) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1782** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1784** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -49,14 +49,14 @@
 - **Прогон тестов переписывает СОРОК git-tracked файлов в data/ (карточка #225/#226 считает, что их три) — среди них журнал исполнения** — держит `cycle-352` · с 2026-08-23T03:25:59Z  ·  `inbox-progon-testov-perepisyvaet-sorok-otslezhivaemyh-failov-data.md`
 - **Производители устаревших чисел сайта: дата go-live из API, сверка NAV до цикла, протухшие артефакты, молчащие стражи сайта** — держит `pid20023` · с 2026-09-08T21:15:05Z  ·  `inbox-proizvoditeli-ustarevshih-chisel-saita-d.md`
 - **Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты** — держит `cycle-84821` · с 2026-08-30T00:50:53Z  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md`
-- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-36676` · с 2026-12-08T02:05:00Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing** — держит `cycle-5602` · с 2026-12-08T04:25:44Z  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 - **Замок цикла оркестратора доставлен, но в проде не работает: обёртка агента синкается раз в сутки, а голос о пропавшей защите живёт в самом пропавшем файле** — держит `cycle-81141` · с 2026-08-08T01:59:06Z  ·  `inbox-zamok-tsikla-orkestratora-dostavlen-no-v.md`
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1782 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1762 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1784 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1764 · НЕ ИЗМЕРЕНО 0.
 
-- **65.1% хроники** · 116932 симв. · записей 7  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **64.7% хроники** · 115292 симв. · записей 8  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -472,7 +472,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1066)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1068)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -502,7 +502,7 @@
 - Сторож переходов статусов ждёт первого улова: назвать немого писателя и встроить прогон в агента  ·  `inbox-storozh-perehodov-statusov-zhdet-pervogo.md` · 2026-08-09
 - Сторож тира судит подстрокой: имя куратора в ДАННЫХ читается как потребление отчёта  ·  `inbox-storozh-tira-sudit-podstrokoi-imya-kurat.md` · 2026-11-25
 - Сторож срока ключа следит за ЗАПИСАННОЙ датой и не спрашивает GitHub, жив ли ключ  ·  `inbox-strazh-sroka-klyucha-ne-sprashivaet-github.md` · 2026-11-24
-- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-36676`
+- TASK — Portfolio CIO: Dynamic Capital Allocation & Rebalancing  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md` · 2026-08-13 · 🔒 `cycle-5602`
 - Tier-C: 171 из 180 модулей не отвечают, 9 отвечающих — константы. Подключить или честно списать  ·  `inbox-tier-c-171-iz-180-modulei-ne-otvechayut.md` · 2026-08-06
 - Целостность трека SPA: подключить сторож, пересчёт из сырых входов, commit-reveal книги (перенос из earn-defi)  ·  `inbox-tselostnost-treka-spa-podklyuchit-storoz.md` · 2026-09-08
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
@@ -1054,6 +1054,7 @@
 - Возраст наблюдения бывает ОТРИЦАТЕЛЬНЫМ, и порог свежести на нём не срабатывает никогда (замер −89119.5 мин при пороге 1560; население НЕ ИЗМЕРЕНО)  ·  `inbox-vozrast-nablyudeniya-byvaet-otritsatelny.md` · 2026-11-23
 - Все пять голосовых заданий владельца — одна просьба, повторённая 5 раз за 10 дней, и шаг 0a её не видит  ·  `inbox-vse-pyat-golosovyh-zadanii-vladeltsa-odn.md` · 2026-10-29
 - Вторая дверь герметичного launchd: прямое присваивание в tests/ глушит положительный контроль у соседей  ·  `inbox-vtoraya-dver-germetichnogo-launchd-pryam.md` · 2026-11-23
+- Дать вторую ось двум парам, названным замером ADR-1213 (child_work_s и timed_acquire_s против limit_s)  ·  `inbox-vtoraya-os-u-dvuh-nazvannyh-par-adr-1213.md` · 2026-12-08
 - Вторая ветка с решением и карточками владельца: unreadable-description-ltyucb — измерить, жива ли, и разобрать  ·  `inbox-vtoraya-vetka-s-resheniem-i-kartochkami.md` · 2026-08-20
 - Второй артефакт несёт литералы TVL там, где наблюдение уже есть (47 % книги)  ·  `inbox-vtoroi-artefakt-neset-literaly-tvl-tam-g.md` · 2026-09-12
 - Второй исследовательский агент считает охваченным то, что оркестратор ОПРОСИЛ: 8 имён вместо 36, и пустой список платит +15 баллов дублям  ·  `inbox-vtoroi-issledovatelskii-agent-schitaet-o.md` · 2026-08-17
@@ -1230,9 +1231,11 @@
 - Измерить население класса «печать называет меньше, чем замер содержит»  ·  `inbox-izmerit-naselenie-klassa-pechat-nazyvaet.md` · 2026-11-15
 - Измерить население класса «правка общего носителя двигает чужой критерий §50»  ·  `inbox-izmerit-naselenie-klassa-pravka-obschego.md` · 2026-12-02
 - Измерить население класса «прибор приказа CIO есть, а переносящей пробы нет»  ·  `inbox-izmerit-naselenie-klassa-pribor-prikaza.md` · 2026-11-28
+- Измерить население класса «сравнение ЕСТЬ, но до ВЕРДИКТА не доезжает» (вторая граница прибора ADR-1213)  ·  `inbox-izmerit-naselenie-klassa-sravnenie-est-n.md` · 2026-12-08
 - Измерить население класса «умолчание связывает изменяемый объявленный дом»  ·  `inbox-izmerit-naselenie-klassa-umolchanie-svya.md` · 2026-11-15
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
 - Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
+- Измерить население класса «величина без единицы в имени невидима переписи ADR-1213»  ·  `inbox-izmerit-naselenie-klassa-velichina-bez-e.md` · 2026-12-08
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18
@@ -1532,7 +1535,6 @@
 - Восемнадцать сторожей судят артефакты, которых конституция не знает — их пороги не способен проверить никто  ·  `inbox-vosemnadtsat-storozhei-sudyat-artefakty.md` · 2026-10-08
 - Воспроизводимость решения не спрошена у решателей двух третей капитала  ·  `inbox-vosproizvodimost-resheniya-ne-sproshena-u.md` · 2026-09-29
 - Воспроизводимость целевой функции §15 не измерена вовсе — мерка уже критерия  ·  `inbox-vosproizvodimost-tselevoi-funktsii-15-ne.md` · 2026-11-28
-- Дать вторую ось двум парам, названным замером ADR-1213 (child_work_s и timed_acquire_s против limit_s)  ·  `inbox-vtoraya-os-u-dvuh-nazvannyh-par-adr-1213.md` · 2026-12-08
 - Вторая запись о деньгах, позванная как предписано — из своего worktree, — не видит ту самую дыру, ради которой написана  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-ne-vi.md` · 2026-10-22
 - Вторая запись о деньгах из worktree печатает ЛОЖНУЮ дыру: журнал обрезан до 7 ходов из 34, а вывод выглядит находкой  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-pecha.md` · 2026-09-28
 - Вторая запись о деньгах из worktree судит о ЗАМОРОЖЕННОМ каноне git, и код возврата тот же  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-sudit.md` · 2026-10-24

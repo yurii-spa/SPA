@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: "Дать вторую ось двум парам, названным замером ADR-1213 (child_work_s и timed_acquire_s против limit_s)"
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-08
 priority: normal
+acceptance_probe: os_deadline_axis_reaches_a_live_reader
+status_trail:
+  - "2026-12-08T04:45:07.600967+00:00 new -> in-progress · queue.set_status · cycle-5602"
+  - "2026-12-08T05:04:48.208079+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1376 (ADR-1215)/evidence:по КАЖДОЙ паре назван исход и ЗАПИСАН: timed_acquire_s×limit_s — ЧЛЕН класса, получил третью ось DEADLINE_* (4 стороны, 4 исхода строки, перекрёстная сверка у голой сцены, единая дверь exit_code_of);  · cycle-5602"
 ---
 
 ## Что случилось и почему это важно

@@ -164,15 +164,22 @@ class EachTornLinkIsNamedAndRed(unittest.TestCase):
     def test_an_exit_code_that_is_not_fail_closed_on_the_second_axis_is_caught(self):
         state, why = self._torn(
             _PROBE_REL,
-            'if doc.get("verdict") == _V_UNMEASURED or budget == _B_UNMEASURED:',
-            'if doc.get("verdict") == _V_UNMEASURED:')
+            # Якорь сужен до ОДНОГО слагаемого условия: с 08.12 (ADR-1215) у fail-CLOSED
+            # четыре слагаемых, и мутация по-прежнему снимает РОВНО слагаемое БЮДЖЕТА —
+            # предмет этой сцены не изменился ни на йоту.
+            'doc.get("verdict") == _V_UNMEASURED or budget == _B_UNMEASURED',
+            'doc.get("verdict") == _V_UNMEASURED')
         self.assertEqual(state, NOT_SATISFIED)
         self.assertIn("fail-CLOSED", why)
 
     def test_an_exit_code_that_hides_the_finding_is_caught(self):
-        state, why = self._torn(_PROBE_REL,
-                                "return 1 if budget == _B_BLOWN else 0",
-                                "return 0")
+        # Якорь переехал вместе с кодом: с 08.12 (ADR-1215) находку даёт любая из трёх осей,
+        # и сцена гасит ВСЮ ветку находки — то есть прежнее утверждение целиком.
+        state, why = self._torn(
+            _PROBE_REL,
+            "    if budget == _B_BLOWN or deadline == _D_OVERSTAYED or equiv == _E_STALE:\n"
+            "        return 1",
+            "    if False:\n        return 1")
         self.assertEqual(state, NOT_SATISFIED)
         self.assertIn("fail-CLOSED", why)
 

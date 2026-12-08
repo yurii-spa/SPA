@@ -343,6 +343,7 @@
 | ADR-1214 | ADR-1214 — Разбор входящих НАЗЫВАЕТ, чего его числу не видно: ось `origin` с тремя исходами, и число мимо в ОБЕ стороны | Accepted | [ADR-1214](ADR-1214-inbox-triage-names-what-origin-hides.md) |
 | ADR-1213 | ADR-1213 — «Мерка с ОДНИМ предикатом там, где их ДВА»: население класса ИЗМЕРЕНО, вилка НАЗВАНА, прибор получил ЖИВОГО читателя | Accepted | [ADR-1213](ADR-1213-one-predicate-where-there-are-two-population-measured.md) |
 | ADR-1212 | ADR-1212 — «Бюджет пробит» и «исход соврал» — ДВА вопроса; второй гейтил первый, и последняя сирота храповика молчала о найденном | Accepted | [ADR-1212](ADR-1212-a-blown-budget-is-not-an-unmeasured-countdown.md) |
+| ADR-1215 | ADR-1215 — «Стена уложилась» ≠ «ОС выдержала свой срок»: третья ось прибора ADR-1017, и ЭКВИВАЛЕНТНОСТЬ второй пары ИЗМЕРЕНА, а не заявлена | Accepted | [ADR-1215](ADR-1215-the-os-deadline-axis-and-a-measured-equivalence.md) |
 
 ## Соглашения
 

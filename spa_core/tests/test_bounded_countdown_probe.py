@@ -600,11 +600,19 @@ class BudgetSeriesNeedsTwoAgreeingObservations(unittest.TestCase):
 
 
 class TheExitCodeAnswersForBothAxesAtOnce(unittest.TestCase):
-    """Код возврата — функция ОБЕИХ осей, и ни одна не поглощает другую."""
+    """Код возврата — функция ВСЕХ осей, и ни одна не поглощает другую.
+
+    С 08.12 (ADR-1215) осей три плюс перемер эквивалентности, поэтому `_doc` собирает ПОЛНЫЙ
+    документ: прежний двухключевой словарь описывал бы документ, которого прибор больше не
+    производит, и «измерено» одной оси выдавало бы себя за «измерено всеми». Прежние четыре
+    утверждения о паре `countdown × budget` сохранены ДОСЛОВНО — им лишь назван нейтральный
+    фон новых осей, чтобы каждое утверждение по-прежнему меняло РОВНО один вход.
+    """
 
     @staticmethod
-    def _doc(countdown, budget):
-        return {"verdict": countdown, "budget": {"verdict": budget}}
+    def _doc(countdown, budget, deadline="DEADLINE_HONOURED", equiv="EQUIV_HOLDS"):
+        return {"verdict": countdown, "budget": {"verdict": budget},
+                "deadline": {"verdict": deadline}, "equivalence": {"verdict": equiv}}
 
     def test_an_unmeasured_countdown_keeps_code_two_even_with_a_measured_budget(self):
         # Это СЕГОДНЯШНЕЕ состояние хоста: находка второй оси печатается, но неснятый вопрос
@@ -627,6 +635,49 @@ class TheExitCodeAnswersForBothAxesAtOnce(unittest.TestCase):
     def test_a_document_without_the_budget_key_is_unmeasured_not_clean(self):
         # Ключа нет ⇒ «не спрашивали», и выдать это за «соблюдён» было бы fail-OPEN.
         self.assertEqual(probe.exit_code_of({"verdict": "COUNTDOWN_LATE_IN_START"}), 2)
+
+    # ── ТРЕТЬЯ ось и перемер эквивалентности (ADR-1215) ──────────────────────
+    # Каждое утверждение меняет РОВНО один вход против полностью измеренного фона: иначе
+    # «неснятый вопрос» и «находка» были бы неразличимы по происхождению.
+
+    def test_an_overstayed_os_deadline_is_a_finding_even_with_a_honoured_budget(self):
+        # Несущее утверждение ADR-1215: бюджет СОБЛЮДЁН, а срок в ОС пересижен — и ответ
+        # обязан быть находкой. Сведи третью ось ко второй, и этот код стал бы нулём.
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_HONOURED",
+                      deadline="DEADLINE_OVERSTAYED")), 1)
+
+    def test_an_unmeasured_os_deadline_gives_code_two_even_when_all_else_is_clean(self):
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_HONOURED",
+                      deadline="DEADLINE_UNMEASURED")), 2)
+
+    def test_a_document_without_the_deadline_key_is_unmeasured_not_clean(self):
+        self.assertEqual(probe.exit_code_of(
+            {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_HONOURED"},
+             "equivalence": {"verdict": "EQUIV_HOLDS"}}), 2)
+
+    def test_a_stale_equivalence_is_a_finding(self):
+        # «Эквивалентен» без живого читателя устаревает МОЛЧА (класс ADR-1185): устаревание
+        # обязано быть находкой, а не тишиной.
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_HONOURED", equiv="EQUIV_STALE")), 1)
+
+    def test_an_unmeasured_equivalence_gives_code_two(self):
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_HONOURED",
+                      equiv="EQUIV_UNMEASURED")), 2)
+
+    def test_a_document_without_the_equivalence_key_is_unmeasured_not_clean(self):
+        self.assertEqual(probe.exit_code_of(
+            {"verdict": "COUNTDOWN_LATE_IN_START", "budget": {"verdict": "BUDGET_HONOURED"},
+             "deadline": {"verdict": "DEADLINE_HONOURED"}}), 2)
+
+    def test_an_unmeasured_axis_outranks_a_finding_of_another(self):
+        # Находка одной оси неснятый вопрос другой собой НЕ подменяет: fail-CLOSED.
+        self.assertEqual(probe.exit_code_of(
+            self._doc("COUNTDOWN_LATE_IN_START", "BUDGET_BLOWN",
+                      deadline="DEADLINE_UNMEASURED")), 2)
 
 
 class TheBudgetSurvivesEveryEarlyRefusalOfTheFirstAxis(unittest.TestCase):
@@ -683,6 +734,23 @@ class TheBudgetSurvivesEveryEarlyRefusalOfTheFirstAxis(unittest.TestCase):
         doc = probe.measure(repeats=0)
         self.assertEqual(doc["budget"]["verdict"], "BUDGET_UNMEASURED")
 
+    def test_zero_repeats_still_carries_the_third_axis_and_the_equivalence(self):
+        # Отсутствие ключа сделало бы «не спрашивали» неотличимым от «соблюдено» (инв. #17).
+        doc = probe.measure(repeats=0)
+        self.assertEqual(doc["deadline"]["verdict"], "DEADLINE_UNMEASURED")
+        self.assertEqual(doc["equivalence"]["verdict"], "EQUIV_UNMEASURED")
+
+    def test_the_canary_refuses_and_the_third_axis_still_answers(self):
+        # Та же несущая половина, что у второй оси: посчитай третью ПОСЛЕ канарейки, и на этом
+        # хосте она пропала бы ровно в том случае, ради которого написана.
+        doc = self._measure()
+        self.assertEqual(doc["canary"]["verdict"], "CANARY_SUBJECT_ABSENT")
+        self.assertIn(doc["deadline"]["verdict"], probe.DEADLINE_VERDICTS)
+        self.assertIn(doc["equivalence"]["verdict"], probe.EQUIV_VERDICTS)
+        out = probe.render(doc)
+        self.assertIn("СРОК В ОС:", out)
+        self.assertIn("ЭКВИВАЛЕНТНОСТЬ child_work_s×limit_s:", out)
+
 
 class TheVerdictDoorIsSingleAndBothReadersUseIt(unittest.TestCase):
     """Своего `measure` и своей печати у читателя нет: второй путь был бы местом, где печать
@@ -698,6 +766,13 @@ class TheVerdictDoorIsSingleAndBothReadersUseIt(unittest.TestCase):
                                "bare_blown_n": 2, "bare_total_n": 2,
                                "places": {p: 0 for p in probe.BUDGET_PLACES},
                                "place": None, "reason": "—"},
+                    "deadline": {"verdict": "DEADLINE_HONOURED", "overstayed_n": 0,
+                                 "total_n": 8, "not_asked_n": 0, "unmeasured_rows": 0,
+                                 "bare": {"total_n": 4, "over_n": 0, "worst_over_x": None},
+                                 "sides": {}, "overstayed_sides": [], "reason": "—"},
+                    "equivalence": {"verdict": "EQUIV_HOLDS", "total_n": 8, "absent_n": 4,
+                                    "agrees_n": 4, "diverges_n": 0, "unmeasured_rows": 0,
+                                    "sides": {}, "reason": "—"},
                     "canary": {"verdict": "CANARY_TRANSPARENT"},
                     "series": {"blind_n": 2, "total_n": 2,
                                "places": {p: 0 for p in probe.PLACES}},
