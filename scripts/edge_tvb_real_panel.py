@@ -108,11 +108,20 @@ def tvb_179_weights(stats: Dict[str, dict]) -> Dict[str, float]:
 
 
 # ── зрелость окна отбора: книга обязана ПОКАЗАТЬ хвост, чтобы её судить ─────────
-def mature(s: dict) -> bool:
-    return s["down_days"] >= K_DOWN and s["max_dd"] >= DD_FLOOR
+def mature(s: dict, k_down: int = K_DOWN, dd_floor: float = DD_FLOOR) -> bool:
+    """Книга ЗРЕЛА, если её хвост НАБЛЮДЁН: K дней вниз И просадка выше пошлины входа.
+
+    Пороги — ВХОД с умолчаниями #180 (K_DOWN=20, DD_FLOOR=96 bp), а не модульные константы:
+    #181 MTG меряет чувствительность вывода к ним и зовёт ЭТУ дверь с сеткой значений.
+    Своей копии предиката у #181 нет — иначе две мерки зрелости разошлись бы при первой
+    же правке одной из них. Умолчания оставлены ровно теми, что объявлены в #180, поэтому
+    вывод #180 воспроизводится байт-в-байт (сверка md5 в приёмке #181).
+    """
+    return s["down_days"] >= k_down and s["max_dd"] >= dd_floor
 
 
-def select_arm(stats: Dict[str, dict], denom: str) -> tuple:
+def select_arm(stats: Dict[str, dict], denom: str,
+               k_down: int = K_DOWN, dd_floor: float = DD_FLOOR) -> tuple:
     """Причинный выбор ОДНОГО рукава по TRAIN. → (рукав | None, причина)."""
     if denom == "calmar_refuse":
         # политика `refuse` #177/#178: ненаблюдённая просадка ⇒ книга не судится
@@ -125,7 +134,7 @@ def select_arm(stats: Dict[str, dict], denom: str) -> tuple:
     elif denom == "ir":
         key = {b: s["ir"] for b, s in stats.items() if s["ir"] is not None}
     elif denom == "gated_calmar":
-        key = {b: s["calmar"] for b, s in stats.items() if mature(s)}
+        key = {b: s["calmar"] for b, s in stats.items() if mature(s, k_down, dd_floor)}
     else:
         raise ValueError(f"знаменатель {denom!r} не объявлен")
     if not key:
@@ -154,9 +163,11 @@ def capped(raw: Dict[str, float], cap: float) -> Dict[str, float]:
     return {b: min(v, cap) for b, v in w.items()}   # n·cap < 1 ⇒ недобор остаётся кэшем
 
 
-def gated_ir_weights(stats: Dict[str, dict]) -> Dict[str, float]:
+def gated_ir_weights(stats: Dict[str, dict], k_down: int = K_DOWN,
+                     dd_floor: float = DD_FLOOR, cap: float = CAP) -> Dict[str, float]:
     """TVB-G: вес ∝ max(IR,0) ТОЛЬКО среди зрелых книг, потолок CAP. Пусто ⇒ {}."""
-    return capped({b: max(s["ir"] or 0.0, 0.0) for b, s in stats.items() if mature(s)}, CAP)
+    return capped({b: max(s["ir"] or 0.0, 0.0)
+                   for b, s in stats.items() if mature(s, k_down, dd_floor)}, cap)
 
 
 # ── оценка в геометрии static #3 ──────────────────────────────────────────────
