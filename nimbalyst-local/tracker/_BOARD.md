@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-08T02:11:47Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-08T02:35:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (90d6311a9) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (279dd1b5f) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1782** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -612,6 +612,7 @@
 - Демоушен книг Aggressive по ОТНОСИТЕЛЬНОМУ рангу (решение владельца 09.08, вариант A)  ·  `inbox-demoushen-knig-aggressive-po-otnositelno.md` · 2026-08-09
 - Десять карточек закрыты дверью, которая их пропустить не должна была — судьба десяти НЕ разобрана (ADR-1049)  ·  `inbox-desyat-kartochek-zakryty-dveryu-kotoraya.md` · 2026-11-18
 - Десять тестов наследников (heir_all_rows_price) красны на чистом main — классификатор спорит со своими же контролями  ·  `inbox-desyat-testov-naslednikov-heir-all-rows.md` · 2026-09-18
+- Детерминированный разбор входящих меряет ПРОД-дерево: 33 против 318 на origin, и печатает это числом без третьего исхода  ·  `inbox-determinirovannyi-razbor-vhodyaschih-mer.md` · 2026-10-28
 - Девять читателей журнала: «судить нечем» — их ответ несёт поля-возрасты, а прежнее «схлопывает» было артефактом  ·  `inbox-devyat-chitatelei-zhurnala-sudit-nechem.md` · 2026-09-16
 - Девять ступеней с тактом не называют ЗВАВШЕГО — класс измерен прозой и читателя не имеет  ·  `inbox-devyat-stupenei-s-taktom-ne-nazyvayut-zv.md` · 2026-10-25
 - Девять вопросов владельцу не относятся ни к одному из трёх предметов ADR-285 — это дефект очереди, разбирать агенту  ·  `inbox-devyat-voprosov-vladeltsu-ne-otnosyatsya.md` · 2026-10-18
@@ -1157,7 +1158,6 @@
 - Десять критериев приёмки «Portfolio CIO» измерены ОДНАЖДЫ И ПРОЗОЙ — машины, способной перемерить их сегодня, нет  ·  `inbox-desyat-kriteriev-priemki-portfolio-cio-i.md` · 2026-09-29
 - Десять противоядий переписи перечней направлены не в ту сторону (проходят на пустом)  ·  `inbox-desyat-protivoyadii-perepisi-perechnei-n.md` · 2026-11-07
 - Детектор голодающих приказов не отличает «не начато» от «готово, но не доставлено»  ·  `inbox-detektor-golodayuschih-prikazov-ne-otlic.md` · 2026-09-23
-- Детерминированный разбор входящих меряет ПРОД-дерево: 33 против 318 на origin, и печатает это числом без третьего исхода  ·  `inbox-determinirovannyi-razbor-vhodyaschih-mer.md` · 2026-10-28
 - Девять красных в CI с разными причинами: разобрать поимённо, числа в базы не дописывать  ·  `inbox-devyat-krasnyh-v-ci-s-raznymi-prichinami.md` · 2026-09-26
 - Девять мутантов в печати сводки §49 выжили: тесты проверяют наличие строки, а не её значение  ·  `inbox-devyat-mutantov-v-pechati-svodki-49-vyzh.md` · 2026-10-04
 - Девять претензий о красном CI несут число и не называют прогон — перемерить нечем  ·  `inbox-devyat-pretenzii-o-krasnom-ci-nesut-chis.md` · 2026-12-02

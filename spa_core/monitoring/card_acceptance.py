@@ -32875,7 +32875,282 @@ def _probe_one_predicate_class_population_is_measured(
         f"её ответ связан {sorted(bound)} и доходит до `print`")
 
 
+def _probe_inbox_triage_names_what_origin_hides(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1214: детерминированный разбор входящих НАЗЫВАЕТ, чего его числу не видно,
+    и «измерено и равно» отличимо от «не спрашивали».
+
+    **Критерий не мой.** Он написан прозой в самой карточке
+    (`inbox-determinirovannyi-razbor-vhodyaschih-mer`, заведена 28.10, ADR-851) ЗАДОЛГО
+    до этой работы: «на сцене, где в каталоге лежит подмножество карточек origin, разбор
+    НАЗЫВАЕТ число невидимых и не выдаёт локальное число за полное; на сцене полного
+    совпадения — говорит „измерено и равно“ явно. Контроль в обе стороны». Проба делает
+    эту прозу машинной и ничего к ней не добавляет: мерку, выбранную ПОСЛЕ работы,
+    поверить нечем (правило приёмки, п. 2).
+
+    **Зачем.** Строку `РАЗБОР ВХОДЯЩИХ … new N` читает КАЖДАЯ сессия цикла до первого
+    своего действия, и N — про то дерево, которое дали шагу. Прод-копия очереди дрейфует
+    от `origin` по построению. Замер 08.12.2026 (цикл #1375, ref `279dd1b5f`): прод-дерево
+    `new` **55**, `origin/main` — **442**; из 55 показанных на ref уже закрыты **16**, а
+    **383** открытых карточки ref дереву не видны вовсе. Число мимо в ОБЕ стороны, и
+    вторая сторона опаснее: она ошибается в сторону РАБОТЫ — сессия берёт сделанное
+    (так и вышло #1354→#1355).
+
+    **Мерка — ИСХОД, и у неё ШЕСТЬ звеньев:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | словарь исходов и двери объявлены | род ответа не назван, «не измерено» нечем сказать |
+    | сцена ПОДМНОЖЕСТВА: невидимые и фантомные НАЗВАНЫ числом | локальное число читается как полное |
+    | сцена РАВЕНСТВА: «измерено и равно» сказано ЯВНО | измеренный ноль неотличим от тишины |
+    | две сцены дают РАЗНЫЕ фразы | фраза одна на все случаи = она ни о чём |
+    | третий исход: не репозиторий ⇒ `unmeasured` и числа `None`, а не нули | ноль сказал бы «дереву видно всё» — ответ ПРОТИВОПОЛОЖНЫЙ |
+    | ось НЕ ЗАДАНА отличима от измеренного нуля | умолчание библиотеки слилось бы с «сверено» |
+    | дверь ОДНА: своего `git` у разбора нет | вторая копия read-through = тот же класс, что находка |
+
+    Исходы различимы (инв. #17): модуль/двери/словарь отсутствуют либо исходник не
+    разбирается ⇒ `unmeasured`; звено порвано ⇒ `not_satisfied`; иначе ⇒ `satisfied` с
+    числами ЖИВОГО замера по дереву запущенного кода.
+
+    **Чего проба НЕ говорит.** Верны ли статусы на ref (она читает их дверью, а не
+    пересматривает) · свежа ли локальная копия `ref` (`fetch` не зовётся ни ею, ни осью —
+    ответ дан О ТОЙ копии, и её sha печатается) · и она НЕ требует, чтобы живое
+    расхождение было нулевым: требовать этого значило бы требовать синхронизации
+    прод-дерева ради зелёной пробы, то есть красноты на ВЕРНОМ состоянии (урок ADR-1073).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import ast as _ast
+    import importlib.util
+    import os
+    import subprocess as _sp
+    import tempfile
+    root = repo_root or REPO_ROOT
+    # Производитель грузится ИЗ НАЗВАННОГО ДЕРЕВА, а не из установленного пакета: иначе
+    # поведение мерилось бы у одних байтов, а AST — у других, и проба отвечала бы о
+    # дереве, которого ей не давали (урок «прибор отвечает о дереве, которое ему ДАЛИ»).
+    # Дверь `origin_view`, которую производитель зовёт лениво, остаётся той, что
+    # ввозится в этом процессе, — и это сказано вслух.
+    src_path = os.path.join(root, "spa_core", "owner_queue", "triage.py")
+    spec = importlib.util.spec_from_file_location("_triage_for_acceptance", src_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"разбор входящих не ввезти из {src_path}"
+    try:
+        _t = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_t)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"разбор входящих не ввозится: {exc!r}"
+
+    # ── звено 1: словарь исходов и двери объявлены у ПРОИЗВОДИТЕЛЯ ──────────
+    for door in ("triage", "origin_axis", "origin_line", "summary_line", "tracker_line"):
+        if not callable(getattr(_t, door, None)):
+            return UNMEASURED, f"у разбора нет двери {door!r} — ось мерить нечем"
+    for word in ("ORIGIN_NOT_ASKED", "ORIGIN_MEASURED", "ORIGIN_UNMEASURED"):
+        if not isinstance(getattr(_t, word, None), str):
+            return UNMEASURED, (f"у разбора нет слова {word!r} — исход оси не объявлен, "
+                                "а сверенный сам с собой исход есть тавтология")
+    if not isinstance(getattr(_t, "ORIGIN_VERDICTS", None), tuple):
+        return UNMEASURED, "у разбора нет словаря ORIGIN_VERDICTS — род ответа не назван"
+    if not isinstance(getattr(_t, "TERMINAL_STATUSES", None), frozenset):
+        return UNMEASURED, ("у разбора нет словаря TERMINAL_STATUSES — «карточка на ref "
+                            "закрыта» не объявлено, и фантом считать нечем")
+
+    # ── звено 6: дверь ОДНА — своего плумбинга у разбора нет (меряется AST) ──
+    try:
+        with open(src_path, encoding="utf-8") as fh:
+            src = fh.read()
+        tree = _ast.parse(src)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"исходник разбора не разобран ({src_path}): {exc!r}"
+    imported = {a.name.split(".")[0] for n in _ast.walk(tree)
+                if isinstance(n, _ast.Import) for a in n.names}
+    imported |= {(n.module or "").split(".")[0] for n in _ast.walk(tree)
+                 if isinstance(n, _ast.ImportFrom)}
+    if "subprocess" in imported:
+        return NOT_SATISFIED, (
+            "разбор ввозит `subprocess` — это вторая копия read-through, ровно тот класс, "
+            "что сама находка (карточка, п. 2): плумбинг живёт у `origin_view`")
+    literals = {n.value for n in _ast.walk(tree)
+                if isinstance(n, _ast.Constant) and isinstance(n.value, str)}
+    if "git" in literals:
+        return NOT_SATISFIED, (
+            "разбор несёт литерал 'git' — свой вызов плумбинга мимо единственной двери")
+    uses_door = any(isinstance(n, _ast.ImportFrom)
+                    and "owner_queue" in (n.module or "")
+                    and any(a.name == "origin_view" for a in n.names)
+                    for n in _ast.walk(tree))
+    if not uses_door:
+        return NOT_SATISFIED, (
+            "разбор не ввозит `origin_view` — ось отвечала бы не той дверью, которой "
+            "отвечает остальная очередь")
+
+    # ── сцены: НАСТОЯЩИЙ одноразовый репозиторий, ref — ВХОД, а не `origin/main` ──
+    def git(cwd: str, *args: str) -> None:
+        res = _sp.run(["git", "-C", cwd, *args], capture_output=True, text=True,
+                      check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args[:2])} → {res.returncode}: "
+                               f"{res.stderr.strip()[:200]}")
+
+    def card(status: str, title: str) -> str:
+        return (f"---\ntrackerStatus:\n  type: inbox\ntitle: \"{title}\"\n"
+                f"status: {status}\ncreated: 2026-12-01\nintake_kind: task\n---\n\nтело\n")
+
+    REF = "base"            # имя ref — ВХОД оси; `origin/main` в одноразовом репо нет
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Имя ветки объявлено входом: `git init` без `-b` берёт его у хоста
+            # (`.claude/rules/deployment.md`, § GIT-ОКРУЖЕНИЕ) — сцена, назвавшая потом
+            # `base`, была бы зелена здесь и красна на другом раннере.
+            _sp.run(["git", "init", "-b", REF, tmp], capture_output=True, text=True,
+                    check=True)
+            git(tmp, "config", "user.email", "probe@local")
+            git(tmp, "config", "user.name", "probe")
+            tdir = os.path.join(tmp, "nimbalyst-local", "tracker")
+            os.makedirs(tdir)
+            # Четвёртая карточка существует ради того, чтобы `new` локальный и `new`
+            # на ref РАЗОШЛИСЬ числом: при совпавших числах проверка «строка несёт
+            # ОБА» проходит на одном из них, и отсутствие фразы об origin зачлось бы
+            # как её наличие (нашла батарея этой пробы).
+            names = {"inbox-visible-new": ("new", "видимая новая"),
+                     "inbox-hidden-new": ("new", "невидимая дереву новая"),
+                     "inbox-extra-on-ref": ("new", "вторая невидимая новая"),
+                     "inbox-closed-on-ref": ("done", "закрытая на ref")}
+            for cid, (st, ti) in names.items():
+                with open(os.path.join(tdir, f"{cid}.md"), "w", encoding="utf-8") as fh:
+                    fh.write(card(st, ti))
+            git(tmp, "add", "-A")
+            git(tmp, "commit", "-m", "ref")
+
+            # ── СЦЕНА РАВЕНСТВА: дерево = ref ──────────────────────────────
+            equal = _t.triage(_pathlib.Path(tdir), origin_ref=REF)
+            equal_line = _t.origin_line(equal)
+            if equal.get("origin_axis") != _t.ORIGIN_MEASURED:
+                return NOT_SATISFIED, (
+                    f"на сцене РАВЕНСТВА ось не измерена: {equal.get('origin_axis')!r} "
+                    f"({equal.get('origin_unmeasured')})")
+            if equal.get("origin_invisible_total") or equal.get("origin_phantom_new"):
+                return NOT_SATISFIED, (
+                    f"на сцене РАВЕНСТВА ось нашла расхождение: невидимых "
+                    f"{equal.get('origin_invisible_total')}, фантомных "
+                    f"{equal.get('origin_phantom_new')} — мерка объявит находкой что угодно")
+            if "ИЗМЕРЕН" not in equal_line or "РАВНА" not in equal_line:
+                return NOT_SATISFIED, (
+                    "на сцене РАВЕНСТВА фраза не говорит «измерено и равно» ЯВНО: "
+                    f"{equal_line!r} — измеренный ноль стал бы неотличим от тишины")
+
+            # ── СЦЕНА ПОДМНОЖЕСТВА: одна карточка ref исчезла, одна закрытая
+            #    в дереве снова `new` ────────────────────────────────────────
+            os.remove(os.path.join(tdir, "inbox-hidden-new.md"))
+            os.remove(os.path.join(tdir, "inbox-extra-on-ref.md"))
+            with open(os.path.join(tdir, "inbox-closed-on-ref.md"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(card("new", "закрытая на ref"))
+            sub = _t.triage(_pathlib.Path(tdir), origin_ref=REF)
+            sub_line = _t.origin_line(sub)
+            if sub.get("origin_axis") != _t.ORIGIN_MEASURED:
+                return NOT_SATISFIED, (
+                    f"на сцене ПОДМНОЖЕСТВА ось не измерена: {sub.get('origin_axis')!r}")
+            if not sub.get("origin_invisible_total"):
+                return NOT_SATISFIED, (
+                    "на сцене ПОДМНОЖЕСТВА невидимая дереву карточка ref не названа "
+                    "числом — локальное число читается как полное")
+            if not sub.get("origin_invisible_new"):
+                return NOT_SATISFIED, (
+                    "невидимые названы, а ОТКРЫТЫЕ из них нет: «потеряно 694» без «из них "
+                    "открытых» не отличает закрытый вопрос от потерянного")
+            if not sub.get("origin_phantom_new"):
+                return NOT_SATISFIED, (
+                    "на сцене ПОДМНОЖЕСТВА фантомная «new» (на ref закрыта) не названа — "
+                    "это вторая сторона ошибки, и она зовёт сессию делать сделанное")
+            if "inbox-closed-on-ref" not in (sub.get("origin_phantom_cards") or []):
+                return NOT_SATISFIED, (
+                    "фантом посчитан, но не НАЗВАН поимённо: число без имён нечем "
+                    f"проверить ({sub.get('origin_phantom_cards')!r})")
+            whole = _t.summary_line(sub)
+            # Фраза об origin обязана ДОЙТИ до строки сводки целиком, и это
+            # утверждение СТРУКТУРНОЕ: судить по числам значило бы зачесть
+            # отсутствующую фразу всякий раз, когда локальное число и число ref
+            # случайно совпали (так и вышло на первой же мутации батареи).
+            if sub_line not in whole:
+                return NOT_SATISFIED, (
+                    "фраза об origin до строки сводки НЕ ДОХОДИТ — читатель снова "
+                    f"увидит одно число ({whole!r})")
+            if sub["new_total"] == sub["origin_new_total"]:
+                return UNMEASURED, (
+                    f"сцена пробы выродилась: локальное `new` и `new` на ref равны "
+                    f"({sub['new_total']}) — на совпавших числах проверка «строка несёт "
+                    f"ОБА» отвечает о совпадении, а не о фразе")
+            if str(sub["new_total"]) not in whole or str(sub["origin_new_total"]) not in whole:
+                return NOT_SATISFIED, (
+                    "строка сводки несёт НЕ ОБА числа (локальное и на ref): читатель "
+                    f"снова увидит одно ({whole!r})")
+
+            # ── звено 4: фразы двух сцен РАЗНЫЕ ───────────────────────────
+            if sub_line == equal_line:
+                return NOT_SATISFIED, (
+                    "фраза оси одна и та же на сцене равенства и на сцене расхождения — "
+                    "контроля в обе стороны нет, фраза ни о чём")
+
+            # ── звено 5: третий исход — не репозиторий ⇒ `unmeasured`, не нули ─
+            outside = os.path.join(tempfile.gettempdir(), "_c1375_not_a_repo")
+            os.makedirs(outside, exist_ok=True)
+            with open(os.path.join(outside, "inbox-x.md"), "w", encoding="utf-8") as fh:
+                fh.write(card("new", "вне репозитория"))
+            un = _t.triage(_pathlib.Path(outside), origin_ref=REF)
+            un_line = _t.origin_line(un)
+            if un.get("origin_axis") != _t.ORIGIN_UNMEASURED:
+                return NOT_SATISFIED, (
+                    f"вне репозитория ось объявила {un.get('origin_axis')!r} вместо "
+                    f"{_t.ORIGIN_UNMEASURED!r} — fail-OPEN тише красного, поэтому опаснее")
+            if un.get("origin_invisible_total") is not None or un.get("origin_phantom_new") is not None:
+                return NOT_SATISFIED, (
+                    "вне репозитория ось выдала ЧИСЛА вместо `None`: ноль здесь сказал бы "
+                    "«дереву видно всё», то есть ответ ПРОТИВОПОЛОЖНЫЙ наблюдению")
+            if not un.get("origin_unmeasured") or "НЕ ИЗМЕРЕНА" not in un_line:
+                return NOT_SATISFIED, (
+                    f"третий исход без НАЗВАННОЙ причины в фразе: {un_line!r}")
+
+            # ── звено 6b: ось НЕ ЗАДАНА отличима от измеренного нуля ──────
+            quiet = _t.triage(_pathlib.Path(tdir))
+            if quiet.get("origin_axis") != _t.ORIGIN_NOT_ASKED:
+                return NOT_SATISFIED, (
+                    f"без ref ось объявила {quiet.get('origin_axis')!r} — «не спрашивали» "
+                    "слилось бы с «спросили, расхождений нет»")
+            if _t.origin_line(quiet) == equal_line:
+                return NOT_SATISFIED, (
+                    "фраза «ось не задана» совпала с фразой измеренного равенства — "
+                    "умолчание библиотеки читается как сверка")
+    except BaseException as exc:  # noqa: BLE001 — сцену не поставили ⇒ НЕ ИЗМЕРЕНО
+        return UNMEASURED, f"сцены пробы не поставлены: {exc!r}"
+
+    # ── живой замер по дереву ЗАПУЩЕННОГО кода ────────────────────────────
+    live_dir = os.path.join(root, "nimbalyst-local", "tracker")
+    try:
+        live = _t.triage(_pathlib.Path(live_dir), origin_ref=_t.ORIGIN_REF)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер оси не выполнен: {exc!r}"
+    if live.get("origin_axis") == _t.ORIGIN_UNMEASURED:
+        return SATISFIED, (
+            f"ось проведена и все шесть звеньев целы (сцены на настоящем репозитории, ref "
+            f"объявлен ВХОДОМ); живой замер в {live_dir} — ось НЕ ИЗМЕРЕНА с названной "
+            f"причиной ({live.get('origin_unmeasured')}), и это третий исход, а не нули")
+    return SATISFIED, (
+        f"ось проведена и все шесть звеньев целы: сцена ПОДМНОЖЕСТВА называет невидимых и "
+        f"фантомных числом и поимённо, сцена РАВЕНСТВА говорит «измерено и равно» ЯВНО, "
+        f"фразы сцен РАЗНЫЕ, вне репозитория — `unmeasured` с причиной и числами `None`, "
+        f"«ось не задана» отличима от измеренного нуля, плумбинга у разбора нет ни одного "
+        f"(AST). Живой замер {live.get('origin_ref')} "
+        f"{(live.get('origin_ref_sha') or '')[:9]}: показано `new` {live['new_total']}, на "
+        f"ref {live.get('origin_new_total')}, дереву НЕ ВИДНО "
+        f"{live.get('origin_invisible_total')} (открытых {live.get('origin_invisible_new')}), "
+        f"из показанных закрыты на ref {live.get('origin_phantom_new')}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "inbox_triage_names_what_origin_hides":
+        _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":
         _probe_one_predicate_class_population_is_measured,
     "budget_axis_reaches_a_live_reader":

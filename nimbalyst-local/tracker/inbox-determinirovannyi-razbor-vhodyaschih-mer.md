@@ -2,11 +2,15 @@
 trackerStatus:
   type: inbox
 title: "Детерминированный разбор входящих меряет ПРОД-дерево: 33 против 318 на origin, и печатает это числом без третьего исхода"
-status: new
+status: done
 source: nimbalyst
 created: 2026-10-28
 priority: high
 finding_adr: ADR-851
+acceptance_probe: inbox_triage_names_what_origin_hides
+status_trail:
+  - "2026-12-08T02:24:09.858829+00:00 new -> in-progress · queue.set_status · cycle-36676"
+  - "2026-12-08T02:34:59.766938+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1375 (ADR-1214)/evidence:ось origin проведена у spa_core/owner_queue/triage.py (схема inbox-triage/3): три исхода (measured/unmeasured/not_asked), дверь ОДНА — origin_view (своего git ни одного вызова, меряется AST), строка с · cycle-36676"
 ---
 
 ## Что случилось и почему это важно

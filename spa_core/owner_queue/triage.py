@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-SCHEMA = "inbox-triage/2"
+SCHEMA = "inbox-triage/3"
 
 #: Словарь рода записи — ОДИН на всю систему и живёт ЗДЕСЬ, у читателя оси.
 #: Писатели (`telegram/inbox_intake.py`, `studio_os/mission_intake.py`) берут свои меню
@@ -65,6 +65,27 @@ KIND_UNDECLARED = "UNKNOWN"
 #: Род объявлен значением ВНЕ словаря: тоже не род — но и не «не объявлен», поэтому у него
 #: свой счётчик. Писатель такое значение не пропускает; попасть оно может только правкой руками.
 KIND_INVALID = "INVALID"
+#: Ось «а что на origin» — ТРИ исхода, и каждый своё слово (инв. #17).
+#: ``NOT_ASKED`` отличим от обоих остальных НАМЕРЕННО: библиотечный ``triage()`` ось не
+#: задаёт по умолчанию (она стои́т git-вызовов и делает ответ зависимым от хоста), а шаг
+#: цикла задаёт её всегда. «Не спрашивали» и «спросили, расхождений нет» — разные
+#: утверждения, и слить их значило бы выдать тишину за измеренный ноль.
+ORIGIN_NOT_ASKED = "not_asked"
+ORIGIN_MEASURED = "measured"
+ORIGIN_UNMEASURED = "unmeasured"
+ORIGIN_VERDICTS = (ORIGIN_NOT_ASKED, ORIGIN_MEASURED, ORIGIN_UNMEASURED)
+
+#: Статусы, при которых карточка на origin УЖЕ закрыта. Список свой, а не «всё, что не
+#: new»: `in-progress`, `blocked` и `needs-owner` открыты, и считать их закрытыми значило
+#: бы прятать живую работу под видом фантома — ошибка в сторону «чисто».
+TERMINAL_STATUSES = frozenset({
+    "done", "owner-done", "owner-accepted", "ingested", "cancelled", "dropped",
+})
+
+#: С чем сверяется ось. Локальная копия ref; ``git fetch`` отсюда не зовётся никогда —
+#: это свойство двери `origin_view`, и второй копии плумбинга здесь НЕТ по построению.
+ORIGIN_REF = "origin/main"
+
 _PROBE_RE = re.compile(r"(?im)(?:^|[\s(])(?:проба|probe)\s*:\s*`?[A-Za-z0-9_]+")
 
 
@@ -132,7 +153,106 @@ def _tracker_provenance(tracker_dir: Path) -> tuple:
         return str(d), None, f"каталог не перечисляется: {exc}"
 
 
-def triage(tracker_dir: Path, *, now: Optional[datetime] = None) -> Dict:
+def origin_axis(tracker_dir: Path, rows: List[Dict], *, ref: str = ORIGIN_REF) -> Dict:
+    """Ось «а что об этих же карточках говорит `origin`». Три исхода, ни одного числа без них.
+
+    **Зачем.** `new N` этого отчёта — утверждение о ТОМ ДЕРЕВЕ, которое дали шагу, а
+    прод-копия `nimbalyst-local/tracker/` дрейфует от `origin` по построению: автосинк
+    возит `spa_core/`·`scripts/`·`tests/` и очередь не возит никто. ADR-914 сделал ДЕРЕВО
+    видимым (`tracker`, `cards_total`) — и этого мало: читатель видит, где мерено, и всё
+    равно не знает, НАСКОЛЬКО это мимо. Замер 08.12.2026 (цикл #1375, origin `279dd1b5f`):
+
+    | где мерено | inbox-карточек | `new` | род НЕ ОБЪЯВЛЕН |
+    |---|---|---|---|
+    | прод-дерево (его читает КАЖДЫЙ цикл) | 370 | **55** | **3** |
+    | `origin/main` (worktree на вершине) | 1055 | **442** | **390** |
+
+    **Число неверно в ОБЕ стороны сразу, и это главное.** Прежняя карточка (ADR-851)
+    назвала одну: занижение. Вторая половина опаснее, потому что ошибается в сторону
+    РАБОТЫ: из 55 строк, которые отчёт зовёт `new`, на `origin` **16** уже `done` —
+    сессия, взявшая такую, делает сделанное. Ровно это и случилось #1354→#1355.
+
+    **Дверь ОДНА и чужая** — `spa_core.owner_queue.origin_view`: `repo_root_of`,
+    `ref_sha`, `snapshot`, `read_cards`. Своего `git` здесь нет ни одного вызова, и
+    разбор карточки тоже не свой (`origin_view.read_cards` → `queue.load_card_text`):
+    вторая копия read-through и была бы тем же классом, что находка (карточка, п. 2).
+    Здесь живёт только АЛГЕБРА МНОЖЕСТВ над ответом двери, и живёт она здесь потому,
+    что оси нужен ЗНАМЕНАТЕЛЬ (`origin_new_total`), которого готовый `hidden_cards`
+    вернуть не может по построению: он отдаёт разность, а не население ref.
+
+    Сети ось не касается — `origin_view` не зовёт `fetch` никогда, поэтому ответ дан о
+    ТОЙ копии `origin`, что уже лежит локально, и её sha ПЕЧАТАЕТСЯ. Отстала локальная
+    копия ref — ответ дан О НЕЙ, и прочитать его как «сверено со свежайшим origin»
+    нельзя: sha назван.
+
+    Возвращает поля отчёта. Три исхода (инв. #17):
+
+    * сверка состоялась ⇒ ``origin_axis == ORIGIN_MEASURED`` и ВСЕ числа, включая нули —
+      ноль здесь ИЗМЕРЕН и отличим от «не спрашивали»;
+    * сверка не выполнилась (не git-репозиторий, ref не разрешается, карточка на ref не
+      разобралась) ⇒ ``ORIGIN_UNMEASURED`` и причина СЛОВАМИ, а числа ``None``. Нули
+      здесь совпали бы с «дерево видит всё», то есть с противоположным ответом;
+    * ось не задавали ⇒ ``ORIGIN_NOT_ASKED`` (зовущий не передал ref), и это тоже не нули.
+
+    Ось НИЧЕГО не правит: ни карточек, ни статусов, ни дерева (массовая правка трекера при
+    конкурентных писателях запрещена, а `checkout origin/main -- трекер` стёр бы карточки,
+    живущие только в рабочем дереве).
+    """
+    from spa_core.owner_queue import origin_view
+
+    def unmeasured(why: str) -> Dict:
+        return {"origin_axis": ORIGIN_UNMEASURED, "origin_ref": ref,
+                "origin_ref_sha": None, "origin_unmeasured": why,
+                "origin_cards_total": None, "origin_new_total": None,
+                "origin_invisible_total": None, "origin_invisible_new": None,
+                "origin_phantom_new": None, "origin_phantom_cards": None}
+
+    tdir = Path(tracker_dir)
+    if not tdir.is_dir():
+        return unmeasured(f"каталога очереди нет или это не каталог: {tdir}")
+    try:
+        root = origin_view.repo_root_of(tdir)
+        rel = tdir.resolve().relative_to(root.resolve()).as_posix()
+        sha = origin_view.ref_sha(root, ref)
+        blobs = origin_view.snapshot(root, ref, rel)
+        on_ref = origin_view.read_cards(
+            root, {cid: b for cid, b in blobs.items() if cid.startswith("inbox-")})
+    except origin_view.Unmeasured as exc:
+        return unmeasured(str(exc))
+    except ValueError as exc:
+        return unmeasured(f"каталог очереди вне своего репозитория: {exc}")
+    except OSError as exc:
+        return unmeasured(f"каталог очереди не читается: {exc}")
+
+    try:
+        in_tree = {q.stem for q in tdir.glob("*.md")}
+    except OSError as exc:
+        return unmeasured(f"каталог очереди не перечисляется: {exc}")
+    local_new = {r["card"][:-3] if str(r["card"]).endswith(".md") else str(r["card"])
+                 for r in rows}
+    hidden = [c for c in on_ref if c.card_id not in in_tree]
+    phantom = sorted(c.card_id for c in on_ref
+                     if c.card_id in local_new and c.status in TERMINAL_STATUSES)
+    return {"origin_axis": ORIGIN_MEASURED, "origin_ref": ref, "origin_ref_sha": sha,
+            "origin_unmeasured": None,
+            "origin_cards_total": len(on_ref),
+            "origin_new_total": sum(c.status == "new" for c in on_ref),
+            "origin_invisible_total": len(hidden),
+            "origin_invisible_new": sum(c.status == "new" for c in hidden),
+            "origin_phantom_new": len(phantom), "origin_phantom_cards": phantom}
+
+
+def triage(tracker_dir: Path, *, now: Optional[datetime] = None,
+           origin_ref: Optional[str] = None) -> Dict:
+    """Отчёт разбора. ``origin_ref`` — ось «а что на origin»; ``None`` = ось НЕ ЗАДАНА.
+
+    Умолчание «не задана» выбрано НАМЕРЕННО и названо вслух: ось стои́т git-вызовов и
+    делает ответ зависимым от того, лежит ли рядом репозиторий, а библиотечный
+    ``triage()`` зовут и на одноразовых каталогах, где сверять не с чем. Шаг цикла
+    (:func:`main`) задаёт ось ВСЕГДА и печатает свой выбор. «Ось не задавали» при этом
+    отличимо от «спросили, расхождений нет»: первое — ``ORIGIN_NOT_ASKED``, второе —
+    ``ORIGIN_MEASURED`` с нулями, и нули там ИЗМЕРЕНЫ.
+    """
     now = now or datetime.now(timezone.utc)
     rows: List[Dict] = []
     by_title = defaultdict(list)
@@ -171,7 +291,15 @@ def triage(tracker_dir: Path, *, now: Optional[datetime] = None) -> Dict:
             "kind_invalid": sum(r["kind"] == KIND_INVALID for r in rows),
             "kind_unknown": sum(r["kind"] == KIND_UNDECLARED for r in rows),
             "age_unmeasured": len(rows) - len(ages), "oldest_days": max(ages) if ages else None,
-            "dup_groups": dups, "rows": rows}
+            "dup_groups": dups, "rows": rows,
+            # Ось «а что на origin»: без неё `new_total` читается как утверждение о
+            # ПРОЕКТЕ, хотя оно про одно дерево — и мимо в ОБЕ стороны сразу (ADR-1214).
+            **(origin_axis(Path(tracker_dir), rows, ref=origin_ref) if origin_ref
+               else {"origin_axis": ORIGIN_NOT_ASKED, "origin_ref": None,
+                     "origin_ref_sha": None, "origin_unmeasured": None,
+                     "origin_cards_total": None, "origin_new_total": None,
+                     "origin_invisible_total": None, "origin_invisible_new": None,
+                     "origin_phantom_new": None, "origin_phantom_cards": None})}
 
 
 def summary_line(rep: Dict) -> str:
@@ -205,7 +333,51 @@ def summary_line(rep: Dict) -> str:
     return (f"РАЗБОР ВХОДЯЩИХ (детерминированный, до сессии): new {rep['new_total']}, готовы к исполнению "
             f"(объявлена проверка) {rep['ready']}, без приоритета {rep['no_priority']}, {kind}"
             f", групп-кандидатов в дубли {len(rep['dup_groups'])}; {tracker_line(rep)}"
+            f" {origin_line(rep)}"
             f" отчёт data/inbox_triage.json. ")
+
+
+def origin_line(rep: Dict) -> str:
+    """ОДНА фраза про ось origin. ЧЕТЫРЕ исхода, и ни одного числа без своего исхода.
+
+    Фраза несёт ОБА числа (карточка, п. 3): локальное `new` уже напечатано строкой выше,
+    поэтому здесь печатается то, чего локальному числу НЕ ВИДНО — сколько открытых
+    карточек ref отсутствует в дереве и сколько «новых» строк на ref уже закрыты. Одно
+    число без второго и есть тот дефект, ради которого ось написана: читатель снова
+    увидел бы одну величину и принял её за полную.
+
+    Отчёт без поля оси (старая схема `inbox-triage/2`, обрезанный артефакт) — это «ось НЕ
+    СПРАШИВАЛИ», а не нули: подставить здесь ноль значило бы сказать «дерево видит всё»,
+    то есть ответ, ПРОТИВОПОЛОЖНЫЙ наблюдению (тот же урок, что у `tracker_line`).
+    """
+    verdict = rep.get("origin_axis")
+    if verdict is None:
+        return "ось origin НЕ СПРАШИВАЛИ (отчёт старой схемы);"
+    if verdict == ORIGIN_NOT_ASKED:
+        return "ось origin НЕ ЗАДАНА (ref не передан) — число выше только об этом дереве;"
+    if verdict == ORIGIN_UNMEASURED:
+        why = rep.get("origin_unmeasured") or "причина не названа"
+        return f"ось origin НЕ ИЗМЕРЕНА ({why}) — это не «расхождений нет»;"
+    if verdict != ORIGIN_MEASURED:
+        return f"ось origin: исход {verdict!r} вне словаря {list(ORIGIN_VERDICTS)};"
+    inv_new = rep.get("origin_invisible_new")
+    inv_all = rep.get("origin_invisible_total")
+    phantom = rep.get("origin_phantom_new")
+    on_ref = rep.get("origin_new_total")
+    if inv_new is None or inv_all is None or phantom is None or on_ref is None:
+        # Исход говорит «измерено», а числа нет ни одного — это не ноль, а СПОР отчёта
+        # с самим собой, и называть его надо вслух (инв. #17).
+        return ("ось origin объявлена ИЗМЕРЕННОЙ, а числа отчёт не несёт — "
+                "это СПОР отчёта с собой, не ноль;")
+    sha = (rep.get("origin_ref_sha") or "")[:9] or "sha НЕ НАЗВАН"
+    ref = rep.get("origin_ref") or "ref НЕ НАЗВАН"
+    if not inv_all and not phantom:
+        return (f"ось origin ИЗМЕРЕНА и РАВНА ({ref} {sha}): невидимых дереву 0, "
+                f"фантомных «new» 0, на ref `new` {on_ref} — ноль здесь ИЗМЕРЕН;")
+    return (f"ось origin ИЗМЕРЕНА ({ref} {sha}) и число выше мимо в ОБЕ стороны: "
+            f"на ref `new` {on_ref}, дереву НЕ ВИДНО {inv_all} карточ(ка/ки/ек) ref "
+            f"(из них открытых {inv_new}), а из показанных «new» на ref уже закрыты "
+            f"{phantom};")
 
 
 def tracker_line(rep: Dict) -> str:
@@ -232,10 +404,18 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Разбор входящих: отчёт без правки карточек")
     ap.add_argument("--tracker-dir", required=True)
     ap.add_argument("--out", required=True)
+    # Ось origin — ВХОД шага, а не окружение, и её ОТКЛЮЧЕНИЕ печатается: шаг цикла
+    # спрашивает её всегда, а дерево без репозитория (песочница, чистая установка)
+    # получает честное «НЕ ИЗМЕРЕНО» с причиной, а не нули.
+    ap.add_argument("--ref", default=ORIGIN_REF,
+                    help=f"с чем сверять ось origin (умолчание {ORIGIN_REF}); "
+                         f"локальная копия ref, git fetch не зовётся")
+    ap.add_argument("--no-origin", action="store_true",
+                    help="не спрашивать ось origin вовсе (исход `not_asked`, не нули)")
     a = ap.parse_args(argv)
     from spa_core.utils.atomic import atomic_save
     try:
-        rep = triage(Path(a.tracker_dir))
+        rep = triage(Path(a.tracker_dir), origin_ref=None if a.no_origin else a.ref)
         atomic_save(rep, a.out)
     except Exception as exc:  # noqa: BLE001 — отчёт не смеет уронить цикл; говорит вслух
         print(f"РАЗБОР ВХОДЯЩИХ НЕ ИЗМЕРЕН ({type(exc).__name__}: {exc}). ", end="")
