@@ -34116,6 +34116,202 @@ def _probe_step_0a_names_the_direction_of_difference(arg: str | None) -> tuple[s
         f"«{kind_unmeasured}» ({why_unmeasured[:60]}…); ключ `direction` есть у находки")
 
 
+def _probe_unnamed_unit_coverage_is_an_input(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """ADR-1219: ОХВАТ прибора ADR-1217 стал ВХОДОМ, и корень БЕЗ питоновых
+    файлов отличим от корня, ОСМОТРЕННОГО целиком.
+
+    Прибор ADR-1217 измерил население класса «величина БЕЗ единицы в ИМЕНИ» по
+    охвату ``("scripts", "spa_core")`` и сам назвал вслух, что население ЗА
+    границами охвата не измерено. Но охват был КОНСТАНТОЙ, а ``main()``
+    передавал её в ``verdict()`` жёстко — то есть **вопрос «а что за охватом»
+    нельзя было даже ЗАДАТЬ, не правя прибор**, и его молчание читалось как
+    «там ничего нет».
+
+    Второй дефект того же места и тот же инвариант #17: корень, который
+    СУЩЕСТВУЕТ и не несёт ни одного ``*.py``, давал РОВНО тот же ноль, что
+    корень, осмотренный целиком. Замер 09.12: ``landing/`` — 0 файлов,
+    ``scripts/tests/`` — 42, ``studio_shell/`` — 14, и все три печатались
+    одинаково.
+
+    **Мерка — ИСХОД, и у неё СЕМЬ звеньев:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у прибора есть двери и ``no_python_files`` объявлен словарём природ | род третьего исхода назвать нечем |
+    | вход ``--surface-root`` ДОХОДИТ до ``verdict`` ЗНАЧЕНИЕМ | флаг есть, охват прежний — «дверь зовут» есть ПОЛОВИНА вопроса |
+    | умолчание ПЕЧАТАЕТСЯ как умолчание, названный охват — как названный | читатель не узнает, о чьём охвате ему ответили |
+    | корень с файлами и НУЛЁМ находок ⇒ ``satisfied``-ноль, код 0 | измеренный ноль слился бы с «мерить было нечем» |
+    | корень БЕЗ ``*.py`` ⇒ ``no_python_files``, код 2 | тот же ноль выдавался бы за замер (инв. #17) |
+    | у КАЖДОГО корня печатается число ОСМОТРЕННЫХ файлов | «находок нет» нечем отличить от «файлов нет» |
+    | калибровка держится и под НАЗВАННЫМ охватом | форма, теряющая известного члена, класс ПОДМЕНЯЕТ (урок G1172 п. 5) |
+
+    **Звенья 4 и 5 — несущие, и они различаются РОВНО ОДНИМ входом:** у двух
+    сцен один и тот же ноль находок, и отличаются они только тем, есть ли в
+    корне питоновый файл. Сцены проба строит СВОИМИ байтами: спросить
+    калибровку самого прибора значило бы сверить прибор с собой (класс ADR-913).
+
+    Исходы различимы (инв. #17): прибор не ввозится / нет двери ⇒
+    ``unmeasured``; сцена не разобралась ⇒ ``unmeasured``; звено порвано ⇒
+    ``not_satisfied``; иначе ⇒ ``satisfied`` с ЧИСЛАМИ живого замера.
+
+    **Чего мерка НЕ говорит.** ВЕРНО ли само население класса · население за
+    ОДНИМ хопом и ГЛУБЖЕ строки-литерала (оно по-прежнему НЕ ИЗМЕРЕНО) · и она
+    НЕ требует, чтобы предмет за границами охвата был ПУСТ: требовать этого
+    значило бы требовать починки чужого кода ради зелёной пробы (урок ADR-1073).
+    """
+    if arg:
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
+                            "назван целиком")
+    import importlib.util
+    import os
+    import shutil
+    import tempfile
+    root = repo_root or REPO_ROOT
+    census_rel = os.path.join("scripts", "unnamed_unit_quantity_census.py")
+    census_path = os.path.join(root, census_rel)
+    door_rel = os.path.join("scripts", "one_predicate_axis_census.py")
+    door_path = os.path.join(root, door_rel)
+    spec = importlib.util.spec_from_file_location("_uuq_coverage_probe", census_path)
+    if spec is None or spec.loader is None:
+        return UNMEASURED, f"прибор ADR-1217 не ввезти из {census_path}"
+    try:
+        _uuq = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_uuq)
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить != «исполнено»
+        return UNMEASURED, f"прибор ADR-1217 не ввозится: {exc!r}"
+    if not os.path.isfile(door_path):
+        return UNMEASURED, (f"двери разбора ADR-1213 нет в дереве ({door_rel}) — "
+                            "сцену строить нечем")
+
+    # ── звено 1: двери и СЛОВАРЬ ПРИРОД у ПРОИЗВОДИТЕЛЯ ────────────────────
+    for door in ("verdict", "main", "python_files", "scanned_per_root",
+                 "report_lines", "calibrate", "load_door"):
+        if not callable(getattr(_uuq, door, None)):
+            return UNMEASURED, (f"у прибора нет двери {door!r} — охват как вход "
+                                "мерить нечем, кроме своей копии")
+    natures = tuple(getattr(_uuq, "UNMEASURED_NATURES", ()) or ())
+    if "no_python_files" not in natures:
+        return NOT_SATISFIED, ("род третьего исхода `no_python_files` не объявлен "
+                               f"словарём природ прибора (есть: {natures!r}) — "
+                               "«корень есть, питона в нём нет» назвать нечем")
+    declared_default = tuple(getattr(_uuq, "SURFACE_ROOTS", ()) or ())
+    if not declared_default:
+        return UNMEASURED, "прибор не объявляет умолчания охвата"
+
+    scene = tempfile.mkdtemp(prefix="uuq_coverage_probe_")
+    try:
+        os.makedirs(os.path.join(scene, "scripts"), exist_ok=True)
+        shutil.copyfile(door_path, os.path.join(scene, door_rel))
+        # сцена A: корень С файлом, несущим известного члена класса
+        os.makedirs(os.path.join(scene, "alpha"), exist_ok=True)
+        with open(os.path.join(scene, "alpha", "mod.py"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("LIMIT_S = 0.01\n"
+                     "\n"
+                     "def control(*, work_s: float, limit_s: float = LIMIT_S):\n"
+                     "    t0 = clock()\n"
+                     "    got = lock.acquire(True, limit_s)\n"
+                     "    seconds = clock() - t0\n"
+                     "    return {'work_s': work_s, 'limit_s': limit_s,\n"
+                     "            'got': bool(got), 'seconds': round(seconds, 6)}\n")
+        # сцена B: корень С файлом и БЕЗ находок — ИЗМЕРЕННЫЙ ноль
+        os.makedirs(os.path.join(scene, "scanned_zero"), exist_ok=True)
+        with open(os.path.join(scene, "scanned_zero", "plain.py"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("def plain(name: str) -> str:\n    return name.strip()\n")
+        # сцена C: корень БЕЗ питоновых файлов — МЕРИТЬ БЫЛО НЕЧЕМ
+        os.makedirs(os.path.join(scene, "empty_root"), exist_ok=True)
+        with open(os.path.join(scene, "empty_root", "notes.txt"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("ни одного питоновского файла\n")
+
+        try:
+            code_a, lines_a, doc_a = _uuq.verdict(scene, ("alpha",))
+            code_b, lines_b, doc_b = _uuq.verdict(scene, ("scanned_zero",))
+            code_c, lines_c, doc_c = _uuq.verdict(scene, ("empty_root",))
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, f"сцена не разобралась прибором: {exc!r}"
+
+        # ── звено 7: калибровка держится под НАЗВАННЫМ охватом ─────────────
+        for name, doc in (("alpha", doc_a), ("scanned_zero", doc_b)):
+            if not (doc.get("calibration") or {}).get("ok"):
+                return NOT_SATISFIED, (f"под названным охватом {name!r} калибровка "
+                                       "ПОТЕРЯНА — форма, теряющая известного "
+                                       "члена, класс подменяет, а не сужает")
+
+        # ── звено 2: вход ДОХОДИТ до verdict ЗНАЧЕНИЕМ, а не наличием ──────
+        if list(doc_a.get("surface_roots") or []) != ["alpha"]:
+            return NOT_SATISFIED, ("названный охват не доехал до `verdict`: в "
+                                   f"документе {doc_a.get('surface_roots')!r} "
+                                   "вместо ['alpha']")
+        if not doc_a.get("subject"):
+            return NOT_SATISFIED, ("под НАЗВАННЫМ охватом `alpha` известный член "
+                                   "класса НЕ НАЙДЕН — охват назван, а мерит "
+                                   "прибор не его")
+
+        # ── звено 4 против звена 5: ОДИН ноль находок, РАЗНЫЕ исходы ───────
+        if doc_b.get("subject") or doc_c.get("subject"):
+            return UNMEASURED, ("сцены B/C перестали быть пустыми по находкам — "
+                                "различать исходы на них больше нечем")
+        nat_b = {str(row.get("nature")) for row in (doc_b.get("unmeasured") or [])}
+        nat_c = {str(row.get("nature")) for row in (doc_c.get("unmeasured") or [])}
+        if nat_b:
+            return NOT_SATISFIED, ("корень С файлами и нулём находок объявлен "
+                                   f"НЕИЗМЕРЕННЫМ ({nat_b!r}) — измеренный ноль "
+                                   "выдан за «мерить нечем»")
+        if "no_python_files" not in nat_c:
+            return NOT_SATISFIED, ("корень БЕЗ питоновых файлов НЕ получил третьего "
+                                   f"исхода (природы: {nat_c!r}) — его ноль "
+                                   "неотличим от замера (инв. #17)")
+        if code_b == code_c:
+            return NOT_SATISFIED, (f"исходы НЕ РАЗЛИЧИМЫ кодом: осмотренный ноль и "
+                                   f"«мерить нечем» дали один код {code_b} — ровно "
+                                   "та подмена, против которой написан инв. #17")
+
+        # ── звено 6: число ОСМОТРЕННЫХ файлов у КАЖДОГО корня ─────────────
+        scanned_b = (doc_b.get("scanned_per_root") or {}).get("scanned_zero")
+        scanned_c = (doc_c.get("scanned_per_root") or {}).get("empty_root")
+        if scanned_b != 1 or scanned_c != 0:
+            return NOT_SATISFIED, ("число ОСМОТРЕННЫХ файлов не печатается по "
+                                   f"корню: scanned_zero={scanned_b!r}, "
+                                   f"empty_root={scanned_c!r} (ждали 1 и 0)")
+
+        # ── звено 3: умолчание и названный охват печатаются РАЗНО ─────────
+        try:
+            _, lines_default, doc_default = _uuq.verdict(scene, declared_default)
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, f"сцена умолчания не разобралась: {exc!r}"
+        said_default = any("УМОЛЧАНИЕ" in line for line in lines_default)
+        said_named = any("НАЗВАН входом" in line for line in lines_a)
+        if not said_default or not said_named:
+            return NOT_SATISFIED, ("выбор охвата НЕ ПЕЧАТАЕТСЯ раздельно: "
+                                   f"умолчание={said_default}, "
+                                   f"названный={said_named} — читатель не узнает, "
+                                   "о чьём охвате ему ответили")
+        if any("УМОЛЧАНИЕ" in line for line in lines_a):
+            return NOT_SATISFIED, ("названный охват напечатан как УМОЛЧАНИЕ — "
+                                   "выбор назван неверно")
+    finally:
+        shutil.rmtree(scene, ignore_errors=True)
+
+    # ── живой замер по объявленному умолчанию дерева ───────────────────────
+    try:
+        code_live, _, doc_live = _uuq.verdict(root, declared_default)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живой замер дерева не снялся: {exc!r}"
+    low = len(doc_live.get("subject") or [])
+    high = low + len(doc_live.get("band") or [])
+    return SATISFIED, (
+        "охват прибора ADR-1217 — ВХОД `--surface-root` (умолчание ПЕЧАТАЕТСЯ), "
+        "и корень БЕЗ питоновых файлов отличим от осмотренного целиком: один и "
+        f"тот же ноль находок дал коды {code_b} и {code_c} с родом "
+        f"`no_python_files`; осмотренные файлы печатаются по каждому корню. "
+        f"Живой замер по умолчанию ({' · '.join(declared_default)}): вилка "
+        f"{low}…{high} при {doc_live.get('scanned_total')} осмотренных файлах, "
+        f"код {code_live}; калибровка держится и под названным охватом")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "step_0a_names_the_direction_of_difference":
         _probe_step_0a_names_the_direction_of_difference,
@@ -34125,6 +34321,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_one_predicate_class_population_is_measured,
     "unnamed_unit_class_population_is_measured":
         _probe_unnamed_unit_class_population_is_measured,
+    "unnamed_unit_coverage_is_an_input":
+        _probe_unnamed_unit_coverage_is_an_input,
     "verdict_reachability_axis_population_is_measured":
         _probe_verdict_reachability_axis_population_is_measured,
     "budget_axis_reaches_a_live_reader":

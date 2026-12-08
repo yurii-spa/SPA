@@ -69,9 +69,17 @@ limit_s`` — пару с единицей в имени ADR-1213 видит с�
 ----------------------
 
 * ВЕРНО ли сравнение и осмысленна ли пара — он спрашивает, НАЗЫВАЕМА ли она;
-* население за ГРАНИЦАМИ охвата (``tests/``, ``scripts/tests/``,
-  ``studio_shell/``, ``landing/``) — охват ОБЪЯВЛЕН и ПЕЧАТАЕТСЯ, и нулём его
-  граница не считается;
+* **население за границами охвата СПРАШИВАЕТСЯ входом** ``--surface-root``
+  (ADR-1219): охват перестал быть константой, умолчание ПЕЧАТАЕТСЯ, и у
+  КАЖДОГО корня печатается число ОСМОТРЕННЫХ файлов. Замер 09.12 по
+  ``tests`` · ``spa_core/tests`` · ``scripts/tests`` · ``studio_shell`` ·
+  ``landing``: предмет **0** при **3231** осмотренном файле, вилка **0…6**,
+  щедрость границы 3 из 6, и ``landing`` — ТРЕТИЙ ИСХОД (``no_python_files``:
+  корень есть, ``*.py`` в нём нет, и ноль находок там не замер). Прежняя
+  редакция печатала у ``landing`` (0 файлов), ``scripts/tests`` (42) и
+  ``studio_shell`` (14) ОДИН И ТОТ ЖЕ ноль;
+* население за ОДНИМ хопом и ГЛУБЖЕ строки-литерала — по-прежнему НЕ ИЗМЕРЕНО,
+  и нулём это не считается;
 * население за помощником ГЛУБЖЕ строки-литерала: дверь ADR-1213 читает
   словарь-литерал, и величина, собранная по частям, вне поверхности;
 * ДОЕЗЖАЕТ ли величина до вердикта — это ось 2 ADR-1216, и спрашивать её
@@ -125,8 +133,8 @@ _N_SPELLING, _N_NONE, _N_SCENE = NATURES
 
 #: Природы третьего исхода — у ПРОИЗВОДИТЕЛЯ, не у читателя.
 UNMEASURED_NATURES: Tuple[str, ...] = ("not_read", "not_parsed",
-                                       "no_surface_root", "door_absent",
-                                       "calibration_lost")
+                                       "no_surface_root", "no_python_files",
+                                       "door_absent", "calibration_lost")
 
 VERDICTS: Tuple[str, ...] = ("UNNAMED_UNIT_FOUND", "UNNAMED_UNIT_NONE",
                              "UNNAMED_UNIT_UNMEASURED")
@@ -319,6 +327,23 @@ def python_files(root: str, surface_roots: Tuple[str, ...]) -> Iterator[str]:
                     yield os.path.join(dirpath, name)
 
 
+def scanned_per_root(root: str, surface_roots: Tuple[str, ...]
+                     ) -> Dict[str, int]:
+    """Сколько файлов ОСМОТРЕНО у каждого корня охвата.
+
+    Без этого числа «находок нет» у корня, который СУЩЕСТВУЕТ и не несёт ни
+    одного ``*.py``, читается РОВНО как у корня, осмотренного целиком, —
+    «измерено и равно нулю» становится неотличимо от «мерить было нечего»
+    (инв. #17). Замер 09.12: ``landing/`` даёт 0 файлов при 42 у
+    ``scripts/tests/`` и 14 у ``studio_shell/``, и прежняя редакция прибора
+    печатала у всех трёх ОДИН И ТОТ ЖЕ ноль.
+    """
+    out: Dict[str, int] = {}
+    for rel in surface_roots:
+        out[rel] = sum(1 for _ in python_files(root, (rel,)))
+    return out
+
+
 # ── калибровка ──────────────────────────────────────────────────────────────
 
 def calibrate(door) -> Dict[str, object]:
@@ -381,6 +406,16 @@ def verdict(root: str, surface_roots: Tuple[str, ...]
         {"nature": "no_surface_root", "reason": f"корня охвата нет: {rel}"}
         for rel in roots_missing]
 
+    # Сколько файлов ОСМОТРЕНО у каждого корня. Корень, который СУЩЕСТВУЕТ и не
+    # несёт ни одного `*.py`, — третий исход, а НЕ измеренный ноль (инв. #17).
+    scanned = scanned_per_root(root, tuple(
+        rel for rel in surface_roots if rel not in roots_missing))
+    unmeasured.extend(
+        {"nature": "no_python_files", "file": rel,
+         "reason": (f"корень охвата {rel!r} существует и не несёт ни одного "
+                    "*.py — мерить было НЕЧЕМ, и ноль находок здесь не замер")}
+        for rel in surface_roots if scanned.get(rel) == 0)
+
     for path in python_files(root, surface_roots):
         rel = os.path.relpath(path, root)
         try:
@@ -407,6 +442,8 @@ def verdict(root: str, surface_roots: Tuple[str, ...]
 
     doc = {"verdict": _V_FOUND if subject else _V_NONE,
            "tree": root, "surface_roots": list(surface_roots),
+           "scanned_per_root": scanned,
+           "scanned_total": sum(scanned.values()),
            "calibration": cal, "subject": subject, "band": band,
            "scene": scene, "surface": surface, "unmeasured": unmeasured,
            "fork": [len(subject), len(subject) + len(band)]}
@@ -433,9 +470,18 @@ def report_lines(doc: Dict[str, object]) -> List[str]:
     else:
         lines.append(f"   ❌ КАЛИБРОВКА ПОТЕРЯНА: {cal.get('reason')}")
 
-    lines.append("охват ОБЪЯВЛЕН и НАПЕЧАТАН: "
-                 + " · ".join(doc.get("surface_roots") or [])
-                 + f" (дерево {doc.get('tree')}; тесты вне охвата намеренно)")
+    scanned = doc.get("scanned_per_root") or {}
+    chosen = doc.get("surface_roots") or []
+    shown = " · ".join(f"{rel} ({scanned[rel]} файл.)" if rel in scanned else rel
+                       for rel in chosen)
+    default = tuple(chosen) == SURFACE_ROOTS
+    lines.append("охват ОБЪЯВЛЕН и НАПЕЧАТАН: " + shown
+                 + f" (дерево {doc.get('tree')}; "
+                 + ("УМОЛЧАНИЕ" if default else "НАЗВАН входом --surface-root")
+                 + ")")
+    lines.append(f"ОСМОТРЕНО файлов ВСЕГО: {doc.get('scanned_total', 0)} — без "
+                 "этого числа «находок нет» у корня без питоновых файлов "
+                 "читается как замер (инв. #17)")
     lines.append(f"поверхность (модулей, несущих величину без единицы рядом с "
                  f"ОБЪЯВЛЕННЫМ порогом): {len(doc.get('surface') or [])}")
     lines.append(f"ПРЕДМЕТ (единица в имени ЕСТЬ, написания нет в словаре "
@@ -475,10 +521,14 @@ def report_lines(doc: Dict[str, object]) -> List[str]:
     else:
         lines.append("НЕ ИЗМЕРЕНО: 0 — это ИЗМЕРЕННЫЙ ноль по объявленному охвату")
     lines.append("НЕ ДОКЛАДЫВАЕТ: ОСМЫСЛЕННОСТЬ пары (прибор спрашивает, НАЗЫВАЕМА "
-                 "ли она) · население за границами охвата (tests/, scripts/tests/, "
-                 "studio_shell/, landing/) · величину, собранную за помощником "
-                 "ГЛУБЖЕ строки-литерала · доезжает ли величина до вердикта (это "
-                 "ось 2 ADR-1216, и второе место для одного вопроса расходится молча)")
+                 "ли она) · величину, собранную за помощником ГЛУБЖЕ "
+                 "строки-литерала · население за ОДНИМ хопом · доезжает ли "
+                 "величина до вердикта (это ось 2 ADR-1216, и второе место для "
+                 "одного вопроса расходится молча). Охват БОЛЬШЕ не граница "
+                 "молчания: он ВХОД `--surface-root` (ADR-1219), и замер 09.12 по "
+                 "`tests` · `spa_core/tests` · `scripts/tests` · `studio_shell` · "
+                 "`landing` дал предмет 0 при 3231 осмотренном файле, вилку 0…6 и "
+                 "`landing` третьим исходом")
     lines.append("ADVISORY: прибор только ЧИТАЕТ — ни risk-логика, ни стоп-кран, ни "
                  "аллокатор, ни живой трек, ни landing/, ни карточки им не трогаются")
     return lines
@@ -489,12 +539,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--repo-root", default=str(_REPO),
                         help="дерево замера (умолчание ПЕЧАТАЕТСЯ)")
     parser.add_argument("--json", action="store_true", help="документ замера")
+    parser.add_argument("--surface-root", action="append", metavar="REL",
+                        help="корень охвата (можно несколько); умолчание — "
+                             + " ".join(SURFACE_ROOTS) + ", и оно ПЕЧАТАЕТСЯ")
     args = parser.parse_args(argv)
     root = os.path.abspath(args.repo_root)
     if not os.path.isdir(root):
         print(f"НЕ ИЗМЕРЕНО: дерева нет: {root}", file=sys.stderr)
         return EXIT_UNMEASURED
-    code, lines, doc = verdict(root, SURFACE_ROOTS)
+    roots = tuple(args.surface_root) if args.surface_root else SURFACE_ROOTS
+    code, lines, doc = verdict(root, roots)
     if args.json:
         print(json.dumps(doc, ensure_ascii=False, indent=2, default=str))
     else:

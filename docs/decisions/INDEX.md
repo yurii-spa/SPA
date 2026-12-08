@@ -347,6 +347,7 @@
 | ADR-1216 | ADR-1216 — Сравнение ЕСТЬ, а до вердикта не доезжает: вторая граница прибора ADR-1213 ИЗМЕРЕНА | Accepted | [ADR-1216](ADR-1216-a-comparison-that-never-reaches-the-verdict.md) |
 | ADR-1217 | ADR-1217 — Население класса «величина БЕЗ единицы в ИМЕНИ мерке ADR-1213 невидима» ИЗМЕРЕНО: вилка 1…35, и единица класса — ПАРА, а не файл | Accepted | [ADR-1217](ADR-1217-unnamed-unit-quantity-class-population.md) |
 | ADR-1218 | ADR-1218 — У расхождения с базой есть НАПРАВЛЕНИЕ, и шаг 0a его не спрашивал: 12 находок из 12 — отставшие деревья | Accepted | [ADR-1218](ADR-1218-the-direction-of-a-difference-is-the-axis-step-0a-never-asked.md) |
+| ADR-1219 | ADR-1219 — Охват прибора — ВХОД, а корень БЕЗ питоновых файлов — третий исход: население класса ADR-1217 за границами охвата — вилка 0…6 при 3231 осмотренном файле | Accepted | [ADR-1219](ADR-1219-coverage-is-an-input-and-an-empty-root-is-a-third-outcome.md) |
 
 ## Соглашения
 

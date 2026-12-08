@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-08T20:36:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-08T23:40:10Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (3d70150e8) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (48900cc6f) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1785** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1787** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -54,9 +54,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1785 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1765 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1787 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1767 · НЕ ИЗМЕРЕНО 0.
 
-- **66.7% хроники** · 122192 симв. · записей 8  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **66.7% хроники** · 122235 симв. · записей 8  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -472,7 +472,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1069)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1071)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -675,6 +675,7 @@
 - Измерить население класса «величина без единицы в имени невидима переписи ADR-1213»  ·  `inbox-izmerit-naselenie-klassa-velichina-bez-e.md` · 2026-12-08
 - Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
 - Измерить население класса «ярлык спорит с поведением» ЗА канонической дверью (вне data/, не-JSON, глубже оси C)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sporit-s.md` · 2026-12-06
+- Измерить население класса ADR-1217 ЗА ГРАНИЦАМИ объявленного охвата  ·  `inbox-izmerit-naselenie-klassa-za-granitsami-oh.md` · 2026-12-09
 - Карта «чей это тест» ВЫДУМЫВАЕТСЯ, если в том же дереве идёт второй прогон: атрибуция по совпадению во времени, без единой проверки, что писал именно этот тест  ·  `inbox-karta-chei-eto-test-vydumyvaetsya-pri-parallelnom-progone.md` · 2026-08-23
 - Карточка про сторожа ИИ лежит у владельца в СТАРОЙ бескнопочной редакции — переотправить после окна анти-шторма  ·  `inbox-kartochka-pro-storozha-ii-lezhit-u-vlade.md` · 2026-09-07
 - Карточка, созданная посреди цикла, не доезжает: create пишет в ХОСТ-дерево, а пуш идёт из worktree  ·  `inbox-kartochka-sozdannaya-posredi-tsikla-ne-d.md` · 2026-08-06
@@ -1485,6 +1486,7 @@
 - Ступень переписи зовётся, артефакт не рождается, и бегун об этом молчит (unobserved_leg_remedy_class)  ·  `inbox-stupen-perepisi-zovetsya-artefakt-ne-roz.md` · 2026-09-14
 - Сверка формата манифеста красна на чистом origin/main: диск 2 пробела, канонический сериализатор 1  ·  `inbox-sverka-formata-manifesta-krasna-na-chist.md` · 2026-10-10
 - Сверка ответа владельца берёт в популяцию МЁРТВЫЕ worktree — отказ навсегда и не сказано, что расходятся живое и труп  ·  `inbox-sverka-otveta-vladeltsa-schitaet-mertvye-derevya.md` · 2026-09-01
+- Свести 68 заглушек-заказов карточки приказа в таблицу — храповик веса КРАСЕН на origin/main  ·  `inbox-svesti-68-zaglushek-zakazov-kartochki-pri.md` · 2026-12-09
 - Сводка §49 спрашивает поверхность владельца у дерева, которое её не несёт  ·  `inbox-svodka-49-sprashivaet-poverhnost-vladelt.md` · 2026-12-05
 - Сводка §50 CIO судит ПРОД-дерево, у которого docs/ не бывает — четыре критерия переворачиваются  ·  `inbox-svodka-50-cio-sudit-prod-derevo-u-kotoro.md` · 2026-11-30
 - Свой signal.py затеняет стандартный: у 30 приборов каталога monitoring недостижим путь отказа по сроку  ·  `inbox-svoi-signal-py-zatenyaet-standartnyi-u-3.md` · 2026-09-19
