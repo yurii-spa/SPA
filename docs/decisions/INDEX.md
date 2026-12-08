@@ -344,6 +344,7 @@
 | ADR-1213 | ADR-1213 — «Мерка с ОДНИМ предикатом там, где их ДВА»: население класса ИЗМЕРЕНО, вилка НАЗВАНА, прибор получил ЖИВОГО читателя | Accepted | [ADR-1213](ADR-1213-one-predicate-where-there-are-two-population-measured.md) |
 | ADR-1212 | ADR-1212 — «Бюджет пробит» и «исход соврал» — ДВА вопроса; второй гейтил первый, и последняя сирота храповика молчала о найденном | Accepted | [ADR-1212](ADR-1212-a-blown-budget-is-not-an-unmeasured-countdown.md) |
 | ADR-1215 | ADR-1215 — «Стена уложилась» ≠ «ОС выдержала свой срок»: третья ось прибора ADR-1017, и ЭКВИВАЛЕНТНОСТЬ второй пары ИЗМЕРЕНА, а не заявлена | Accepted | [ADR-1215](ADR-1215-the-os-deadline-axis-and-a-measured-equivalence.md) |
+| ADR-1216 | ADR-1216 — Сравнение ЕСТЬ, а до вердикта не доезжает: вторая граница прибора ADR-1213 ИЗМЕРЕНА | Accepted | [ADR-1216](ADR-1216-a-comparison-that-never-reaches-the-verdict.md) |
 
 ## Соглашения
 

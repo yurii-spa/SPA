@@ -127,7 +127,13 @@ _CONTAINERS = (ast.Dict, ast.List, ast.Set, ast.Tuple, ast.DictComp,
 #: Природы третьего исхода. Род живёт У ПРОИЗВОДИТЕЛЯ и читателем ВВОЗИТСЯ по
 #: имени атрибута: род, сверенный сам с собой, есть тавтология (урок ADR-1174).
 UNMEASURED_NATURES: Tuple[str, ...] = ("not_read", "not_parsed", "no_surface_root",
-                                       "calibration_lost")
+                                       "calibration_lost", "reach_not_resolved")
+
+#: Роды ДОСТИЖИМОСТИ вердикта результатом сравнения (вторая ось, ADR-1216).
+#: Словарь объявлен ЗДЕСЬ и ввозится читателями по имени: род, сверенный сам с
+#: собой, есть тавтология (урок ADR-1174).
+REACHES: Tuple[str, ...] = ("verdict", "control", "dead")
+_R_VERDICT, _R_CONTROL, _R_DEAD = REACHES
 
 VERDICTS: Tuple[str, ...] = ("ONE_PREDICATE_FOUND", "ONE_PREDICATE_NONE",
                              "ONE_PREDICATE_UNMEASURED")
@@ -346,11 +352,18 @@ def row_value_bindings(tree: ast.AST, keys: Set[str]) -> Dict[str, Set[str]]:
     return out
 
 
-def judged_pairs(tree: ast.AST, keys: Set[str]) -> Set[frozenset]:
-    """Пары имён, СВЕДЁННЫЕ хотя бы одним `ast.Compare`.
+def pair_comparisons(tree: ast.AST,
+                     keys: Set[str]) -> Dict[frozenset, List[ast.Compare]]:
+    """Пары имён → ВСЕ `ast.Compare`, которые их сводят.
 
     Считается и сведение на ОДНОЙ стороне (`wall / limit > 1.0` — законное
     суждение отношением), и на разных сторонах (`wall <= limit`).
+
+    **Дверь ОДНА на обе оси.** Первая ось спрашивает «сравнения нет ВОВСЕ»,
+    вторая — «доезжает ли РЕЗУЛЬТАТ сравнения до вердикта». Своя копия поиска
+    у второй оси означала бы, что оси молча расходятся в том, какая пара вообще
+    сравнена, — и тогда «пара сравнена» у одной и «пара не сравнена» у другой
+    стали бы одновременно верны (урок ADR-1211).
     """
     alias = name_aliases(tree, keys)
     for name, bound in row_value_bindings(tree, keys).items():
@@ -363,7 +376,13 @@ def judged_pairs(tree: ast.AST, keys: Set[str]) -> Set[frozenset]:
                 got |= alias[sub.id]
         return got
 
-    out: Set[frozenset] = set()
+    out: Dict[frozenset, List[ast.Compare]] = {}
+
+    def note(x: str, y: str, node: ast.Compare) -> None:
+        if x == y:
+            return
+        out.setdefault(frozenset((x, y)), []).append(node)
+
     for node in ast.walk(tree):
         if not isinstance(node, ast.Compare):
             continue
@@ -371,16 +390,193 @@ def judged_pairs(tree: ast.AST, keys: Set[str]) -> Set[frozenset]:
         for i, left in enumerate(sides):
             for x in left:
                 for y in left:
-                    if x != y:
-                        out.add(frozenset((x, y)))
+                    note(x, y, node)
             for j, right in enumerate(sides):
                 if i >= j:
                     continue
                 for x in left:
                     for y in right:
-                        if x != y:
-                            out.add(frozenset((x, y)))
+                        note(x, y, node)
     return out
+
+
+def judged_pairs(tree: ast.AST, keys: Set[str]) -> Set[frozenset]:
+    """Пары, СВЕДЁННЫЕ хотя бы одним сравнением. Тонкая обёртка над дверью."""
+    return set(pair_comparisons(tree, keys))
+
+
+# ── вторая ось: доезжает ли РЕЗУЛЬТАТ сравнения до вердикта ─────────────────
+
+def parents_of(tree: ast.AST) -> Dict[int, ast.AST]:
+    """Карта «узел → его родитель». Нужна, чтобы идти ВВЕРХ от сравнения."""
+    out: Dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            out[id(child)] = node
+    return out
+
+
+def _assign_targets(node: ast.AST) -> List[ast.expr]:
+    if isinstance(node, ast.Assign):
+        return list(node.targets)
+    target = getattr(node, "target", None)
+    return [target] if target is not None else []
+
+
+def _outcome_subscript(target: ast.AST) -> bool:
+    """Цель вида `row["outcome"]` — то есть САМ вердикт."""
+    for sub in ast.walk(target):
+        if not isinstance(sub, ast.Subscript):
+            continue
+        index = sub.slice
+        if (isinstance(index, ast.Constant) and isinstance(index.value, str)
+                and index.value in OUTCOME_KEYS):
+            return True
+    return False
+
+
+def verdict_reading_names(tree: ast.AST) -> Set[str]:
+    """Имена, чьё ЗНАЧЕНИЕ читает вердикт — назад до неподвижной точки.
+
+    Старт — имена в выражении-значении ключа ИСХОДА строки наблюдения: это и
+    есть «значение, которое читает вердикт» из формулировки класса. Дальше
+    срез идёт НАЗАД: присваивание имени из набора вносит в набор имена своего
+    выражения. `row["ok"] = …` вердиктом является САМО, поэтому его правая
+    часть тоже читается вердиктом.
+    """
+    read: Set[str] = set()
+    for items in observation_rows(tree):
+        for key, value in items.items():
+            if key not in OUTCOME_KEYS:
+                continue
+            read |= {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+    for _ in range(8):
+        before = set(read)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                continue
+            value = getattr(node, "value", None)
+            if value is None:
+                continue
+            targets = _assign_targets(node)
+            named = {n.id for t in targets for n in ast.walk(t)
+                     if isinstance(n, ast.Name)}
+            if (named & read) or any(_outcome_subscript(t) for t in targets):
+                read |= {n.id for n in ast.walk(value) if isinstance(n, ast.Name)}
+        if read == before:
+            break
+    return read
+
+
+def enclosing_function(node: ast.AST,
+                       parents: Dict[int, ast.AST]) -> Optional[ast.AST]:
+    """Функция, ВНУТРИ которой стоит узел (ближайшая). Нет — `None`."""
+    cur: Optional[ast.AST] = parents.get(id(node))
+    for _ in range(128):
+        if cur is None:
+            return None
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return cur
+        cur = parents.get(id(cur))
+    return None
+
+
+def mentioned_names(tree: ast.AST) -> Set[str]:
+    """Все имена, которые где-либо ЧИТАЮТСЯ (`ast.Load`)."""
+    return {n.id for n in ast.walk(tree)
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def branch_carries_a_verdict(branch: Sequence[ast.stmt],
+                            verdict_names: Set[str]) -> bool:
+    """Несёт ли ВЕТКА вердикт: `return` / `raise` / `break` / `continue` либо
+    присваивание имени, которое читает вердикт (или `row["ok"] = …`).
+
+    Без этого вопроса `if wall_s <= limit_s: return "honoured"` читалось бы как
+    «результат ушёл в ветку и до вердикта не доехал» — ложная находка НА
+    ИЗВЕСТНОМ ЧЛЕНЕ: ровно эту форму ADR-1212 и ADR-1215 в
+    `scripts/bounded_countdown_probe.py` УЖЕ ПОЧИНИЛИ. Первая редакция этой оси
+    так и ответила: 6 находок в одном починенном файле. Мерка, объявляющая
+    находкой починенное, класс не сужает, а ПОДМЕНЯЕТ (урок G1172 п. 5).
+    """
+    for stmt in branch:
+        for sub_node in ast.walk(stmt):
+            if isinstance(sub_node, (ast.Return, ast.Raise, ast.Break,
+                                     ast.Continue)):
+                return True
+            if isinstance(sub_node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                targets = _assign_targets(sub_node)
+                named = {n.id for t in targets for n in ast.walk(t)
+                         if isinstance(n, ast.Name)}
+                if (named & verdict_names) or any(_outcome_subscript(t)
+                                                  for t in targets):
+                    return True
+    return False
+
+
+def reach_of(node: ast.Compare, parents: Dict[int, ast.AST],
+             verdict_names: Set[str], loaded: Set[str]) -> str:
+    """Докуда доезжает РЕЗУЛЬТАТ сравнения: вердикт · ветка/печать · никуда.
+
+    Идём ВВЕРХ от сравнения до первого узла, который результат ПОТРЕБЛЯЕТ.
+
+    * `verdict` — результат лёг в значение ключа ИСХОДА, в `return`, в `raise`
+      или в `assert` (последние два — вердикт fail-CLOSED), либо присвоен
+      имени, которое читает вердикт, либо в `row["ok"] = …`;
+    * `control` — результат ушёл в ветку (`if`/`while`/тернарник/`comprehension`),
+      в зов, в печать или в имя, которое кто-то читает, но НЕ вердикт;
+    * `dead` — результат отброшен: сравнение-инструкция либо имя, которое не
+      читается нигде.
+
+    Ошибка этой мерки намеренно идёт в сторону «ЧИСТО»: всё, в чём есть хоть
+    шанс оказаться вердиктом (зов, передача аргументом), названо `control`, то
+    есть попадает в ВЕРХНЮЮ границу вилки, а не в предмет. Мера, объявляющая
+    находкой каждую вторую строку, будет отключена первым же читателем —
+    так ошиблись ТРИ редакции первой оси (ADR-1213).
+    """
+    cur: ast.AST = node
+    for _ in range(64):
+        parent = parents.get(id(cur))
+        if parent is None:
+            return _R_DEAD
+        if isinstance(parent, (ast.Return, ast.Raise, ast.Assert)):
+            return _R_VERDICT
+        if isinstance(parent, ast.Dict):
+            for key, value in zip(parent.keys, parent.values):
+                if value is not cur:
+                    continue
+                if (isinstance(key, ast.Constant) and isinstance(key.value, str)
+                        and key.value in OUTCOME_KEYS):
+                    return _R_VERDICT
+            return _R_CONTROL
+        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = _assign_targets(parent)
+            named = {n.id for t in targets for n in ast.walk(t)
+                     if isinstance(n, ast.Name)}
+            if (named & verdict_names) or any(_outcome_subscript(t) for t in targets):
+                return _R_VERDICT
+            return _R_CONTROL if (named & loaded) else _R_DEAD
+        if isinstance(parent, (ast.If, ast.While)) and parent.test is cur:
+            branches = list(parent.body) + list(getattr(parent, "orelse", []))
+            if branch_carries_a_verdict(branches, verdict_names):
+                return _R_VERDICT
+            return _R_CONTROL
+        if isinstance(parent, ast.IfExp) and parent.test is cur:
+            # Тернарник сам есть ЗНАЧЕНИЕ: кто его потребляет, решает вопрос,
+            # поэтому идём вверх дальше, а не отвечаем за потребителя.
+            cur = parent
+            continue
+        if isinstance(parent, ast.comprehension):
+            if any(test is cur for test in parent.ifs):
+                return _R_CONTROL
+        if isinstance(parent, ast.Call):
+            return _R_CONTROL
+        if isinstance(parent, (ast.JoinedStr, ast.FormattedValue)):
+            return _R_CONTROL
+        if isinstance(parent, ast.Expr):
+            return _R_DEAD
+        cur = parent
+    return ""  # цепь родителей не разобрана — третий исход, а не вердикт
 
 
 def printed_statements(tree: ast.AST) -> List[ast.AST]:
@@ -398,20 +594,65 @@ def printed_statements(tree: ast.AST) -> List[ast.AST]:
 
 
 def analyse(tree: ast.AST) -> Dict[str, Any]:
-    """Разбор ОДНОГО дерева: пары, предмет (нижняя граница) и полоса вилки."""
+    """Разбор ОДНОГО дерева: ДВЕ оси.
+
+    Ось 1 (ADR-1213): пара не сведена сравнением ВОВСЕ ⇒ `subject` / `band`.
+    Ось 2 (ADR-1216): пара СВЕДЕНА, но результат сравнения до вердикта не
+    доезжает ⇒ `unreached` (результат отброшен) / `unreached_band` (результат
+    ушёл в ветку, зов или печать, но не в вердикт).
+    """
     pairs = candidate_pairs(tree)
-    doc: Dict[str, Any] = {"pairs_n": len(pairs), "subject": [], "band": []}
+    doc: Dict[str, Any] = {"pairs_n": len(pairs), "subject": [], "band": [],
+                           "unreached": [], "unreached_band": [],
+                           "lenient_only": [], "reach_unmeasured": []}
     if not pairs:
         return doc
     keys = {name for pair in pairs for name in pair}
-    judged = judged_pairs(tree, keys)
+    comparisons = pair_comparisons(tree, keys)
+    judged = set(comparisons)
+    parents = parents_of(tree)
+    verdict_names = verdict_reading_names(tree)
+    loaded = mentioned_names(tree)
     statements = printed_statements(tree)
     printed_in: Dict[str, List[int]] = {}
     for statement in statements:
         for name in mentions(statement, keys, blind=False):
             printed_in.setdefault(name, []).append(getattr(statement, "lineno", 0))
     for quantity, threshold in sorted(pairs):
-        if frozenset((quantity, threshold)) in judged:
+        pair = frozenset((quantity, threshold))
+        if pair in judged:
+            reaches = [reach_of(node, parents, verdict_names, loaded)
+                       for node in comparisons[pair]]
+            at = min((getattr(n, "lineno", 0) for n in comparisons[pair]),
+                     default=0)
+            item = {"quantity": quantity, "threshold": threshold,
+                    "compared_at": at}
+            if _R_VERDICT in reaches:
+                # ЩЕДРОСТЬ МЕРКИ ИЗМЕРЕНА, а не объявлена. Имена, которые
+                # читает вердикт, собираются по ВСЕМУ модулю: `result` в
+                # `spa_core/risk/capacity_limits.py` попадает в набор из чужой
+                # строки наблюдения, и пара объявляется чистой ИМЕННО поэтому.
+                # Ошибка такой мерки идёт в сторону «ЧИСТО», значит измеренный
+                # ноль был бы НИЖНЕЙ границей, молча выданной за точную.
+                # Поэтому тот же вопрос задаётся ВТОРОЙ раз, с набором имён
+                # РОВНО той функции, где стои́т сравнение, и расхождение
+                # ПЕЧАТАЕТСЯ третьей границей.
+                strict = []
+                for node in comparisons[pair]:
+                    func = enclosing_function(node, parents)
+                    names = (verdict_reading_names(func) if func is not None
+                             else verdict_names)
+                    strict.append(reach_of(node, parents, names, loaded))
+                if _R_VERDICT not in strict:
+                    doc["lenient_only"].append(dict(item, strict_reach=sorted(
+                        r for r in set(strict) if r)))
+                continue
+            if "" in reaches and not (set(reaches) - {""}):
+                doc["reach_unmeasured"].append(item)
+            elif _R_CONTROL in reaches:
+                doc["unreached_band"].append(item)
+            else:
+                doc["unreached"].append(item)
             continue
         together = [getattr(s, "lineno", 0) for s in statements
                     if {quantity, threshold} <= mentions(s, keys, blind=False)]
@@ -453,11 +694,50 @@ def classify(row):
 '''
 
 
-def self_check() -> Tuple[bool, List[str]]:
-    """Находит ли мерка известного члена ДО починки и теряет ли ПОСЛЕ.
+#: Сцена ВТОРОЙ оси: пара СВЕДЕНА сравнением, а результат ОТБРОШЕН
+#: (сравнение-инструкция). Первая ось здесь молчит ВЕРНО — сравнение есть.
+_SCENE_REACH_DEAD = '''
+LIMIT_S = 0.001
 
-    Обе половины обязательны. Нашлась только первая ⇒ мерка слепа; нашлись обе
-    одинаково ⇒ мерка не различает починку, то есть отвечает не на тот вопрос.
+def trace(*, limit_s: float = LIMIT_S):
+    t0 = clock()
+    row = {"outcome": "ok", "limit_s": limit_s, "wall_s": round(clock() - t0, 6)}
+    row["wall_s"] <= row["limit_s"]
+    return row
+'''
+
+#: Единственный ВХОД, которым три сцены второй оси отличаются друг от друга:
+#: ПОТРЕБИТЕЛЬ результата сравнения. Сцены строятся заменой РОВНО этой строки,
+#: поэтому «различаются одним входом» — свойство построения, а не обещание.
+_REACH_CONSUMER = '    row["wall_s"] <= row["limit_s"]'
+
+#: Та же сцена, где результат сравнения ушёл В ВЕТКУ, которая его ПЕЧАТАЕТ, и
+#: вердикта в ветке нет: ни `return`, ни `raise`, ни присваивания имени,
+#: которое читает вердикт. Это ВЕРХНЯЯ граница населения оси 2.
+_SCENE_REACH_CONTROL = _SCENE_REACH_DEAD.replace(
+    _REACH_CONSUMER,
+    '    if row["wall_s"] <= row["limit_s"]:\n'
+    '        note(f"уложился в {row[\'limit_s\']} с")')
+
+#: Та же сцена, где результат сравнения ЛЁГ В ВЕРДИКТ.
+_SCENE_REACH_VERDICT = _SCENE_REACH_DEAD.replace(
+    _REACH_CONSUMER,
+    '    row["outcome"] = row["wall_s"] <= row["limit_s"]')
+
+
+def self_check() -> Tuple[bool, List[str]]:
+    """Калибровка ОБЕИХ осей: находит ли мерка известного члена и теряет ли
+    его ПОСЛЕ починки.
+
+    Обе половины обязательны у КАЖДОЙ оси. Нашлась только первая ⇒ мерка слепа;
+    нашлись обе одинаково ⇒ мерка не различает починку, то есть отвечает не на
+    тот вопрос.
+
+    **У второй оси известный член СИНТЕТИЧЕСКИЙ, и это сказано вслух:** класс
+    «сравнение есть, до вердикта не доезжает» назван границей прибора ADR-1213
+    и НИ ОДНОГО члена в дереве за ним не названо — ровно поэтому население и
+    меряется. Сцена поэтому несёт ФОРМУ вреда (результат отброшен), а не копию
+    чужого файла.
     """
     lines: List[str] = []
     before = analyse(ast.parse(_SCENE_BEFORE))
@@ -474,7 +754,51 @@ def self_check() -> Tuple[bool, List[str]]:
         lines.append("   КАЛИБРОВКА ПОТЕРЯНА: починка ADR-1212 мерку не двигает — "
                      "она отвечает не на тот вопрос; числа не печатаются")
         return False, lines
-    lines.append("   ✅ известный член найден ДО починки и снят ПОСЛЕ — мерка различает")
+    lines.append("   ✅ ось 1: известный член найден ДО починки и снят ПОСЛЕ — различает")
+
+    dead = analyse(ast.parse(_SCENE_REACH_DEAD))
+    held = analyse(ast.parse(_SCENE_REACH_CONTROL))
+    live = analyse(ast.parse(_SCENE_REACH_VERDICT))
+    dead_n = len(dead["unreached"]) + len(dead["unreached_band"])
+    held_n = len(held["unreached"]) + len(held["unreached_band"])
+    live_n = len(live["unreached"]) + len(live["unreached_band"])
+    lines.append(f"калибровка оси 2 (достижимость вердикта), три сцены одним входом "
+                 f"— ПОТРЕБИТЕЛЬ результата: ОТБРОШЕН — найдено {dead_n} "
+                 f"(нижних {len(dead['unreached'])}), ВЕТКА С ПЕЧАТЬЮ — найдено "
+                 f"{held_n} (верхних {len(held['unreached_band'])}), В ВЕРДИКТЕ — "
+                 f"найдено {live_n}")
+    if dead["reach_unmeasured"] or held["reach_unmeasured"] or live["reach_unmeasured"]:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: на сцене оси 2 цепь потребителей "
+                     "результата НЕ РАЗОБРАНА — числа не печатаются")
+        return False, lines
+    if dead_n < 1:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: форма вреда оси 2 (сравнение есть, "
+                     "результат отброшен) мерке НЕ ВИДНА — числа не печатаются")
+        return False, lines
+    if live_n >= dead_n:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: ось 2 не различает починку — результат "
+                     "в вердикте читается так же, как отброшенный; числа не печатаются")
+        return False, lines
+    if len(dead["unreached"]) < 1 or dead["unreached_band"]:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: отброшенный результат попал НЕ в нижнюю "
+                     "границу — границы перепутаны; числа не печатаются")
+        return False, lines
+    if len(held["unreached_band"]) < 1 or held["unreached"]:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: результат, ушедший в ветку с печатью, "
+                     "попал НЕ в верхнюю границу — мерка не различает «отброшен» от "
+                     "«не доехал»; числа не печатаются")
+        return False, lines
+    if live_n:
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: результат, ЛЁГШИЙ В ВЕРДИКТ, назван "
+                     "находкой — мерка ошибается в сторону НАХОДКИ; числа не печатаются")
+        return False, lines
+    if (dead["subject"] or dead["band"] or held["subject"] or held["band"]
+            or live["subject"] or live["band"]):
+        lines.append("   КАЛИБРОВКА ПОТЕРЯНА: ось 1 нашла находку на сценах оси 2, где "
+                     "сравнение ЕСТЬ — оси перепутаны; числа не печатаются")
+        return False, lines
+    lines.append("   ✅ ось 2: три исхода РАЗЛИЧЕНЫ — отброшен (низ) · ветка/печать "
+                 "(верх) · в вердикте (чисто)")
     return True, lines
 
 
@@ -484,7 +808,8 @@ def surface(repo: Path, roots: Sequence[str] = SURFACE_ROOTS) -> Dict[str, Any]:
     """Пройти объявленные корни и собрать поверхность, предмет и вилку."""
     doc: Dict[str, Any] = {"roots": list(roots), "repo": str(repo),
                            "surface": [], "subject": [], "band": [],
-                           "unmeasured": []}
+                           "unreached": [], "unreached_band": [],
+                           "lenient_only": [], "unmeasured": []}
     seen_root = False
     for root in roots:
         base = repo / root
@@ -517,6 +842,19 @@ def surface(repo: Path, roots: Sequence[str] = SURFACE_ROOTS) -> Dict[str, Any]:
                 doc["subject"].append({"path": rel, **item})
             for item in found["band"]:
                 doc["band"].append({"path": rel, **item})
+            for item in found["unreached"]:
+                doc["unreached"].append({"path": rel, **item})
+            for item in found["unreached_band"]:
+                doc["unreached_band"].append({"path": rel, **item})
+            for item in found["lenient_only"]:
+                doc["lenient_only"].append({"path": rel, **item})
+            for item in found["reach_unmeasured"]:
+                doc["unmeasured"].append({
+                    "path": rel, "nature": "reach_not_resolved",
+                    "reason": f"пара «{item['quantity']}» × «{item['threshold']}» "
+                              f"СВЕДЕНА сравнением (строка {item['compared_at']}), "
+                              f"а цепь потребителей результата не разобрана — "
+                              f"это НЕ «доезжает» и НЕ «не доезжает»"})
     if not seen_root:
         doc["unmeasured"].append({"path": str(repo), "nature": "no_surface_root",
                                   "reason": "ни одного корня охвата нет в дереве — "
@@ -538,10 +876,12 @@ def verdict(repo: Optional[Path] = None,
                                         "nature": "calibration_lost",
                                         "calibration_lines": lines}
     doc = surface(repo, roots)
-    doc["verdict"] = (_V_FOUND if (doc["subject"] or doc["band"]) else _V_NONE)
+    found = bool(doc["subject"] or doc["band"]
+                 or doc["unreached"] or doc["unreached_band"])
+    doc["verdict"] = _V_FOUND if found else _V_NONE
     doc["calibration_lines"] = lines
     out = lines + report_lines(doc)
-    if doc["subject"] or doc["band"]:
+    if found:
         return EXIT_FOUND, out, doc
     if doc["unmeasured"]:
         return EXIT_UNMEASURED, out, doc
@@ -549,9 +889,12 @@ def verdict(repo: Optional[Path] = None,
 
 
 def report_lines(doc: Dict[str, Any]) -> List[str]:
-    """Печать: охват НАЗВАН, границы ОБЕ, члены ПОИМЁННО."""
+    """Печать: охват НАЗВАН, границы ОБЕ у КАЖДОЙ оси, члены ПОИМЁННО."""
     out: List[str] = []
     subject, band, unmeasured = doc["subject"], doc["band"], doc["unmeasured"]
+    unreached = doc.get("unreached", [])
+    unreached_band = doc.get("unreached_band", [])
+    lenient_only = doc.get("lenient_only", [])
     low, high = len(subject), len(subject) + len(band)
     out.append(f"охват ОБЪЯВЛЕН и НАПЕЧАТАН: {' · '.join(doc['roots'])} "
                f"(дерево {doc['repo']}; тесты вне охвата намеренно)")
@@ -571,6 +914,36 @@ def report_lines(doc: Dict[str, Any]) -> List[str]:
                    f"{item['quantity_printed_at']}) против порога «{item['threshold']}» "
                    f"(печать строка {item['threshold_printed_at']}) — печать в РАЗНЫХ "
                    f"выражениях, сравнения НЕТ ни одного")
+    u_low, u_high = len(unreached), len(unreached) + len(unreached_band)
+    if u_low == u_high:
+        out.append(f"ОСЬ 2 «сравнение ЕСТЬ, до ВЕРДИКТА не доезжает»: {u_low} "
+                   f"пар(а/ы) — вилка {u_low}…{u_high} СОШЛАСЬ")
+    else:
+        out.append(f"ОСЬ 2 «сравнение ЕСТЬ, до ВЕРДИКТА не доезжает»: ВИЛКА "
+                   f"{u_low}…{u_high} пар — нижняя граница: результат сравнения "
+                   f"ОТБРОШЕН; верхняя добавляет результат, ушедший в ветку, зов "
+                   f"или печать, но НЕ в значение, которое читает вердикт")
+    for item in unreached:
+        out.append(f"  ОСЬ2-ПРЕДМЕТ {item['path']}: «{item['quantity']}» против порога "
+                   f"«{item['threshold']}» — СРАВНЕНЫ (строка {item['compared_at']}), "
+                   f"а результат сравнения ОТБРОШЕН")
+    for item in unreached_band:
+        out.append(f"  ОСЬ2-ВИЛКА+ {item['path']}: «{item['quantity']}» против порога "
+                   f"«{item['threshold']}» — СРАВНЕНЫ (строка {item['compared_at']}), "
+                   f"результат ушёл в ветку/зов/печать, но до значения, которое "
+                   f"читает вердикт, не доехал")
+    if lenient_only:
+        out.append(f"ЩЕДРОСТЬ МЕРКИ ИЗМЕРЕНА: {len(lenient_only)} пар(а/ы) чисты "
+                   f"ТОЛЬКО потому, что имя вердикта объявлено ВНЕ их функции — "
+                   f"третья граница населения, и нулём она не считается")
+        for item in lenient_only:
+            out.append(f"  ЩЕДРОСТЬ {item['path']}: «{item['quantity']}» против порога "
+                       f"«{item['threshold']}» (строка {item['compared_at']}) — при "
+                       f"наборе имён РОВНО своей функции результат доезжает лишь до "
+                       f"{', '.join(item['strict_reach']) or 'ничего'}")
+    else:
+        out.append("ЩЕДРОСТЬ МЕРКИ ИЗМЕРЕНА: 0 — ни одна пара не стала чистой за счёт "
+                   "имени вердикта из чужой функции; это ИЗМЕРЕННЫЙ ноль")
     if unmeasured:
         out.append(f"НЕ ИЗМЕРЕНО: {len(unmeasured)} — нулём это не считается")
         for item in unmeasured[:10]:
@@ -578,9 +951,11 @@ def report_lines(doc: Dict[str, Any]) -> List[str]:
     else:
         out.append("НЕ ИЗМЕРЕНО: 0 — это ИЗМЕРЕННЫЙ ноль по объявленному охвату")
     out.append("НЕ ДОКЛАДЫВАЕТ: ОСМЫСЛЕННОСТЬ сравнения (величина сцены, заведомо "
-               "превышающая предел, от забытого бюджета неотличима) · доходит ли "
-               "сравнение до ВЕРДИКТА (судится «сравнения нет ВОВСЕ») · сравнение за "
-               "помощником ГЛУБЖЕ одного хопа")
+               "превышающая предел, от забытого бюджета неотличима) · ВЕРНО ли "
+               "сравнение (ось 2 спрашивает, ДОЕЗЖАЕТ ли результат, а не прав ли он) · "
+               "сравнение и его потребитель за помощником ГЛУБЖЕ одного хопа · "
+               "величина, у которой единицы в ИМЕНИ нет вовсе (карточка "
+               "inbox-izmerit-naselenie-klassa-velichina-bez-e)")
     out.append("ADVISORY: прибор только ЧИТАЕТ — ни risk-логика, ни стоп-кран, ни "
                "аллокатор, ни живой трек, ни landing/, ни карточки им не трогаются")
     return out

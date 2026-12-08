@@ -2,10 +2,13 @@
 trackerStatus:
   type: inbox
 title: Измерить население класса «сравнение ЕСТЬ, но до ВЕРДИКТА не доезжает» (вторая граница прибора ADR-1213)
-status: new
+status: in-progress
 source: nimbalyst
 created: 2026-12-08
 twin_key: "sha256:a285261662a60c6b84e821580911e9a52475b2d74a8c97792fd2bf23d3221e84"
+acceptance_probe: verdict_reachability_axis_population_is_measured
+status_trail:
+  - "2026-12-08T06:50:34.978383+00:00 new -> in-progress · queue.set_status · cycle-47110"
 ---
 
 ## Что случилось и почему это важно

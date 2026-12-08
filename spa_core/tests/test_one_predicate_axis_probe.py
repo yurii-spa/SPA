@@ -162,12 +162,16 @@ class TestTheCalibrationLinksAreLoadBearing(unittest.TestCase):
         """Ослепим суждение: находка остаётся и ПОСЛЕ починки."""
         with TemporaryDirectory() as tmp:
             root = _scene(Path(tmp))
+            # Якорь переехал в ЕДИНСТВЕННУЮ дверь сравнений
+            # (`pair_comparisons`, ADR-1216): прежний стоял в `judged_pairs`,
+            # которая стала её тонкой обёрткой. Ослепление осталось ТЕМ ЖЕ —
+            # дверь возвращает пустоту, то есть «сравнений нет ни одного».
             _edit(root / _CENSUS_REL,
-                  "    out: Set[frozenset] = set()\n    for node in ast.walk(tree):\n"
-                  "        if not isinstance(node, ast.Compare):",
-                  "    out: Set[frozenset] = set()\n    return out\n"
-                  "    for node in ast.walk(tree):\n"
-                  "        if not isinstance(node, ast.Compare):")
+                  "    out: Dict[frozenset, List[ast.Compare]] = {}\n\n"
+                  "    def note(x: str, y: str, node: ast.Compare) -> None:",
+                  "    out: Dict[frozenset, List[ast.Compare]] = {}\n"
+                  "    return out\n\n"
+                  "    def note(x: str, y: str, node: ast.Compare) -> None:")
             status, why = _ask(root)
         self.assertEqual(status, ca.NOT_SATISFIED, why)
         self.assertIn("не различает починку", why)

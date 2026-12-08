@@ -486,5 +486,194 @@ class TestTheDoorIsSingle(unittest.TestCase):
                          opc.EXIT_UNMEASURED)
 
 
+# ── ось 2 (ADR-1216): доезжает ли РЕЗУЛЬТАТ сравнения до ВЕРДИКТА ──────────
+
+def _reach(consumer: str):
+    """Сцена с объявленным ПОТРЕБИТЕЛЕМ результата сравнения.
+
+    Все сцены этой группы отличаются друг от друга РОВНО ОДНИМ входом —
+    потребителем, — потому что строятся подстановкой в ОДИН шаблон. «Различаются
+    одним входом» здесь свойство построения, а не обещание в докстринге.
+    """
+    source = (
+        "LIMIT_S = 0.002\n"
+        "\n"
+        "def trace(*, limit_s: float = LIMIT_S):\n"
+        "    t0 = clock()\n"
+        "    row = {'outcome': 'ok', 'limit_s': limit_s,\n"
+        "           'wall_s': round(clock() - t0, 6)}\n"
+        f"    {consumer}\n"
+        "    return row\n")
+    doc = opc.analyse(ast.parse(source))
+    return ([(i["quantity"], i["threshold"]) for i in doc["unreached"]],
+            [(i["quantity"], i["threshold"]) for i in doc["unreached_band"]],
+            [(i["quantity"], i["threshold"]) for i in doc["lenient_only"]],
+            doc["reach_unmeasured"])
+
+
+class TestTheVerdictReachabilityAxis(unittest.TestCase):
+    """Пара СВЕДЕНА сравнением — и это ещё не значит, что вердикт о нём знает."""
+
+    def test_a_discarded_comparison_is_the_lower_border(self):
+        low, high, _, unknown = _reach("row['wall_s'] <= row['limit_s']")
+        self.assertEqual(low, [("wall_s", "limit_s")])
+        self.assertEqual(high, [])
+        self.assertEqual(unknown, [])
+
+    def test_a_comparison_bound_to_a_name_nobody_reads_is_the_lower_border(self):
+        """Имя, которое никто не читает, — тот же отброшенный результат."""
+        low, high, _, _ = _reach("ok_unused = row['wall_s'] <= row['limit_s']")
+        self.assertEqual(low, [("wall_s", "limit_s")])
+        self.assertEqual(high, [])
+
+    def test_a_comparison_that_only_gates_a_print_is_the_upper_border(self):
+        low, high, _, _ = _reach(
+            "if row['wall_s'] <= row['limit_s']:\n"
+            "        show(f\"уложился в {row['limit_s']} с\")")
+        self.assertEqual(low, [])
+        self.assertEqual(high, [("wall_s", "limit_s")])
+
+    def test_a_comparison_printed_in_an_f_string_is_the_upper_border(self):
+        low, high, _, _ = _reach(
+            "show(f\"уложился: {row['wall_s'] <= row['limit_s']}\")")
+        self.assertEqual(low, [])
+        self.assertEqual(high, [("wall_s", "limit_s")])
+
+    def test_a_comparison_in_the_outcome_value_is_no_finding(self):
+        low, high, lenient, _ = _reach(
+            "row['outcome'] = row['wall_s'] <= row['limit_s']")
+        self.assertEqual((low, high, lenient), ([], [], []))
+
+    def test_a_comparison_gating_a_return_is_no_finding(self):
+        """ПОЧИНЕННАЯ форма ADR-1212: ветка несёт вердикт."""
+        low, high, lenient, _ = _reach(
+            "if row['wall_s'] <= row['limit_s']:\n"
+            "        return 'honoured'")
+        self.assertEqual((low, high, lenient), ([], [], []))
+
+    def test_a_comparison_in_a_ternary_is_judged_by_its_consumer(self):
+        """Тернарник — ЗНАЧЕНИЕ: решает тот, кто его потребляет, а не он сам."""
+        clean = _reach(
+            "row['outcome'] = 'ok' if row['wall_s'] <= row['limit_s'] else 'blown'")
+        self.assertEqual((clean[0], clean[1]), ([], []))
+        dirty = _reach(
+            "label_unused = 'ok' if row['wall_s'] <= row['limit_s'] else 'blown'")
+        self.assertEqual(dirty[0], [("wall_s", "limit_s")])
+
+    def test_a_comparison_returned_outright_is_no_finding(self):
+        """`return величина <= порог` — функция ОТДАЁТ суждение наверх."""
+        low, high, lenient, _ = _reach("return row['wall_s'] <= row['limit_s']")
+        self.assertEqual((low, high, lenient), ([], [], []))
+
+    def test_a_comparison_inside_an_assert_is_no_finding(self):
+        """`assert` — вердикт fail-CLOSED, а не отброшенный результат."""
+        low, high, lenient, _ = _reach("assert row['wall_s'] <= row['limit_s']")
+        self.assertEqual((low, high, lenient), ([], [], []))
+
+    def test_a_comparison_handed_to_a_call_is_the_upper_border_not_the_subject(self):
+        """Зов МОГ бы оказаться вердиктом: ошибка идёт в сторону «ЧИСТО»."""
+        low, high, _, _ = _reach("judge(row['wall_s'] <= row['limit_s'])")
+        self.assertEqual(low, [])
+        self.assertEqual(high, [("wall_s", "limit_s")])
+
+    def test_a_verdict_reached_through_a_chain_longer_than_one_hop_is_no_finding(self):
+        """Срез НАЗАД идёт до НЕПОДВИЖНОЙ ТОЧКИ, а не один проход.
+
+        Сцена различающая: присваивания стоя́т в ОБРАТНОМ порядке, поэтому за один
+        проход набор имён вердикта доходит лишь до середины цепи, и сравнение
+        объявляется находкой. Мутация «один проход вместо неподвижной точки»
+        ВЫЖИЛА на первом прогоне — эквивалентной она НЕ является: равенство
+        держалось на том, что у моих сцен цепь была короткой, а не на построении.
+        """
+        source = ("LIMIT_S = 0.002\n"
+                  "\n"
+                  "def trace(*, limit_s: float = LIMIT_S):\n"
+                  "    t0 = clock()\n"
+                  "    row = {'outcome': label_a, 'limit_s': limit_s,\n"
+                  "           'wall_s': round(clock() - t0, 6)}\n"
+                  "    inner_c = row['wall_s'] <= row['limit_s']\n"
+                  "    mid_b = inner_c\n"
+                  "    label_a = mid_b\n"
+                  "    return row\n")
+        doc = opc.analyse(ast.parse(source))
+        self.assertEqual((doc["unreached"], doc["unreached_band"],
+                          doc["lenient_only"], doc["reach_unmeasured"]),
+                         ([], [], [], []))
+
+    def test_the_first_axis_stays_silent_whenever_a_comparison_exists(self):
+        """Оси не перепутаны: «сравнения нет ВОВСЕ» — вопрос ДРУГОЙ."""
+        for consumer in ("row['wall_s'] <= row['limit_s']",
+                         "row['outcome'] = row['wall_s'] <= row['limit_s']"):
+            source = ("LIMIT_S = 0.002\n"
+                      "\n"
+                      "def trace(*, limit_s: float = LIMIT_S):\n"
+                      "    t0 = clock()\n"
+                      "    row = {'outcome': 'ok', 'limit_s': limit_s,\n"
+                      "           'wall_s': round(clock() - t0, 6)}\n"
+                      f"    {consumer}\n"
+                      "    return row\n")
+            doc = opc.analyse(ast.parse(source))
+            self.assertEqual((doc["subject"], doc["band"]), ([], []), consumer)
+
+
+class TestTheGenerosityOfTheMeasureIsMeasured(unittest.TestCase):
+    """Имена вердикта берутся по ВСЕМУ модулю, и щедрость этого ИЗМЕРЕНА."""
+
+    _SOURCE = (
+        "LIMIT_S = 0.002\n"
+        "\n"
+        "def other():\n"
+        "    return {'outcome': verdict_bag, 'limit_s': LIMIT_S,\n"
+        "            'wall_s': round(clock(), 6)}\n"
+        "\n"
+        "def trace(*, limit_s: float = LIMIT_S):\n"
+        "    t0 = clock()\n"
+        "    row = {'ok': 'yes', 'limit_s': limit_s,\n"
+        "           'wall_s': round(clock() - t0, 6)}\n"
+        "    if row['wall_s'] <= row['limit_s']:\n"
+        "        verdict_bag = 'honoured'\n"
+        "    return verdict_bag\n")
+
+    def test_a_pair_clean_only_by_a_foreign_function_name_is_named(self):
+        doc = opc.analyse(ast.parse(self._SOURCE))
+        named = [(i["quantity"], i["threshold"]) for i in doc["lenient_only"]]
+        self.assertEqual(named, [("wall_s", "limit_s")])
+        self.assertEqual((doc["unreached"], doc["unreached_band"]), ([], []))
+
+    def test_the_generosity_number_is_printed(self):
+        """Ноль, молча выданный за точное число, — тот же класс наизнанку."""
+        doc = opc.surface(Path(opc.__file__).resolve().parents[1])
+        text = "\n".join(opc.report_lines(doc))
+        self.assertIn("ЩЕДРОСТЬ МЕРКИ ИЗМЕРЕНА", text)
+        self.assertIn(str(len(doc["lenient_only"])), text)
+
+
+class TestTheSecondAxisReachesTheVerdictCode(unittest.TestCase):
+
+    def test_a_tree_whose_only_finding_is_the_second_axis_is_code_one(self):
+        """Иначе ось меряется и молчит кодом возврата — отказ без читателя."""
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "scripts" / "m.py").write_text(
+                "LIMIT_S = 0.002\n"
+                "\n"
+                "def trace(*, limit_s: float = LIMIT_S):\n"
+                "    t0 = clock()\n"
+                "    row = {'outcome': 'ok', 'limit_s': limit_s,\n"
+                "           'wall_s': round(clock() - t0, 6)}\n"
+                "    row['wall_s'] <= row['limit_s']\n"
+                "    return row\n", encoding="utf-8")
+            code, lines, doc = opc.verdict(root, ("scripts",))
+        self.assertEqual(code, opc.EXIT_FOUND)
+        self.assertEqual(len(doc["unreached"]), 1)
+        self.assertEqual((doc["subject"], doc["band"]), ([], []))
+        self.assertTrue(any("ОСЬ 2" in ln for ln in lines))
+
+    def test_the_third_outcome_of_the_axis_has_a_declared_nature(self):
+        self.assertIn("reach_not_resolved", opc.UNMEASURED_NATURES)
+        self.assertEqual(len(set(opc.REACHES)), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
