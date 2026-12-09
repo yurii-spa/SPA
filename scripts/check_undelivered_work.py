@@ -1408,7 +1408,7 @@ def reap_match(path_str, ledger):
     return None, None, None
 
 
-def reaped_state(path_str, ledger, root, base_ref, git=_git):
+def reaped_state(path_str, ledger, root, base_ref, git=_git, source=None):
     """(вердикт, объяснение) для объявленного пути внутри СНЯТОГО дерева, либо (None, None).
 
     Вердикты: ``delivered`` — снятие было измерено и работа объяснена; ``nowhere`` — путь в
@@ -1486,10 +1486,11 @@ def reaped_state(path_str, ledger, root, base_ref, git=_git):
             return ABSENT, (f"{head} — НО под правило отсева уборщика (churn) этот путь "
                             "подпадает, и в квитанцию он не попал бы, даже если бы лежал "
                             "в дереве: был он там или нет, НЕ ИЗМЕРЕНО")
-        hist = origin_blob_history(root, base_ref, rel, git=git)
+        hist = origin_blob_history(root, base_ref, rel, git=git, source=source)
         if hist is None:
             return ABSENT, (f"{head}; историю {base_ref} по этому пути прочитать не "
-                            "удалось — существовало ли имя, НЕ ИЗМЕРЕНО")
+                            f"удалось{_history_why(source)} — существовало ли имя, "
+                            "НЕ ИЗМЕРЕНО")
         if hist:
             return DELETED_ON_ORIGIN, (
                 f"{head}, но в истории {base_ref} путь встречался ({len(hist)} версий) — "
@@ -2197,10 +2198,172 @@ def _blob_sha(path):
     return h.hexdigest()
 
 
-def origin_blob_history(root, base_ref, rel, git=_git):
-    """Все версии (blob-хеши) этого пути в истории базового ref. None — прочитать не удалось."""
-    rc, out, _ = git(root, "log", "--format=%H", "--raw", "--no-abbrev", "--no-renames",
-                     base_ref, "--", rel)
+# ── КАКОЙ КЛОН ВПРАВЕ ОТВЕЧАТЬ ОБ ИСТОРИИ ПУТИ (ADR-1225) ───────────────────
+#
+# Ось «блоб рабочего дерева встречался в истории базы для ЭТОГО пути» у шага 0a ЕСТЬ и
+# ВЕРНА: ею живут ведро `stale_copies`, вердикты `deleted_on_origin` / `nowhere` и ветка
+# «расхождение только в чужих деревьях». Чего у неё НЕ БЫЛО — вопроса, СПОСОБЕН ли клон,
+# которому её задают, на неё ответить.
+#
+# `origin_blob_history` спрашивала `root` — репозиторий ЗАПУСКА, то есть прод-клон. Он
+# УСЕЧЁН (`.claude/rules/deployment.md`, § «поправка #1031», ADR-918), и на усечённом графе
+# `git log --raw <база> -- <путь>` отвечает КОДОМ 0, коротким списком и БЕЗ единого
+# предупреждения. «Блоба в истории НЕ БЫЛО» становится неотличимо от «истории здесь НЕТ»,
+# а `rc != 0` — единственное, что эта дверь считала за «не измерено».
+#
+# Замер 2026-12-09 (цикл #1390, живой прогон против `2ce0fd3be`):
+#
+#   | ось                                          | прод-клон  | зеркало        |
+#   |----------------------------------------------|------------|----------------|
+#   | `rev-list --count <база>`                    | **3**      | 28 613         |
+#   | вершин с путём `docs/STATE.md`               | 2          | 1 418          |
+#   | вершин с путём карточки приказа              | 3          | 809            |
+#   | вердикт о блобе дерева мёртвого #1387        | «НЕ БЫЛО»  | **УЖЕ ЛЕЖАЛ**  |
+#
+# ВСЕ ПЯТЬ находок «НЕ ДОСТАВЛЕНО» того прогона были ЛОЖНЫ: байты дерева
+# `/private/tmp/spa_c1387` ПОБАЙТОВО равны тому, что сессия САМА доставила коммитом
+# `c94679ad1` — предком базы. Ошибка идёт в ОПАСНУЮ сторону дважды: шаг 0a исполняется
+# ПЕРВЫМ и предписывает «поднять», а подъём целым файлом стёр бы с `main` работу ТРЁХ
+# последующих циклов (пост-запись #1387, #1388, #1389).
+#
+# Ось НАПРАВЛЕНИЯ (ADR-1218) этого не ловит ПО ПОСТРОЕНИЮ: она сравнивает дерево с ТЕКУЩЕЙ
+# вершиной, а не с историей, и для «доставил, а база уехала» честно отвечает `mixed` —
+# своё есть, база впереди. Верно и мимо: 5 из 5 находок несли ровно `mixed`.
+
+#: Зеркало — ВТОРОЙ объявленный кандидат. Первым всегда стои́т репозиторий запуска: на
+#: ПОЛНОМ клоне он и есть верный ответ, и он дешевле. Подставляется зеркало НЕ молча.
+BLOB_HISTORY_MIRROR_DEFAULT = str(Path.home() / "Documents" / "SPA_mirror")
+
+
+def _import_completeness():
+    """Дверь способности клона — ИЗ ДЕРЕВА ЭТОГО ФАЙЛА, а не из того, что нашлось первым.
+
+    `sys.path[0]` у скрипта — каталог `scripts/`, и `spa_core` оттуда не виден вовсе
+    (дословно урок `.claude/rules/deployment.md` про `ModuleNotFoundError: spa_core` у
+    `com.spa.source_discovery`). Корень берётся от `__file__`, а НЕ от `cwd` и не от
+    прод-константы: иначе прибор, запущенный из своего дерева, мерил бы способность
+    ЧУЖИМ кодом — ровно класс ADR-796 («дерево, из которого читаются байты»).
+
+    Путь дописывается в КОНЕЦ `sys.path`: впереди уже стоящее окружение не перебивается.
+    """
+    import sys
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.append(root)
+    from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    return history_completeness
+
+
+def blob_history_source(root, base_sha, *, mirrors=(BLOB_HISTORY_MIRROR_DEFAULT,),
+                        git=_git, completeness=None):
+    """КАКОЙ клон вправе отвечать об истории пути — ЗАМЕР, а не умолчание.
+
+    Исходы РАЗЛИЧИМЫ (инв. #17):
+
+    * ``state="measured"`` — клон НАЗВАН (``repo``), он ПОЛНЫЙ, и база в нём ЕСТЬ;
+    * ``state="unmeasured"`` — ни один объявленный клон ответить не может, и причина
+      НАЗВАНА (``reason``). Это НЕ «блоба в истории нет»: :func:`origin_blob_history`
+      обязана вернуть ``None``, а каждый её читатель уже умеет говорить «НЕ ИЗМЕРЕНО».
+
+    **Выбор ПЕЧАТАЕТСЯ всегда**, включая «ответил репозиторий запуска»: молча подставить
+    чужой граф хуже ошибки — читатель не узнает, о чьём `main` ему ответили
+    (§ «поправка #1031», `.claude/rules/deployment.md`). Отвергнутые кандидаты
+    перечисляются с причиной каждый.
+
+    **Способность клона спрашивается ЕДИНСТВЕННОЙ дверью**
+    :func:`spa_core.monitoring.acceptance_tree_lineage.history_completeness` — своя копия
+    этого правила разошлась бы с ней молча. Дверь ввозится ЛЕНИВО, и её неввоз —
+    ТРЕТИЙ исход, а не падение шага 0a (шаг обязан работать и там, где `spa_core` не на
+    `sys.path`).
+
+    **Перебор кандидатов тут СВОЙ, и это названный выбор.** Соседняя
+    :func:`~spa_core.monitoring.acceptance_tree_lineage.pick_lineage_repo` отвечает на
+    вопрос «первый ПОЛНЫЙ клон», а нужен «первый полный, У КОТОРОГО ЕСТЬ ЭТА БАЗА»:
+    условие строго уже, и принять её ответ значило бы спросить историю у клона, которому
+    базовый коммит неизвестен вовсе (зеркало отстаёт — штатное состояние, ADR-152).
+    Измеряющая часть при этом не дублируется ни строкой: она ввезена.
+
+    **Наличие базы спрашивается КОДОМ ВОЗВРАТА** ``cat-file -e``, а не выводом: на успехе
+    он МОЛЧИТ, и «пусто ⇒ объекта нет» было бы подменой «не измерено» вердиктом (урок
+    ADR-1112 п. 4).
+    """
+    if not base_sha:
+        return {"state": "unmeasured", "repo": None, "base_sha": None, "rejected": [],
+                "reason": ("базовая вершина не названа sha — спрашивать историю по ИМЕНИ "
+                           "ссылки эта дверь не станет (ADR-362, 13-я дверь доставки)")}
+    if completeness is None:
+        try:
+            completeness = _import_completeness()
+        except Exception as exc:                                    # noqa: BLE001
+            return {"state": "unmeasured", "repo": None, "base_sha": str(base_sha),
+                    "rejected": [],
+                    "reason": (f"дверь способности клона не ввезена "
+                               f"({type(exc).__name__}: {exc}) — СПОСОБЕН ли клон "
+                               "ответить об истории пути, НЕ ИЗМЕРЕНО")}
+    rejected = []
+    for cand in [str(root), *[str(m) for m in (mirrors or ())]]:
+        if not Path(cand).exists():
+            rejected.append({"repo": cand, "state": "absent",
+                             "reason": f"клона нет на диске: {cand}"})
+            continue
+        try:
+            verdict = completeness(Path(cand)) or {}
+        except Exception as exc:                                    # noqa: BLE001
+            rejected.append({"repo": cand, "state": "unmeasured",
+                             "reason": (f"способность клона не измерена "
+                                        f"({type(exc).__name__}: {exc})")})
+            continue
+        if verdict.get("state") != "complete":
+            rejected.append({"repo": cand, "state": verdict.get("state") or "unmeasured",
+                             "reason": (verdict.get("reason")
+                                        or "способность клона не названа")})
+            continue
+        rc, _, err = git(cand, "cat-file", "-e", f"{base_sha}^{{commit}}")
+        if rc != 0:
+            tail = f" {err.strip()[:80]!r}" if (err or "").strip() else ""
+            rejected.append({"repo": cand, "state": "base_absent",
+                             "reason": (f"клон ПОЛНЫЙ, но базы {str(base_sha)[:9]} в нём "
+                                        f"НЕТ (`cat-file -e` rc={rc}{tail}) — история "
+                                        "ИМЕННО ЭТОЙ базы ему неизвестна")})
+            continue
+        return {"state": "measured", "repo": cand, "base_sha": str(base_sha),
+                "rejected": rejected, "reason": None}
+    return {"state": "unmeasured", "repo": None, "base_sha": str(base_sha),
+            "rejected": rejected,
+            "reason": ("ни один объявленный клон не способен ответить об истории пути"
+                       + ((": " + " · ".join(f"{r['repo']} — {r['reason']}"
+                                             for r in rejected)) if rejected
+                          else " — объявленных кандидатов нет"))}
+
+
+def origin_blob_history(root, base_ref, rel, git=_git, source=None):
+    """Все версии (blob-хеши) этого пути в истории базы. None — прочитать не удалось.
+
+    ``source`` — ответ :func:`blob_history_source` о том, КАКОЙ клон вправе отвечать.
+    Передан и ``state != "measured"`` ⇒ ``None``: «клон ответить не может» обязано дойти
+    до читателя как НЕ ИЗМЕРЕНО, а не как «блоба в истории нет» (инв. #17). Передан и
+    измерен ⇒ спрашивается НАЗВАННЫЙ клон и база по НЕИЗМЕНЯЕМОЙ sha, а не по имени ссылки.
+
+    ``source=None`` — **ПРЕЖНЕЕ поведение БАЙТ В БАЙТ**: спрашивается `root` по имени ref,
+    ось способности НЕ задаётся. Это НАЗВАННЫЙ долг, а не умолчание по недосмотру: у двери
+    два носителя вне шага 0a — `scripts/check_memory_in_git.py` (ввозит эту же дверь,
+    2 894 пути за 91 с) и `scripts/reap_stale_worktrees.py` (держит СВОЮ копию
+    `_origin_blob_history`). Цена их перевода на полный клон — вопрос `git log` по КАЖДОМУ
+    пути в истории на 28 613 коммитов, и она НЕ ИЗМЕРЕНА; менять её молча было бы хуже
+    долга. Карточка — `inbox-izmerit-naselenie-klassa-istoriya-u-usech`. Внутри шага 0a
+    умолчание ЗАПРЕЩЕНО и это меряется AST (`spa_core/tests/test_blob_history_clone_capability.py`).
+    """
+    if source is not None:
+        if (source or {}).get("state") != "measured":
+            return None
+        span = source.get("base_sha")
+        if not span:
+            return None
+        repo, span = source["repo"], str(span)
+    else:
+        repo, span = root, base_ref
+    rc, out, _ = git(repo, "log", "--format=%H", "--raw", "--no-abbrev", "--no-renames",
+                     span, "--", rel)
     if rc != 0:
         return None
     shas = set()
@@ -2210,6 +2373,7 @@ def origin_blob_history(root, base_ref, rel, git=_git):
             if len(parts) >= 4:
                 shas.add(parts[3])
     return shas
+
 
 
 # ── В КАКУЮ СТОРОНУ расходится рабочая копия (ADR-1218) ─────────────────────
@@ -2390,7 +2554,27 @@ def trees_direction(trees, rel, root, base_ref, base_sha=None, git=_git):
 _SPLIT_HINT_RE = re.compile(r"[\s,;]")
 
 
-def never_existed(rel, root, base_ref, checkouts, git=_git, hist_cache=None):
+def _history(root, base_ref, rel, *, git=_git, hist_cache=None, source=None):
+    """История пути через ЕДИНСТВЕННУЮ дверь, с кэшем на путь. Своего чтения git тут нет."""
+    if hist_cache is None:
+        return origin_blob_history(root, base_ref, rel, git=git, source=source)
+    if rel not in hist_cache:
+        hist_cache[rel] = origin_blob_history(root, base_ref, rel, git=git, source=source)
+    return hist_cache[rel]
+
+
+def _history_why(source):
+    """Приписка к «не измерено»: ПОЧЕМУ истории нет. Пустая строка — причина не названа.
+
+    Без неё `None` от двери выглядел бы как «git не отработал», а настоящая причина
+    («клон усечён», «базы в зеркале нет») до читателя не доезжала бы ни одной буквой —
+    ровно тот дефект, которым этот класс и начался: вердикт честен, причина выдумана.
+    """
+    reason = (source or {}).get("reason")
+    return f" ({reason})" if reason else ""
+
+
+def never_existed(rel, root, base_ref, checkouts, git=_git, hist_cache=None, source=None):
     """Существовало ли объявленное ИМЯ хоть где-нибудь: (True/False/None, объяснение).
 
     Вызывается только для путей, которых на базе НЕТ (``ABSENT``). Три независимых источника,
@@ -2410,11 +2594,10 @@ def never_existed(rel, root, base_ref, checkouts, git=_git, hist_cache=None):
     и правда исчезли — но об удалённом дереве говорит отдельный, более строгий класс
     «не измерено» (код 2, см. ``resolve_rel``), а сюда попадают пути живых деревьев.
     """
-    hist = origin_blob_history(root, base_ref, rel, git=git) if hist_cache is None \
-        else hist_cache.setdefault(rel, origin_blob_history(root, base_ref, rel, git=git))
+    hist = _history(root, base_ref, rel, git=git, hist_cache=hist_cache, source=source)
     if hist is None:
-        return None, (f"историю {base_ref} для {rel} прочитать не удалось — "
-                      "существовало ли имя, НЕ ИЗМЕРЕНО")
+        return None, (f"историю {base_ref} для {rel} прочитать не удалось"
+                      f"{_history_why(source)} — существовало ли имя, НЕ ИЗМЕРЕНО")
     if hist:
         return False, (f"на {base_ref} сейчас нет, но в его истории путь встречался "
                        f"({len(hist)} версий) — это удаление/переименование на origin, "
@@ -2431,7 +2614,7 @@ def never_existed(rel, root, base_ref, checkouts, git=_git, hist_cache=None):
     return True, detail
 
 
-def deleted_on_origin(rel, root, base_ref, checkouts, git=_git, hist_cache=None):
+def deleted_on_origin(rel, root, base_ref, checkouts, git=_git, hist_cache=None, source=None):
     """Удалён ли объявленный путь НА базе: (True/False/None, объяснение).
 
     Спрашивается только для путей, которых на базе нет (``ABSENT``), и ДО вопроса «существовало
@@ -2459,11 +2642,11 @@ def deleted_on_origin(rel, root, base_ref, checkouts, git=_git, hist_cache=None)
     Хеш содержимого сверяется с историей ровно так же, как в ветке ``stale_copies`` для
     ``DIFFERS``: «содержимое уже было на origin» там уже принято доказательством того, что работа
     не потеряна. Своего допущения здесь не заводится."""
-    hist = origin_blob_history(root, base_ref, rel, git=git) if hist_cache is None \
-        else hist_cache.setdefault(rel, origin_blob_history(root, base_ref, rel, git=git))
+    hist = _history(root, base_ref, rel, git=git, hist_cache=hist_cache, source=source)
     if hist is None:
-        return None, (f"историю {base_ref} для {rel} прочитать не удалось — удаление это на "
-                      "origin или пропажа работы, НЕ ИЗМЕРЕНО")
+        return None, (f"историю {base_ref} для {rel} прочитать не удалось"
+                      f"{_history_why(source)} — удаление это на origin или пропажа "
+                      "работы, НЕ ИЗМЕРЕНО")
     if not hist:
         return False, ""
     unseen = sorted(str(c) for c in (checkouts or [])
@@ -3179,7 +3362,8 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                  malformed_lines=0, log_path=None, now=None,
                  grace_hours=DEFAULT_GRACE_HOURS, self_session_trusted=True,
                  shared_trees=None, cmd_probe=_ps_command, memory_dir=None,
-                 memory_prober=None):
+                 memory_prober=None,
+                 blob_history_mirrors=(BLOB_HISTORY_MIRROR_DEFAULT,)):
     root = Path(root)
     now = now or datetime.now(timezone.utc)
     grace = timedelta(hours=grace_hours)
@@ -3204,6 +3388,12 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
     report = {
         "base_ref": base_ref,
         "base_sha": None,
+        # Выбор клона для вопроса об ИСТОРИИ пути (ADR-1225). Объявлен ЗДЕСЬ, до любого
+        # раннего возврата: отсутствие ключа читатель обязан понять как «НЕ ИЗМЕРЕНО», а
+        # молчаливое отсутствие раздела и есть то, чем класс жил (инв. #17).
+        "blob_history": {"state": "unmeasured", "repo": None, "base_sha": None,
+                         "rejected": [],
+                         "reason": "базовая вершина ещё не разрешена — вопрос не задавался"},
         "log": str(log_path) if log_path else None,
         "grace_hours": grace_hours,
         "entries_checked": len(entries),
@@ -3254,6 +3444,19 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         report["exit_code"] = 2
         return report
     report["base_sha"] = sha.strip()
+
+    # КАКОЙ клон вправе отвечать об истории пути — спрашивается ОДИН раз за прогон и
+    # ПЕЧАТАЕТСЯ. До ADR-1225 вопрос не задавался вовсе: историю спрашивали у репозитория
+    # запуска, а он УСЕЧЁН, и «блоба в истории не было» было неотличимо от «истории здесь
+    # нет» (замер #1390: 5 из 5 находок ЛОЖНЫ в опасную сторону).
+    report["blob_history"] = blob_history_source(root, report["base_sha"],
+                                                 mirrors=blob_history_mirrors, git=git)
+    if report["blob_history"]["state"] != "measured":
+        unmeasured.append({
+            "session": None, "path": None,
+            "reason": (f'история путей НЕ ИЗМЕРЕНА: {report["blob_history"]["reason"]} — '
+                       "вердикты «содержимое уже было на базе», «удаление на origin» и "
+                       "«нигде» этим прогоном не выносятся")})
 
     checkouts, dead_worktrees, err = list_checkouts(root, git=git)
     if checkouts is None:
@@ -3384,7 +3587,8 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
                 # осталось в квитанции (read_reap_ledger). Пропуск даётся только пути,
                 # названному объяснённым; всё остальное идёт прежним путём.
-                st, detail = reaped_state(raw, reap_ledger, root, base_ref, git=git)
+                st, detail = reaped_state(raw, reap_ledger, root, base_ref,
+                                          git=git, source=report["blob_history"])
                 if st == DELIVERED:
                     # Тот же приём дедупликации, что у соседей `nowhere`/`deleted`/`findings`
                     # строками ниже, и по той же причине. Один и тот же путь объявляют по
@@ -3500,8 +3704,9 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                 # настоящей потерянной работы 2.
                 # Первым — вопрос об удалении НА базе: у `never_existed` первый источник это
                 # та же история, и он обрывает разбор, не дойдя до деревьев (цикл #298).
-                gone, why_gone = deleted_on_origin(rel, root, base_ref, checkouts,
-                                                   git=git, hist_cache=hist_cache)
+                gone, why_gone = deleted_on_origin(
+                    rel, root, base_ref, checkouts, git=git, hist_cache=hist_cache,
+                    source=report["blob_history"])
                 if gone:
                     key = (rel, DELETED_ON_ORIGIN)
                     if key in seen:
@@ -3515,8 +3720,9 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                                     "summary": (entry.get("summary") or "")[:160],
                                     "also_declared_by": []})
                     continue
-                verdict, why_nowhere = never_existed(rel, root, base_ref, checkouts,
-                                                     git=git, hist_cache=hist_cache)
+                verdict, why_nowhere = never_existed(
+                    rel, root, base_ref, checkouts, git=git, hist_cache=hist_cache,
+                    source=report["blob_history"])
                 if verdict:
                     # ЧЕТВЁРТЫЙ источник, и он спрашивается ДО того, как сказать «нигде»:
                     # путь мог уехать на удалённую ветку (п. 3c шапки). Сказать «ПОДНИМАТЬ
@@ -3600,7 +3806,8 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                 # Отличить старую копию от потерянной работы можно точно: если хеш содержимого
                 # уже встречался в истории origin для этого пути — это не потерянная работа.
                 if rel not in hist_cache:        # STATE/журнал объявляют десятки сессий
-                    hist_cache[rel] = origin_blob_history(root, base_ref, rel, git=git)
+                    hist_cache[rel] = origin_blob_history(
+                        root, base_ref, rel, git=git, source=report["blob_history"])
                 known = hist_cache[rel]
                 if known is not None:
                     unseen = [l for l in locs if (_blob_sha(Path(l) / rel) or "") not in known]
@@ -3945,6 +4152,19 @@ def render(report) -> str:
                f"подтверждённо активных сессий: {report['sessions_active']}, "
                f"свежих (окно {report.get('grace_hours')}ч): {len(report.get('fresh') or [])}, "
                f"проверено: {report['sessions_checked']}")
+
+    # ВЫБОР КЛОНА ПЕЧАТАЕТСЯ ВСЕГДА — и когда ответил сам репозиторий запуска.
+    # Молча подставить чужой граф хуже ошибки: читатель не узнает, о чьём `main` ему
+    # ответили (§ «поправка #1031», `.claude/rules/deployment.md`). Отвергнутые кандидаты
+    # называются с причиной каждый: «зеркала нет» и «зеркало отстало» — РАЗНЫЕ причины.
+    bh = report.get("blob_history") or {}
+    if bh.get("state") == "measured":
+        out.append(f"история путей спрошена у клона {bh.get('repo')} "
+                   f"(ВЫБОР НАПЕЧАТАН, не угадан; база {str(bh.get('base_sha') or '?')[:9]})")
+    else:
+        out.append(f"⚠️ история путей НЕ ИЗМЕРЕНА: {bh.get('reason') or 'причина не названа'}")
+    for r in (bh.get("rejected") or []):
+        out.append(f"   [отвергнут] {r.get('repo')} — {r.get('reason') or r.get('state')}")
 
     def _findings_block(items):
         for f in items:
