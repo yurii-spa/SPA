@@ -1,0 +1,106 @@
+{
+  "title": "ADR-1224 (#1389): ось C' §40 — объявленная ступень сверяется с поведением",
+  "tests": ["spa_core/tests/test_release_stage_declaration_truth.py",
+            "spa_core/tests/test_release_stage_census.py"],
+  "mutations": [
+    {"name": "система стоит на НИЗШЕЙ ступени вместо высшей (ложь в опасную сторону)",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    shape = max(measured.values(), key=SHAPE_ORDER.index)",
+     "new": "    shape = min(measured.values(), key=SHAPE_ORDER.index)"},
+
+    {"name": "доказательство не снимает верхнюю ступень",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "        if proof_kind == \"not_given\":\n            allowed = [s for s in allowed if s != TOP_STAGE]",
+     "new": "        if False:\n            allowed = [s for s in allowed if s != TOP_STAGE]"},
+
+    {"name": "потолок при слепой книге опускается до измеренного максимума",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "            \"ceiling\": (max(allowed) if not blind else top),",
+     "new": "            \"ceiling\": max(allowed),"},
+
+    {"name": "точность не зависит от слепых книг и доказательства",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "            \"exact\": (not blind) and proof_kind in (\"given\", \"not_given\")}",
+     "new": "            \"exact\": True}"},
+
+    {"name": "объявление НИЖЕ поведения перестаёт быть находкой",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if bhv[\"lower_bound\"] is not None and declared < bhv[\"lower_bound\"]:",
+     "new": "    if False:"},
+
+    {"name": "объявление ВЫШЕ лестницы перестаёт быть находкой",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if declared > bhv[\"ceiling\"]:",
+     "new": "    if False:"},
+
+    {"name": "спорящие между собой объявления перестают быть находкой",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if len(numbers) > 1:\n        row.update({\"kind\": \"contradicts\", \"direction\": \"declarations_disagree\",",
+     "new": "    if False:\n        row.update({\"kind\": \"contradicts\", \"direction\": \"declarations_disagree\","},
+
+    {"name": "ОДНА ступень, объявленная дважды, читается как спор",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if len(numbers) > 1:\n        row.update({\"kind\": \"contradicts\", \"direction\": \"declarations_disagree\",\n                    \"detail\":",
+     "new": "    if len(declaring) > 1:\n        row.update({\"kind\": \"contradicts\", \"direction\": \"declarations_disagree\",\n                    \"detail\":"},
+
+    {"name": "«сверять нечего» схлопнуто в «не измерено» (находка оси C спрятана)",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "        row.update({\"kind\": \"nothing_declared\",",
+     "new": "        row.update({\"kind\": UNMEASURED,"},
+
+    {"name": "несогласие при неизмеренной точности выдаётся за согласие",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if not bhv[\"exact\"]:\n        row.update({\"kind\": UNMEASURED,",
+     "new": "    if False:\n        row.update({\"kind\": UNMEASURED,"},
+
+    {"name": "неизмеренное объявление читается как измеренное",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if declaration.get(\"kind\") == UNMEASURED:\n        row.update({\"kind\": UNMEASURED,\n                    \"reason\": f\"объявление не измерено: {declaration.get('reason')}\"})",
+     "new": "    if False:\n        row.update({\"kind\": UNMEASURED,\n                    \"reason\": f\"объявление не измерено: {declaration.get('reason')}\"})"},
+
+    {"name": "объявление, не разобранное в номер, перестаёт быть третьим исходом",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if not numbers:\n        row.update({\"kind\": UNMEASURED,",
+     "new": "    if False:\n        row.update({\"kind\": UNMEASURED,"},
+
+    {"name": "номер ступени не читается цифрой словаря владельца",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if OWNER_STAGE_VALUE_RE.match(s):\n        return int(s[-1])",
+     "new": "    if False:\n        return int(s[-1])"},
+
+    {"name": "номер ступени не читается ИМЕНЕМ стадии",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    low = s.lower()\n    for st in OWNER_STAGES:",
+     "new": "    low = s.lower()\n    for st in ():"},
+
+    {"name": "ось C' не зовётся замером вовсе",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    truth = measure_declaration_truth(declaration, books, proof)",
+     "new": "    truth = {\"kind\": \"agrees\", \"detail\": \"подставлено\", \"kinds\": list(DECLARATION_TRUTH_KINDS)}"},
+
+    {"name": "находка о ложной ступени не выносится",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "    if truth[\"kind\"] == \"contradicts\":\n        findings.append({\"severity\": \"CRITICAL\", \"code\": \"declared_stage_contradicts_behaviour\",",
+     "new": "    if False:\n        findings.append({\"severity\": \"CRITICAL\", \"code\": \"declared_stage_contradicts_behaviour\","},
+
+    {"name": "находка о ложной ступени понижена до INFO",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "        findings.append({\"severity\": \"CRITICAL\", \"code\": \"declared_stage_contradicts_behaviour\",",
+     "new": "        findings.append({\"severity\": \"INFO\", \"code\": \"declared_stage_contradicts_behaviour\","},
+
+    {"name": "проба не читает находку оси C' (критерий зелен от литерала)",
+     "file": "spa_core/monitoring/card_acceptance.py",
+     "old": "    if truth[\"kind\"] == \"contradicts\":\n        bad[\"ТА ЛИ ступень объявлена\"]",
+     "new": "    if False:\n        bad[\"ТА ЛИ ступень объявлена\"]"},
+
+    {"name": "проба не читает НЕ ИЗМЕРЕНО оси C'",
+     "file": "spa_core/monitoring/card_acceptance.py",
+     "old": "    if truth[\"kind\"] == UNMEASURED:\n        unmeasured[\"ТА ЛИ ступень объявлена\"]",
+     "new": "    if False:\n        unmeasured[\"ТА ЛИ ступень объявлена\"]"},
+
+    {"name": "строка отчёта не называет ось C'",
+     "file": "spa_core/analytics/release_stage_census.py",
+     "old": "        print(f\"   ТА ЛИ ступень объявлена: {t['kind']}\"",
+     "new": "        print(f\"   стадия: {t['kind']}\""}
+  ]
+}

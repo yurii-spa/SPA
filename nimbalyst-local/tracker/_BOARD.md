@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-09T12:23:49Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-09T14:09:20Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (06f129041) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (ebb33d77d) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1790** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1791** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -54,9 +54,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1790 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1770 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1791 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1771 · НЕ ИЗМЕРЕНО 0.
 
-- **66.3% хроники** · 121056 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **66.3% хроники** · 120962 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -472,7 +472,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1074)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1075)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1241,6 +1241,7 @@
 - Измерить население класса: усечённый клон отвечает о происхождении коммита молча и НЕВЕРНО  ·  `inbox-izmerit-naselenie-klassa-usechennyi-klon.md` · 2026-11-04
 - Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
 - Измерить население класса «вердикт сторожа верен, а предписанное им ДЕЙСТВИЕ вредно»: в шаге 0a таких дверей было ПЯТЬ, мерки у класса нет  ·  `inbox-izmerit-naselenie-klassa-verdikt-storozh.md` · 2026-12-08
+- Измерить население класса «ярлык состояния, который никто не сверяет с поведением» (за пределами ступени запуска)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sostoyan.md` · 2026-12-09
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18

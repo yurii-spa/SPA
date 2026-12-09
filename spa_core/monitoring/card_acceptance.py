@@ -21929,12 +21929,23 @@ def _probe_release_stage_is_declared_and_matches_behaviour(
     число не считается заново. Взвод при `ready_to_arm=False` — решение владельца и пробой НЕ
     судится (прибор несёт его INFO).
 
+    **ADR-1224 добавил второй вопрос об объявлении, и до него его не задавал никто:**
+    «ступень ОБЪЯВЛЕНА» и «объявлена ТА ступень» суть разные утверждения. Ось C прибора
+    спрашивает только первое, поэтому критерий становился бы `satisfied` от ЛИТЕРАЛА
+    `"stage": "Stage 0"` в любом `data/*.json` — при трёх взведённых книгах, чей вердикт
+    РЕШАЕТ перекладку с 11.09. Это дословно класс ADR-1194/1195, вернувшийся через САМУ
+    приёмку. Теперь проба читает и ось C′ (`declaration_truth`): объявленный номер против
+    множества ступеней, которые допускают поведение (ось B) и доказательство (ось E).
+    Замер 09.12: ось C′ — `nothing_declared`, то есть предмет сегодня ПУСТ (ступень не
+    объявлена вовсе, и это уже находка оси C), а дверь закрывает РОСТ.
+
     Три исхода:
     * прибор не ввезён / паритет с карточкой не измерен / объявление не измерено / поведение
-      любой книги или поля журнала `unmeasured` ⇒ `unmeasured`;
-    * паритет расходится, стадия не объявлена, ярлык любой книги противоречит поведению,
-      поля стадии в журнале нет ⇒ `not_satisfied` (пункты названы);
-    * стадия объявлена словарём владельца, все ярлыки согласны, журнал несёт поле ⇒ `satisfied`.
+      любой книги, поля журнала или ПРАВДА объявления `unmeasured` ⇒ `unmeasured`;
+    * паритет расходится, стадия не объявлена, объявлена НЕ ТА ступень, ярлык любой книги
+      противоречит поведению, поля стадии в журнале нет ⇒ `not_satisfied` (пункты названы);
+    * стадия объявлена словарём владельца И это ТА ступень, все ярлыки согласны, журнал
+      несёт поле ⇒ `satisfied`.
     """
     if arg:
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): критерий "
@@ -21960,6 +21971,9 @@ def _probe_release_stage_is_declared_and_matches_behaviour(
             unmeasured[f"ярлык {book}"] = lb.get("reason")
     if doc["record_fields"]["kind"] == UNMEASURED:
         unmeasured["поля стадии в журнале"] = doc["record_fields"].get("reason")
+    truth = doc["declaration_truth"]
+    if truth["kind"] == UNMEASURED:
+        unmeasured["ТА ЛИ ступень объявлена"] = truth.get("reason")
     if unmeasured:
         return UNMEASURED, f"не измерено: {unmeasured} — НЕ ИЗМЕРЕНО"
     bad: dict[str, str] = {}
@@ -21972,6 +21986,8 @@ def _probe_release_stage_is_declared_and_matches_behaviour(
     for book, lb in doc["labels"].items():
         if lb["kind"] == "contradicts":
             bad[f"ярлык {book}"] = lb.get("detail") or "contradicts"
+    if truth["kind"] == "contradicts":
+        bad["ТА ЛИ ступень объявлена"] = f"{truth.get('direction')}: {truth.get('detail')}"
     rf = doc["record_fields"]
     if rf["kind"] != "carried":
         bad["поля стадии в журнале"] = rf.get("detail") or rf["kind"]
@@ -21979,6 +21995,7 @@ def _probe_release_stage_is_declared_and_matches_behaviour(
         return NOT_SATISFIED, f"не исполнено: {bad}"
     shapes = {book: b["stage_shape"] for book, b in doc["books"].items()}
     return SATISFIED, (f"стадия объявлена словарём владельца ({[d['file'] + ':' + d['key'] for d in decl['declaring']]}), "
+                       f"и объявлена ТА ступень — {truth['kind']}: {truth.get('detail')}; "
                        f"ярлыки всех книг согласны с поведением (формы {shapes}), журнал несёт поле стадии "
                        f"({rf['by_field']})")
 

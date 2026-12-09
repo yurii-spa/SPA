@@ -49,6 +49,15 @@ ADR-067 `shadow_trigger_evaluation.json` («доказательство без�
   Попутно печатаются ВСЕ словари, которыми артефакты отвечают на вопрос «в каком мы
   режиме» (`SHADOW` · `ADVISORY` · `paper` · `read_only_simulation` · `PAPER_SAFE` …):
   столько словарей — столько мест, где стадию можно прочитать по-разному.
+* **C′ — ТА ЛИ ступень объявлена** (ADR-1224). Ось C спрашивает «объявлена ли ступень
+  словарём владельца» и о ПРАВДЕ объявления не говорит ничего — этого достаточно, чтобы
+  критерий §50 стал зелёным от ЛИТЕРАЛА `"stage": "Stage 0"` при трёх взведённых книгах.
+  Ось C′ сверяет объявленный номер с множеством ступеней, которые ДОПУСКАЕТ поведение
+  (ось B, максимум по книгам) и доказательство (ось E, снимает ступень 4). Роды:
+  `agrees` · `contradicts` (`understates` — ложь в опасную сторону · `overstates` ·
+  `declarations_disagree`) · `nothing_declared` (находка оси C, сверять нечего) ·
+  `unmeasured`. Сверка НЕ тавтологична: объявление — замер ПРОШЛОГО в артефакте,
+  поведение меряется здесь и сейчас.
 * **D — ярлык против поведения.** У взведённой книги живая запись
   (`allocation_rationale[_<book>].json`) читается на `mode` и `note`: запись, чей вердикт
   РЕШАЕТ ход (ADR-324), подписанная `SHADOW` / «ADVISORY: no position was changed by it», —
@@ -152,6 +161,23 @@ OWNER_STAGE_VALUE_RE = re.compile(r"^stage[ _-]?[0-4]$", re.IGNORECASE)
 OWNER_STAGE_NAMES_LOWER: Tuple[str, ...] = tuple(s["name"].lower() for s in OWNER_STAGES)
 SCAN_MAX_BYTES = 8 * 1024 * 1024
 SCAN_DEPTH = 2
+
+#: Ось C′ — исходы сверки ОБЪЯВЛЕННОЙ ступени с ПОВЕДЕНИЕМ. Четвёртый род
+#: (`nothing_declared`) существует НАМЕРЕННО: «сверять нечего, потому что не объявил
+#: никто» — это ответ оси C, и выдать его за «не измерено» значило бы спрятать
+#: НАЗВАННУЮ находку за словом, которым закрывают неизвестное (инв. #17).
+DECLARATION_TRUTH_KINDS: Tuple[str, ...] = ("agrees", "contradicts", "nothing_declared", UNMEASURED)
+
+#: Ступени, которые допускает КАЖДАЯ форма поведения (ось B). У формы «3/4» их ДВЕ, и
+#: подставить одну значило бы угадать: различает их ТОЛЬКО доказательство (ось E).
+SHAPE_STAGES: Dict[str, Tuple[int, ...]] = {"0": (0,), "1": (1,), "3/4": (3, 4)}
+#: Порядок форм по высоте ступени: система стои́т на САМОЙ высокой, которую показывает
+#: хоть одна книга. «Ничего не меняем» про систему, у которой одна книга перекладывается
+#: сама, было бы ложью в ОПАСНУЮ сторону — поэтому максимум, а не минимум и не среднее.
+SHAPE_ORDER: Tuple[str, ...] = ("0", "1", "3/4")
+#: Самая высокая ступень лестницы владельца — потолок, когда часть книг НЕ ИЗМЕРЕНА:
+#: неизмеренная книга может форму только ПОДНЯТЬ, поэтому её молчание потолок не опускает.
+TOP_STAGE = OWNER_STAGES[-1]["n"]
 
 #: Ось E, стадия 2 — семейства глаголов бота, которые читались бы как «подтвердить ход».
 REBALANCE_VERB_MARKERS: Tuple[str, ...] = ("rebal", "cio", "alloc", "move", "trade", "approve")
@@ -453,6 +479,151 @@ def measure_declaration(data_dir: str, skip: Tuple[str, ...] = (os.path.basename
     }
 
 
+# ──────────────────── ось C′ — ТА ЛИ ступень объявлена ───────────────────────
+
+def stage_number(value: Any) -> Optional[int]:
+    """Номер ступени из значения СЛОВАРЁМ ВЛАДЕЛЬЦА; не словарь владельца ⇒ ``None``.
+
+    Дверь ОДНА и та же, которой ось C решает `owner_vocabulary`
+    (:func:`_is_owner_vocabulary`): вторая копия правила разошлась бы молча, и тогда
+    ось C звала бы объявлением то, чему ось C′ не может назвать номер.
+    """
+    s = str(value).strip()
+    if OWNER_STAGE_VALUE_RE.match(s):
+        return int(s[-1])
+    low = s.lower()
+    for st in OWNER_STAGES:
+        if str(st["name"]).lower() == low:
+            return int(st["n"])
+    return None
+
+
+def stages_allowed_by_behaviour(books: Dict[str, Dict[str, Any]],
+                                proof: Dict[str, Any]) -> Dict[str, Any]:
+    """Какие ступени лестницы ДОПУСКАЕТ сегодняшнее поведение (оси B + E).
+
+    Ответ — МНОЖЕСТВО, а не номер: форму «3/4» различает только доказательство, и
+    подставить одну ступень значило бы угадать. Отдельно печатаются `lower_bound`
+    (ниже него объявление ЛОЖНО всегда) и `ceiling` (выше него ЛОЖНО всегда):
+    неизмеренная книга может форму только ПОДНЯТЬ, поэтому её молчание опускает
+    точность ответа, но не потолок.
+    """
+    measured = {b: r["stage_shape"] for b, r in books.items()
+                if r.get("behaviour") != UNMEASURED and r.get("stage_shape") in SHAPE_STAGES}
+    blind = sorted(b for b in books if b not in measured)
+    proof_kind = proof.get("kind")
+    top = TOP_STAGE if proof_kind != "not_given" else TOP_STAGE - 1
+    if not measured:
+        return {"allowed": None, "lower_bound": None, "ceiling": top, "shape": None,
+                "shapes": {}, "blind_books": blind, "proof": proof_kind, "exact": False,
+                "narrowed_by_proof": None,
+                "reason": f"ни одна книга не измерена (слепы {blind}) — ступени поведения не существует"}
+    shape = max(measured.values(), key=SHAPE_ORDER.index)
+    allowed = list(SHAPE_STAGES[shape])
+    narrowed = None
+    if TOP_STAGE in allowed:
+        if proof_kind == "not_given":
+            allowed = [s for s in allowed if s != TOP_STAGE]
+            narrowed = ("доказательство безопасности НЕ ДАНО (ADR-067 ready_to_arm=False) — "
+                        f"ступень {TOP_STAGE} по лестнице владельца не достигнута")
+        elif proof_kind != "given":
+            narrowed = (f"доказательство НЕ ИЗМЕРЕНО ({proof.get('reason')}) — "
+                        f"ступени {sorted(allowed)} неразличимы")
+    return {"allowed": allowed, "lower_bound": min(allowed),
+            "ceiling": (max(allowed) if not blind else top),
+            "shape": shape, "shapes": measured, "blind_books": blind, "proof": proof_kind,
+            "narrowed_by_proof": narrowed,
+            "exact": (not blind) and proof_kind in ("given", "not_given")}
+
+
+def measure_declaration_truth(declaration: Dict[str, Any], books: Dict[str, Dict[str, Any]],
+                              proof: Dict[str, Any]) -> Dict[str, Any]:
+    """ТА ЛИ ступень объявлена: ось C против осей B и E.
+
+    Ось C отвечает «объявлена ли ступень СЛОВАРЁМ владельца» и о ПРАВДЕ объявления не
+    спрашивает ничего. Одного этого достаточно, чтобы критерий §50
+    `release_stage_is_declared_and_matches_behaviour` стал зелёным от ЛИТЕРАЛА: любое
+    `"stage": "Stage 0"` в любом `data/*.json` закрывает ось C, пока три взведённые
+    книги перекладываются сами. Это дословно класс ADR-1194 (запись 85 дней подписана
+    тенью) и ADR-1195 (портал угадывал режим подстрокой), вернувшийся через САМУ приёмку.
+
+    Сверка НЕ тавтологична: объявление — ЗАМЕР ПРОШЛОГО, лежащий в артефакте, а
+    поведение меряется заново здесь и сейчас. Расходятся они ровно тогда, когда
+    поведение сдвинулось, а объявление осталось.
+    """
+    row: Dict[str, Any] = {
+        "question": ("ТА ЛИ ступень объявлена: ось C (объявление) против оси B (поведение) "
+                     "и оси E (доказательство)"),
+        "kinds": list(DECLARATION_TRUTH_KINDS)}
+    if declaration.get("kind") == UNMEASURED:
+        row.update({"kind": UNMEASURED,
+                    "reason": f"объявление не измерено: {declaration.get('reason')}"})
+        return row
+    bhv = stages_allowed_by_behaviour(books, proof)
+    row["behaviour"] = bhv
+    declaring = declaration.get("declaring") or []
+    numbers: Dict[int, List[str]] = {}
+    unmapped: List[str] = []
+    for f in declaring:
+        n = stage_number(f.get("value"))
+        if n is None:
+            unmapped.append(f"{f.get('file')}:{f.get('key')}={f.get('value')!r}")
+            continue
+        numbers.setdefault(n, []).append(f"{f.get('file')}:{f.get('key')}")
+    row["declared_numbers"] = {n: numbers[n] for n in sorted(numbers)}
+    row["unmapped"] = unmapped
+    if not declaring:
+        row.update({"kind": "nothing_declared",
+                    "reason": ("ступень не объявил ни один артефакт — это находка оси C "
+                               "(`release_stage_not_declared`), и сверять тут нечего")})
+        return row
+    if not numbers:
+        row.update({"kind": UNMEASURED,
+                    "reason": ("объявления есть, но ни одно не разобрано в номер ступени: "
+                               f"{unmapped}")})
+        return row
+    if len(numbers) > 1:
+        row.update({"kind": "contradicts", "direction": "declarations_disagree",
+                    "detail": (f"артефакты объявляют РАЗНЫЕ ступени {sorted(numbers)}: "
+                               f"{row['declared_numbers']} — какая из них живая, неразрешимо")})
+        return row
+    declared = next(iter(numbers))
+    row["declared"] = declared
+    if bhv["lower_bound"] is not None and declared < bhv["lower_bound"]:
+        row.update({"kind": "contradicts", "direction": "understates",
+                    "detail": (f"объявлена ступень {declared}, а поведение допускает не ниже "
+                               f"{bhv['lower_bound']} (формы книг {bhv['shapes']}"
+                               + (f", {bhv['narrowed_by_proof']}" if bhv["narrowed_by_proof"] else "")
+                               + f"); объявляют {row['declared_numbers'][declared]} — "
+                               "ложь в ОПАСНУЮ сторону: система делает больше, чем объявляет")})
+        return row
+    if declared > bhv["ceiling"]:
+        row.update({"kind": "contradicts", "direction": "overstates",
+                    "detail": (f"объявлена ступень {declared}, а выше {bhv['ceiling']} лестница "
+                               f"не поднимается (формы книг {bhv['shapes']}"
+                               + (f", {bhv['narrowed_by_proof']}" if bhv["narrowed_by_proof"] else "")
+                               + f"); объявляют {row['declared_numbers'][declared]}")})
+        return row
+    if bhv["allowed"] is None:
+        row.update({"kind": UNMEASURED,
+                    "reason": (f"объявлена ступень {declared}, опровергнуть её нечем: "
+                               f"{bhv['reason']}")})
+        return row
+    if not bhv["exact"]:
+        row.update({"kind": UNMEASURED,
+                    "reason": (f"объявлена ступень {declared}, она не ниже {bhv['lower_bound']} "
+                               f"и не выше {bhv['ceiling']}, но согласие НЕ ИЗМЕРЕНО: "
+                               f"слепых книг {bhv['blind_books']}, доказательство {bhv['proof']}"
+                               + (f" ({bhv['narrowed_by_proof']})" if bhv["narrowed_by_proof"] else ""))})
+        return row
+    row.update({"kind": "agrees",
+                "detail": (f"объявлена ступень {declared}, поведение допускает {bhv['allowed']} "
+                           f"(формы книг {bhv['shapes']}"
+                           + (f", {bhv['narrowed_by_proof']}" if bhv["narrowed_by_proof"] else "")
+                           + f"); объявляют {row['declared_numbers'][declared]}")})
+    return row
+
+
 # ───────────────────────────── ось D — ярлык против поведения ─────────────────
 
 def measure_labels(data_dir: str, books: Dict[str, Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
@@ -604,7 +775,8 @@ def measure_stage4_proof(data_dir: str) -> Dict[str, Any]:
 
 def _findings(parity_r: Dict[str, Any], books: Dict[str, Dict[str, Any]], real: Dict[str, Any],
               declaration: Dict[str, Any], labels: Dict[str, Dict[str, Any]], record_fields: Dict[str, Any],
-              stage2: Dict[str, Any], stage3: Dict[str, Any], proof: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+              stage2: Dict[str, Any], stage3: Dict[str, Any], proof: Dict[str, Any],
+              truth: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
     findings: List[Dict[str, Any]] = []
     unmeasured: List[str] = []
 
@@ -627,6 +799,14 @@ def _findings(parity_r: Dict[str, Any], books: Dict[str, Dict[str, Any]], real: 
                                     f"{len(declaration['vocabularies'])} разных словарей: {declaration['vocabularies']}")})
     elif declaration["kind"] == UNMEASURED:
         unmeasured.append(f"объявление стадии: {declaration.get('reason')}")
+
+    if truth["kind"] == "contradicts":
+        findings.append({"severity": "CRITICAL", "code": "declared_stage_contradicts_behaviour",
+                         "detail": (f"{truth.get('direction')}: {truth.get('detail')} — «ступень ОБЪЯВЛЕНА» "
+                                    "и «объявлена ТА ступень» суть разные утверждения, и до ADR-1224 второго "
+                                    "не спрашивал никто")})
+    elif truth["kind"] == UNMEASURED:
+        unmeasured.append(f"правда объявления стадии: {truth.get('reason')}")
 
     for book, lb in labels.items():
         if lb["kind"] == "contradicts":
@@ -700,7 +880,9 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None, card_path: Option
     stage2 = measure_stage2_door(root, data_dir)
     stage3 = measure_stage3_bands(data_dir, rows)
     proof = measure_stage4_proof(data_dir)
-    findings, unmeasured = _findings(parity_r, books, real, declaration, labels, record_fields, stage2, stage3, proof)
+    truth = measure_declaration_truth(declaration, books, proof)
+    findings, unmeasured = _findings(parity_r, books, real, declaration, labels, record_fields,
+                                     stage2, stage3, proof, truth)
     counts = {"critical": sum(1 for f in findings if f["severity"] == "CRITICAL"),
               "warn": sum(1 for f in findings if f["severity"] == "WARN"),
               "info": sum(1 for f in findings if f["severity"] == "INFO"),
@@ -724,6 +906,9 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None, card_path: Option
                      "stages_declared": OWNER_STAGES_DECLARED, "lead": OWNER_LEAD,
                      "books": list(BOOKS), "behaviour_kinds": list(BEHAVIOUR_KINDS), "real_kinds": list(REAL_KINDS),
                      "declaration_kinds": list(DECLARATION_KINDS), "label_kinds": list(LABEL_KINDS),
+                     "declaration_truth_kinds": list(DECLARATION_TRUTH_KINDS),
+                     "shape_stages": {k: list(v) for k, v in SHAPE_STAGES.items()},
+                     "shape_order": list(SHAPE_ORDER), "top_stage": TOP_STAGE,
                      "stage2_door_kinds": list(STAGE2_DOOR_KINDS), "proof_kinds": list(PROOF_KINDS),
                      "behaviour_stage": dict(BEHAVIOUR_STAGE), "stage_record_fields": list(STAGE_RECORD_FIELDS),
                      "input_files": list(INPUT_FILES), "order_g973_named": dict(ORDER_G973_NAMED)},
@@ -731,6 +916,7 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None, card_path: Option
         "books": books,
         "real_capital": real,
         "declaration": declaration,
+        "declaration_truth": truth,
         "labels": labels,
         "record_fields": record_fields,
         "stage2_door": stage2,
@@ -779,6 +965,15 @@ def _print(doc: Dict[str, Any]) -> None:
               f"словарей {len(d['vocabularies'])}: {d['fields_by_vocabulary']}"
               + (f"; не прочитано {d['files_unread']}" if d["files_unread"] else "")
               + (f"; слишком велики {d['files_too_big']}" if d["files_too_big"] else ""))
+    t = doc["declaration_truth"]
+    if t["kind"] == UNMEASURED:
+        print(f"   ТА ЛИ ступень объявлена: НЕ ИЗМЕРЕНО — {t.get('reason')}")
+    elif t["kind"] == "nothing_declared":
+        print(f"   ТА ЛИ ступень объявлена: сверять нечего — {t.get('reason')}")
+    else:
+        print(f"   ТА ЛИ ступень объявлена: {t['kind']}"
+              + (f" [{t.get('direction')}]" if t.get("direction") else "")
+              + f" — {t.get('detail')}")
     for book, lb in doc["labels"].items():
         print(f"   ярлык {book:<13} {lb['kind']:<12} mode={lb.get('mode')!r} advisory_note={lb.get('note_advisory')}"
               + (f" — {lb.get('reason')}" if lb["kind"] == UNMEASURED else ""))
