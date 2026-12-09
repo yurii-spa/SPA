@@ -1,0 +1,87 @@
+{
+  "title": "ADR-1228 — дельта цикла #1393: способность клона у родословной памяти",
+  "tests": [
+    "spa_core/tests/test_memory_lineage_shallow_clone.py",
+    "spa_core/tests/test_memory_architecture.py"
+  ],
+  "mutations": [
+    {
+      "name": "гейт способности снят — усечённый клон отвечает как раньше",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "    if hist[\"state\"] != \"complete\":",
+      "new": "    if False:"
+    },
+    {
+      "name": "третий исход схлопнут в ИЗМЕРЕННЫЙ ноль (implementation)",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        out[\"implementation\"] = None          # None = наблюдения НЕТ, не «коммитов ноль»",
+      "new": "        out[\"implementation\"] = []"
+    },
+    {
+      "name": "третий исход схлопнут в ИЗМЕРЕННЫЙ ноль (tests)",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        out[\"tests\"] = None\n",
+      "new": "        out[\"tests\"] = []\n"
+    },
+    {
+      "name": "о доставке СКАЗАНО при неизмеренной истории",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        out[\"release\"] = {\"state\": \"unmeasured\", \"reason\": hist[\"reason\"]}",
+      "new": "        out[\"release\"] = {\"state\": \"unmeasured\", \"reason\": hist[\"reason\"],\n                          \"delivered_to_origin_main\": True}"
+    },
+    {
+      "name": "файловые вопросы погашены вместе с историей (found)",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        _merge_overlay(out, adr)\n        return out",
+      "new": "        out[\"found\"] = False\n        _merge_overlay(out, adr)\n        return out"
+    },
+    {
+      "name": "корень НЕ печатается в исходе «измерено»",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        return {\"state\": \"complete\", \"repo\": str(repo),\n                \"reachable_from_head\": verdict.get(\"reachable_from_head\")}",
+      "new": "        return {\"state\": \"complete\",\n                \"reachable_from_head\": verdict.get(\"reachable_from_head\")}"
+    },
+    {
+      "name": "«клон усечён» схлопнут в «не измерено» — два исхода стали одним",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "    return {\"state\": \"shallow\" if state == \"shallow\" else \"unmeasured\", \"repo\": str(repo),",
+      "new": "    return {\"state\": \"unmeasured\", \"repo\": str(repo),"
+    },
+    {
+      "name": "отсутствие шва = доверие любому графу (fail-OPEN)",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        return {\"state\": \"unmeasured\", \"repo\": str(repo),\n                \"reason\": (f\"дверь способности клона не ввезена ({exc}): способен ли {repo} \"",
+      "new": "        return {\"state\": \"complete\", \"repo\": str(repo),\n                \"reason\": (f\"дверь способности клона не ввезена ({exc}): способен ли {repo} \""
+    },
+    {
+      "name": "причина обезличена — ни усечения, ни корня не названо",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "            \"reason\": (f\"{verdict.get('reason') or state}. \"",
+      "new": "            \"reason\": (\"ошибка. \""
+    },
+    {
+      "name": "СВОЯ копия пробы усечения вместо единственной двери",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "    verdict = history_completeness(repo)\n    state = verdict.get(\"state\")",
+      "new": "    if _git(repo, \"rev-parse\", \"--is-shallow-repository\") == \"false\\n\":\n        return {\"state\": \"complete\", \"repo\": str(repo), \"reachable_from_head\": None}\n    verdict = history_completeness(repo)\n    state = verdict.get(\"state\")"
+    },
+    {
+      "name": "render молчит о неизмеренном implementation",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        L.append(\"implementation: НЕ ИЗМЕРЕНО (история клона недоступна)\")",
+      "new": "        L.append(\"implementation: 0 commit(s)\")"
+    },
+    {
+      "name": "render молчит о неизмеренных tests",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "        L.append(\"tests: НЕ ИЗМЕРЕНО (история клона недоступна)\")",
+      "new": "        L.append(\"tests: none found\")"
+    },
+    {
+      "name": "render не печатает вердикт о клоне вовсе",
+      "file": "spa_core/studio_os/memory/lineage.py",
+      "old": "    if hist:\n        L.append(\"history: \"",
+      "new": "    if False:\n        L.append(\"history: \""
+    }
+  ]
+}

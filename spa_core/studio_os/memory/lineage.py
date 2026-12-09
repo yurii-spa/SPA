@@ -40,6 +40,67 @@ def _git(repo: Path, *args: str, timeout: float = 20.0) -> Optional[str]:
     return p.stdout if p.returncode == 0 else None
 
 
+def _history_capability(repo: Path) -> Dict:
+    """Способен ли клон `repo` отвечать на вопрос об ИСТОРИИ — спрашивается ПЕРВЫМ (ADR-1228).
+
+    Три вопроса родословной ниже суть вопросы об истории: `git log <ref> --grep=<ADR>`
+    (чем решение реализовано), `merge-base --is-ancestor` (доехало ли оно до прод-дерева)
+    и `tag --contains` (в каком релизе Bridge). **На усечённом графе все три отвечают
+    кодом возврата 0 и молча не тем:** граница усечения считается беспарентной, истории
+    за ней нет вовсе.
+
+    Корень здесь — ДВЕРЬ ОКРУЖЕНИЯ (`SPA_MEMORY_ROOT_SPA`, :func:`sources.roots`), а не
+    константа: умолчание `~/Documents/SPA_mirror` полное, но подмена переменной
+    переворачивала ответы МОЛЧА, и никакой сторож этого не говорил.
+
+    Цена ИЗМЕРЕНА дифференциально 2026-12-09 (цикл #1393; одни и те же байты, РАЗНЫЕ
+    корни — полное зеркало против worktree прод-клона, который УСЕЧЁН: достижимо 9
+    коммитов против 28 619):
+
+    | предмет | полное зеркало | усечённый корень |
+    |---|---|---|
+    | `ADR-1220` | 1 коммит · `delivered_to_origin_main=True` · `in_production_tree=True` | **0 коммитов · «no commit cites this decision — release UNKNOWN»** |
+    | `ADR-1176` | 1 коммит · 3 теста · доставлено | **0 · 0 · release UNKNOWN** |
+    | `ADR-918`  | **7** коммитов · **11** тестов | **1 · 1**, и ответ НЕПУСТ — то есть похож на верный |
+
+    Третья строка опаснее первых двух: пустой ответ хотя бы странен, а непустой не
+    вызывает вопросов вовсе. И читатель у этой лжи самый дорогой из возможных —
+    `assembler.assemble()`, то есть память компании, которую `CLAUDE.md` велит
+    спрашивать КАЖДОЙ сессии: ДОСТАВЛЕННОЕ решение читается как нереализованное.
+
+    Дверь способности ЕДИНСТВЕННАЯ — шов ADR-918
+    (:func:`spa_core.monitoring.acceptance_tree_lineage.history_completeness`). Своей
+    копии здесь нет намеренно: разойдись она со швом — родословная пускала бы через себя
+    ровно те клоны, из-за которых дверь понадобилась. Ввоз ленивый (`memory` не зависит
+    от `monitoring` на импорте), и **отсутствие шва — тоже НЕ ИЗМЕРЕНО с названной
+    причиной**, а не молчаливый возврат к доверию любому графу.
+
+    Клон при этом НЕ ПОДМЕНЯЕТСЯ: подставить зеркало вместо названного корня значило бы
+    ответить о родословной ДРУГОГО репозитория, не сказав об этом, — хуже ошибки
+    (§ поправка #1031 в `.claude/rules/deployment.md`). Выбор корня ПЕЧАТАЕТСЯ в любом
+    исходе, включая «измерено и клон полон».
+
+    Три исхода различимы (инв. #17): клон ПОЛНЫЙ · клон УСЕЧЁН (или git не ответил) ·
+    шов НЕ ВВЕЗЁН — и последние два несут причину.
+    """
+    try:
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО, не «клон годен»
+        return {"state": "unmeasured", "repo": str(repo),
+                "reason": (f"дверь способности клона не ввезена ({exc}): способен ли {repo} "
+                           f"ответить об истории решения, НЕ ИЗМЕРЕНО")}
+    verdict = history_completeness(repo)
+    state = verdict.get("state")
+    if state == "complete":
+        return {"state": "complete", "repo": str(repo),
+                "reachable_from_head": verdict.get("reachable_from_head")}
+    return {"state": "shallow" if state == "shallow" else "unmeasured", "repo": str(repo),
+            "reason": (f"{verdict.get('reason') or state}. "
+                       f"`git log --grep` и `merge-base --is-ancestor` на таком графе "
+                       f"ответили бы ПУСТО кодом 0, и «решение не реализовано» стало бы "
+                       f"неотличимо от «коммиты за границей усечения»")}
+
+
 def _find_decision(adr: str) -> Optional[Dict]:
     rs = src.roots()
     for root, rel in (("spa", "docs/decisions"), ("bridge", "docs/adr")):
@@ -92,6 +153,19 @@ def lineage(adr: str) -> Dict:
                    "origin": "EXPLICIT" if directive else "UNKNOWN"}
     out["tasks"] = _mentions("spa", "nimbalyst-local/tracker/*.md", adr, 10)
     repo = rs[dec["repo"]]
+    # Способность клона спрашивается ПЕРВЫМ, и ответ ПЕЧАТАЕТСЯ всегда (ADR-1228).
+    # Вопросы выше — файловые, они измерены и при усечённом графе; три вопроса ниже — об
+    # ИСТОРИИ, и на усечённом графе они отвечают пусто кодом 0.
+    hist = _history_capability(repo)
+    out["history"] = hist
+    if hist["state"] != "complete":
+        out["implementation"] = None          # None = наблюдения НЕТ, не «коммитов ноль»
+        out["tests"] = None
+        out["release"] = {"state": "unmeasured", "reason": hist["reason"]}
+        out["outcome"] = {"journal": _mentions("spa", "docs/journal/2026-W*.md", adr, 6),
+                          "status": out["decision"]["status"]}
+        _merge_overlay(out, adr)
+        return out
     log = _git(repo, "log", "--all" if dec["repo"] == "bridge" else "origin/main", f"--grep={adr}",
                "--format=%H|%cI|%s", "-n", "30") or ""
     commits = []
@@ -122,6 +196,12 @@ def lineage(adr: str) -> Dict:
     out["release"] = rel or {"note": "no commit cites this decision — release UNKNOWN"}
     outcome = _mentions("spa", "docs/journal/2026-W*.md", adr, 6)
     out["outcome"] = {"journal": outcome, "status": out["decision"]["status"]}
+    _merge_overlay(out, adr)
+    return out
+
+
+def _merge_overlay(out: Dict, adr: str) -> None:
+    """The older ADR-497 link overlay, when a record exists. Optional evidence — never authority."""
     try:
         from spa_core.studio_os.links import all_links
         overlay = {k: v for k, v in all_links().items() if adr in json.dumps(v)}
@@ -129,7 +209,6 @@ def lineage(adr: str) -> Dict:
             out["overlay_ADR_497"] = overlay
     except Exception:  # noqa: BLE001 — the overlay is optional evidence
         pass
-    return out
 
 
 def render(l: Dict) -> str:
@@ -139,9 +218,22 @@ def render(l: Dict) -> str:
     i = l["idea"]
     L.append("idea/origin: " + (i["origin_text"] or "UNKNOWN") + (f"; ideas: {[x['ref'] for x in i['ideas']]}" if i["ideas"] else ""))
     L.append(f"tasks: {len(l['tasks'])} card(s)" + (": " + ", ".join(t['ref'].split('/')[-1] for t in l['tasks'][:4]) if l["tasks"] else ""))
-    L.append(f"implementation: {len(l['implementation'])} commit(s)" +
-             (": " + ", ".join(f"{c['commit']} {c['date'][:10]}" for c in l["implementation"][:4]) if l["implementation"] else ""))
-    L.append(f"tests: {', '.join(l['tests'][:5]) or 'none found'}")
+    # «НЕ ИЗМЕРЕНО» обязано звучать иначе, чем «ноль» (инв. #17): `None` здесь не
+    # форматируется как пустой список, а называет причину — иначе усечённый клон
+    # читался бы как «решение не реализовано». Выбор корня печатается всегда.
+    hist = l.get("history") or {}
+    if hist:
+        L.append("history: " + (f"клон ПОЛНЫЙ {hist.get('repo')} "
+                                f"(достижимо {hist.get('reachable_from_head')} коммит(ов))"
+                                if hist.get("state") == "complete"
+                                else f"НЕ ИЗМЕРЕНО — {hist.get('reason')}"))
+    if l["implementation"] is None:
+        L.append("implementation: НЕ ИЗМЕРЕНО (история клона недоступна)")
+        L.append("tests: НЕ ИЗМЕРЕНО (история клона недоступна)")
+    else:
+        L.append(f"implementation: {len(l['implementation'])} commit(s)" +
+                 (": " + ", ".join(f"{c['commit']} {c['date'][:10]}" for c in l["implementation"][:4]) if l["implementation"] else ""))
+        L.append(f"tests: {', '.join(l['tests'][:5]) or 'none found'}")
     L.append(f"release: {l['release']}")
     L.append(f"outcome: {len(l['outcome']['journal'])} journal mention(s); status {l['outcome']['status']}")
     return "\n".join(L)

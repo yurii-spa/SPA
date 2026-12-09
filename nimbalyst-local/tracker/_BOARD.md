@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-09T21:58:55Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-09T23:33:06Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (9b5465d57) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (1a15a558b) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1791** · ждёт владельца: **22** · занято сессиями: **14**.
+> Всего карточек: **1792** · ждёт владельца: **22** · занято сессиями: **14**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -54,9 +54,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1791 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1771 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1792 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1772 · НЕ ИЗМЕРЕНО 0.
 
-- **66.6% хроники** · 123857 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **66.1% хроники** · 122077 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -1556,7 +1556,7 @@
 - Зазор гейта оправдывает любую ошибку стоимости, когда гейт уже отказывает  ·  `inbox-zazor-geita-opravdyvaet-lyubuyu-oshibku.md` · 2026-10-28
 - Журнал одного агента вырос до 4,85 ГБ и заполнил диск на 100 % — свободное место не меряет никто  ·  `inbox-zhurnal-odnogo-agenta-vyros-do-4-85-gb-i.md` · 2026-10-02
 
-## 🤖 Agent Tasks (что делает агент)  (231)
+## 🤖 Agent Tasks (что делает агент)  (232)
 
 ### · in-progress
 - 🅰🅰🅰 Продуктовый слой агентов (супер-студия)  ·  `agent-aaa-product-layer.md` · 2026-07-16
@@ -1618,6 +1618,7 @@
 - Напоминание о снятии стоп-крана: реализовать политику А1 (ADR-097)  ·  `agent-task-napominanie-o-snyatii-stop-krana-realizo.md` · 2026-08-20
 - Повторяющийся сбой com.spa.capital_shadow: malformed_plist  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-capital-2.md` · 2026-11-01
 - Повторяющийся сбой com.spa.cloudflared: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-cloudfla.md` · 2026-11-17
+- Повторяющийся сбой com.spa.daily_cycle: exit_nonzero:6  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-daily-cy-3.md` · 2026-12-09
 - Повторяющийся сбой com.spa.decision_loop: exit_nonzero:-15  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-decision-2.md` · 2026-10-30
 - Повторяющийся сбой com.spa.director_build: exit_nonzero:1  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-director.md` · 2026-11-13
 - Повторяющийся сбой com.spa.monthly_statement: no_run_since_reboot_(>_)_—_missed_first  ·  `agent-task-povtoryayuschiisya-sboi-com-spa-monthly-2.md` · 2026-11-06
