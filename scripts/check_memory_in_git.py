@@ -47,6 +47,7 @@ if str(ROOT / "scripts") not in sys.path:
 from check_undelivered_work import (  # noqa: E402  (переиспользование, не копия)
     _blob_sha,
     _git,
+    blob_history_source,
     origin_blob_history,
 )
 
@@ -111,19 +112,52 @@ def iter_memory_paths(root, domains=MEMORY_DOMAINS, files=MEMORY_FILES,
     return sorted(set(out))
 
 
-def classify(root, base_ref, rel, git=_git):
-    """(состояние, объяснение) для одного пути. Ничего не пишет."""
+def classify(root, base_ref, rel, git=_git, source=None):
+    """(состояние, объяснение) для одного пути. Ничего не пишет.
+
+    **Вопрос об ИСТОРИИ задаётся НАЗВАННОМУ клону и только там, где от ответа зависит
+    вердикт** (ADR-1226, шов ADR-1225 на втором носителе класса).
+
+    Прежняя редакция звала `origin_blob_history(root, …)` ПЕРВЫМ делом и для КАЖДОГО
+    пути, то есть спрашивала историю у репозитория ЗАПУСКА. Прод-клон и каждый его
+    worktree УСЕЧЕНЫ, и на усечённом графе `git log --raw <база> -- <путь>` отвечает
+    коротким списком **кодом 0 и без предупреждения** — `sha in history` становится
+    `False`, и вердикт выходил `DIVERGED` («правка не доставлена») либо `ABSENT`
+    («такого содержимого не было НИКОГДА»). Это ровно авария шага 0a от 09.12, только
+    у шага 0c, и ошибка шла в ту же ОПАСНУЮ сторону: усечение РОЖДАЛО находку.
+
+    Два изменения, и оба названы:
+
+    * ``source`` — ответ :func:`check_undelivered_work.blob_history_source` о том, какой
+      клон вправе отвечать. Не измерен ⇒ дверь возвращает ``None``, и это доходит сюда
+      как **UNCHECKED с причиной**, а не как «блоба в истории нет» (инв. #17).
+    * вопрос ЛЕНИВ. Он нужен ровно в двух ветках: путь на базе ОТСУТСТВУЕТ и путь на базе
+      ЕСТЬ, но байты расходятся. Байты, равные базовым, об истории не спрашивают вовсе —
+      это не ослабление проверки, а снятие вопроса, от которого вердикт не зависел.
+      **Цена шва на этом и держится** (замер #1391 на чистом дереве: до вопроса об истории
+      доходят **0 из 2 895** путей, дешёвые пробы — 68 с; спроси зеркало по каждому пути,
+      как делала прежняя редакция, — прогон ушёл бы в минуты, и именно это ADR-1225
+      назвал неизмеренной ценой).
+    """
     path = Path(root) / rel
     sha = _blob_sha(path)
     if sha is None:
         return UNCHECKED, "файл не читается — содержимое не измерено"
 
-    history = origin_blob_history(root, base_ref, rel, git=git)
-    if history is None:
-        return UNCHECKED, f"git log по {base_ref} не отработал — история не измерена"
+    def _history():
+        """Ответ НАЗВАННОГО клона либо None. Зовётся только там, где вердикт от него зависит."""
+        return origin_blob_history(root, base_ref, rel, git=git, source=source)
+
+    def _unmeasured():
+        why = (source or {}).get("reason") if isinstance(source, dict) else None
+        return (UNCHECKED,
+                f"история пути НЕ ИЗМЕРЕНА: {why or f'git log по {base_ref} не отработал'}")
 
     rc, _, _ = git(root, "cat-file", "-e", f"{base_ref}:{rel}")
     if rc != 0:
+        history = _history()
+        if history is None:
+            return _unmeasured()
         if sha in history:
             return (STALE_LOCAL,
                     f"путь удалён на {base_ref}, но это же содержимое там было — не потеря")
@@ -135,6 +169,9 @@ def classify(root, base_ref, rel, git=_git):
         return UNCHECKED, f"не удалось прочитать blob {base_ref}:{rel}"
     if sha == head_sha.strip():
         return OK, f"совпадает с {base_ref}"
+    history = _history()
+    if history is None:
+        return _unmeasured()
     if sha in history:
         return (STALE_LOCAL,
                 f"дерево отстало: это содержимое было на {base_ref} раньше (не потеря)")
@@ -220,17 +257,25 @@ def check_index_links(root, index_rel=None):
 def build_report(root=ROOT, base_ref=DEFAULT_BASE, git=_git, do_tree=True, do_links=True,
                  domains=MEMORY_DOMAINS, files=MEMORY_FILES, exclusions=EXCLUSIONS):
     report = {"base_ref": base_ref, "root": str(root), "checked": 0,
-              "findings": [], "unchecked": [], "stale_local": [], "link_findings": []}
+              "findings": [], "unchecked": [], "stale_local": [], "link_findings": [],
+              "blob_history": None}
 
-    rc, _, _ = git(root, "rev-parse", "--verify", base_ref)
-    if rc != 0:
+    rc, base_sha, _ = git(root, "rev-parse", f"{base_ref}^{{commit}}")
+    if rc != 0 or not (base_sha or "").strip():
         report["unchecked"].append(f"базовый ref {base_ref} не разрешается — дерево не измерено")
         do_tree = False
+    base_sha = (base_sha or "").strip()
+
+    # КАКОЙ клон вправе отвечать об истории пути — ЗАМЕР, а не умолчание (ADR-1225).
+    # Выбор ПЕЧАТАЕТСЯ всегда, включая «ответил репозиторий запуска»: молча подставить
+    # чужой граф хуже ошибки — читатель не узнает, о чьём `main` ему ответили.
+    source = blob_history_source(root, base_sha, git=git) if base_sha else None
 
     if do_tree:
+        report["blob_history"] = source
         for rel in iter_memory_paths(root, domains, files, exclusions):
             report["checked"] += 1
-            state, why = classify(root, base_ref, rel, git=git)
+            state, why = classify(root, base_ref, rel, git=git, source=source)
             if state in FINDING_STATES:
                 report["findings"].append({"path": rel, "state": state, "why": why})
             elif state == UNCHECKED:
@@ -248,6 +293,16 @@ def build_report(root=ROOT, base_ref=DEFAULT_BASE, git=_git, do_tree=True, do_li
 def render(report) -> str:
     lines = [f"Сверка «память в git» против {report['base_ref']}; "
              f"файлов памяти проверено: {report['checked']}"]
+
+    src = report.get("blob_history")
+    if isinstance(src, dict):
+        if src.get("state") == "measured":
+            lines.append(f"историю путей вправе отвечать клон {src['repo']} "
+                         f"(ВЫБОР НАПЕЧАТАН, не угадан; база {str(src['base_sha'])[:9]})")
+        else:
+            lines.append(f"история путей НЕ ИЗМЕРЕНА: {src.get('reason')}")
+        for r in src.get("rejected") or ():
+            lines.append(f"   [отвергнут] {r['repo']} — {r.get('reason', r.get('state'))}")
 
     if report["findings"]:
         lines.append("")

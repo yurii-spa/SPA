@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Перепись населения класса «вопрос об ИСТОРИИ задан клону, способность которого не спрошена».
+
+**Предмет.** `.claude/rules/deployment.md` § «поправка #1031» (ADR-918) и ADR-1225
+называют один и тот же класс с двух сторон: прод-клон `~/Documents/SPA_Claude` и
+КАЖДЫЙ его worktree **УСЕЧЕНЫ** (`rev-parse --is-shallow-repository` = `true`), и на
+усечённом графе `merge-base --is-ancestor` отвечает «не предок», `--contains` —
+«содержит только эта ветка», а `log --raw <база> -- <путь>` — коротким списком, —
+**всё это кодом возврата 0 и без единого предупреждения**. Ошибка идёт в ОПАСНУЮ
+сторону: усечение не прячет дефект, а РОЖДАЕТ его (замер #1390: шаг 0a объявил
+`НЕ ДОСТАВЛЕНО (5)`, и 5 из 5 находок были ЛОЖНЫ).
+
+**Чего не было — ЗАМЕРА населения, и нулём это не считалось.** Карточка
+`inbox-izmerit-naselenie-klassa-usechennyi-klon` держала вилку **2…30**: двух
+носителей нашли РУКАМИ, а грубая ось («файл зовёт граф-зависимую подкоманду
+литералом») дала 28 при поверхности 44 и врала в ОБЕ стороны — завышала (не каждый
+`git branch` есть вопрос о достижимости) и ЗАНИЖАЛА, потому что
+`scripts/check_memory_in_git.py` зовёт дверь ЧЕРЕЗ ВВОЗ и в грубую ось не попал вовсе.
+
+**Что отвечает эта перепись.**
+
+* Поверхность — **ВХОД** (`--surface-root`, повторяемый), и выбор ПЕЧАТАЕТСЯ. Корень
+  без ни одного `*.py` — **ТРЕТИЙ исход**, а не ноль (урок ADR-1219: `landing` с нулём
+  и `scripts` с нулём давали ОДИН ноль и были разными утверждениями).
+* Хоп через ввоз виден **ОДИН**: файл, ввозящий дверь, которая сама спрашивает историю,
+  числится носителем — ровно тот член, что терялся у грубой оси. Второй хоп НЕ ИЗМЕРЕН
+  и нулём не считается (та же граница, что у сторожа претензии `injected-clock`).
+* Исходы различимы (инв. #17): `subject` (спрашивает, способность НЕ спрошена) ·
+  `guarded` (спрашивает И спрашивает способность — носитель НАЗВАН, но закрыт) ·
+  `weak` (зовёт граф-способную подкоманду без признака достижимости — кандидат ВЕРХНЕЙ
+  границы, а не находка) · `no_question` · **`unparsed`** с причиной.
+* Ответ — **ВИЛКА**: снизу `subject`, сверху `subject + weak + unparsed`. Скаляром
+  население этого класса не является, и первая же попытка назвать его числом ошиблась
+  вдесятеро.
+
+**Контроль ПОВЕРХНОСТИ, а не только вердикта.** Известные члены класса объявлены
+поимённо (`KNOWN_MEMBERS`): потерян хоть один ⇒ перепись **ОТКАЗЫВАЕТ** кодом 2.
+Мерка, теряющая известного члена, сообщает не о мире, а о себе (дословно урок ADR-1074,
+где форма «тест САМ перечисляет каталог» находила 1 из 3 известных членов).
+
+**Чего перепись НЕ отвечает.** «Красен сегодня» мерой класса не является: вопрос о
+коммите, который ещё не уехал за границу усечения, сегодня отвечается ВЕРНО и остаётся
+бомбой (предмет ADR-1225 был зелёным до 09.12). Дифференциальный прогон (поверхность
+дважды — в усечённом клоне и в полном) эта перепись НЕ заменяет: она статическая, и
+её ответ — о НАЛИЧИИ вопроса без спроса способности, а не о смене вердикта. Она не
+судит ОСМЫСЛЕННОСТЬ шва: файл, спросивший способность и выбросивший ответ, числится
+`guarded`.
+
+Коды возврата: **0** — `subject` пуст · **1** — население НАЗВАНО (есть `subject`) ·
+**2** — НЕ ИЗМЕРЕНО (потерян известный член · ни одного `*.py` ни под одним корнем ·
+корень не читается).
+
+ADVISORY: прибор только ЧИТАЕТ — ни risk-логики, ни стоп-крана, ни `data/`, ни
+карточек, ни `landing/` он не трогает и глубину ни одного клона не поднимает.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[1]
+
+#: Корни поверхности по умолчанию. Это УМОЛЧАНИЕ, а не охват класса: оно ПЕЧАТАЕТСЯ,
+#: и назвать другой корень можно входом (`--surface-root`).
+SURFACE_ROOTS_DEFAULT = ("scripts", "spa_core")
+
+#: Литералы, по которым вопрос ТОЧНО о достижимости/истории. Подкоманда сама по себе
+#: граф-способной быть может и вопросом о достижимости не быть (`git log -1` о вершине);
+#: признак нужен ИМЕННО достижимости.
+STRICT_SUBCOMMANDS = frozenset({"merge-base", "rev-list", "describe"})
+STRICT_FLAGS = frozenset({"--is-ancestor", "--contains", "--no-walk=unsorted"})
+#: Эти флаги делают `log` вопросом об ИСТОРИИ пути, а не о вершине.
+LOG_HISTORY_FLAGS = frozenset({"--raw", "--all", "--follow", "--reverse", "--format=%H"})
+
+#: Подкоманды, чей ответ ЗАВИСИТ от графа, но сам зов признака достижимости не несёт.
+#: Это верхняя граница вилки, а НЕ находка.
+WEAK_SUBCOMMANDS = frozenset({"log", "branch", "for-each-ref", "tag", "merge-tree",
+                              "shortlog", "rev-parse"})
+
+#: Чем спрашивают СПОСОБНОСТЬ клона. Единственная измеряющая дверь —
+#: `spa_core.monitoring.acceptance_tree_lineage.history_completeness`; остальное —
+#: её законные обёртки и прямой литерал.
+CAPABILITY_MARKERS = ("--is-shallow-repository", "history_completeness",
+                      "pick_lineage_repo", "blob_history_source",
+                      "is_shallow_repository")
+
+#: Известные члены класса — ОБЪЯВЛЕНЫ, и потеря любого есть отказ переписи.
+#: Состояние тут НЕ ЗАКРЕПЛЕНО (носитель может быть починен, и это ЖЕЛАЕМОЕ движение):
+#: закреплено только то, что перепись ОБЯЗАНА его УВИДЕТЬ как носителя вопроса.
+KNOWN_MEMBERS = (
+    "scripts/check_undelivered_work.py",   # шаг 0a, шов поставлен ADR-1225
+    "scripts/check_memory_in_git.py",      # шаг 0c, ВВОЗИТ дверь — грубая ось его теряла
+    "scripts/reap_stale_worktrees.py",     # своя копия `_origin_blob_history`
+    "spa_core/monitoring/acceptance_tree_lineage.py",  # сама дверь способности
+)
+
+
+class Unmeasured(Exception):
+    """Ответа о классе НЕ ВЫДАЁТСЯ: предпосылка переписи не обеспечена."""
+
+
+# ── разбор одного файла ──────────────────────────────────────────────────────
+
+def _literals(node: ast.AST) -> list[str]:
+    """Строковые литералы, стоящие аргументами этого зова (включая элементы списков).
+
+    Контейнер разбирается НАМЕРЕННО: `subprocess.run(["git", "-C", root, "merge-base",
+    …])` отдаёт подкоманду элементом списка, и «литералы только в аргументах» потеряли
+    бы ровно эту форму.
+    """
+    out: list[str] = []
+    for arg in list(getattr(node, "args", ())) + [kw.value for kw in
+                                                  getattr(node, "keywords", ())]:
+        for sub in ast.walk(arg):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                out.append(sub.value)
+    return out
+
+
+def _is_strict_question(lits: list[str]) -> str | None:
+    """Признак ИМЕННО достижимости в этом зове — или None."""
+    for lit in lits:
+        if lit in STRICT_SUBCOMMANDS:
+            return lit
+        if lit in STRICT_FLAGS or lit.startswith("--contains"):
+            return lit
+    if "log" in lits:
+        for lit in lits:
+            if lit in LOG_HISTORY_FLAGS or ".." in lit:
+                return f"log {lit}"
+    return None
+
+
+def _is_weak_question(lits: list[str]) -> str | None:
+    for lit in lits:
+        if lit in WEAK_SUBCOMMANDS:
+            return lit
+    return None
+
+
+def _imported_names(tree: ast.AST) -> dict[str, str]:
+    """{локальное имя → модуль, откуда ввезено}. Нужен ОДИН хоп, не граф зовов."""
+    out: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                out[alias.asname or alias.name] = node.module
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                out[alias.asname or alias.name.split(".")[0]] = alias.name
+    return out
+
+
+def _capability_asked(tree: ast.AST) -> list[str]:
+    """Чем этот модуль спрашивает СПОСОБНОСТЬ клона — по AST, а не по подстроке.
+
+    **Поправка, найденная на своей же сцене (цикл #1391).** Первая редакция считала
+    `[m for m in CAPABILITY_MARKERS if m in src]`, то есть подстрокой, — и сцена «шов
+    СНЯТ» осталась `guarded`, потому что имя двери продолжало упоминаться в
+    ДОКСТРИНГЕ. Это ровно форма, запрещённая ADR-333: мерка проходила по тексту и
+    отвечала о нём, а не о предмете, причём в сторону «чисто» — то есть тише красного.
+
+    Способность СПРОШЕНА, если имя двери стои́т ИМЕНЕМ (`Name`/`Attribute`) либо
+    ВВЕЗЕНО (`ImportFrom`), либо если литерал `--is-shallow-repository` стои́т
+    АРГУМЕНТОМ зова. Упоминание в строке — не спрос.
+    """
+    asked: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in CAPABILITY_MARKERS:
+            asked.add(node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in CAPABILITY_MARKERS:
+            asked.add(node.attr)
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in CAPABILITY_MARKERS:
+                    asked.add(alias.name)
+        elif isinstance(node, ast.Call):
+            if "--is-shallow-repository" in _literals(node):
+                asked.add("--is-shallow-repository")
+    return sorted(asked)
+
+
+def _asking_functions(tree: ast.AST) -> set[str]:
+    """Функции модуля, чьё СОБСТВЕННОЕ тело спрашивает об истории.
+
+    **Это не то же, что «функция живёт в модуле, где вопрос есть».** Первая редакция
+    переписи числила дверью КАЖДУЮ функцию носящего модуля, и ввоз обычного запускателя
+    `_git` читался как наследование вопроса — 45 носителей, среди которых
+    `scripts/adr_number.py`. Мерка, у которой «модуль» подменяет «функцию», отвечает о
+    соседстве, а не о предмете.
+
+    Внутри модуля делегирование прослеживается **до неподвижной точки** (функция,
+    зовущая локальную функцию-дверь, тоже дверь); хоп ЧЕРЕЗ ВВОЗ при этом ровно ОДИН,
+    и за ним НЕ ИЗМЕРЕНО — нулём это не считается.
+    """
+    bodies: dict[str, ast.AST] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bodies[node.name] = node
+
+    asking: set[str] = set()
+    calls: dict[str, set[str]] = {}
+    for name, node in bodies.items():
+        local: set[str] = set()
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Call):
+                continue
+            if _is_strict_question(_literals(sub)) is not None:
+                asking.add(name)
+            target = sub.func
+            if isinstance(target, ast.Name):
+                local.add(target.id)
+            elif isinstance(target, ast.Attribute):
+                local.add(target.attr)
+        calls[name] = local
+
+    changed = True
+    while changed:
+        changed = False
+        for name, local in calls.items():
+            if name not in asking and local & asking:
+                asking.add(name)
+                changed = True
+    return asking
+
+
+def inspect_file(path: Path, rel: str) -> dict:
+    """Что этот файл спрашивает и спрашивает ли способность клона.
+
+    Нечитаемость и неразбираемость — ТРЕТИЙ исход с названной причиной, а не «вопроса
+    нет»: молчание сделало бы «не измерено» неотличимым от «чисто».
+    """
+    try:
+        src = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return {"path": rel, "state": "unparsed",
+                "reason": f"байты не прочитаны ({type(exc).__name__}: {exc})"}
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as exc:
+        return {"path": rel, "state": "unparsed",
+                "reason": f"не разбирается ({exc.msg}, строка {exc.lineno})"}
+
+    strict: list[str] = []
+    weak: list[str] = []
+    # ИМЕНА дверей, которым передан измеренный `source=`, а не «где-то в файле есть
+    # такой аргумент». Первая редакция ставила один флаг на ФАЙЛ, и зов
+    # `classify(..., source=source)` объявлял закрытым хоп к СОВСЕМ ДРУГОЙ двери —
+    # сцена «шов снят» оставалась зелёной. Та же подмена «файл» вместо «зов», что и
+    # у хопа, только с другой стороны.
+    source_to: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if any(kw.arg == "source" for kw in node.keywords):
+            fn = node.func
+            called = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
+            if called:
+                source_to.add(called)
+        lits = _literals(node)
+        mark = _is_strict_question(lits)
+        if mark is not None:
+            strict.append(f"{mark}:{node.lineno}")
+            continue
+        mark = _is_weak_question(lits)
+        if mark is not None:
+            weak.append(f"{mark}:{node.lineno}")
+
+    capability = _capability_asked(tree)
+    return {"path": rel, "state": None, "strict": strict, "weak": weak,
+            "capability": capability, "doors": sorted(_asking_functions(tree)),
+            "imports": _imported_names(tree), "source_to": sorted(source_to)}
+
+
+# ── перепись ─────────────────────────────────────────────────────────────────
+
+def collect_surface(repo_root: Path, surface_roots) -> tuple[list[tuple[Path, str]], list[dict]]:
+    """Файлы поверхности и ОТЧЁТ о каждом объявленном корне.
+
+    Корень без ни одного `*.py` объявляется отдельной строкой: «корень пуст» и
+    «корня нет» — РАЗНЫЕ утверждения, и склеить их в ноль значило бы повторить
+    дефект, который ADR-1219 нашёл у константного охвата.
+    """
+    files: list[tuple[Path, str]] = []
+    roots: list[dict] = []
+    for name in surface_roots:
+        base = (repo_root / name) if not Path(name).is_absolute() else Path(name)
+        if not base.exists():
+            roots.append({"root": str(name), "state": "absent",
+                          "reason": f"корня нет на диске: {base}"})
+            continue
+        if not base.is_dir():
+            roots.append({"root": str(name), "state": "not_a_dir",
+                          "reason": f"объявленный корень не каталог: {base}"})
+            continue
+        found = sorted(p for p in base.rglob("*.py") if p.is_file())
+        if not found:
+            roots.append({"root": str(name), "state": "no_python",
+                          "reason": f"под корнем {base} нет ни одного *.py — "
+                                    f"это ТРЕТИЙ исход, а не ноль носителей"})
+            continue
+        roots.append({"root": str(name), "state": "measured", "files": len(found)})
+        for p in found:
+            try:
+                rel = p.relative_to(repo_root).as_posix()
+            except ValueError:
+                rel = str(p)
+            files.append((p, rel))
+    return files, roots
+
+
+def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
+               known=KNOWN_MEMBERS) -> dict:
+    repo_root = Path(repo_root).resolve()
+    files, roots = collect_surface(repo_root, surface_roots)
+    if not files:
+        raise Unmeasured(
+            "ни одного `*.py` ни под одним объявленным корнем — о классе НЕ СКАЗАНО "
+            "НИЧЕГО: " + " · ".join(f"{r['root']} — {r.get('reason', r['state'])}"
+                                    for r in roots))
+
+    raw = {rel: inspect_file(p, rel) for p, rel in files}
+
+    # ОДИН хоп: какие модули поверхности несут дверь, спрашивающую историю, и каким
+    # именем её оттуда ввозят. Модуль адресуется и как `spa_core.x.y`, и как `y`
+    # (скрипты кладут `scripts/` на sys.path и ввозят по короткому имени).
+    doors: dict[str, set[str]] = {}
+    for rel, info in raw.items():
+        if info["state"] == "unparsed" or not info["doors"]:
+            continue
+        mod_dotted = rel[:-3].replace("/", ".")
+        for key in (mod_dotted, mod_dotted.split(".")[-1]):
+            doors.setdefault(key, set()).update(info["doors"])
+
+    entries: list[dict] = []
+    for rel, info in sorted(raw.items()):
+        if info["state"] == "unparsed":
+            entries.append(info)
+            continue
+        hops: list[str] = []
+        closed: list[str] = []
+        for local, module in info["imports"].items():
+            names = doors.get(module)
+            if not (names and local in names and rel[:-3].replace("/", ".") != module):
+                continue
+            # Хоп НЕЙТРАЛИЗОВАН, если ИМЕННО эта дверь получила измеренный `source=`.
+            # Судить по наличию такого аргумента где-либо в файле значило бы закрывать
+            # один хоп чужим швом.
+            (closed if local in info["source_to"] else hops).append(f"{module}.{local}")
+        asks = bool(info["strict"]) or bool(hops)
+        if not asks:
+            if info["capability"] or closed:
+                state = "guarded" if closed else "no_question"
+            else:
+                state = "weak" if info["weak"] else "no_question"
+        elif info["capability"]:
+            state = "guarded"
+        else:
+            state = "subject"
+        entries.append({"path": rel, "state": state, "strict": info["strict"],
+                        "weak": info["weak"], "hops": sorted(hops),
+                        "hops_closed": sorted(closed),
+                        "capability": info["capability"]})
+
+    by_state: dict[str, list[dict]] = {}
+    for e in entries:
+        by_state.setdefault(e["state"], []).append(e)
+
+    # Контроль ПОВЕРХНОСТИ: известного члена перепись обязана УВИДЕТЬ носителем
+    # вопроса (`subject` либо `guarded`). Потеря — ОТКАЗ, а не тихая находка.
+    #
+    # «Перепись ПОТЕРЯЛА члена» и «члена НЕТ в этом дереве» — РАЗНЫЕ утверждения, и
+    # первая редакция склеила их в один отказ (инв. #17): одноразовое дерево законно не
+    # содержит ни одного объявленного члена, и отказ там сообщал бы о дереве, а не о
+    # мерке. Отказывает только НЕУВИДЕННЫЙ член, который в дереве ЕСТЬ; отсутствующий
+    # НАЗЫВАЕТСЯ отдельной строкой и ответа не отменяет.
+    seen = {e["path"]: e["state"] for e in entries}
+    absent = [m for m in known if not (repo_root / m).is_file()]
+    lost = [m for m in known
+            if m not in absent and seen.get(m) not in ("subject", "guarded")]
+    if lost:
+        raise Unmeasured(
+            "перепись потеряла известного члена класса — ответ о классе НЕ ВЫДАЁТСЯ: "
+            + " · ".join(f"{m} (вердикт {seen.get(m, 'файла нет на поверхности')!r}, "
+                         f"ожидался носитель вопроса)" for m in lost))
+
+    low = len(by_state.get("subject", ()))
+    high = low + len(by_state.get("weak", ())) + len(by_state.get("unparsed", ()))
+    return {"repo_root": str(repo_root), "surface_roots": [str(r) for r in surface_roots],
+            "roots": roots, "files": len(files), "entries": entries,
+            "counts": {k: len(v) for k, v in sorted(by_state.items())},
+            "population": {"low": low, "high": high},
+            "known_members": list(known), "known_absent": absent}
+
+
+def render(report: dict) -> str:
+    c = report["counts"]
+    lines = [
+        f"Перепись класса «вопрос об ИСТОРИИ без спроса способности клона» — "
+        f"дерево {report['repo_root']} (ВЫБОР НАПЕЧАТАН, не угадан)",
+        "  корни поверхности (ВХОД `--surface-root`): "
+        + " · ".join(f"{r['root']}={r.get('files', r['state'])}" for r in report["roots"]),
+        f"  файлов разобрано: {report['files']}",
+    ]
+    for state, label in (("subject", "🚨 НОСИТЕЛЬ без спроса способности"),
+                         ("guarded", "✅ носитель, способность СПРОШЕНА"),
+                         ("weak", "⬜ кандидат ВЕРХНЕЙ границы (граф-способная подкоманда "
+                                  "без признака достижимости)"),
+                         ("unparsed", "[НЕ РАЗОБРАНО]")):
+        items = [e for e in report["entries"] if e["state"] == state]
+        if not items:
+            continue
+        lines.append(f"  {label}: {len(items)}")
+        if state in ("subject", "unparsed"):
+            for e in items:
+                why = e.get("reason") or (
+                    "спрашивает " + ", ".join(e.get("strict") or e.get("hops") or ["?"]))
+                lines.append(f"       {e['path']} — {why}")
+        elif state == "guarded":
+            for e in items[:6]:
+                lines.append(f"       {e['path']} — способность: "
+                             f"{', '.join(e['capability']) or 'хоп закрыт source=: ' + ', '.join(e.get('hops_closed') or ['?'])}")
+            if len(items) > 6:
+                lines.append(f"       … и ещё {len(items) - 6}")
+    pop = report["population"]
+    lines.append(f"  НАСЕЛЕНИЕ — ВИЛКА {pop['low']}…{pop['high']}: снизу носители с "
+                 f"признаком достижимости, сверху они же плюс {c.get('weak', 0)} "
+                 f"кандидат(ов) слабой оси и {c.get('unparsed', 0)} НЕ РАЗОБРАНО. "
+                 f"Скаляром население не является.")
+    present = [m for m in report["known_members"] if m not in report["known_absent"]]
+    lines.append("  известные члены УВИДЕНЫ все: " + (", ".join(present) or "(в дереве нет)"))
+    if report["known_absent"]:
+        lines.append("  [НЕ В ЭТОМ ДЕРЕВЕ] объявленные члены, которых тут нет (НЕ потеря "
+                     "мерки и НЕ проверка): " + ", ".join(report["known_absent"]))
+    lines.append("— перепись статическая и видит ОДИН хоп через ввоз; «красен сегодня» "
+                 "мерой класса не является; дифференциальный прогон она НЕ заменяет —")
+    lines.append("ADVISORY: прибор только ЧИТАЕТ — ни risk-логики, ни стоп-крана, ни "
+                 "data/, ни карточек, ни landing/; глубина клонов не поднимается")
+    return "\n".join(lines)
+
+
+def exit_code(report: dict) -> int:
+    return 1 if report["population"]["low"] else 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__ and __doc__.splitlines()[0])
+    ap.add_argument("--repo-root", default=str(REPO_ROOT_DEFAULT),
+                    help="дерево, о котором спрашиваем (умолчание — дерево прибора, "
+                         "и оно ПЕЧАТАЕТСЯ)")
+    ap.add_argument("--surface-root", action="append", dest="surface_roots",
+                    help="корень поверхности; повторяемый. Умолчание — "
+                         + ", ".join(SURFACE_ROOTS_DEFAULT))
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    roots = tuple(args.surface_roots) if args.surface_roots else SURFACE_ROOTS_DEFAULT
+    try:
+        report = run_census(Path(args.repo_root), roots)
+    except Unmeasured as exc:
+        print(f"НЕ ИЗМЕРЕНО: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, ensure_ascii=False, indent=2) if args.json
+          else render(report))
+    return exit_code(report)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

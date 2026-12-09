@@ -354,6 +354,7 @@
 | ADR-1223 | ADR-1223 — Выживший мутант: вердикт ЧЕСТЕН, а причина «дыра покрытия» не измерялась ни разу — и в замере #1386 она была ЛОЖНОЙ | Accepted | [ADR-1223](ADR-1223-the-printed-cause-of-a-surviving-mutant-was-never-measured.md) |
 | ADR-1224 | ADR-1224 — «Ступень запуска ОБЪЯВЛЕНА» и «объявлена ТА ступень» — разные утверждения, и второго не спрашивал никто | Accepted | [ADR-1224](ADR-1224-declared-release-stage-is-checked-against-behaviour.md) |
 | ADR-1225 | ADR-1225 — ось «блоб был в истории базы» спрашивалась у клона, который ответить НЕ МОЖЕТ | Accepted | [ADR-1225](ADR-1225-the-history-axis-was-asked-of-a-clone-that-cannot-answer.md) |
+| ADR-1226 | ADR-1226 — население класса «усечённый клон» ИЗМЕРЕНО, и второй носитель ЗАКРЫТ: шаг 0c давал 69 ложных находок из 278 | Accepted | [ADR-1226](ADR-1226-shallow-clone-class-population-measured-and-the-second-carrier-sealed.md) |
 
 ## Соглашения
 

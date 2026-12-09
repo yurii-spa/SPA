@@ -139,19 +139,110 @@ def test_classify_unreadable_file_is_unchecked_not_ok(repo):
     assert "не измерено" in why or "не читается" in why
 
 
+def _failing_log_git(cwd, *args):
+    if args and args[0] == "log":
+        return 128, "", "boom"
+    return mem._git(cwd, *args)
+
+
 def test_classify_broken_git_history_is_unchecked_not_ok(repo):
+    """fail-CLOSED там, где ответ об истории ВХОДИТ в вердикт.
+
+    **Сцена изменена осознанно, цикл #1391 (ADR-1226), и вот почему** (инв. #16:
+    обоснование в теле изменения + запись в `docs/journal/2026-W50.md`).
+
+    Прежняя сцена клала путь, БАЙТЫ которого равны базовым, и ждала `UNCHECKED` только
+    потому, что `classify` звала `git log` ПЕРВЫМ делом — для КАЖДОГО пути и ещё до
+    дешёвых проб. Именно этот порядок и был дефектом: вопрос об истории задавался
+    репозиторию ЗАПУСКА (а он УСЕЧЁН), и его короткий ответ КОДОМ 0 превращался в
+    `DIVERGED` — замер #1391 на прод-дереве: **69 ЛОЖНЫХ находок из 278**.
+
+    Шов сделал вопрос ЛЕНИВЫМ: он задаётся НАЗВАННОМУ клону и только в двух ветках, где
+    от ответа зависит вердикт. Путь, чьи байты РАВНЫ базовым, об истории не спрашивает
+    вовсе — и это не ослабление, а снятие вопроса, от которого вердикт не зависел
+    (обратная половина закреплена сценой ниже).
+
+    Предмет теста — ТОТ ЖЕ: сломанная история обязана дать `UNCHECKED`, а не вердикт.
+    Сцена лишь перенесена туда, где предмет ДЕРЖИТСЯ: байты расходятся с базой.
+    """
     p = repo / "docs" / "decisions" / "ADR-900-x.md"
     p.write_text("x\n", encoding="utf-8")
     _commit_as_origin(repo)
-
-    def failing_git(cwd, *args):
-        if args and args[0] == "log":
-            return 128, "", "boom"
-        return mem._git(cwd, *args)
+    p.write_text("правка, которой на базе нет\n", encoding="utf-8")
 
     state, why = mem.classify(repo, "origin/main", "docs/decisions/ADR-900-x.md",
-                              git=failing_git)
+                              git=_failing_log_git)
     assert state == mem.UNCHECKED, why
+    assert "НЕ ИЗМЕРЕНА" in why, why
+
+
+def test_bytes_equal_to_base_need_no_history_question_at_all(repo):
+    """Обратная половина шва: вопрос, от которого вердикт не зависит, НЕ задаётся.
+
+    Без этой сцены ленивость была бы утверждением в докстринге. С ней она ИЗМЕРЕНА:
+    `git log` сломан, а вердикт — `OK`, потому что равенство байтов базе снято
+    `rev-parse`, и история в этот вердикт не входит ни одним членом.
+    """
+    p = repo / "docs" / "decisions" / "ADR-901-y.md"
+    p.write_text("y\n", encoding="utf-8")
+    _commit_as_origin(repo)
+
+    state, why = mem.classify(repo, "origin/main", "docs/decisions/ADR-901-y.md",
+                              git=_failing_log_git)
+    assert state == mem.OK, why
+
+
+def test_the_history_clone_is_asked_by_sha_not_by_ref_name(repo):
+    """База уезжает в дверь НЕИЗМЕНЯЕМОЙ sha, а не ИМЕНЕМ ссылки (ADR-362).
+
+    Имя `origin/main` в разных клонах указывает на разные коммиты, и спросить историю
+    «своего» `origin/main` у чужого клона значит получить честный ответ о ЧУЖОЙ базе.
+    Дверь ADR-1225 это и ловит, но только если ей передали sha; передай имя — и
+    отказа не будет, потому что `cat-file -e origin/main^{commit}` в чужом клоне
+    отработает. Ровно на этом класс едва не вернулся ВНУТРИ меры (#1390).
+    """
+    p = repo / "docs" / "decisions" / "ADR-903-sha.md"
+    p.write_text("s\n", encoding="utf-8")
+    _commit_as_origin(repo)
+    report = mem.build_report(root=repo, base_ref="origin/main", do_links=False)
+    src = report["blob_history"]
+    assert isinstance(src, dict), "выбор клона не дошёл до отчёта"
+    sha = str(src.get("base_sha") or "")
+    assert len(sha) == 40 and all(c in "0123456789abcdef" for c in sha), (
+        f"в дверь истории уехала база {sha!r} — это не sha, а имя ссылки")
+
+
+def test_the_chosen_history_clone_is_printed(repo):
+    """Выбор клона ПЕЧАТАЕТСЯ: молча подставить чужой граф хуже ошибки.
+
+    Читатель отчёта обязан узнать, о чьём `main` ему ответили (§ «поправка #1031»,
+    `.claude/rules/deployment.md`).
+    """
+    p = repo / "docs" / "decisions" / "ADR-904-print.md"
+    p.write_text("p\n", encoding="utf-8")
+    _commit_as_origin(repo)
+    out = mem.render(mem.build_report(root=repo, base_ref="origin/main", do_links=False))
+    assert "историю путей вправе отвечать клон" in out or "НЕ ИЗМЕРЕНА" in out, out
+    assert str(repo) in out, "названный клон в отчёте не напечатан"
+
+
+def test_an_unmeasured_source_is_unchecked_and_names_its_cause(repo):
+    """Клон, не способный ответить, доходит как НЕ ИЗМЕРЕНО — не как «блоба не было».
+
+    Это предмет ADR-1225, перенесённый на второго носителя: подмени `UNCHECKED` на
+    `DIVERGED`, и шаг 0c снова объявит потерей памяти чужое отставание дерева.
+    """
+    p = repo / "docs" / "decisions" / "ADR-902-z.md"
+    p.write_text("z\n", encoding="utf-8")
+    _commit_as_origin(repo)
+    p.write_text("своя правка\n", encoding="utf-8")
+
+    bad = {"state": "unmeasured", "repo": None,
+           "reason": "клон УСЕЧЁН (shallow): история этого пути ему неизвестна"}
+    state, why = mem.classify(repo, "origin/main", "docs/decisions/ADR-902-z.md",
+                              source=bad)
+    assert state == mem.UNCHECKED, why
+    assert "УСЕЧЁН" in why, why
 
 
 def test_unresolvable_base_ref_does_not_report_tree_as_clean(repo):

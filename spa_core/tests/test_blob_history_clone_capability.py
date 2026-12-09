@@ -359,30 +359,78 @@ class TestTheCauseReachesTheReader:
             f"история толстого пути стои́т ~0,4 с на зеркале; зовов {len(calls)}")
 
 
-class TestEveryCallInsideStepZeroAPassesTheSource:
-    """Перечень зовов ЗАМКНУТ и меряется AST: умолчание внутри шага 0a ЗАПРЕЩЕНО.
+def _history_door_importers() -> list[Path]:
+    """Файлы, ВВОЗЯЩИЕ дверь истории, — ИЗМЕРЕННЫЙ список, а не перечень из головы.
 
-    Умолчание `source=None` оставлено НАМЕРЕННО и названо долгом (два носителя вне
-    шага 0a, цена их перевода НЕ ИЗМЕРЕНА). Но внутри самого шага оно означало бы
-    возврат класса молча — поэтому зовы судятся по ЗНАЧЕНИЮ аргумента, а не по тому,
-    что параметр у двери существует.
+    **Поправка ADR-1226 (цикл #1391).** Прежняя редакция судила РОВНО один файл —
+    `SCRIPT`, то есть шаг 0a. Это была замкнутая проводка, и она укорачивалась бы
+    МОЛЧА: второй носитель класса (`scripts/check_memory_in_git.py`) ввозит ту же
+    дверь, и ни одного утверждения о нём у сторожа не было ПО ПОСТРОЕНИЮ. Дословно
+    урок ADR-1075 п. 3: «замкнутый перечень проводки обязан сверяться с ИЗМЕРЕННЫМ
+    списком ввозящих».
+
+    Поверхность — `scripts/` и `spa_core/` дерева теста; сам ввоз меряется AST, а не
+    подстрокой. Файл двери входит в список всегда: он её и определяет.
+    """
+    found = [SCRIPT]
+    for base in (ROOT / "scripts", ROOT / "spa_core"):
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            if path == SCRIPT:
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, SyntaxError):
+                continue
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and any(
+                        a.name == "origin_blob_history" for a in node.names):
+                    found.append(path)
+                    break
+    return found
+
+
+class TestEveryCallInsideStepZeroAPassesTheSource:
+    """Перечень зовов меряется AST: умолчание у КАЖДОГО ввозящего ЗАПРЕЩЕНО.
+
+    Умолчание `source=None` у самой двери оставлено НАМЕРЕННО и названо долгом
+    (`scripts/reap_stale_worktrees.py` держит СВОЮ копию и этим сторожем не судится).
+    Но у того, кто дверь ВВОЗИТ, оно означало бы возврат класса молча — поэтому зовы
+    судятся по ЗНАЧЕНИЮ аргумента, а не по тому, что параметр у двери существует, и
+    список ввозящих ИЗМЕРЯЕТСЯ, а не объявляется.
     """
 
+    def test_the_importer_surface_is_measured_and_not_a_single_file(self):
+        """Положительный контроль САМОЙ поверхности: ввозящих больше одного.
+
+        Замер #1391: `check_undelivered_work.py` (определяет) и
+        `check_memory_in_git.py` (ввозит). Останься поверхность единичной — сторож
+        отвечал бы о шаге 0a под видом ответа о классе.
+        """
+        importers = _history_door_importers()
+        assert len(importers) >= 2, (
+            f"поверхность ввозящих дверь истории свернулась до {len(importers)} "
+            f"файл(ов) {[p.name for p in importers]}: замкнутый перечень проводки "
+            "укоротился молча (ADR-1075 п. 3)")
+
     def test_no_call_of_the_history_door_relies_on_the_default(self):
-        tree = ast.parse(SCRIPT.read_text(encoding="utf-8"))
-        bare = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            fn = node.func
-            name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
-            if name != "origin_blob_history":
-                continue
-            if not any(kw.arg == "source" for kw in node.keywords):
-                bare.append(node.lineno)
-        assert bare == [], (
-            f"зовы двери истории без `source=` в строках {bare}: на усечённом клоне "
-            "такой зов отвечает «блоба не было» кодом 0 и БЕЗ предупреждения")
+        bare = {}
+        for path in _history_door_importers():
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func
+                name = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
+                if name != "origin_blob_history":
+                    continue
+                if not any(kw.arg == "source" for kw in node.keywords):
+                    bare.setdefault(path.name, []).append(node.lineno)
+        assert bare == {}, (
+            f"зовы двери истории без `source=`: {bare}. На усечённом клоне такой зов "
+            "отвечает «блоба не было» кодом 0 и БЕЗ предупреждения — замер #1391 дал "
+            "69 ЛОЖНЫХ находок из 278 у шага 0c ровно по этой причине")
 
     def test_the_door_is_asked_exactly_once_per_reader(self):
         """Второго чтения git мимо двери нет: своё разошлось бы с ней молча."""

@@ -34954,6 +34954,205 @@ def _probe_cause_of_unmeasured_reach_comes_from_the_door(
         f"{doc.get('surfaces_declared')}")
 
 
+def _probe_shallow_clone_door_population_is_measured(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «вопрос об ИСТОРИИ без спроса способности клона» ИЗМЕРЯЕМО.
+
+    Предмет — карточка `inbox-izmerit-naselenie-klassa-usechennyi-klon` (ADR-918 →
+    ADR-1225 → ADR-1226). Карточка просит ровно одного: **чтобы население было названо
+    ЗАМЕРОМ, а не прозой**, и чтобы у каждого найденного предмета был либо шов, либо
+    названная причина, почему шва не нужно. До 09.12 там стояла вилка **2…30**, где «2» —
+    двери, найденные РУКАМИ, а «30» — грубая ось, врущая в ОБЕ стороны: завышающая (не
+    каждый `git branch` есть вопрос о достижимости) и ЗАНИЖАЮЩАЯ, потому что второй
+    подтверждённый носитель зовёт дверь ЧЕРЕЗ ВВОЗ и в неё не попадал вовсе.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени прибора, ни
+    слова «shallow»: она ЗОВЁТ настоящий прибор (`scripts/shallow_clone_door_census.py`)
+    на ОДНОРАЗОВЫХ деревьях, отличающихся РОВНО одной строкой, и читает вердикты
+    ЗНАЧЕНИЯМИ. Подстрокой она не проходит (ADR-333).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * дерево в ФОРМЕ класса (ввоз двери, чьё ТЕЛО спрашивает историю; способность не
+      спрошена) ⇒ прибор обязан назвать файл `subject`. Порви звено — и прибор перестанет
+      видеть настоящий класс, оставшись украшением;
+    * то же дерево, где способность СПРОШЕНА (`history_completeness`) ⇒ `guarded` и
+      население `0`. Порви звено — и прибор станет обвинять ПОЧИНЕННЫЙ код, то есть
+      учить снимать лечение;
+    * ввоз ОБЫЧНОГО запускателя `_git` ⇒ НЕ `subject`. Это первая ошибка грубой оси:
+      подмена «модуль» вместо «функция» давала 45 носителей вместо 30;
+    * граф-способная подкоманда БЕЗ признака достижимости (`log -1`) ⇒ `weak`, вилка
+      `0…1`. Кандидат верхней границы находкой не является, и смешать их значило бы
+      повторить завышение грубой оси;
+    * неразбираемый `*.py` ⇒ ТРЕТИЙ исход `unparsed`, и он ПОДНИМАЕТ верхнюю границу
+      (инв. #17): «не измерено» обязано быть отличимо от «чисто»;
+    * известный член, который в дереве ЕСТЬ, но прибором НЕ УВИДЕН, ⇒ ОТКАЗ прибора
+      (`Unmeasured`), а не тихий ответ: мерка, потерявшая известного члена, сообщает не о
+      мире, а о себе (дословный урок ADR-1074);
+    * известный член, которого в дереве НЕТ, ⇒ НАЗВАН отдельно и ответа НЕ отменяет.
+      Склей эти два — и отказ сообщал бы о дереве, а не о мерке;
+    * на ЖИВОМ дереве: все объявленные члены класса увидены, население отдано ВИЛКОЙ
+      (а не скаляром), и **второй подтверждённый носитель ADR-1225
+      (`scripts/check_memory_in_git.py`) больше НЕ `subject`** — шов этого цикла.
+
+    **Чего проба НЕ требует и почему.** Что `subject` пуст — она не требует: остаток
+    класса на живом дереве НАЗВАН поимённо и является долгом, а не регрессией. Порог
+    «носителей ноль» краснел бы на ВЕРНОМ состоянии и запирал бы чужую починку (урок
+    ADR-1073). Что шов ОСМЫСЛЕН — тоже: файл, спросивший способность и выбросивший
+    ответ, прибор числит `guarded`, и это сказано вслух в самом приборе.
+    """
+    import importlib.util as _ilu
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root
+            else _pathlib.Path(REPO_ROOT)).resolve()
+    script = root / "scripts" / "shallow_clone_door_census.py"
+    if not script.is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}: {script}"
+    try:
+        spec = _ilu.spec_from_file_location("_scdc_probe", script)
+        cen = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(cen)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+
+    door = ('def _git(repo, *args):\n'
+            '    return 0, "", ""\n'
+            '\n'
+            '\n'
+            'def origin_blob_history(root, base_ref, rel):\n'
+            '    return _git(root, "log", "--format=%H", "--raw", base_ref, "--", rel)\n')
+    accident = ('from door import origin_blob_history\n'
+                '\n'
+                '\n'
+                'def go(root):\n'
+                '    return origin_blob_history(root, "origin/main", "x")\n')
+    cured = ('from door import origin_blob_history\n'
+             'from spa_core.monitoring.acceptance_tree_lineage import history_completeness\n'
+             '\n'
+             '\n'
+             'def go(root):\n'
+             '    if history_completeness(root)["state"] != "complete":\n'
+             '        return None\n'
+             '    return origin_blob_history(root, "origin/main", "x")\n')
+    plain = ('from door import _git\n'
+             '\n'
+             '\n'
+             'def go(root):\n'
+             '    return _git(root, "status")\n')
+
+    def _scene(files: dict, *, known=()) -> dict:
+        base = _pathlib.Path(_tf.mkdtemp(prefix="scdc_probe_"))
+        for rel, text in files.items():
+            p = base / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return cen.run_census(base, ("scripts",), known=known)
+
+    def _state(rep: dict, rel: str):
+        return {e["path"]: e["state"] for e in rep["entries"]}.get(rel)
+
+    broken: list[str] = []
+    try:
+        hit = _scene({"scripts/door.py": door, "scripts/reader.py": accident})
+        if _state(hit, "scripts/reader.py") != "subject":
+            broken.append(f"ФОРМА класса (ввоз двери, способность не спрошена) названа "
+                          f"{_state(hit, 'scripts/reader.py')!r}, а не `subject` — прибор "
+                          f"не видит настоящий класс")
+
+        # Сцена «вылечено» ОТЛИЧАЕТСЯ от «аварии» РОВНО телом читателя, и дверь в обеих
+        # остаётся носителем сама по себе. Поэтому мерить надо ВЫБЫТИЕ ЧИТАТЕЛЯ из
+        # предмета, а не «население ноль»: первая редакция пробы спрашивала население
+        # и падала на СВОЕЙ ЖЕ двери — ответ был о сцене, а не о приборе.
+        ok = _scene({"scripts/door.py": door, "scripts/reader.py": cured})
+        subj_hit = sorted(e["path"] for e in hit["entries"] if e["state"] == "subject")
+        subj_ok = sorted(e["path"] for e in ok["entries"] if e["state"] == "subject")
+        if _state(ok, "scripts/reader.py") != "guarded":
+            broken.append(f"починенный носитель назван {_state(ok, 'scripts/reader.py')!r}, "
+                          f"а не `guarded` — прибор обвиняет лечение")
+        if subj_hit != ["scripts/door.py", "scripts/reader.py"] or subj_ok != ["scripts/door.py"]:
+            broken.append(f"предмет не сдвинулся РОВНО на читателя: авария {subj_hit} → "
+                          f"лечение {subj_ok}; ось не различает две сцены, отличающиеся "
+                          f"одним телом")
+
+        runner = _scene({"scripts/door.py": door, "scripts/plain.py": plain})
+        if _state(runner, "scripts/plain.py") == "subject":
+            broken.append("ввоз обычного запускателя `_git` объявлен носителем — "
+                          "подмена «модуль» вместо «функция», завышение грубой оси")
+
+        weak = _scene({"scripts/m.py": "def go(root, git):\n"
+                                       "    return git(root, 'log', '-1')\n"})
+        if _state(weak, "scripts/m.py") != "weak" or weak["population"] != {"low": 0,
+                                                                            "high": 1}:
+            broken.append(f"граф-способная подкоманда без признака достижимости дала "
+                          f"{_state(weak, 'scripts/m.py')!r} / {weak['population']} — "
+                          f"вилка не открыта на слабую ось")
+
+        bad = _scene({"scripts/ok.py": "def go():\n    return 1\n",
+                      "scripts/bad.py": "def go(:\n"})
+        if _state(bad, "scripts/bad.py") != "unparsed" or bad["population"]["high"] != 1:
+            broken.append(f"неразбираемый файл дал {_state(bad, 'scripts/bad.py')!r} / "
+                          f"{bad['population']} — «не измерено» слилось с «чисто»")
+
+        try:
+            _scene({"scripts/m.py": "def go():\n    return 1\n"},
+                   known=("scripts/m.py",))
+            broken.append("потерянный известный член не вызвал ОТКАЗА — мерка отвечает "
+                          "о мире, потеряв своего же члена")
+        except cen.Unmeasured:
+            pass
+
+        try:
+            miss = _scene({"scripts/m.py": "def go():\n    return 1\n"},
+                          known=("scripts/нет-файла.py",))
+            if miss["known_absent"] != ["scripts/нет-файла.py"]:
+                broken.append("отсутствующий в дереве член не НАЗВАН отдельно")
+        except cen.Unmeasured as exc:
+            broken.append(f"отсутствие члена В ДЕРЕВЕ прочитано как ПОТЕРЯ мерки: {exc}")
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена прибора не отработала "
+                            f"({type(exc).__name__}: {exc})")
+
+    try:
+        live = cen.run_census(root, cen.SURFACE_ROOTS_DEFAULT)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"НЕ ИЗМЕРЕНО: прибор не ответил о живом дереве {root} "
+                            f"({type(exc).__name__}: {exc})")
+
+    pop = live["population"]
+    weak_n = live["counts"].get("weak", 0)
+    unparsed_n = live["counts"].get("unparsed", 0)
+    # «Население названо ЗАМЕРОМ, а не прозой» — это про СОСТАВ вилки, а не про то,
+    # что её границы различны: `low == high` законно там, где слабых кандидатов и
+    # неразобранных файлов НОЛЬ (одноразовое дерево пробы — ровно такое). Первая
+    # редакция требовала `low != high` и краснела на ВЕРНОМ дереве, то есть отвечала
+    # о размере сцены вместо предмета.
+    if pop["high"] != pop["low"] + weak_n + unparsed_n:
+        broken.append(f"вилка не сходится с составом: {pop} при слабых {weak_n} и "
+                      f"НЕ РАЗОБРАНО {unparsed_n} — верхняя граница посчитана не из "
+                      f"того, что перепись назвала")
+    seam = _state(live, "scripts/check_memory_in_git.py")
+    if seam == "subject":
+        broken.append("второй подтверждённый носитель ADR-1225 "
+                      "`scripts/check_memory_in_git.py` всё ещё `subject`: он спрашивает "
+                      "историю у репозитория ЗАПУСКА, а тот УСЕЧЁН")
+
+    if broken:
+        return NOT_SATISFIED, ("мерка класса не держит: " + " · ".join(broken))
+    subjects = [e["path"] for e in live["entries"] if e["state"] == "subject"]
+    return SATISFIED, (
+        f"население НАЗВАНО замером: ВИЛКА {pop['low']}…{pop['high']} "
+        f"(носителей без спроса способности {pop['low']}, кандидатов слабой оси "
+        f"{live['counts'].get('weak', 0)}, НЕ РАЗОБРАНО "
+        f"{live['counts'].get('unparsed', 0)}); файлов разобрано {live['files']}, "
+        f"дерево {root} (НАЗВАНО входом), корни поверхности "
+        f"{live['surface_roots']}; известные члены увидены все; оба подтверждённых "
+        f"носителя ADR-1225 закрыты либо названы — `check_memory_in_git.py` "
+        f"{seam!r}; остаток класса НАЗВАН поимённо и является долгом, а не регрессией "
+        f"({len(subjects)} файл(ов)); ось различает в обе стороны на 7 одноразовых "
+        f"сценах, потеря известного члена ОТКАЗЫВАЕТ")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "cause_of_unmeasured_reach_comes_from_the_door":
         _probe_cause_of_unmeasured_reach_comes_from_the_door,
@@ -35364,6 +35563,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_mtime_half_injection_population_is_measured,
     "loader_door_leak_population_is_measured":
         _probe_loader_door_leak_population_is_measured,
+    "shallow_clone_door_population_is_measured":
+        _probe_shallow_clone_door_population_is_measured,
 }
 
 
