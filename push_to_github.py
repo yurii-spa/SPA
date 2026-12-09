@@ -4548,6 +4548,353 @@ def delivery_ci_claim_summary() -> str:
     return "личность претензии о CI: не растит, и давнего долга нет"
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# ПЯТНАДЦАТАЯ ДВЕРЬ СЕМЕЙСТВА (ADR-1220) — ДВОЙНИК ЗАГОЛОВКА В ТЕТРАДИ.
+# Четырнадцать дверей выше спрашивают: тот ли это код · то ли дерево ·
+# компилируется ли он · у ЧЬЕГО интерпретатора · называет ли его индекс,
+# перепись, колонка реестра, строка доски · доказана ли свежесть ссылки ·
+# называет ли претензия свой прогон. Пятнадцатая спрашивает про уезжающий
+# ТЕКСТ ТЕТРАДИ иное: ОДНОЗНАЧЕН ли живой заказ, который следующий цикл найдёт
+# в ней `grep`-ом.
+#
+# ЗАМЕР, из-за которого дверь появилась (цикл #1385, чистый `origin/main`
+# `94a7f7156`, карточка приказа не тронута ни байтом): заголовков объявленной
+# формы `### Заказ G<номер> (следующему циклу)` — ПЯТЬ, РАЗНЫХ номеров — ЧЕТЫРЕ,
+# и под `### Заказ G1175 (следующему циклу)` лежат ДВА РАЗНЫХ тела (112 и 87
+# строк, md5 `23c25a7a…` против `3ff18f59…`). Внёс двойника `da168ed48` (цикл
+# #1384), у его предшественника `3d70150e8` двойников НОЛЬ. Заказ при этом сам
+# велит следующему циклу «ПЕРВОЕ, ЧТО НАДО СДЕЛАТЬ С ЭТИМ ЗАКАЗОМ, — ПЕРЕМЕРИТЬ
+# ЕГО», и этот вопрос стал неразрешимым: ответ зависит от того, какое вхождение
+# читатель возьмёт первым.
+#
+# СЧЁТ ЗАГОЛОВКОВ НА ЭТОТ ВОПРОС НЕ ОТВЕЧАЕТ, и это ИЗМЕРЕНО: 5 до правки и 5
+# после. Тот же пуш превратил заголовок `G1174` в заглушку (`— В АРХИВЕ`,
+# объявленной формы она не держит) и добавил ВТОРОЙ `G1175` — итог совпал,
+# `5 = 5`. Сверка МНОЖЕСТВАМИ слепа к двойнику ПО ПОСТРОЕНИЮ: множество его
+# схлопывает.
+#
+# ПОЧЕМУ МОЛЧАЛИ СОСЕДИ, И КАЖДЫЙ — ВЕРНО:
+#   · `guard_card_section_loss` (ADR-729) спрашивает ПОТЕРЮ — какие заголовки
+#     есть на remote и отсутствуют в уезжающей копии. Двойник не убирает НИ
+#     ОДНОГО, поэтому проверка молчит; это её граница, а не её дефект;
+#   · `guard_cycle_record_loss` (ADR-1066) судит ЗАПИСИ ЦИКЛА, не заказы;
+#   · слепок байтов (ADR-774) «сверено» — он отвечает «байты не подменились», а
+#     не «заголовок однозначен»: сверил двойника с ним же;
+#   · гейт разбора (ADR-886/1200) молчит ВЕРНО — `*.md` не объявлял себя Python;
+#   · колонка реестра (ADR-889) · строка доски (ADR-1060) · перепись (ADR-1073)
+#     спрашивают ДРУГИЕ проекции и о тетради не знают ничего;
+#   · храповик веса карточки (ADR-1066) мерит ЦЕНУ ЧТЕНИЯ, а не однозначность.
+ORDER_HEADING_AMBIGUITY_EXIT = 22
+
+#: Прибор ADR-1220 — ЕДИНСТВЕННАЯ дверь разбора заказов. Своей копии здесь нет
+#: намеренно: правило «что есть живой заказ» непростое (точная форма заголовка,
+#: заглушка снятого заказа формы НЕ держит, граница тела — РЕШЁТКИ И ПРОБЕЛ, а
+#: не просто решётка, иначе тело обрывается на номере цикла `#1384`). Разойдись
+#: копия с прибором — гейт пускал бы через себя ровно те двойники, из-за
+#: которых понадобился.
+ORDER_CENSUS_REL = "scripts/order_heading_collision_census.py"
+
+_ORDER_HEADING_VERDICTS: list = []
+_ORDER_HEADING_GATE: dict = {"called": False}
+
+
+class DeliveryGrowsAmbiguousOrderHeadings(RuntimeError):
+    """Доставка делает живой заказ тетради неоднозначным."""
+
+
+def _order_census(runner_file: Optional[str] = None):
+    """Ввозит ЕДИНСТВЕННУЮ дверь разбора заказов → ``(модуль, причина)``.
+
+    Прибор берётся из дерева ЗАПУЩЕННОГО CLI (ADR-796), как у соседей: судья и
+    его инструмент приходят из одного дерева, иначе «что уедет» и «чем мерено»
+    разошлись бы молча.
+    """
+    import importlib.util as _ilu
+
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    path = base / ORDER_CENSUS_REL
+    try:
+        spec = _ilu.spec_from_file_location("_order_census_for_gate", path)
+        if spec is None or spec.loader is None:
+            return None, (f"прибор заказов `{ORDER_CENSUS_REL}` не ввезён из "
+                          f"{base} — однозначность НЕ ИЗМЕРЕНА")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        return None, (f"прибор заказов `{ORDER_CENSUS_REL}` не ввезён "
+                      f"({type(e).__name__}: {e}) — однозначность НЕ ИЗМЕРЕНА")
+    if not hasattr(mod, "verdict") or not hasattr(mod, "LIVE_ORDER_RE"):
+        return None, (f"прибор `{ORDER_CENSUS_REL}` ввезён, но двери разбора "
+                      f"(`verdict` / `LIVE_ORDER_RE`) в нём НЕТ — "
+                      f"однозначность НЕ ИЗМЕРЕНА")
+    return mod, None
+
+
+def card_on_origin(repo_rel: str, cwd, sha: str,
+                   sha_whence: str = "") -> tuple:
+    """Копия пути в ВЕРШИНЕ origin → ``(байты | None, откуда, причина)``.
+
+    **Вершина приходит ГОТОВОЙ и спрошена у СЕРВЕРА** (`ls-remote`, дверь
+    :func:`origin_tip_sha`), а дальше читается НЕИЗМЕНЯЕМЫЙ sha: ни одной
+    ссылки ПО ИМЕНИ эта дверь не читает вовсе. Так — потому что первая её
+    редакция читала `origin/<branch>` по имени (`rev-parse`, `cat-file`) и
+    ПОКРАСНЕЛА у тринадцатой двери (ADR-1112) на СВОЁМ авторе: «доставка
+    ДОБАВЛЯЕТ 2 зов(а), читающих `origin/main` без доказанной свежести».
+    Обход тут был бы худшим ответом — он узаконил бы класс внутри меры.
+    `git fetch` ЗАПРЕЩЁН по той же причине, что у соседа: он сдвинул бы
+    `refs/remotes/origin/<ветка>`, на которую в том же прогоне опираются
+    интерлок номеров ADR, строка доски и страж перезаписи.
+
+    Существование спрашивается КОДОМ ВОЗВРАТА `cat-file -e`, а не выводом: на
+    успехе он МОЛЧИТ, и «пусто ⇒ объекта нет» было бы подменой «не измерено»
+    вердиктом (урок ADR-1112 п. 4). Поэтому исходов ТРИ, а не два: путь в
+    вершине ЕСТЬ и прочитан · пути там НЕТ (карточка НОВАЯ — сторона «до»
+    ПУСТА, и это ЗАМЕР, а не сбой) · объект НЕ ПРОЧИТАН (`unmeasured`).
+    Склей последние два — и давний долг чужой карточки читался бы как рост
+    МОЕЙ доставки, то есть отказ пришёл бы на ВЕРНОМ состоянии.
+    """
+    where = f"вершина {sha[:9]}" + (f" ({sha_whence})" if sha_whence else "")
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), "cat-file", "-e",
+                            f"{sha}:{repo_rel}"], capture_output=True,
+                           timeout=10)
+        exists = r.returncode == 0
+    except Exception as e:
+        return None, None, (f"существование `{sha[:9]}:{repo_rel}` не спрошено "
+                            f"({type(e).__name__}: {e}) — НЕ ИЗМЕРЕНО")
+    if not exists:
+        return b"", f"{where}: пути НЕТ — карточка НОВАЯ", None
+    raw = _git_bytes(["cat-file", "blob", f"{sha}:{repo_rel}"], cwd)
+    if raw is None:
+        return None, None, (f"объект `{sha[:9]}:{repo_rel}` есть, но не "
+                            f"прочитан — сторона «до доставки» НЕ ИЗМЕРЕНА")
+    return raw, f"лежит в {where}", None
+
+
+def _order_verdict(mod, raw: bytes, source: str) -> tuple:
+    """``(вердикт прибора | None, причина)``; разбор — ЕДИНСТВЕННОЙ дверью.
+
+    Байты декодируются РОВНО ОДИН раз и БЕЗ подстановки символов: `errors=
+    "replace"` дал бы разбор КАЛЕКИ, а вердикт о нём читался бы как вердикт о
+    тетради. Нечитаемые байты — НЕ пустой вердикт, а названная причина.
+    """
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return None, f"байты {source} не декодируются как UTF-8 ({e})"
+    return mod.verdict(text, source=source), None
+
+
+def _ambiguous_numbers(v: dict) -> set:
+    """Номера с РАЗНЫМИ телами. Пустой вердикт — штатный НОЛЬ, не «не измерено».
+
+    Для СТОРОНЫ «ДО» отсутствие заголовков есть штатный ноль (заказов там ещё
+    нет), и путать его с «не измерено» нельзя: предмет двери — ТОЛЬКО тот
+    текст, который заказы НЕСЁТ, и он опознан по уезжающим БАЙТАМ, а не по
+    имени файла.
+    """
+    if not v.get("headings"):
+        return set()
+    return {row["number"] for row in v["ambiguous"]}
+
+
+def enforce_delivery_order_heading_unique(file_args: list, allow: bool = False,
+                                          runner_file: Optional[str] = None,
+                                          branch: str = "main") -> list:
+    """Живой заказ тетради, который оставит этот пуш, обязан быть ОДНОЗНАЧЕН.
+
+    Предмет опознаётся по уезжающим БАЙТАМ, а не по имени файла: судится любая
+    карточка трекера, чей текст несёт хотя бы один заголовок объявленной формы.
+    Список путей здесь был бы той же ошибкой, что константа охвата у прибора
+    ADR-1217 (ADR-1219): вопрос «а в другой тетради?» нельзя было бы задать.
+
+    Мерка ДИФФЕРЕНЦИАЛЬНАЯ, и это несущая половина: двойник может уже лежать на
+    `origin` (замер 09.12: ровно так и было), поэтому порог «двойников нет»
+    запер бы ЧУЖУЮ починку краснотой на ВЕРНОМ состоянии — урок ADR-1073.
+    Судится разница: номера с разными телами в уезжающих байтах против тех же
+    номеров в копии ТОГО ЖЕ пути на `origin/<branch>`.
+
+    Исходы различимы (инв. #17): ОДНОЗНАЧНО · ДОСТАВКА ДЕЛАЕТ НЕОДНОЗНАЧНЫМ
+    (отказ, с номером, строками и md5 обоих тел) · ДАВНИЙ ДВОЙНИК (назван,
+    доставку НЕ держит) · НЕ ИЗМЕРЕНО с названной причиной (доставку не
+    держит — тот же названный выбор, что у десятой…четырнадцатой двери: сбой
+    git остановил бы доставку КОДА, ничего не измерив).
+    """
+    _ORDER_HEADING_VERDICTS.clear()
+    _ORDER_HEADING_GATE["called"] = True
+
+    cards = []
+    for fa in file_args:
+        key = _delivery_abs(fa)
+        rel = key.replace(os.sep, "/")
+        if not any(f"/{p}" in rel or rel.startswith(p)
+                   for p in TRACKER_PREFIXES):
+            continue
+        if not rel.endswith(".md"):
+            continue
+        if os.path.basename(rel) in GENERATED_TRACKER_DOCS:
+            continue                      # производный индекс заказов не несёт
+        cards.append(key)
+    if not cards:
+        print(f"  {delivery_order_heading_summary()}")
+        return list(_ORDER_HEADING_VERDICTS)
+
+    mod, parser_why = _order_census(runner_file)
+    if mod is None:
+        _ORDER_HEADING_VERDICTS.append({"state": "unmeasured",
+                                        "reason": parser_why})
+        print(f"  {delivery_order_heading_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {parser_why}")
+        return list(_ORDER_HEADING_VERDICTS)
+
+    root, root_why = _delivery_repo_root(file_args)
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha
+    #: (ADR-1112 п. 4): ссылку по имени эта дверь не читает ни разу.
+    tip = tip_whence = None
+    tip_why = root_why
+    if root is not None:
+        tip, tip_whence, tip_why = origin_tip_sha(root, branch)
+
+    grown_rows, debt_rows, unmeasured_rows = [], [], []
+    for key in cards:
+        name = os.path.basename(key)
+        try:
+            mine = read_delivery_bytes(key)
+        except OSError as e:
+            unmeasured_rows.append({
+                "state": "unmeasured", "card": name,
+                "reason": (f"байты уезжающей карточки не прочитаны "
+                           f"({type(e).__name__}: {e})")})
+            continue
+        v_after, why = _order_verdict(mod, mine, f"уезжающая {name}")
+        if v_after is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": why})
+            continue
+        if not v_after.get("headings"):
+            continue                      # заказов не несёт — не предмет двери
+        after = _ambiguous_numbers(v_after)
+        if root is None or tip is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": tip_why})
+            continue
+        rel = _rel_within(root, key)
+        if rel is None:
+            unmeasured_rows.append({
+                "state": "unmeasured", "card": name,
+                "reason": (f"путь {_display_path(key)} не лежит внутри дерева "
+                           f"{root} — копию на origin спросить НЕЧЕМ")})
+            continue
+        raw, whence, why = card_on_origin(rel, root, tip, tip_whence or "")
+        if raw is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": why})
+            continue
+        v_before, why = _order_verdict(mod, raw, f"origin {name}")
+        if v_before is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": f"сторона «до доставки»: {why}"})
+            continue
+        before = _ambiguous_numbers(v_before)
+        for number in sorted(after - before):
+            row = next(r for r in v_after["ambiguous"]
+                       if r["number"] == number)
+            grown_rows.append({"state": "grown", "card": name,
+                               "number": number, "whence": whence,
+                               "occurrences": row["occurrences"]})
+        for number in sorted(after & before):
+            debt_rows.append({"state": "debt", "card": name,
+                              "number": number, "whence": whence})
+        if not (after - before) and not (after & before):
+            debt_rows.append({"state": "clean", "card": name,
+                              "whence": whence,
+                              "orders": v_after["headings"]})
+
+    _ORDER_HEADING_VERDICTS.extend(grown_rows + debt_rows + unmeasured_rows)
+    print(f"  {delivery_order_heading_summary()}")
+    for row in unmeasured_rows:
+        print(f"    НЕ ИЗМЕРЕНО   {row['card']}: {row['reason']}")
+    for row in debt_rows:
+        if row["state"] == "clean":
+            print(f"    ОДНОЗНАЧНО    {row['card']}: заказов "
+                  f"{row['orders']}, двойников с разными телами нет "
+                  f"({row['whence']})")
+        else:
+            print(f"    ДАВНИЙ ДВОЙНИК {row['card']}: {row['number']} уже "
+                  f"неоднозначен на origin — долг не этой доставки, отказа "
+                  f"по нему нет")
+    for row in grown_rows:
+        where = " · ".join(f"строка {h['line']} (тело {h['lines']} строк, "
+                           f"md5 {h['md5'][:8]})" for h in row["occurrences"])
+        print(f"    ДЕЛАЕТ ДВОЙНИКА {row['card']}: {row['number']} — {where}")
+
+    if grown_rows and allow:
+        print("    ⚠️  --allow-colliding-order-heading: доставка делает живой "
+              "заказ неоднозначным, это НАЗВАНО, но доставку не остановит")
+        return list(_ORDER_HEADING_VERDICTS)
+    if grown_rows:
+        first = grown_rows[0]
+        where = "\n".join(
+            f"    · строка {h['line']}: тело {h['lines']} строк, "
+            f"{h['chars']} симв., md5 {h['md5']}"
+            for h in first["occurrences"])
+        raise DeliveryGrowsAmbiguousOrderHeadings(
+            f"{first['card']}: пуш оставил бы на origin "
+            f"{len(grown_rows)} заголов(ок/ка) живого заказа с ДВУМЯ РАЗНЫМИ "
+            f"телами — первый `{first['number']}`:\n{where}\n"
+            f"Мерено дифференциально: уезжающие байты против копии того же "
+            f"пути в ВЕРШИНЕ origin/{branch}, спрошенной у СЕРВЕРА "
+            f"({first['whence']}); двойник, уже лежащий там, отказа НЕ "
+            f"вызывает.\n"
+            f"Почему это дефект, а не косметика: живой заказ следующий цикл "
+            f"ищет `grep`-ом по этому заголовку, и сам заказ велит ему "
+            f"«ПЕРВОЕ — ПЕРЕМЕРИТЬ ЕГО». Под двойником вопрос неразрешим: "
+            f"ответ зависит от того, какое вхождение прочитано первым.\n"
+            f"Соседи молчат ВЕРНО: `guard_card_section_loss` спрашивает "
+            f"ПОТЕРЮ раздела (двойник не убирает ни одного), пин байтов — "
+            f"«байты не подменились», гейт разбора — «это не Python», "
+            f"колонка реестра, строка доски и перепись — другие проекции. "
+            f"СЧЁТ заголовков тоже молчит: 09.12 он дал `5 = 5`, потому что "
+            f"тем же пушем один заголовок ушёл в заглушку, а двойник пришёл.\n"
+            f"Что делать: дать новому заказу СЛЕДУЮЩИЙ СВОБОДНЫЙ номер "
+            f"(проверить одним зовом: `python3 {ORDER_CENSUS_REL}`), а не "
+            f"повторять чужой; тела заказов при этом не сливать — у каждого "
+            f"свой адрес.\n"
+            f"Осознанный обход — `--allow-colliding-order-heading` "
+            f"(`SPA_PUSH_ALLOW_COLLIDING_ORDER_HEADING=1`).")
+    return list(_ORDER_HEADING_VERDICTS)
+
+
+def delivery_order_heading_summary() -> str:
+    """Одна строка итога по пятнадцатой оси. Своя строка, а не слагаемое чужой.
+
+    Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
+    (библиотечный вызов минуя CLI), либо «звали, и карточек в наборе не было»,
+    либо «карточки были, и заказов ни одна не несёт». Склеить их — тот же
+    дефект, что склеить «не измерено» со «сверено».
+    """
+    if not _ORDER_HEADING_VERDICTS:
+        if _ORDER_HEADING_GATE["called"]:
+            return ("однозначность заказа: карточек с заказами в наборе нет — "
+                    "судить нечего")
+        return "однозначность заказа: гейт не зван НИ РАЗУ"
+    grown = [v for v in _ORDER_HEADING_VERDICTS if v["state"] == "grown"]
+    if grown:
+        return (f"однозначность заказа: доставка ДЕЛАЕТ неоднозначными "
+                f"{len(grown)} заголов(ок/ка) — следующий цикл не узнает, "
+                f"какой заказ живой")
+    unmeasured = [v for v in _ORDER_HEADING_VERDICTS
+                  if v["state"] == "unmeasured"]
+    if unmeasured:
+        return (f"однозначность заказа: НЕ ИЗМЕРЕНО ({len(unmeasured)} "
+                f"причин(а)) — доставку не держит, но и «чисто» это не значит")
+    debt = [v for v in _ORDER_HEADING_VERDICTS if v["state"] == "debt"]
+    if debt:
+        return (f"однозначность заказа: НЕ УХУДШЕНА (давних двойников "
+                f"{len(debt)}, они не этой доставки)")
+    return "однозначность заказа: живой заказ ОДНОЗНАЧЕН"
+
+
 def guard_card_section_loss(repo_path: str, remote_bytes: Optional[bytes],
                             content_bytes: bytes, remote_sha: Optional[str],
                             allow_overwrite: bool = False) -> str:
@@ -6577,6 +6924,14 @@ def main():
                              "перемерить такую претензию нечем, и следующий "
                              "цикл чинит то, чего нет — ADR-1124/1125; долг, "
                              "существовавший ДО доставки, отказа не вызывает)")
+    parser.add_argument("--allow-colliding-order-heading", action="store_true",
+                        help="ОСОЗНАННО доставить карточку-тетрадь, у которой "
+                             "ДВА РАЗНЫХ тела лежат под ОДНИМ заголовком "
+                             "живого заказа (по умолчанию такой пуш "
+                             "отклоняется: следующий цикл ищет живой заказ "
+                             "`grep`-ом по этому заголовку и не узнает, какой "
+                             "из двух читать — ADR-1220; двойник, уже лежащий "
+                             "на origin, отказа не вызывает)")
     args = parser.parse_args()
 
     allow_overwrite = bool(args.allow_overwrite) or \
@@ -6607,6 +6962,8 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_UNGATED_REF_READ") == "1"
     allow_unfalsifiable_ci_claim = bool(args.allow_unfalsifiable_ci_claim) or \
         os.environ.get("SPA_PUSH_ALLOW_UNFALSIFIABLE_CI_CLAIM") == "1"
+    allow_colliding_order = bool(args.allow_colliding_order_heading) or \
+        os.environ.get("SPA_PUSH_ALLOW_COLLIDING_ORDER_HEADING") == "1"
     allow_owner_choice = bool(args.allow_owner_choice_write) or \
         os.environ.get("SPA_PUSH_ALLOW_OWNER_CHOICE_WRITE") == "1"
     allow_ce_unmeasured = bool(args.allow_change_evidence_unmeasured) or \
@@ -6811,6 +7168,25 @@ def main():
         print(f"\nОТКАЗ (претензия о прогоне CI без своей личности): {e}",
               file=sys.stderr)
         sys.exit(CI_CLAIM_IDENTITY_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── ОДНОЗНАЧЕН ЛИ ЖИВОЙ ЗАКАЗ ТЕТРАДИ, КОТОРЫЙ ОСТАВИТ ЭТОТ ПУШ (ADR-1220) ──
+    # Шестой сосед того же рода. Спрашивает он не байты кода и не претензию о
+    # прогоне, а ОДНОЗНАЧНОСТЬ заголовка, по которому следующий цикл находит
+    # живой заказ: 09.12 под `### Заказ G1175 (следующему циклу)` лежали ДВА
+    # РАЗНЫХ тела, и СЧЁТ заголовков отвечал `5 = 5`. Мерка дифференциальная:
+    # двойник уже лежал на origin, поэтому порог «двойников нет» запер бы чужую
+    # починку. Гейт идёт и в `--dry-run`: превью обязано показывать тот же
+    # отказ. Реализация ОДНА, её же зовёт batch-CLI.
+    try:
+        enforce_delivery_order_heading_unique(
+            all_files, allow=allow_colliding_order, runner_file=__file__)
+    except DeliveryGrowsAmbiguousOrderHeadings as e:
+        print(f"\nОТКАЗ (доставка делает живой заказ неоднозначным): {e}",
+              file=sys.stderr)
+        sys.exit(ORDER_HEADING_AMBIGUITY_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

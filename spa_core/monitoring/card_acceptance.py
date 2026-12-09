@@ -34312,6 +34312,286 @@ def _probe_unnamed_unit_coverage_is_an_input(
         f"код {code_live}; калибровка держится и под названным охватом")
 
 
+def _probe_delivery_door_refuses_order_heading_twin(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки отказывает пушу, делающему живой заказ ДВОЙНЫМ.
+
+    Предмет — находка цикла #1385 и ADR-1220. Карточка приказа владельца есть
+    ЕДИНСТВЕННЫЙ член класса «тетрадь» (ADR-1206), живой заказ в ней опознаётся
+    заголовком ``### Заказ G<номер> (следующему циклу)``, и сам заказ велит
+    следующему циклу «ПЕРВОЕ — ПЕРЕМЕРИТЬ ЕГО». Коммит ``da168ed48`` (08.12)
+    положил под ОДИН такой заголовок (``G1175``) ДВА РАЗНЫХ тела, и вопрос
+    «какой заказ живой» стал неразрешимым.
+
+    **Меряется ИСХОД У ДВЕРИ** на настоящей паре байт этого коммита, а не
+    наличие функции: проба поднимает одноразовую сцену с
+    ``origin/<ветка>`` = байты ``3d70150e8`` и доставкой = байты ``da168ed48``,
+    и зовёт ``push_to_github.enforce_delivery_order_heading_unique``.
+
+    **Предпосылка №1 ИЗМЕРЯЕТСЯ:** на этой паре СЧЁТ живых заголовков не
+    двигается (``5 = 5``) — ровно та ось, которой класс незаметен. Сдвинулся ⇒
+    сцена изображает другой класс ⇒ ``unmeasured``.
+
+    **Предпосылка №2 (обратная сторона):** прежняя мера — ``guard_content_loss``
+    (потеря разделов, ADR-729/1066) — на этой паре НЕ ОТКАЗЫВАЕТ. Откажи она, и
+    зелёный говорил бы «класс виден», не отвечая, НОВОЙ ли мерой.
+
+    **Три обратные стороны внутри самой пробы** (дверь, говорящая «нет» всему,
+    пробу бы удовлетворила):
+
+    * ДАВНИЙ двойник (он же лежит на origin) — дверь обязана НАЗВАТЬ долг и НЕ
+      отказать: отказ здесь был бы краснотой на ВЕРНОМ состоянии и запер бы
+      чужую починку (урок ADR-1073);
+    * ПОЧИНКА (новый свободный номер) — дверь обязана пропустить;
+    * карточка БЕЗ заказов — дверь обязана молчать: предмет опознаётся
+      уезжающими БАЙТАМИ, а не именем файла.
+
+    **Источник пары НАЗВАН** (инв. #17): история git дерева замера. Нет её
+    (усечённый клон — § поправка #1031) ⇒ ``unmeasured`` с причиной, и никогда
+    ``satisfied``.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушер или прибор не ввезён / пары байт нет в истории /
+    предпосылка не обеспечена ⇒ ``unmeasured`` с названной причиной.
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    census_path = os.path.join(root, "scripts",
+                               "order_heading_collision_census.py")
+    for path in (pusher_path, census_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1385", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_census_c1385", census_path)
+        census = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(census)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор заказов не ввезён "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_order_heading_unique",
+                 "DeliveryGrowsAmbiguousOrderHeadings",
+                 "ORDER_HEADING_AMBIGUITY_EXIT", "guard_content_loss"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("verdict", "order_blocks", "LIVE_ORDER_RE"):
+        if not hasattr(census, attr):
+            return UNMEASURED, (f"у прибора заказов нет {attr!r} — разбор "
+                                f"заказов НЕ ИЗМЕРИТЬ")
+
+    card = ("nimbalyst-local/tracker/"
+            "inbox-task-portfolio-cio-dynamic-capital-alloc.md")
+    incident, parent = "da168ed48", "3d70150e8"
+    try:
+        r0 = _sp.run(["git", "-C", root, "cat-file", "blob",
+                      f"{parent}:{card}"], capture_output=True, timeout=30)
+        r1 = _sp.run(["git", "-C", root, "cat-file", "blob",
+                      f"{incident}:{card}"], capture_output=True, timeout=30)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"история git не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if r0.returncode != 0 or r1.returncode != 0 or not r0.stdout or not r1.stdout:
+        return UNMEASURED, (f"пары байт {parent}→{incident} для {card} нет в "
+                            f"истории дерева {root} (усечённый клон?) — отказ "
+                            f"двери НЕ ИЗМЕРЕН")
+    before, after = r0.stdout, r1.stdout
+    source = f"история git ({parent}→{incident})"
+
+    # Предпосылка №1: СЧЁТ заголовков не двигается — ось, которой класс незаметен.
+    n_before = len(census.order_blocks(before.decode("utf-8", "replace")))
+    n_after = len(census.order_blocks(after.decode("utf-8", "replace")))
+    if n_before != n_after:
+        return UNMEASURED, (f"на паре {incident} счёт живых заголовков сдвинулся "
+                            f"{n_before}→{n_after}; класс ADR-1220 измерен там, "
+                            f"где счёт СОВПАЛ (5 = 5) — предпосылка пробы НЕ "
+                            f"ОБЕСПЕЧЕНА (источник {source})")
+    twins_after = census.verdict(after.decode("utf-8", "replace"))["ambiguous"]
+    twins_before = census.verdict(before.decode("utf-8", "replace"))["ambiguous"]
+    if not twins_after or twins_before:
+        return UNMEASURED, (f"в паре {incident} двойников ПОСЛЕ "
+                            f"{len(twins_after)}, ДО {len(twins_before)} — "
+                            f"сцена не изображает РОСТ, предпосылка пробы НЕ "
+                            f"ОБЕСПЕЧЕНА (источник {source})")
+    number = twins_after[0]["number"]
+
+    # МИНИМАЛЬНАЯ ПАРА: байты ДО плюс РЕАЛЬНОЕ второе тело двойника, дописанное
+    # под тем же заголовком. Выдумки в ней нет — тело взято из `da168ed48`; зато
+    # она отличается от стороны «до» ТОЛЬКО двойником, и именно на ней вопрос
+    # «видит ли класс ПРЕЖНЯЯ мера» разрешим.
+    blocks = [b for n, h, b, _l
+              in census.order_blocks(after.decode("utf-8", "replace"))
+              if n == number]
+    heads = [h for n, h, _b, _l
+             in census.order_blocks(after.decode("utf-8", "replace"))
+             if n == number]
+    if len(blocks) < 2:
+        return UNMEASURED, (f"второго тела `{number}` в байтах {incident} не "
+                            f"нашлось — минимальную пару собрать НЕЧЕМ "
+                            f"(источник {source})")
+    minimal = (before.decode("utf-8", "replace") + "\n" + heads[1]
+               + blocks[1]).encode("utf-8")
+    if not census.verdict(minimal.decode("utf-8"))["ambiguous"]:
+        return UNMEASURED, (f"минимальная пара двойника не несёт — предпосылка "
+                            f"пробы НЕ ОБЕСПЕЧЕНА (источник {source})")
+
+    # Предпосылка №2: прежняя мера минимальную пару НЕ видит. Спрашивается
+    # именно она, а не настоящая пара: на настоящей `guard_content_loss`
+    # ОТКАЗЫВАЕТ, и отказ этот — АРТЕФАКТ входа, а не ответ о классе (цикл
+    # #1384 тем же пушем переносил тело в архив, а проба зовёт дверь без
+    # архива в наборе, поэтому `relocated_records` перенос не видит). Мерить
+    # предпосылку там, где у соседа отнят вход, значило бы приписать ему
+    # зрение, которого он не показывал.
+    try:
+        note = pusher.guard_content_loss(card, before, minimal,
+                                         f"{parent}aa")
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"минимальную пару видит и ПРЕЖНЯЯ мера (потеря "
+                            f"разделов: {type(exc).__name__}) — новый класс на "
+                            f"ней НЕ ИЗМЕРИТЬ (источник {source})")
+    if note:
+        return UNMEASURED, (f"прежняя мера на минимальной паре не молчит "
+                            f"({note[:120]}) — новый класс на ней НЕ ИЗМЕРИТЬ")
+
+    scene = _tmp.mkdtemp(prefix="probe1220_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        branch = "main"
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            target = os.path.join(work, *card.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as fh:
+                fh.write(before)
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1220: тетрадь ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        with open(target, "wb") as fh:
+            fh.write(minimal)
+        try:
+            pusher.enforce_delivery_order_heading_unique(
+                [target], runner_file=pusher_path, branch=branch)
+        except pusher.DeliveryGrowsAmbiguousOrderHeadings as exc:
+            refused = str(exc)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала "
+                                   f"({type(exc).__name__}: {str(exc)[:160]}) "
+                                   f"— поломка защитой не является "
+                                   f"(источник {source})")
+        else:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, кладущий ДВА РАЗНЫХ тела под "
+                f"заголовок `{number}` живого заказа — счёт заголовков при этом "
+                f"{n_before} = {n_after}, прежняя мера молчит (нота: "
+                f"{note or 'пусто'}; источник {source})")
+        #: Номер берётся ИЗ ЗАМЕРА, а не литералом (ADR-333).
+        if number not in refused:
+            return NOT_SATISFIED, (f"дверь отказала, но НЕ НАЗВАЛА номер "
+                                   f"заказа (ожидался «{number}») — по такому "
+                                   f"отказу не узнать, какой заголовок чинить "
+                                   f"(источник {source})")
+
+        # Обратная сторона 1: ДАВНИЙ двойник — нота, не отказ.
+        try:
+            _sp.run(["git", "-C", work, "add", "-A"], check=True,
+                    capture_output=True, timeout=60)
+            _sp.run(["git", "-C", work, "commit", "-m",
+                     "сцена: двойник уже на origin"], check=True,
+                    capture_output=True, timeout=60)
+            _sp.run(["git", "-C", work, "push", "origin", branch], check=True,
+                    capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"вторая половина сцены не поднялась "
+                                f"({type(exc).__name__}: {exc}) — обратная "
+                                f"сторона НЕ ИЗМЕРЕНА")
+        with open(target, "wb") as fh:
+            fh.write(minimal + "\nдописанная строка.\n".encode("utf-8"))
+        try:
+            verdicts = pusher.enforce_delivery_order_heading_unique(
+                [target], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь отказывает и ДАВНЕМУ двойнику "
+                                   f"({type(exc).__name__}) — это краснота на "
+                                   f"ВЕРНОМ состоянии: она заперла бы чужую "
+                                   f"починку (урок ADR-1073)")
+        if [v.get("state") for v in verdicts] != ["debt"]:
+            return NOT_SATISFIED, (f"давний двойник не назван ДОЛГОМ: вердикты "
+                                   f"{[v.get('state') for v in verdicts]} — "
+                                   f"исходы «растит» и «давний» обязаны быть "
+                                   f"различимы (инв. #17)")
+
+        # Обратная сторона 2: ПОЧИНКА обязана проходить дверь.
+        heading = f"### Заказ {number} (следующему циклу)"
+        free = f"### Заказ G{int(number[1:]) + 9000} (следующему циклу)"
+        text = minimal.decode("utf-8")
+        fixed = text[::-1].replace(heading[::-1], free[::-1], 1)[::-1]
+        with open(target, "wb") as fh:
+            fh.write(fixed.encode("utf-8"))
+        try:
+            verdicts = pusher.enforce_delivery_order_heading_unique(
+                [target], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь отказывает ПОЧИНКЕ (новый свободный "
+                                   f"номер, {type(exc).__name__}) — сторож, "
+                                   f"который говорит «нет» всему, не отличает "
+                                   f"двойника от работы")
+        if [v.get("state") for v in verdicts] != ["clean"]:
+            return NOT_SATISFIED, (f"починка не названа ОДНОЗНАЧНОЙ: вердикты "
+                                   f"{[v.get('state') for v in verdicts]}")
+
+        # Обратная сторона 3: карточка БЕЗ заказов — не предмет двери.
+        other = os.path.join(work, "nimbalyst-local", "tracker",
+                             "own-probe-1220-bez-zakazov.md")
+        with open(other, "w", encoding="utf-8") as fh:
+            fh.write("## Что случилось\n\nтекст без заказов.\n")
+        try:
+            verdicts = pusher.enforce_delivery_order_heading_unique(
+                [other], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь не молчит на карточке БЕЗ заказов "
+                                   f"({type(exc).__name__}) — предмет опознан "
+                                   f"именем файла, а не байтами")
+        if verdicts:
+            return NOT_SATISFIED, (f"карточка без заказов судится дверью: "
+                                   f"{[v.get('state') for v in verdicts]}")
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, кладущему два разных тела под "
+        f"заголовок `{number}` живого заказа (код {pusher.ORDER_HEADING_AMBIGUITY_EXIT}), "
+        f"и называет номер; счёт заголовков на этой паре {n_before} = {n_after} "
+        f"и прежняя мера молчат; давний двойник НАЗВАН долгом без отказа, "
+        f"починка со свободным номером проходит, карточка без заказов не "
+        f"судится (источник {source})")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "step_0a_names_the_direction_of_difference":
         _probe_step_0a_names_the_direction_of_difference,
@@ -34596,6 +34876,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_cycle_record_loss,
     "delivery_door_refuses_card_section_loss":
         _probe_delivery_door_refuses_card_section_loss,
+    "delivery_door_refuses_order_heading_twin":
+        _probe_delivery_door_refuses_order_heading_twin,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":

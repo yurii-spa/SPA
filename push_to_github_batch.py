@@ -271,6 +271,22 @@ DeliveryGrowsUnfalsifiableCiClaims = _root_push.DeliveryGrowsUnfalsifiableCiClai
 CI_CLAIM_IDENTITY_EXIT = _root_push.CI_CLAIM_IDENTITY_EXIT
 CI_CLAIM_PROBER_REL = _root_push.CI_CLAIM_PROBER_REL
 
+# Пятнадцатая дверь семейства (ADR-1220) — «ОДНОЗНАЧЕН ли живой заказ тетради,
+# который оставит этот пуш». Та же ОДНА реализация и по той же причине, что у
+# соседей: своя копия означала бы, что одна дверь отказывает, а вторая молча
+# везёт двойника заголовка, и следующий цикл не узнает, какой заказ читать.
+# ⚠️ Имена ввозятся ВСЕ, какие упомянуты ниже в `except` и в вызове: урок цикла
+# #1217 — `except <Имя>`, которого в модуле нет, превращает отказ в `NameError`,
+# то есть ровно в миг находки даёт код 1 вместо кода двери.
+enforce_delivery_order_heading_unique = \
+    _root_push.enforce_delivery_order_heading_unique
+delivery_order_heading_summary = _root_push.delivery_order_heading_summary
+card_on_origin = _root_push.card_on_origin
+DeliveryGrowsAmbiguousOrderHeadings = \
+    _root_push.DeliveryGrowsAmbiguousOrderHeadings
+ORDER_HEADING_AMBIGUITY_EXIT = _root_push.ORDER_HEADING_AMBIGUITY_EXIT
+ORDER_CENSUS_REL = _root_push.ORDER_CENSUS_REL
+
 # Дверь «дерево, из которого читаются байты, НАЗВАНО» (ADR-796) — та же ОДНА
 # реализация и то же согласие на модуле канона. Своей копии здесь нет по той же
 # причине, что у пина: две копии означали бы, что одна дверь отказывает, а
@@ -347,6 +363,12 @@ def main():
                              "претензию о прогоне CI без номера прогона; по "
                              "умолчанию такой пуш ОТКЛОНЯЕТСЯ (ADR-1124/1125), "
                              "давний долг отказа не вызывает")
+    parser.add_argument("--allow-colliding-order-heading", action="store_true",
+                        help="ОСОЗНАННО доставить карточку-тетрадь, у которой "
+                             "ДВА РАЗНЫХ тела лежат под ОДНИМ заголовком "
+                             "живого заказа; по умолчанию такой пуш "
+                             "ОТКЛОНЯЕТСЯ (ADR-1220), давний двойник отказа "
+                             "не вызывает")
     parser.add_argument("--allow-prod-root-relative", action="store_true",
                         help="ОСОЗНАННО читать ОТНОСИТЕЛЬНЫЕ пути от ПРОД-дерева, даже "
                              "когда позвали из другого дерева; по умолчанию такой путь "
@@ -535,6 +557,25 @@ def main():
         print(f"\nОТКАЗ (претензия о прогоне CI без своей личности): {e}",
               file=sys.stderr)
         sys.exit(CI_CLAIM_IDENTITY_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── ОДНОЗНАЧЕН ЛИ ЖИВОЙ ЗАКАЗ ТЕТРАДИ, КОТОРЫЙ ОСТАВИТ ЭТОТ ПУШ (ADR-1220) ──
+    # Тот же вызов и тот же порядок, что в push_to_github.py: реализация одна,
+    # дверей две. Спрашивается ОДНОЗНАЧНОСТЬ заголовка живого заказа, а не
+    # потеря раздела и не байты кода — соседи о ней не знают ничего, а СЧЁТ
+    # заголовков 09.12 отвечал `5 = 5` на свежем двойнике.
+    allow_colliding_order = bool(
+        getattr(args, "allow_colliding_order_heading", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_COLLIDING_ORDER_HEADING") == "1"
+    try:
+        enforce_delivery_order_heading_unique(
+            all_files, allow=allow_colliding_order, runner_file=__file__)
+    except DeliveryGrowsAmbiguousOrderHeadings as e:
+        print(f"\nОТКАЗ (доставка делает живой заказ неоднозначным): {e}",
+              file=sys.stderr)
+        sys.exit(ORDER_HEADING_AMBIGUITY_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)
