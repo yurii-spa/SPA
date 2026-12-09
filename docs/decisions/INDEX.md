@@ -350,6 +350,8 @@
 | ADR-1219 | ADR-1219 — Охват прибора — ВХОД, а корень БЕЗ питоновых файлов — третий исход: население класса ADR-1217 за границами охвата — вилка 0…6 при 3231 осмотренном файле | Accepted | [ADR-1219](ADR-1219-coverage-is-an-input-and-an-empty-root-is-a-third-outcome.md) |
 | ADR-1220 | ADR-1220 — Двойник заголовка в тетради: живой заказ был НЕОДНОЗНАЧЕН (два разных тела под `### Заказ G1175`), а СЧЁТ заголовков отвечал «5 = 5» | Accepted | [ADR-1220](ADR-1220-a-twin-heading-in-the-notebook-and-the-count-said-five-equals-five.md) |
 | ADR-1221 | ADR-1221 — Напечатанная причина «доходимость НЕ ИЗМЕРЕНА» сама не была измерена: свод §50 слетел 7→6, у `Break-even` значения НЕТ, а проба винила точность цифр | Accepted | [ADR-1221](ADR-1221-the-printed-cause-of-an-unmeasured-reach-was-never-measured.md) |
+| ADR-1222 | ADR-1222 — Класс «мера, слепая к КРАТНОСТИ там, где кратность значима» ИЗМЕРЕН: предмет 1, вилка 1…495, член починен | Accepted | [ADR-1222](ADR-1222-the-multiset-blind-comparison-class-is-measured-and-its-one-member-fixed.md) |
+| ADR-1223 | ADR-1223 — Выживший мутант: вердикт ЧЕСТЕН, а причина «дыра покрытия» не измерялась ни разу — и в замере #1386 она была ЛОЖНОЙ | Accepted | [ADR-1223](ADR-1223-the-printed-cause-of-a-surviving-mutant-was-never-measured.md) |
 
 ## Соглашения
 

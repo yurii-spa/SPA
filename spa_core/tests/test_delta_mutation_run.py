@@ -512,8 +512,13 @@ def test_the_list_of_outcomes_is_closed(tmp_path):
     # по-прежнему сличает СЛОВАРЬ ЦЕЛИКОМ с объявленным перечнем, то есть новый исход,
     # забытый в ожидании, краснит её так же, как краснил бы прежде. Ослаблением было
     # бы сличать сумму вместо словаря — этого не сделано.
-    assert counts == {dmr.KILLED: 1, dmr.SURVIVED: 1, dmr.NOT_APPLIED: 1,
-                      dmr.BROKE_COLLECTION: 0, dmr.SUMMARY_UNPARSED: 0}
+    # НАМЕРЕННАЯ правка цикла #1388 (ADR-1223), обоснование — инв. #16: перечень
+    # исходов вырос ещё на ОДИН (`INERT`, инертность мутации ДОКАЗАНА байткодом), и
+    # ожидание дополнено ровно этим ключом — по той же причине и тем же способом, что
+    # и правка #1318 выше. Проверка СНОВА не ослабла: сличается СЛОВАРЬ ЦЕЛИКОМ.
+    assert counts == {dmr.KILLED: 1, dmr.SURVIVED: 1, dmr.INERT: 0,
+                      dmr.NOT_APPLIED: 1, dmr.BROKE_COLLECTION: 0,
+                      dmr.SUMMARY_UNPARSED: 0}
 
 
 # ───────────────────────── инертность ─────────────────────────
@@ -805,3 +810,185 @@ def test_the_tool_is_runnable_as_a_command_and_its_json_is_machine_readable(tmp_
     assert proc.returncode == dmr.RC_MEASURED_CLEAN, proc.stdout + proc.stderr
     doc = json.loads(proc.stdout)
     assert doc["counts"]["killed"] == 1 and doc["rc"] == 0
+
+
+# ── перечень исходов ЗАКРЫТ — мультимножеством тождеств, а не счётом (ADR-1221) ──
+#
+# Здесь стоял `len(report.results) == len(spec.mutations)`, и свой вопрос эта строка
+# называла вопросом о ТОЖДЕСТВЕ («мутация исчезла из вердикта»). Счёт на него не
+# отвечает: два исхода у одной мутации и ни одного у другой дают ТО ЖЕ число. Нашла
+# слепоту перепись `scripts/multiset_blind_comparison_census.py` (класс ADR-1220).
+
+
+def _ledger(mutations, landed):
+    """Сцена перечня: что объявлено спецификацией и что приземлилось в вердикт."""
+    spec = _spec(mutations)
+    report = dmr.Report(spec=spec, baseline_failures=())
+    for mut in landed:
+        report.results.append(dmr.MutationResult(mutation=mut, outcome=dmr.KILLED))
+    return report, spec
+
+
+def test_a_whole_outcome_ledger_is_closed():
+    a = dmr.Mutation("a", "pkg/mod.py", "1", "2")
+    b = dmr.Mutation("b", "pkg/mod.py", "3", "4")
+    report, spec = _ledger([a, b], [a, b])
+    closed, why = dmr.closed_outcome_ledger(report, spec)
+    assert closed and why == ""
+
+
+def test_a_doubled_outcome_hiding_a_missing_one_is_caught_where_the_count_was_blind():
+    """РОВНО та сцена, которую прежняя мера пропускала, и её слепота ИЗМЕРЕНА здесь же."""
+    a = dmr.Mutation("a", "pkg/mod.py", "1", "2")
+    b = dmr.Mutation("b", "pkg/mod.py", "3", "4")
+    report, spec = _ledger([a, b], [a, a])
+
+    # прежняя мера на этой сцене МОЛЧИТ — это не предположение, а замер
+    assert len(report.results) == len(spec.mutations)
+
+    closed, why = dmr.closed_outcome_ledger(report, spec)
+    assert not closed
+    assert "pkg/mod.py::b" in why and "БЕЗ ИСХОДА" in why
+    assert "pkg/mod.py::a" in why and "ИСХОД НЕ ОДИН" in why
+
+
+def test_a_plainly_missing_outcome_is_still_caught():
+    """Обратная сторона: то, что ловила прежняя мера, новая ловить обязана тоже."""
+    a = dmr.Mutation("a", "pkg/mod.py", "1", "2")
+    b = dmr.Mutation("b", "pkg/mod.py", "3", "4")
+    report, spec = _ledger([a, b], [a])
+    closed, why = dmr.closed_outcome_ledger(report, spec)
+    assert not closed
+    assert "БЕЗ ИСХОДА" in why and "pkg/mod.py::b" in why
+    assert "ИСХОД НЕ ОДИН" not in why, "удвоения здесь нет — называть его нельзя"
+
+
+def test_identity_is_the_pair_file_and_name_not_the_name_alone():
+    """Две мутации вправе носить одно имя в РАЗНЫХ файлах: множество имён их схлопнет."""
+    here = dmr.Mutation("same", "pkg/mod.py", "1", "2")
+    there = dmr.Mutation("same", "pkg/other.py", "3", "4")
+    report, spec = _ledger([here, there], [here, here])
+    assert len({m.name for m in spec.mutations}) == 1, "по ИМЕНИ они неразличимы"
+    closed, why = dmr.closed_outcome_ledger(report, spec)
+    assert not closed
+    assert "pkg/other.py::same" in why and "pkg/mod.py::same" in why
+
+
+def test_the_closure_door_is_the_one_the_run_asks():
+    """Проводка: `run` судит перечень ЭТОЙ дверью, а не своей копией счёта."""
+    import ast as _ast
+
+    src = open(_TOOL, encoding="utf-8").read()
+    tree = _ast.parse(src)
+    run = next(n for n in _ast.walk(tree)
+               if isinstance(n, _ast.FunctionDef) and n.name == "run")
+    called = {n.func.id for n in _ast.walk(run)
+              if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Name)}
+    assert "closed_outcome_ledger" in called
+    # и прежней формы в `run` больше нет ни одной
+    for node in _ast.walk(run):
+        if isinstance(node, _ast.Compare) and isinstance(node.ops[0], _ast.Eq):
+            sides = [node.left] + list(node.comparators)
+            lens = [s for s in sides
+                    if isinstance(s, _ast.Call) and isinstance(s.func, _ast.Name)
+                    and s.func.id == "len"]
+            assert len(lens) < 2, _ast.dump(node)
+
+
+# ────────── ПРИЧИНА выжившего: вердикт честен, причина была ВЫДУМАНА (ADR-1223) ──────────
+#
+# Каждая проверка ниже воспроизводит ЗАМЕР цикла #1388, а не рассуждение о нём:
+# выживший мутант #1386 был записан `"not_reported": [] or [...]`, то есть `[] or X`
+# ЕСТЬ `X` — байты сменились, смысл нет; а дыра покрытия, которую прибор назвал
+# причиной, НЕ СУЩЕСТВОВАЛА (та же мутация, записанная так, чтобы её смысл
+# приземлился, УБИТА тестом `test_the_verdict_names_what_it_does_not_report`).
+
+
+def test_the_cause_of_a_survivor_does_not_claim_a_coverage_hole(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ аварии #1386: причина выжившего больше НЕ УТВЕРЖДАЕТ
+    «дыра покрытия» — она называет РОД НЕИЗМЕРЕННЫМ и перечисляет все три."""
+    root = _tree(tmp_path, body="B = 2\n")
+    report = dmr.run(_spec([("выживет", "pkg/mod.py", "B = 2", "B = 9")]),
+                     repo_root=root,
+                     runner=_runner([(0, "1 passed"), (0, "1 passed")]))
+    survived = report.by_outcome(dmr.SURVIVED)
+    assert len(survived) == 1, "сцена обязана дать РОВНО одного выжившего"
+    detail = survived[0].detail
+    assert "дыра покрытия ·" in detail, \
+        "дыра покрытия обязана остаться НАЗВАННОЙ — но как ОДИН из родов, а не вердикт"
+    assert "РОД выжившего НЕ ИЗМЕРЕН" in detail, \
+        "род выжившего обязан быть объявлен НЕИЗМЕРЕННЫМ (инв. #17)"
+    assert "эквивалентность" in detail and "не достигается" in detail, \
+        "перечень родов обязан быть ПОЛНЫМ: дыра · эквивалентность · путь не достигается"
+    assert "доказуемая инертность СПРОШЕНА" in detail, \
+        "причина обязана сказать, ЧТО именно измерено, а не только чего не знает"
+    # Обратная половина: прежняя формулировка была УТВЕРЖДЕНИЕМ о покрытии.
+    assert not detail.startswith("набор упавших имён не изменился — дыра покрытия"), \
+        "вернулась выдуманная причина ADR-1223"
+
+
+def test_a_mutation_whose_bytecode_is_identical_is_inert_and_not_a_survivor(tmp_path):
+    """ЗВЕНО: мутация, из которой родится ТОТ ЖЕ код, — отдельный исход `inert`.
+
+    «Выжил» про неё был бы причиной о покрытии, которой никто не мерил: батарея на
+    такой мутации не судила НИЧЕГО. Поэтому она не входит и в знаменатель `applied`.
+    """
+    root = _tree(tmp_path, body="VALUE = 1  # метка\n")
+    report = dmr.run(_spec([("правка только в комментарии", "pkg/mod.py",
+                             "# метка", "# другая метка")]),
+                     repo_root=root, runner=_runner([(0, "1 passed")]))
+    assert [r.outcome for r in report.results] == [dmr.INERT], \
+        "доказуемо инертная мутация обязана получить СВОЙ исход, а не «выжил»"
+    assert report.by_outcome(dmr.SURVIVED) == [], "инертная не есть выжившая"
+    assert report.applied == 0, \
+        "мутация, не измерившая ничего, в знаменатель «применено» не входит"
+    assert report.exit_code() == dmr.RC_PARTIALLY_UNMEASURED, \
+        "инертная мутация — НЕ ИЗМЕРЕНО частично, а не чистый прогон"
+    assert "не измерила НИЧЕГО" in report.results[0].detail
+
+
+def test_an_inert_mutation_is_never_run_against_the_battery(tmp_path):
+    """ЗВЕНО: у доказуемо инертной мутации батарея НЕ ПОДНИМАЕТСЯ вовсе.
+
+    Это не оптимизация, а то же утверждение с другой стороны: прогон, чей вердикт
+    предопределён, и есть «измерено ничего». Если батарея всё же зовётся, число
+    зовов это покажет — контроль шума один, значит ровно ОДИН зов.
+    """
+    root = _tree(tmp_path, body="VALUE = 1  # метка\n")
+    calls = []
+
+    def _runner_counting(tests):
+        calls.append(tuple(tests))
+        return 0, "1 passed"
+
+    dmr.run(_spec([("правка только в комментарии", "pkg/mod.py",
+                    "# метка", "# другая метка")]),
+            repo_root=root, runner=_runner_counting)
+    assert len(calls) == 1, \
+        f"батарея позвана {len(calls)} раз(а): инертной мутации положен ОДИН зов — контроль шума"
+
+
+def test_the_inertness_door_proves_only_what_is_decidable(tmp_path):
+    """ЗВЕНО-ГРАНИЦА, И ОНА ИЗМЕРЕНА: дверь ДОКАЗЫВАЕТ инертность и НЕ УГАДЫВАЕТ её.
+
+    Форма самого мутанта #1386 (`[] or [...]`) этой дверью НЕ ловится — CPython её не
+    свёртывает. Граница названа вслух нарочно: объяви дверь исчерпывающей, и «не
+    доказано» снова читалось бы как «мутация содержательна», то есть вернулась бы
+    выдуманная причина с другой стороны.
+    """
+    proven, why = dmr.semantically_inert("x = 1  # a", "x = 1  # b", "f.py")
+    assert proven is True and "ТОТ ЖЕ" in why
+
+    proven, why = dmr.semantically_inert("x = 1", "x = 2", "f.py")
+    assert proven is False and "код РАЗНЫЙ" in why
+
+    # ЗАМЕР границы: настоящая форма выжившего #1386.
+    proven, why = dmr.semantically_inert('y = ["a"]', 'y = [] or ["a"]', "f.py")
+    assert proven is False, \
+        "дверь заявила инертность формы, которую байткод НЕ подтверждает — это догадка"
+    assert ("[] or " in 'y = [] or ["a"]') and ([] or ["a"]) == ["a"], \
+        "предпосылка сцены: форма действительно инертна — ловится она НЕ здесь"
+
+    # Нечитаемый мутант — НЕ «инертен»: это вопрос другого исхода.
+    proven, why = dmr.semantically_inert("x = 1", "x = (", "f.py")
+    assert proven is False and "НЕ ДОКАЗАНО" in why and "не разбирается" in why

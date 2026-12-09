@@ -24195,6 +24195,222 @@ def _probe_literal_gap_reason_class_population_named(
         f"и нулём не считается")
 
 
+def _probe_multiset_blind_class_population_named(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: население класса «мера, слепая к КРАТНОСТИ там, где кратность значима» НАЗВАНО.
+
+    Предмет — карточка `inbox-izmerit-naselenie-klassa-mnozhestvo-vmes`, объявленный
+    остаток ADR-1220. Правило — `.claude/rules/deployment.md` § «ДВОЙНИК ЗАГОЛОВКА В
+    ТЕТРАДИ», последний абзац: «население класса „производная мера, слепая к КРАТНОСТИ
+    там, где кратность значима“ за пределами тетради НЕ ИЗМЕРЕНО — закрыта одна дверь».
+
+    Дословная приёмка карточки: «прибор перечисляет сверки, где кратность значима, и
+    печатает ВИЛКУ населения с названным охватом; „класс ПУСТ“ без названного охвата
+    ответом не считается (ADR-1179)».
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в приборе ни слова «вилка», ни
+    строки `--surface-root`: она зовёт `scripts/multiset_blind_comparison_census.py` и
+    спрашивает ВЕРДИКТ ЗНАЧЕНИЕМ на одноразовых сценах. Подстрокой она не проходит
+    (ADR-333) — сцена, где нужные слова лежат в комментарии мимо предмета, рода не
+    получает.
+
+    Контроль в обе стороны — внутри самой проверки:
+
+    * **рода РАЗЛИЧИМЫ на шести сценах** (ключи словаря → `UNIQUE_BY_CONSTRUCTION` ·
+      объявленное слово → `MULTIPLICITY_HONOURED` · дверь `Counter` БЕЗ слова → тот же
+      род РЕАЛИЗАЦИЕЙ · тест-файл → `DISPOSABLE_SCENE` · вопрос о ЧЛЕНСТВЕ при сверке
+      счётом → `SUBJECT` · тот же счёт при вопросе о ВЕЛИЧИНЕ → `CANDIDATE`). Совпали
+      любые два ⇒ прибор мерит не то, что объявляет;
+    * **обратная сторона предмета обязана существовать**: одна и та же сверка даёт
+      `SUBJECT` и `CANDIDATE` в зависимости от того, назван ли вопрос о членстве. Без
+      этой пары перечень слов опознания был бы подогнан под ответ, и проба это ловит;
+    * **охват — ВХОД, и это проверяется ЗНАЧЕНИЕМ**: названный корень сужает поверхность
+      против двух корней. Прибор, у которого охват константа, здесь краснеет;
+    * **третий исход — НЕНУЛЕВЫМ кодом** (инв. #17): корень, который ЕСТЬ, но без ни
+      одного `*.py`, даёт `UNMEASURED` и код 2, а не ноль находок (урок ADR-1219:
+      `landing` 0 против 42 и 14 давали ОДИН ноль);
+    * **ВИЛКА печатается и неразобранное лежит в её ВЕРХНЕЙ границе.** Сцена с
+      неразрешимым происхождением обязана дать предмет 0 при верхней границе 1: иначе
+      «не измерено» утекает в «чисто»;
+    * **прибор только ЧИТАЕТ** — байты и `mtime` дерева сцены до и после совпадают.
+
+    Дерево — ВХОД (`repo_root`). Живое `data/`, часы, pid, git-окружение и сеть проба не
+    спрашивает, подпроцессов не поднимает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "население класса, пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "multiset_blind_comparison_census.py"
+    if not census_path.is_file():
+        return NOT_SATISFIED, (f"переписи населения нет: {census_path} отсутствует — "
+                               "население класса НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("spa_mbc_probe", census_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_mbc_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"перепись не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("verdict", "measure_surface", "KINDS", "SUBJECT", "CANDIDATE",
+                 "UNMEASURED", "MULTIPLICITY_HONOURED", "UNIQUE_BY_CONSTRUCTION",
+                 "DISPOSABLE_SCENE", "EXIT_UNMEASURED", "IDENTITY_WORDS"):
+        if not hasattr(mod, door):
+            return UNMEASURED, (f"у переписи нет двери `{door}` — спрашивать вердикт "
+                                "значением нечем")
+
+    SCENES: dict[str, tuple[str, str, str, str]] = {
+        # имя: (ожидаемый род, тело, имя файла, корень)
+        "keys": (mod.UNIQUE_BY_CONSTRUCTION,
+                 "def compare(left, right):\n"
+                 "    return set(left.keys()) == set(right.keys())\n",
+                 "measure.py", "scripts"),
+        "declared_word": (mod.MULTIPLICITY_HONOURED,
+                          "def compare(a, b):\n"
+                          '    """Сверка идёт мультимножеством, а не множеством."""\n'
+                          "    return set(a.splitlines()) == set(b.splitlines())\n",
+                          "measure.py", "scripts"),
+        "counter_without_a_word": (mod.MULTIPLICITY_HONOURED,
+                                   "import collections\n"
+                                   "def compare(a, b):\n"
+                                   "    return collections.Counter(a.splitlines()) == "
+                                   "collections.Counter(b.splitlines())\n",
+                                   "measure.py", "scripts"),
+        "scene": (mod.DISPOSABLE_SCENE,
+                  "def test_x(a, b):\n"
+                  "    assert set(a.splitlines()) == set(b.splitlines())\n",
+                  "test_scene.py", "spa_core/tests"),
+        "membership_asked_count_answered": (mod.SUBJECT,
+                                            "def check(text, declared):\n"
+                                            "    seen = text.splitlines()\n"
+                                            "    want = declared.splitlines()\n"
+                                            "    # запись исчезла из перечня — дефект\n"
+                                            "    return len(seen) == len(want)\n",
+                                            "measure.py", "scripts"),
+        "magnitude_asked_same_count": (mod.CANDIDATE,
+                                       "def check(text, declared):\n"
+                                       "    seen = text.splitlines()\n"
+                                       "    want = declared.splitlines()\n"
+                                       "    # какая сторона длиннее — вопрос о величине\n"
+                                       "    return len(seen) == len(want)\n",
+                                       "measure.py", "scripts"),
+        "unresolved": (mod.UNMEASURED,
+                       "def compare(left, right):\n"
+                       "    return set(left) == set(right)\n",
+                       "measure.py", "scripts"),
+    }
+
+    got: dict[str, str] = {}
+    try:
+        for name, (want, body, fname, rel) in SCENES.items():
+            with _tempfile.TemporaryDirectory(prefix="mbc_probe_") as d:
+                tree = _pathlib.Path(d)
+                (tree / rel).mkdir(parents=True)
+                (tree / rel / fname).write_text(body, encoding="utf-8")
+                before = {p.name: (p.stat().st_mtime_ns, p.read_bytes())
+                          for p in tree.rglob("*") if p.is_file()}
+                doc = mod.verdict(tree, (rel,))
+                after = {p.name: (p.stat().st_mtime_ns, p.read_bytes())
+                         for p in tree.rglob("*") if p.is_file()}
+                if before != after:
+                    return NOT_SATISFIED, (f"сцена `{name}`: прибор ИЗМЕНИЛ дерево, "
+                                           "которое мерит — он обязан только ЧИТАТЬ")
+                rows = doc.get("comparisons") or []
+                if len(rows) != 1:
+                    return UNMEASURED, (f"сцена `{name}`: поверхность {len(rows)} вместо "
+                                        "одной сверки — спрашивать род нечем")
+                got[name] = rows[0]["kind"]
+                if rows[0]["kind"] != want:
+                    return NOT_SATISFIED, (f"сцена `{name}`: род {rows[0]['kind']!r} "
+                                           f"вместо {want!r} — прибор мерит не то, что "
+                                           f"объявляет ({rows[0].get('why')})")
+                if not rows[0].get("why"):
+                    return NOT_SATISFIED, (f"сцена `{name}`: род назван БЕЗ причины — "
+                                           "«перечислен» не есть «сказано, почему»")
+                if name == "unresolved":
+                    pop = doc.get("population") or {}
+                    if pop.get("subject") != 0 or list(pop.get("fork") or []) != [0, 1]:
+                        return NOT_SATISFIED, (
+                            f"неразобранное происхождение дало вилку {pop.get('fork')!r} "
+                            "при предмете 0 — «не измерено» обязано лежать в ВЕРХНЕЙ "
+                            "границе, иначе оно утекает в «чисто» (инв. #17)")
+
+        # обратная сторона предмета: ОДНА И ТА ЖЕ сверка, два разных рода
+        if got.get("membership_asked_count_answered") == got.get("magnitude_asked_same_count"):
+            return NOT_SATISFIED, ("вопрос о ЧЛЕНСТВЕ и вопрос о ВЕЛИЧИНЕ при одной и той "
+                                   "же сверке дали ОДИН род — перечень слов опознания "
+                                   "подогнан под ответ, а не измеряет")
+
+        # охват — ВХОД, и это спрашивается ЗНАЧЕНИЕМ
+        with _tempfile.TemporaryDirectory(prefix="mbc_roots_") as d:
+            tree = _pathlib.Path(d)
+            body = ("def f(a, b):\n"
+                    "    return set(a.splitlines()) == set(b.splitlines())\n")
+            for rel in ("scripts", "other"):
+                (tree / rel).mkdir()
+                (tree / rel / "m.py").write_text(body, encoding="utf-8")
+            one = mod.verdict(tree, ("other",))
+            both = mod.verdict(tree, ("scripts", "other"))
+            if len(one.get("comparisons") or []) != 1 or len(both.get("comparisons") or []) != 2:
+                return NOT_SATISFIED, (
+                    "охват не ВХОД: названный корень дал "
+                    f"{len(one.get('comparisons') or [])} сверок, два корня — "
+                    f"{len(both.get('comparisons') or [])}; у прибора, где охват "
+                    "константа, вопрос «что ЗА охватом» задать нечем (ADR-1219)")
+            if list(one.get("surface_roots") or []) != ["other"]:
+                return NOT_SATISFIED, ("выбор охвата не ПЕЧАТАЕТСЯ вердиктом: "
+                                       f"{one.get('surface_roots')!r}")
+
+        # третий исход — НЕНУЛЕВЫМ кодом
+        with _tempfile.TemporaryDirectory(prefix="mbc_empty_") as d:
+            tree = _pathlib.Path(d)
+            (tree / "landing").mkdir()
+            (tree / "landing" / "page.astro").write_text("<p/>", encoding="utf-8")
+            empty = mod.verdict(tree, ("landing",))
+            if empty.get("code") != mod.EXIT_UNMEASURED or empty.get("status") != mod.UNMEASURED:
+                return NOT_SATISFIED, (
+                    f"корень БЕЗ ни одного *.py дал код {empty.get('code')!r} и статус "
+                    f"{empty.get('status')!r} — третий исход обязан быть НЕНУЛЕВЫМ "
+                    "кодом, иначе «не измерено» неотличимо от «чисто»")
+            if not str(empty.get("reason") or "").strip():
+                return NOT_SATISFIED, "третий исход без НАЗВАННОЙ причины"
+        with _tempfile.TemporaryDirectory(prefix="mbc_absent_") as d:
+            absent = mod.verdict(d, ("nope",))
+            if absent.get("code") != mod.EXIT_UNMEASURED:
+                return NOT_SATISFIED, ("отсутствующий корень не дал кода НЕ ИЗМЕРЕНО: "
+                                       f"{absent.get('code')!r}")
+    except BaseException as exc:  # noqa: BLE001 — скип/отказ обязан быть назван
+        return UNMEASURED, f"сцены не доиграны: {type(exc).__name__}: {exc}"
+
+    # живое дерево: ВИЛКА с названным охватом — это и есть приёмка карточки
+    live = mod.verdict(root)
+    if live.get("status") == mod.UNMEASURED:
+        return UNMEASURED, f"на живом дереве НЕ ИЗМЕРЕНО: {live.get('reason')}"
+    pop = live.get("population") or {}
+    fork = list(pop.get("fork") or [])
+    if len(fork) != 2 or fork[0] > fork[1]:
+        return NOT_SATISFIED, f"вилка населения не напечатана либо вывернута: {fork!r}"
+    roots = list(live.get("surface_roots") or [])
+    if not roots:
+        return NOT_SATISFIED, ("охват у живого замера НЕ НАЗВАН — «класс ПУСТ» без "
+                               "названного охвата ответом не считается (ADR-1179)")
+    if not (live.get("not_reported") or []):
+        return NOT_SATISFIED, ("прибор не называет, чего НЕ докладывает — названная "
+                               "граница есть часть замера")
+    return SATISFIED, (
+        f"население класса НАЗВАНО: предмет {pop.get('subject')} · ВИЛКА "
+        f"{fork[0]}…{fork[1]} при охвате {roots} (файлов {live.get('files')}, сверок "
+        f"{sum((live.get('counts') or {}).values())}); рода различимы на 7 сценах, "
+        f"охват — ВХОД, третий исход даёт код {mod.EXIT_UNMEASURED}, "
+        f"НЕ ДОКЛАДЫВАЕТ: {len(live.get('not_reported') or [])} названных границ")
+
+
 def _probe_derived_artifact_class_population_named(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: население класса «производный артефакт уехал без перемера» НАЗВАНО.
@@ -35042,6 +35258,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_literal_gap_reason_class_population_named,
     "derived_artifact_class_population_named":
         _probe_derived_artifact_class_population_named,
+    "multiset_blind_class_population_named":
+        _probe_multiset_blind_class_population_named,
     "counter_pins_composition_not_only_count":
         _probe_counter_pins_composition_not_only_count,
     "reserve_names_what_it_cannot_save":

@@ -2,10 +2,20 @@
 trackerStatus:
   type: inbox
 title: "Измерить население класса «множество вместо мультимножества»: кратность значима, а мера слепа"
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-09
 twin_key: "sha256:3bc01e93dfce9506fce38d67f0218afc74be2002c2edc9e89c8c4ade72f6b60b"
+claimed_by: cycle-70828
+claimed_at: 2026-12-09T11:37:30Z
+claimed_run_id: orchestrator-70828-6305220C305A440CB2B9567E9A0D5D68
+claimed_pid: 70828
+claimed_pid_start: Wed Dec  9 12:30:27 2026
+claim_takeover_reason: цикл #1388: держатель cycle-4265 МЁРТВ (ps -p 4265 пусто, работника с меткой orchestrator-4265-... нет среди 71 живого). Работа #1386 сверена ВРУЧНУЮ и в деревьях /private/tmp/spa_c1386{,mut,mut2} НАЙДЕНА законченной: прибор multiset_blind_comparison_census.py + батарея + ADR + починка найденного члена в delta_mutation_run.py; мутационный прогон 24 применено/23 убито/1 выжил (дыра покрытия названа). Перемеряю в своём дереве и доставляю; ADR перенумерую 1221→1222 — номер 1221 уже занял #1387 ДРУГИМ предметом.
+acceptance_probe: multiset_blind_class_population_named
+status_trail:
+  - "2026-12-09T12:06:04.339374+00:00 new -> in-progress · queue.set_status · cycle-70828"
+  - "2026-12-09T12:06:14.695488+00:00 in-progress -> done · queue.set_status/closed_by:orchestrator-cycle-1388/evidence:проба multiset_blind_class_population_named = satisfied, перемерена СВОИМ зовом #1388 (45,5 с): предмет 0 - ВИЛКА 0…494 при НАЗВАННОМ охвате ['.','scripts','spa_core'], файлов 5513, сверок 1680. Диффе · cycle-70828"
 ---
 
 ## Что случилось и почему это важно

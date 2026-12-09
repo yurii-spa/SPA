@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-09T10:26:31Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-09T12:20:57Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (ac1f41dd7) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (9aae23cb3) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1790** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -56,7 +56,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1790 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1770 · НЕ ИЗМЕРЕНО 0.
 
-- **66.0% хроники** · 120009 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **65.6% хроники** · 118508 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -670,6 +670,7 @@
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1-2.md` · 2026-08-08
 - Из алерта: ⚠️ SPA 7-Day Checkpoint FAILED: 1 check(s)  ·  `inbox-iz-alerta-spa-7-day-checkpoint-failed-1.md` · 2026-08-08
 - Измеренное отсутствие работника не доезжает до вердикта внутри окна свежести  ·  `inbox-izmerennoe-otsutstvie-rabotnika-ne-doezz.md` · 2026-10-14
+- Измерить население класса «множество вместо мультимножества»: кратность значима, а мера слепа  ·  `inbox-izmerit-naselenie-klassa-mnozhestvo-vmes.md` · 2026-12-09
 - Измерить население класса: мерка с ОДНИМ предикатом там, где их два («исход соврал» вместо «предел соблюдён»)  ·  `inbox-izmerit-naselenie-klassa-odin-predikat-na.md` · 2026-12-07
 - Измерить население класса «сравнение ЕСТЬ, но до ВЕРДИКТА не доезжает» (вторая граница прибора ADR-1213)  ·  `inbox-izmerit-naselenie-klassa-sravnenie-est-n.md` · 2026-12-08
 - Измерить население класса «величина без единицы в имени невидима переписи ADR-1213»  ·  `inbox-izmerit-naselenie-klassa-velichina-bez-e.md` · 2026-12-08
@@ -1231,7 +1232,6 @@
 - Измерить население класса «карточка-тетрадь»: долю хроники, а не вес  ·  `inbox-izmerit-naselenie-klassa-kartochka-tetra.md` · 2026-11-19
 - Измерить население класса «мера объявляет принадлежность по НАЛИЧИЮ ТЕКСТА»  ·  `inbox-izmerit-naselenie-klassa-mera-obyavlyaet.md` · 2026-12-05
 - Измерить население класса «мера спрашивает СОСТОЯНИЕ и не спрашивает СПОСОБНОСТЬ» (за пределами ключа GitHub)  ·  `inbox-izmerit-naselenie-klassa-mera-sprashivae.md` · 2026-11-27
-- Измерить население класса «множество вместо мультимножества»: кратность значима, а мера слепа  ·  `inbox-izmerit-naselenie-klassa-mnozhestvo-vmes.md` · 2026-12-09
 - Измерить население класса «обязательный шаг, чей вердикт до сессии не доходит»  ·  `inbox-izmerit-naselenie-klassa-obyazatelnyi-sh.md` · 2026-11-29
 - Измерить население класса «печать называет меньше, чем замер содержит»  ·  `inbox-izmerit-naselenie-klassa-pechat-nazyvaet.md` · 2026-11-15
 - Измерить население класса «правка общего носителя двигает чужой критерий §50»  ·  `inbox-izmerit-naselenie-klassa-pravka-obschego.md` · 2026-12-02

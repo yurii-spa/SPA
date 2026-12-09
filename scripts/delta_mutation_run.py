@@ -51,12 +51,32 @@
 4. **Вердикт — по РАЗНОСТИ НАБОРОВ ИМЁН упавших тестов** (урок цикла #810), а не по коду
    возврата: иначе чужое красное в батарее делает убитыми всех мутантов разом.
 
-ЧЕТЫРЕ ИСХОДА МУТАЦИИ (перечень ЗАКРЫТ, сумма равна населению — инв. #17)
-------------------------------------------------------------------------
+ИСХОДЫ МУТАЦИИ (перечень ЗАКРЫТ, сумма равна населению — инв. #17)
+-----------------------------------------------------------------
   ``killed``            — появились НОВЫЕ упавшие имена (их перечень печатается);
-  ``survived``          — набор упавших имён не изменился: дыра покрытия;
+  ``survived``          — набор упавших имён не изменился; РОД выжившего НЕ ИЗМЕРЕН
+                          (см. ниже — здесь стоя́ла ВЫДУМАННАЯ причина «дыра покрытия»);
+  ``inert``             — байты сменились, а КОД ТОТ ЖЕ: инертность ДОКАЗАНА, мутация
+                          не измерила ничего (ADR-1223);
   ``not_applied``       — якоря нет либо он не единственный: мутация НЕ ИЗМЕРЕНА;
   ``broke_collection``  — прогон не собрался: ни одно утверждение не судило.
+
+ПОЧЕМУ У ВЫЖИВШЕГО РОД НЕ ИЗМЕРЕН (ADR-1223, цикл #1388)
+--------------------------------------------------------
+Здесь печаталось «набор упавших имён не изменился — **дыра покрытия**», и вердикт
+при этом был ЧЕСТЕН (набор имён действительно не менялся), а ПРИЧИНА — НЕ ИЗМЕРЕНА
+НИ РАЗУ. Замер: выживший мутант цикла #1386 («названные границы не печатаются»)
+записан был как ``"not_reported": [] or [...]`` — то есть `[] or X` ЕСТЬ `X`, байты
+сменились, смысл НЕТ. Дыры покрытия за ним не было вовсе: та же мутация,
+записанная так, чтобы её ЗАЯВЛЕННЫЙ смысл действительно приземлился, УБИТА тестом
+``test_the_verdict_names_what_it_does_not_report``. Цикл записал в журнал приёмки
+находку, которой не существует.
+
+Родов у выжившего минимум ТРИ, и различить их прибор НЕ МОЖЕТ: дыра покрытия ·
+семантическая эквивалентность (в общем виде НЕ РАЗРЕШИМА) · путь не достигается по
+иной причине. Поэтому причина теперь НАЗЫВАЕТ все три и говорит, ЧТО измерено:
+доказуемую инертность прибор спрашивает САМ (``semantically_inert``) и при
+доказательстве выдаёт отдельный исход ``inert``, а не «выжил».
 
 КОДЫ ВОЗВРАТА (старшинство: 2 > 3 > 1 > 0)
 ------------------------------------------
@@ -152,8 +172,10 @@ CLI::
 from __future__ import annotations
 
 import argparse
+import collections
 import hashlib
 import json
+import marshal
 import os
 import re
 import shutil
@@ -178,7 +200,12 @@ BROKE_COLLECTION = "broke_collection"
 #: «новых имён нет» на нечитанной строке и есть дефект цикла #1318: живой контроль
 #: под `self.subTest` читался как дыра покрытия.
 SUMMARY_UNPARSED = "summary_unparsed"
-OUTCOMES = (KILLED, SURVIVED, NOT_APPLIED, BROKE_COLLECTION, SUMMARY_UNPARSED)
+#: Байты сменились, а КОД, который из них родится, ТОТ ЖЕ — инертность ДОКАЗАНА, и
+#: «выжил» про такую мутацию было бы причиной о покрытии, которой никто не мерил
+#: (ADR-1223). Ничего не измеривший мутант стои́т рядом с `not_applied`, а не с
+#: `survived`: батарея на нём не судила НИЧЕГО.
+INERT = "inert"
+OUTCOMES = (KILLED, SURVIVED, INERT, NOT_APPLIED, BROKE_COLLECTION, SUMMARY_UNPARSED)
 
 #: Коды возврата (старшинство 2 > 3 > 1 > 0) — см. шапку модуля.
 RC_MEASURED_CLEAN = 0
@@ -394,7 +421,7 @@ class Report:
         if self.unmeasured_reason is not None:
             return RC_UNMEASURED
         if (self.by_outcome(NOT_APPLIED) or self.by_outcome(BROKE_COLLECTION)
-                or self.by_outcome(SUMMARY_UNPARSED)):
+                or self.by_outcome(SUMMARY_UNPARSED) or self.by_outcome(INERT)):
             return RC_PARTIALLY_UNMEASURED
         if self.by_outcome(SURVIVED):
             return RC_MEASURED_SURVIVORS
@@ -1282,9 +1309,14 @@ def run(spec: Spec, *, repo_root: str | None = None,
                     detail=(f"якорь встречается {found} раз(а), а не однажды — мутация "
                             f"НЕ ПРИМЕНЕНА и не измерила ничего")))
                 continue
+            mutated_source = source.replace(mut.old, mut.new)
+            proven, why_inert = semantically_inert(source, mutated_source, mut.file)
+            if proven:
+                _land(MutationResult(mut, INERT, detail=why_inert))
+                continue
             try:
                 _invalidate_bytecode(real)
-                _write_atomically(real, source.replace(mut.old, mut.new))
+                _write_atomically(real, mutated_source)
                 m_rc, m_out = do_run(spec.tests)
             finally:
                 _write_atomically(real, source)
@@ -1313,7 +1345,11 @@ def run(spec: Spec, *, repo_root: str | None = None,
                 _land(MutationResult(mut, KILLED, new_failures=fresh))
             else:
                 gone = [n for n in baseline if n not in m_names]
-                detail = ("набор упавших имён не изменился — дыра покрытия"
+                detail = (("набор упавших имён не изменился; РОД выжившего НЕ ИЗМЕРЕН "
+                           "(дыра покрытия · семантическая эквивалентность · путь не "
+                           "достигается) — назвать обязан ЦИКЛ, перемерив мутацию так, "
+                           "чтобы её ЗАЯВЛЕННЫЙ смысл действительно приземлился; "
+                           "доказуемая инертность СПРОШЕНА: " + why_inert)
                           if not gone else
                           f"новых падений нет, но ИСЧЕЗЛИ прежние: {', '.join(gone)} — "
                           f"мутант погасил чужое красное, разобрать отдельно")
@@ -1342,16 +1378,84 @@ def run(spec: Spec, *, repo_root: str | None = None,
         _progress("[прибор] окно снято: дерево сверено ПОБАЙТОВО со снимком ДО")
 
     # Перечень исходов ЗАКРЫТ, и это проверяется, а не обещается.
-    assert len(report.results) == len(spec.mutations), (
-        f"исходов {len(report.results)} при населении {len(spec.mutations)} — "
-        f"мутация исчезла из вердикта")
+    closed, why = closed_outcome_ledger(report, spec)
+    assert closed, why
     return report
+
+
+def semantically_inert(original: str, mutated: str, path: str) -> tuple:
+    """Доказуемо ли, что мутация НЕ МЕНЯЕТ поведения? Возврат — ``(доказано, причина)``.
+
+    Вопрос узкий НАМЕРЕННО: эквивалентность программ в общем виде не разрешима, и
+    прибор, который взялся бы отвечать на неё, отвечал бы догадкой. Здесь спрашивается
+    ровно то, что РЕШАЕТСЯ: родится ли из обоих текстов ОДИН И ТОТ ЖЕ код. Родится ⇒
+    поведение не может отличаться ни на одном входе — это ДОКАЗАТЕЛЬСТВО, а не оценка.
+
+    Ошибка идёт в БЕЗОПАСНУЮ сторону: «не доказано» НЕ значит «мутация содержательна».
+    Инертность мутанта #1386 (``[] or [...]``) этой дверью НЕ ловится — CPython такую
+    форму не свёртывает, и байткод у неё РАЗНЫЙ (замер #1388). Поэтому дверь закрывает
+    лишь ДОКАЗУЕМУЮ половину, а неразрешимая остаётся у причины выжившего, где она и
+    названа НЕИЗМЕРЕННОЙ. Объявить здесь «не доказано ⇒ содержательна» значило бы
+    вернуть ровно ту выдуманную причину, против которой дверь написана.
+
+    Не разобралось ни одно из двух ⇒ инертность НЕ ДОКАЗАНА с названной причиной:
+    «мутант не компилируется» есть вопрос ДРУГОГО исхода (``broke_collection``), и
+    отвечать за него отсюда значило бы сложить два разных дефекта в один.
+    """
+    try:
+        was = marshal.dumps(compile(original, path, "exec"))
+    except (SyntaxError, ValueError) as exc:
+        return False, f"НЕ ДОКАЗАНО: исходные байты не разбираются ({exc})"
+    try:
+        now = marshal.dumps(compile(mutated, path, "exec"))
+    except (SyntaxError, ValueError) as exc:
+        return False, f"НЕ ДОКАЗАНО: мутант не разбирается ({exc})"
+    if was == now:
+        return True, ("код, рождённый из байтов, ТОТ ЖЕ — поведение не может отличаться "
+                      "ни на одном входе: мутация не измерила НИЧЕГО")
+    return False, "код РАЗНЫЙ — тривиальная инертность исключена, род выжившего этим не решён"
+
+
+def closed_outcome_ledger(report: "Report", spec: "Spec") -> tuple:
+    """Закрыт ли перечень исходов — МУЛЬТИМНОЖЕСТВОМ тождеств, а не счётом.
+
+    Здесь стоя́ло ``len(report.results) == len(spec.mutations)``, и вопрос, который эта
+    строка сама себе ставила, был вопросом о ТОЖДЕСТВЕ: «мутация исчезла из вердикта».
+    Счёт на него не отвечает — он отвечает «сколько», и ровно этим слеп: два исхода у
+    мутации `A` и ни одного у `B` дают ТО ЖЕ число, то есть пропажа, которую строка
+    написана ловить, проходит через неё молча. Это дословно класс ADR-1220 («номер заказа
+    был НЕ ТОЖДЕСТВОМ»: под одним заголовком лежали ДВА разных тела, а счёт отвечал
+    ``5 = 5``), найденный здесь переписью `scripts/multiset_blind_comparison_census.py`.
+
+    Сегодня один-к-одному держится ПОСТРОЕНИЕМ (каждая ветвь цикла приземляет ровно один
+    исход), поэтому находка — не живая авария, а слепота СТОРОЖА к той самой форме, ради
+    которой он стои́т: добавь кто-нибудь ветвь с двумя ``_land`` — и сторож промолчит.
+
+    Кратность значима и поэтому сверяется ``Counter``, а не ``set``: две мутации вправе
+    носить одно имя в разных файлах, и тождество здесь — ПАРА ``(файл, имя)``.
+
+    Возвращает ``(закрыт, причина)``; причина называет и ПРОПАВШИХ, и УДВОЕННЫХ отдельно —
+    это разные дефекты, и сложить их в одно число значило бы повторить исходную ошибку.
+    """
+    seen = collections.Counter((r.mutation.file, r.mutation.name) for r in report.results)
+    want = collections.Counter((m.file, m.name) for m in spec.mutations)
+    if seen == want:
+        return True, ""
+    missing = sorted((want - seen).elements())
+    doubled = sorted((seen - want).elements())
+    parts = [f"исходов {len(report.results)} при населении {len(spec.mutations)}"]
+    if missing:
+        parts.append("БЕЗ ИСХОДА: " + ", ".join(f"{f}::{n}" for f, n in missing))
+    if doubled:
+        parts.append("ИСХОД НЕ ОДИН: " + ", ".join(f"{f}::{n}" for f, n in doubled))
+    return False, " · ".join(parts) + " — вердикт перечня НЕ закрыт"
 
 
 # ─────────────────────────── печать ───────────────────────────
 
 
 _MARK = {KILLED: "✅ убит        ", SURVIVED: "❌ ВЫЖИЛ       ",
+         INERT: "⚠️  ИНЕРТНА     ",
          NOT_APPLIED: "⚠️  НЕ ПРИМЕНЕНА", BROKE_COLLECTION: "⚠️  СЛОМАЛ СБОРКУ",
          SUMMARY_UNPARSED: "🚫 СВОДКА НЕ РАЗОБРАНА"}
 
@@ -1373,7 +1477,8 @@ def render(report: Report) -> str:
     counts = {o: len(report.by_outcome(o)) for o in OUTCOMES}
     lines.append(
         f"\nМУТАЦИИ ПО ДЕЛЬТЕ: применено {report.applied} · убито {counts[KILLED]} · "
-        f"выжило {counts[SURVIVED]} · НЕ ПРИМЕНЕНО {counts[NOT_APPLIED]} · "
+        f"выжило {counts[SURVIVED]} · ИНЕРТНА {counts[INERT]} · "
+        f"НЕ ПРИМЕНЕНО {counts[NOT_APPLIED]} · "
         f"СЛОМАЛИ СБОРКУ {counts[BROKE_COLLECTION]} · СВОДКА НЕ РАЗОБРАНА "
         f"{counts[SUMMARY_UNPARSED]} (население {len(report.spec.mutations)})")
     return "\n".join(lines)
