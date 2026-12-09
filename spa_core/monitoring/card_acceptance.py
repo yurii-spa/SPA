@@ -22522,8 +22522,11 @@ def _probe_daily_report_carries_every_cio_item(
     Три исхода (критерий есть КОНЪЮНКЦИЯ по тринадцати пунктам, и порядок ворот — её
     трёхзначная логика, а не удобство):
     * прибор не ввезён / лента решений не прочитана / отчёт не собран / род пункта
-      `unmeasured`, ЛИБО все известные члены истинны, а доходимость хотя бы одного не
-      измерена (рендера с ≥`MIN_SIGNIFICANT_DIGITS` значащими цифрами нет) ⇒ `unmeasured`;
+      `unmeasured`, ЛИБО все известные члены истинны, а доходимость хотя бы одного НЕ
+      ИЗМЕРЕНА ⇒ `unmeasured`, и ПРИЧИНА при этом берётся у мерящей двери
+      (`reach_reason`), а не печатается литералом (ADR-1221): «значения в записи нет»,
+      «рендера нужной точности нет» и «ярлыка в видимом тексте нет» — РАЗНЫЕ миры, и
+      одна фраза на три отправляла читателя чинить то, чего не ломалось;
     * хотя бы один пункт ИЗМЕРЕННО не `produced` или ИЗМЕРЕННО не доходит до отчёта ⇒
       `not_satisfied` (пункты и роды названы, а неизмеренная доходимость названа РЯДОМ —
       unknown ∧ false = false, и неизвестный член ложную конъюнкцию не спасает);
@@ -22551,7 +22554,19 @@ def _probe_daily_report_carries_every_cio_item(
         return UNMEASURED, (f"прибор вернул {len(rows)} пунктов из "
                             f"{drc.OWNER_ITEMS_DECLARED} объявленных — НЕ ИЗМЕРЕНО")
     unmeasured = {n: r.get("reason") for n, r in rows.items() if r.get("kind") == UNMEASURED}
-    unreached = {n: r.get("value") for n, r in rows.items()
+    # ПРИЧИНА неизмеренной доходимости берётся У МЕРЯЩЕЙ ДВЕРИ (`reach_reason`), а не
+    # печатается литералом (ADR-1221). Прежняя редакция складывала сюда ЗНАЧЕНИЕ и
+    # объявляла причиной «нет рендера с ≥3 значащими цифрами» — утверждение, которого
+    # проба не мерила НИ РАЗУ. Замер 09.12: у `Break-even` `payback_days = None`,
+    # потому что ход дня теряет деньги и срока окупаемости НЕ СУЩЕСТВУЕТ
+    # (`payback_too_long:undefined` в самой ленте), дверь так и отвечает — «последняя
+    # запись ленты значения не несёт», — а проба отправляла читателя искать короткие
+    # цифры. Три разных мира («значения нет» · «цифр мало» · «ярлыка в тексте нет»)
+    # печатались ОДНОЙ фразой, и `payback_days is None` стои́т у 36 из 227 записей
+    # ленты, то есть шестая часть дней читалась как «стало хуже» по выдуманной причине.
+    unreached = {n: (r.get("reach_reason") or f"причина у двери не названа; значение "
+                     f"{r.get('value')!r}")
+                 for n, r in rows.items()
                  if r.get("kind") in drc.PRODUCED_KINDS and r.get("report_reach") is None}
     # ИЗМЕРЕННЫЙ отказ: рода нет среди производимых ЛИБО рендер искали и НЕ нашли. Пункт, чья
     # доходимость НЕ ИЗМЕРЕНА (`report_reach is None`), сюда НЕ попадает — иначе «не доходит»
@@ -22571,8 +22586,8 @@ def _probe_daily_report_carries_every_cio_item(
         # `unmeasured`, то есть прятала НЕ ВЫПОЛНЕННЫЙ критерий приказа владельца за «нечем
         # судить» — ошибка в сторону «не измерено» там, где измерено было. Обратный случай
         # (все известные члены ИСТИННЫ, один неизвестен) по-прежнему НЕ ИЗМЕРЕНО — ниже.
-        unknown = (f"; доходимость НЕ ИЗМЕРЕНА (нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} "
-                   f"значащими цифрами) у {sorted(unreached)}" if unreached else "")
+        unknown = (f"; доходимость НЕ ИЗМЕРЕНА, причина У ДВЕРИ: {unreached}"
+                   if unreached else "")
         unknown += (f"; род пункта НЕ ИЗМЕРЕН у {sorted(unmeasured)}" if unmeasured else "")
         return NOT_SATISFIED, (f"из {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производится "
                                f"{items.get('produced')}, до утреннего отчёта доходит "
@@ -22583,9 +22598,8 @@ def _probe_daily_report_carries_every_cio_item(
         return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а род пункта не измерен: "
                             f"{unmeasured} — НЕ ИЗМЕРЕНО")
     if unreached:
-        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а доходимость не измерена "
-                            f"(нет рендера с ≥{drc.MIN_SIGNIFICANT_DIGITS} значащими цифрами): "
-                            f"{unreached} — НЕ ИЗМЕРЕНО")
+        return UNMEASURED, (f"ни одного ИЗМЕРЕННОГО отказа нет, а доходимость не измерена; "
+                            f"причина У МЕРЯЩЕЙ ДВЕРИ: {unreached} — НЕ ИЗМЕРЕНО")
     return SATISFIED, (f"все {drc.OWNER_ITEMS_DECLARED} пунктов CIO-секции производятся и доходят до "
                        f"утреннего отчёта владельцу: {items.get('reach_report_names')}")
 
@@ -23235,13 +23249,23 @@ def _probe_owner_main_screen_is_owner_first(
     unmeasured = {n: r.get("reason") for n, r in rows.items() if r.get("kind") == UNMEASURED}
     if unmeasured:
         return UNMEASURED, f"род вывода не измерен: {unmeasured} — НЕ ИЗМЕРЕНО"
-    unreached = {n: r.get("value") for n, r in rows.items()
+    # ПРИЧИНА — у мерящей двери (`main_reach_evidence["reason"]`), а не литералом
+    # (ADR-1221). У этой двери неизмеренная доходимость бывает и вовсе не о точности:
+    # `owner_ui_census` переносит вердикт в `phrase_on_main_screen`, когда фраза
+    # владельца есть, а производителя НЕТ, — и причина там дословно «доходит ответ на
+    # ДРУГОЙ вопрос». Фраза «нет рендера с ≥3 значащими цифрами» о таком выводе была
+    # прямой ложью, и починить по ней было нечего.
+    unreached = {n: ((r.get("main_reach_evidence") or {}).get("reason")
+                     or f"причина у двери не названа; значение {r.get('value')!r}")
+                 for n, r in rows.items()
                  if r.get("kind") in ouc.PRODUCED_KINDS and r.get("main_reach") is None}
     if unreached:
-        return UNMEASURED, (f"доходимость не измерена (нет рендера с ≥{ouc.MIN_SIGNIFICANT_DIGITS} "
-                            f"значащими цифрами): {unreached} — НЕ ИЗМЕРЕНО")
+        return UNMEASURED, (f"доходимость не измерена; причина У МЕРЯЩЕЙ ДВЕРИ: "
+                            f"{unreached} — НЕ ИЗМЕРЕНО")
     forbidden = {cls: main["hits"][cls] for cls in main.get("classes_present") or []}
-    missing = {n: (r["kind"] if r.get("kind") not in ouc.PRODUCED_KINDS else "не доходит до основного экрана")
+    missing = {n: (r["kind"] if r.get("kind") not in ouc.PRODUCED_KINDS
+                   else ((r.get("main_reach_evidence") or {}).get("reason")
+                         or "не доходит до основного экрана"))
                for n, r in rows.items()
                if r.get("kind") not in ouc.PRODUCED_KINDS or r.get("main_reach") is not True}
     if forbidden or missing:
@@ -28526,12 +28550,18 @@ def _probe_owner_report_reason_reaches_the_owner(
         return UNMEASURED, (f"у прибора §34 нет пункта `Reason` в выдаче — предмет "
                             f"карточки НЕ ИЗМЕРЕН (данные {where})")
     reach = item.get("report_reach")
+    # ПРИЧИНА — у мерящей двери (`reach_reason`), а не литералом (ADR-1221). Прежняя
+    # редакция объявляла «(рендера нет)» и печатала РОД производителя, то есть ответ на
+    # другой вопрос: рода хватает, чтобы сказать «производитель есть», и не хватает,
+    # чтобы сказать, ПОЧЕМУ значение не доехало.
     if reach is None:
-        return UNMEASURED, (f"доходимость `Reason` НЕ ИЗМЕРЕНА (рендера нет): "
-                            f"{item.get('kind')} (данные {where})")
+        return UNMEASURED, (f"доходимость `Reason` НЕ ИЗМЕРЕНА, причина У ДВЕРИ: "
+                            f"{item.get('reach_reason')!r} (род {item.get('kind')}, "
+                            f"данные {where})")
     if reach is not True:
-        return NOT_SATISFIED, (f"пункт `Reason` до утреннего отчёта НЕ доходит "
-                               f"(род производителя {item.get('kind')}, данные {where})")
+        return NOT_SATISFIED, (f"пункт `Reason` до утреннего отчёта НЕ доходит, причина "
+                               f"У ДВЕРИ: {item.get('reach_reason')!r} (род производителя "
+                               f"{item.get('kind')}, данные {where})")
     reaching = block.get("reach_report")
     return SATISFIED, (
         f"пункт §34 `Reason` ДОХОДИТ до владельца (род производителя "
@@ -34592,7 +34622,108 @@ def _probe_delivery_door_refuses_order_heading_twin(
         f"судится (источник {source})")
 
 
+def _probe_cause_of_unmeasured_reach_comes_from_the_door(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Причина НЕИЗМЕРЕННОЙ доходимости берётся У МЕРЯЩЕЙ ДВЕРИ, а не печатается
+    литералом (ADR-1221, цикл #1387).
+
+    Предмет. Замер 09.12 на чистом `origin/main` `da2b7c21d`: свод §50 приказа
+    «Portfolio CIO» дал **6 · 10 · 4** вместо державшихся с #1337 **7 · 10 · 3**, и
+    критерий `daily_report_carries_every_cio_item` ушёл в НЕ ИЗМЕРЕНО с причиной «нет
+    рендера с ≥3 значащими цифрами: {'Break-even': None}». Причина ЛОЖНА: у
+    `Break-even` `payback_days = None`, потому что ход дня теряет деньги и срока
+    окупаемости НЕ СУЩЕСТВУЕТ (`payback_too_long:undefined` в самой ленте), а мерящая
+    дверь это ИЗМЕРИЛА и НАЗВАЛА — `reach_reason`: «последняя запись ленты значения не
+    несёт». Проба причину выбрасывала и подставляла свою; `payback_days is None` стои́т
+    у **36 из 227** записей ленты, то есть шестая часть дней читалась как «стало хуже»
+    по причине, которой никто не мерил.
+
+    **Меряется ИСХОД по прибору, а не структура и не подстрока** (ADR-333): проба зовёт
+    дверь `scripts/invented_cause_census.verdict` ЗНАЧЕНИЕМ на НАЗВАННОМ дереве и
+    спрашивает три вещи разом — предмет ПУСТ · мера НЕ ОСЛЕПЛА на калибровке · контроль
+    в обратную сторону СУЩЕСТВУЕТ. Третьего без второго и первого не бывает: пустой
+    предмет у ослепшей меры есть ответ о поверхности, которой она не видела, а пустой
+    предмет без контроля неотличим от «мера не умеет находить».
+
+    Исходы различимы (инв. #17):
+
+    * прибор не ввезён · дерево не названо · у охвата нет ни одной пробы · мера ослепла
+      на калибровочной пробе ⇒ `unmeasured` с НАЗВАННОЙ причиной;
+    * предмет НЕ ПУСТ сверх объявленной верхней границы, ЛИБО контролей ни одного ⇒
+      `not_satisfied` (ветки названы поимённо);
+    * предмет пуст при живом контроле ⇒ `satisfied`.
+
+    Верхняя граница предмета объявлена ВСЛУХ и равна ОДНОЙ ветке: у двери
+    `portfolio_kpi_census.bound_word_reach` поля причины нет ВОВСЕ, и печатающая оттуда
+    `carrier_outcome` проба отдаёт ЛУЧШЕЕ ИЗМЕРЕННОЕ — предметом она не является, а
+    AST-мерка этого различить не может (шага в рантайм у неё нет). Дерево — ВХОД, и
+    выбор ПЕЧАТАЕТСЯ. Проба только ЧИТАЕТ.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            f"класс целиком, пофайловой формы у него нет")
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    census_path = root / "scripts" / "invented_cause_census.py"
+    if not census_path.is_file():
+        return UNMEASURED, f"прибора ADR-1221 в названном дереве нет: {census_path}"
+    saved = list(_sys.path)
+    _sys.path.insert(0, str(root))
+    try:
+        spec = _ilu.spec_from_file_location("spa_icc_probe", census_path)
+        mod = _ilu.module_from_spec(spec)           # type: ignore[arg-type]
+        _sys.modules["spa_icc_probe"] = mod
+        spec.loader.exec_module(mod)                # type: ignore[union-attr]
+    except BaseException as exc:                    # noqa: BLE001
+        return UNMEASURED, (f"прибор ADR-1221 не импортируется: {type(exc).__name__}: "
+                            f"{exc} ({census_path})")
+    finally:
+        _sys.path[:] = saved
+    for door in ("verdict", "exit_code", "DEFAULT_SURFACES", "CAUSE_NOT_READ",
+                 "CAUSE_FROM_THE_DOOR", "KNOWN_IN_POPULATION"):
+        if not hasattr(mod, door):
+            return UNMEASURED, f"прибор ADR-1221 не несёт двери `{door}` — НЕ ИЗМЕРЕНО"
+    try:
+        doc = mod.verdict(str(root), list(mod.DEFAULT_SURFACES))
+    except BaseException as exc:                    # noqa: BLE001
+        return UNMEASURED, f"замер класса не снят: {type(exc).__name__}: {exc}"
+    if doc.get("calibration_blind"):
+        return UNMEASURED, (f"мера ОСЛЕПЛА на калибровочных пробах "
+                            f"{doc['calibration_blind']} — её число есть ответ о "
+                            f"поверхности, которой она не видела: {doc.get('reason')}")
+    if not doc.get("probes_seen"):
+        return UNMEASURED, (f"у объявленного охвата {doc.get('surfaces_declared')} нет ни "
+                            f"одной пробы — населения там НЕТ, и это не ноль находок")
+    controls = doc.get("controls") or []
+    if not controls:
+        return NOT_SATISFIED, (f"предмет пуст, а КОНТРОЛЯ в обратную сторону ни одного: "
+                               f"пустой предмет без контроля неотличим от «мера не умеет "
+                               f"находить» ({doc.get('counts')})")
+    #: Единственная ветка верхней границы, объявленная ВСЛУХ: у её двери поля причины
+    #: нет ВОВСЕ. Перечень ЗАМКНУТ — пришедшая рядом ветка красит пробу, а не
+    #: дописывается сюда (инв. #16).
+    allowed = {"_probe_kpi_word_reach_evidence_is_named"}
+    over = sorted({r["probe"] for r in (doc.get("findings") or [])} - allowed)
+    if over:
+        return NOT_SATISFIED, (f"причину у мерящей двери НЕ читают ветки проб {over} "
+                               f"(всего находок {len(doc.get('findings') or [])} из "
+                               f"{doc.get('branches')}); объявленная верхняя граница — "
+                               f"{sorted(allowed)}, и дописывать в неё запрещено")
+    return SATISFIED, (
+        f"предмет ПУСТ: причину у мерящей двери читают все "
+        f"{doc['counts'][mod.CAUSE_FROM_THE_DOOR]} ветк(и) населения, а объявленная "
+        f"верхняя граница — {sorted(allowed)} (у её двери поля причины нет ВОВСЕ); "
+        f"калибровочных проб {len(doc.get('calibration_in_scope') or [])}, ослепления "
+        f"нет; веток разобрано {doc.get('branches')}, НЕ ИЗМЕРЕНО "
+        f"{doc['counts'][mod.UNMEASURED]}; дерево {root} (НАЗВАНО входом), охват "
+        f"{doc.get('surfaces_declared')}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "cause_of_unmeasured_reach_comes_from_the_door":
+        _probe_cause_of_unmeasured_reach_comes_from_the_door,
     "step_0a_names_the_direction_of_difference":
         _probe_step_0a_names_the_direction_of_difference,
     "inbox_triage_names_what_origin_hides":

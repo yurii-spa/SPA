@@ -349,6 +349,7 @@
 | ADR-1218 | ADR-1218 — У расхождения с базой есть НАПРАВЛЕНИЕ, и шаг 0a его не спрашивал: 12 находок из 12 — отставшие деревья | Accepted | [ADR-1218](ADR-1218-the-direction-of-a-difference-is-the-axis-step-0a-never-asked.md) |
 | ADR-1219 | ADR-1219 — Охват прибора — ВХОД, а корень БЕЗ питоновых файлов — третий исход: население класса ADR-1217 за границами охвата — вилка 0…6 при 3231 осмотренном файле | Accepted | [ADR-1219](ADR-1219-coverage-is-an-input-and-an-empty-root-is-a-third-outcome.md) |
 | ADR-1220 | ADR-1220 — Двойник заголовка в тетради: живой заказ был НЕОДНОЗНАЧЕН (два разных тела под `### Заказ G1175`), а СЧЁТ заголовков отвечал «5 = 5» | Accepted | [ADR-1220](ADR-1220-a-twin-heading-in-the-notebook-and-the-count-said-five-equals-five.md) |
+| ADR-1221 | ADR-1221 — Напечатанная причина «доходимость НЕ ИЗМЕРЕНА» сама не была измерена: свод §50 слетел 7→6, у `Break-even` значения НЕТ, а проба винила точность цифр | Accepted | [ADR-1221](ADR-1221-the-printed-cause-of-an-unmeasured-reach-was-never-measured.md) |
 
 ## Соглашения
 
