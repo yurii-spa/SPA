@@ -355,6 +355,7 @@
 | ADR-1224 | ADR-1224 — «Ступень запуска ОБЪЯВЛЕНА» и «объявлена ТА ступень» — разные утверждения, и второго не спрашивал никто | Accepted | [ADR-1224](ADR-1224-declared-release-stage-is-checked-against-behaviour.md) |
 | ADR-1225 | ADR-1225 — ось «блоб был в истории базы» спрашивалась у клона, который ответить НЕ МОЖЕТ | Accepted | [ADR-1225](ADR-1225-the-history-axis-was-asked-of-a-clone-that-cannot-answer.md) |
 | ADR-1226 | ADR-1226 — население класса «усечённый клон» ИЗМЕРЕНО, и второй носитель ЗАКРЫТ: шаг 0c давал 69 ложных находок из 278 | Accepted | [ADR-1226](ADR-1226-shallow-clone-class-population-measured-and-the-second-carrier-sealed.md) |
+| ADR-1227 | ADR-1227 — вопрос об истории пути в очереди владельца задаётся клону, СПОСОБНОМУ ответить: 1 фантом из 6 «потерянных» | Accepted | [ADR-1227](ADR-1227-owner-queue-history-asks-the-clone.md) |
 
 ## Соглашения
 

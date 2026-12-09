@@ -469,9 +469,22 @@ def _scan_branch_queue(tracker_dir: Path) -> dict:
         return {"measured": False, "reason": f"ветки не прочитаны: {exc}"}
     except Exception as exc:  # noqa: BLE001 — неожиданное тоже «не измерено», не «чисто»
         return {"measured": False, "reason": f"обход веток не выполнен: {exc}"}
-    on_base = [c for c in scan.cards if c.ever_on_base]
-    dropped = [c for c in scan.cards if not c.ever_on_base and c.dropped is not None]
-    lost = [c for c in scan.cards if not c.ever_on_base and c.dropped is None]
+    # ЧЕТВЁРТАЯ корзина (ADR-1227): карточка, про историю которой клон ответить не
+    # способен. До неё «не измерено» приходило сюда значением `False` и садилось в
+    # `count` навсегда — замер 09.12 на живом прод-дереве (клон УСЕЧЁН, от
+    # `origin/main` достижимо 7 коммитов против 28 617): «потеряно 6», из них ОДИН
+    # фантом (`owner-decision-test-prizrak-ne-rozhdaetsya`, снят с `main` коммитом
+    # `029627b46` 22.08) при `removed_on_base_count = 0`, то есть признак
+    # `ever_on_base` на усечённом клоне был мёртв ЦЕЛИКОМ.
+    # Это НЕ ослабление: карточка не исчезает, она переезжает в НАЗВАННЫЙ третий
+    # исход с причиной СЛОВАМИ (инв. #17). Прятать её в `count` значило бы выдавать
+    # неизвестное за находку, а в чистый отчёт — за «потерь нет».
+    unmeasured = [c for c in scan.cards if not c.ever_on_base_measured]
+    measured_cards = [c for c in scan.cards if c.ever_on_base_measured]
+    on_base = [c for c in measured_cards if c.ever_on_base]
+    dropped = [c for c in measured_cards if not c.ever_on_base and c.dropped is not None]
+    lost = [c for c in measured_cards if not c.ever_on_base and c.dropped is None]
+    reasons = dict(scan.unreadable)
     return {
         "measured": True,
         "ref": scan.base_ref,
@@ -483,6 +496,19 @@ def _scan_branch_queue(tracker_dir: Path) -> dict:
         "count": len(lost),
         "removed_on_base_count": len(on_base),
         "dropped_count": len(dropped),
+        # «Спросить было нечем» — СВОЁ число и СВОИ имена, а не ноль и не находка.
+        "history_unmeasured_count": len(unmeasured),
+        # Клон, которому ЗАДАН вопрос об истории, и отвергнутые — выбор ПЕЧАТАЕТСЯ
+        # (ADR-1227): «о чьём main нам ответили» читатель обязан видеть, иначе
+        # подстановка второго кандидата хуже ошибки.
+        "history_repo": scan.history_repo,
+        "history_repo_rejected": [{"repo": r, "reason": why}
+                                  for r, why in scan.history_rejected],
+        "history_unmeasured": [
+            {"card_id": c.card_id, "title": c.title, "branches": list(c.branches),
+             "reason": reasons.get(f"{scan.base_ref}:{c.card_id}",
+                                   "причина не названа — это само по себе дефект")}
+            for c in unmeasured],
         "cards": [{"card_id": c.card_id, "title": c.title,
                    "branches": list(c.branches)} for c in lost],
         # Автор, дата и основание едут в отчёт ВСЕГДА: решение, основание которого

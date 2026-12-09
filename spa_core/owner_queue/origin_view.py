@@ -74,6 +74,18 @@ _NOT_CARDS = frozenset({"_BOARD"})
 _BATCH_HEADER_PARTS = 3
 
 
+#: Полное зеркало того же origin — ВТОРОЙ кандидат объявленного порядка, когда
+#: канонический клон усечён и об истории пути отвечать не способен (ADR-1227).
+#: Дверь окружения: инъектируется, чтобы тест никогда не читал состояние хоста.
+HISTORY_MIRROR_ENV = "SPA_OWNER_QUEUE_HISTORY_MIRROR"
+HISTORY_MIRROR = Path.home() / "Documents" / "SPA_mirror"
+
+
+def _history_mirror() -> Path:
+    import os
+    return Path(os.environ.get(HISTORY_MIRROR_ENV) or HISTORY_MIRROR)
+
+
 class Unmeasured(RuntimeError):
     """Сверка с ref не выполнилась. Это «НЕ ИЗМЕРЕНО», а не «расхождений нет»."""
 
@@ -649,6 +661,15 @@ class BranchCard:
     на базе такая карточка не лежала НИКОГДА, — поэтому признак приходит не из
     файловой системы, а из ЗАПИСАННОГО решения (`DroppedFromBranch`). `None` значит
     «решения не записано», а не «решения не было»: незаписанное решение не считается.
+
+    `ever_on_base_measured` — ЧЕТВЁРТЫЙ факт, и без него предыдущий был ложью на
+    усечённом клоне (ADR-1227). `ever_on_base` — булево, то есть вместить три
+    исхода инв. #17 оно не может ПО ПОСТРОЕНИЮ; пока третьего поля не было,
+    «измерено: не было» и «спросить было нечем» приходили читателю ОДНИМ значением
+    `False`, и замер 09.12 показал цену: 1 фантом из 6 «потерянных». Значение
+    `ever_on_base` при `ever_on_base_measured=False` остаётся `False` НЕ как
+    вердикт, а как fail-CLOSED-умолчание — судить по нему запрещено, причина
+    уезжает в `BranchScan.unreadable`.
     """
 
     card_id: str
@@ -658,6 +679,7 @@ class BranchCard:
     branches: tuple[str, ...]
     ever_on_base: bool
     dropped: DroppedFromBranch | None = None
+    ever_on_base_measured: bool = True
 
 
 @dataclass(frozen=True)
@@ -682,6 +704,13 @@ class BranchScan:
     #: (ветку удалили, карточку всё-таки привезли) — не находка, но и не молчание:
     #: реестр, из которого ничего никогда не уходит, через год состоит из мусора.
     dropped_stale: tuple[str, ...] = ()
+    #: Клон, которому ЗАДАН вопрос об истории пути, и отвергнутые кандидаты с
+    #: причинами (ADR-1227). Выбор ПЕЧАТАЕТСЯ, а не угадывается: карточки и ветки
+    #: читаются из канонического клона, а историю может отвечать второй кандидат —
+    #: не сказать об этом значило бы ответить о чужом `main` молча. `None` =
+    #: способного клона не нашлось, и тогда история у ВСЕХ карточек НЕ ИЗМЕРЕНА.
+    history_repo: str | None = None
+    history_rejected: tuple[tuple[str, str], ...] = ()
 
 
 def remote_branches(root: Path, *, namespace: str = BRANCH_NAMESPACE,
@@ -698,12 +727,107 @@ def remote_branches(root: Path, *, namespace: str = BRANCH_NAMESPACE,
     return [b for b in (line.strip() for line in out.splitlines()) if b and b not in skip]
 
 
+def pick_history_clone(candidates: "list[Path]", base_sha: str) -> tuple[Path, tuple[tuple[str, str], ...]]:
+    """Первый клон объявленного порядка, СПОСОБНЫЙ ответить об истории до `base_sha`.
+
+    Возвращает (выбранный клон, отвергнутые с причинами). Выбор ОБЪЯВЛЕН порядком
+    и ПЕЧАТАЕТСЯ вызывающим: молча подставить полное зеркало хуже ошибки — читатель
+    не узнает, о чьём `main` ему ответили (§ поправка #1031 в
+    `.claude/rules/deployment.md`). Ни один не способен ⇒ Unmeasured.
+
+    Способность — ДВА вопроса, и второй не следует из первого: клон полный **и**
+    он СОДЕРЖИТ ровно тот коммит, на который смотрит базовый ref. Полное зеркало,
+    не знающее этого коммита, ответило бы «пути не было» так же уверенно и так же
+    мимо — только о ДРУГОМ `main`.
+
+    **Второй вопрос задаётся НЕИЗМЕНЯЕМОМУ sha, а не ссылке по имени** (ADR-1112
+    п. 4): `base_sha` добыт ОДИН раз в каноническом клоне (`_locate`), и читать
+    `origin/<ветка>` по имени ещё раз здесь значило бы завести НОВОЕ чтение
+    ссылки недоказанной свежести — живой гейт доставки отказал на первой редакции
+    именно за это, и обход узаконил бы класс внутри меры. Существование объекта
+    спрашивается КОДОМ ВОЗВРАТА `cat-file -e`, а не выводом: на успехе он МОЛЧИТ,
+    и «пусто ⇒ объекта нет» было бы подменой «не измерено» вердиктом.
+    """
+    rejected: list[tuple[str, str]] = []
+    try:
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО
+        raise Unmeasured(
+            f"дверь способности клона не ввезена ({exc}): способен ли хоть один "
+            f"объявленный клон ответить об истории до {base_sha[:12]}, НЕ ИЗМЕРЕНО") from exc
+    for repo in candidates:
+        if not Path(repo).exists():
+            rejected.append((str(repo), f"клона нет на диске: {repo}"))
+            continue
+        verdict = history_completeness(Path(repo))
+        if verdict.get("state") != "complete":
+            rejected.append((str(repo),
+                             verdict.get("reason") or str(verdict.get("state"))))
+            continue
+        rc, _ = _git(Path(repo), ["cat-file", "-e", f"{base_sha}^{{commit}}"])
+        if rc != 0:
+            rejected.append((str(repo), f"клон полный, но коммита {base_sha[:12]} в нём НЕТ "
+                                        f"(код {rc}) — он ответил бы о ДРУГОМ main"))
+            continue
+        return Path(repo), tuple(rejected)
+    raise Unmeasured(
+        "ни один объявленный клон не способен ответить об истории пути до "
+        f"{base_sha[:12]}: " + " · ".join(f"{r} — {why}" for r, why in rejected))
+
+
 def path_ever_on_ref(root: Path, ref: str, path: str) -> bool:
     """Встречался ли путь в истории ref хоть раз. Не измеримо ⇒ Unmeasured.
 
     Отвечает ровно на «была ли карточка в канонической очереди когда-либо», и
     ответ этот с текущего снимка неполучаем: снимок знает только «сейчас».
+
+    **Способность клона спрашивается ПЕРВЫМ, и усечённый клон — третий исход, а
+    не ответ** (ADR-1227, § «поправка #1031» в `.claude/rules/deployment.md`).
+    `git log <ref> -- <путь>` на усечённом графе возвращает ПУСТО **кодом
+    возврата 0 и без единого предупреждения**: граница усечения считается
+    беспарентной, истории за ней нет вовсе. Код 0 поэтому на вопрос «измерено
+    ли» НЕ отвечает, и прежняя редакция выдавала «пусто» за измеренное
+    «никогда не было».
+
+    Цена ИЗМЕРЕНА на живом прод-дереве 2026-12-09 (прод-клон УСЕЧЁН: от
+    `origin/main` достижимо 7 коммитов против 28 617 в полном зеркале).
+    `owner_decision_pending._scan_branch_queue` докладывал **6** потерянных
+    вопросов владельца, из них **1 ФАНТОМ** — наш собственный тест-зонд
+    `owner-decision-test-prizrak-ne-rozhdaetsya`, снятый с `main` коммитом
+    `029627b46` 22.08, то есть РОВНО тот случай, который признак `ever_on_base`
+    и писался различать. Корзина «снято намеренно» при этом стояла на **0**:
+    на усечённом клоне она пуста ПО ПОСТРОЕНИЮ, и признак был мёртв целиком.
+
+    Ошибка шла в сторону ЛОЖНОЙ НАХОДКИ, и это дороже лишней строки: постоянный
+    житель раздела находок приучает пролистывать раздел, в котором однажды
+    окажется настоящая потеря вопроса владельца.
+
+    Дверь способности ЕДИНСТВЕННАЯ — шов ADR-918
+    (`acceptance_tree_lineage.history_completeness`). Своей копии здесь нет
+    намеренно: разойдись она со швом — этот вопрос пускал бы через себя ровно те
+    клоны, из-за которых понадобился. Ввоз ленивый (`owner_queue` не зависит от
+    `monitoring` на импорте), и недоступность шва — тоже НЕ ИЗМЕРЕНО с
+    названной причиной, а не молчаливый возврат к доверию любому графу.
+
+    Три исхода различимы (инв. #17): путь БЫЛ · путь НЕ БЫЛ (измерено) ·
+    НЕ ИЗМЕРЕНО с названной причиной (клон усечён · git не ответил · шов не
+    ввезён).
     """
+    try:
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО, не «клон годен»
+        raise Unmeasured(
+            f"дверь способности клона не ввезена ({exc}): способен ли {root} "
+            f"ответить об истории {path}, НЕ ИЗМЕРЕНО"
+        ) from exc
+    verdict = history_completeness(root)
+    if verdict.get("state") != "complete":
+        raise Unmeasured(
+            f"клон {root} не способен ответить об истории пути: "
+            f"{verdict.get('reason') or verdict.get('state')}. "
+            f"`git log {ref} -- {path}` на таком графе вернул бы ПУСТО кодом 0, "
+            f"и «никогда не было» стало бы неотличимо от «за границей усечения»"
+        )
     rc, out = _git(root, ["log", "--format=%H", "-1", ref, "--", path])
     if rc != 0:
         raise Unmeasured(f"`git log {ref} -- {path}` вернул код {rc}")
@@ -777,20 +901,41 @@ def branch_only_cards(tracker_dir: Path, *, base_ref: str = DEFAULT_REF,
         registry = DroppedRegistry(by_card={}, broken=((f"{base_ref}:реестр", str(exc)),),
                                    conflicts=())
 
+    # Клон, которому задаётся вопрос об ИСТОРИИ пути, выбирается ОДИН раз по
+    # объявленному порядку: канонический первым, полное зеркало вторым (ADR-1227).
+    # Карточки и ветки по-прежнему читаются из канонического клона — переезжает
+    # ровно один вопрос, тот, на который усечённый граф отвечать не способен.
+    hist_repo: Path | None = None
+    hist_rejected: tuple[tuple[str, str], ...] = ()
+    hist_absent: str | None = None
+    try:
+        hist_repo, hist_rejected = pick_history_clone([root, _history_mirror()], base_sha)
+    except Unmeasured as exc:
+        hist_absent = str(exc)
+
     out: list[BranchCard] = []
     for card_id, (card, branches) in sorted(found.items()):
+        measured = True
         try:
-            ever = path_ever_on_ref(root, base_ref, f"{rel}/{card_id}.md")
+            if hist_repo is None:
+                raise Unmeasured(hist_absent or "способный клон не выбран")
+            # Спрашивается НЕИЗМЕНЯЕМЫЙ sha базы, а не её имя: имя во втором клоне
+            # могло бы указывать на ДРУГОЙ коммит, и ответ пришёл бы о чужом `main`.
+            ever = path_ever_on_ref(hist_repo, base_sha, f"{rel}/{card_id}.md")
         except Unmeasured as exc:
             # История пути не прочиталась — «намеренно снята» утверждать нечем.
             # Fail-CLOSED в сторону НАХОДКИ: пропустить потерянный вопрос дороже,
             # чем лишний раз назвать снятый. Причина уезжает в `unreadable`.
+            # С ADR-1227 исход ещё и НАЗВАН полем: `False` здесь — умолчание, а не
+            # вердикт, и читатель обязан различать их (инв. #17), иначе усечённый
+            # клон рождает ложную потерю вопроса владельца молча.
             unreadable.append((f"{base_ref}:{card_id}", str(exc)))
-            ever = False
+            ever, measured = False, False
         out.append(BranchCard(card_id=card.card_id, tracker_type=card.tracker_type,
                               status=card.status, title=card.title,
                               branches=tuple(branches), ever_on_base=ever,
-                              dropped=registry.by_card.get(card.card_id)))
+                              dropped=registry.by_card.get(card.card_id),
+                              ever_on_base_measured=measured))
     # Объявление, у которого не нашлось предмета: карточки нет ни на одной прочитанной
     # ветке. Считается ТОЛЬКО по тем веткам, что прочитались, — иначе нечитаемая ветка
     # превращала бы живое объявление в «протухшее» (fail-OPEN в отчёте о чистоте).
@@ -800,4 +945,6 @@ def branch_only_cards(tracker_dir: Path, *, base_ref: str = DEFAULT_REF,
                       cards=tuple(out),
                       dropped_broken=tuple(registry.broken) + tuple(
                           (cid, why) for cid, why in registry.conflicts),
-                      dropped_stale=stale)
+                      dropped_stale=stale,
+                      history_repo=str(hist_repo) if hist_repo else None,
+                      history_rejected=hist_rejected)
