@@ -121,20 +121,57 @@ class Unmeasured(Exception):
 
 # ── разбор одного файла ──────────────────────────────────────────────────────
 
-def _literals(node: ast.AST) -> list[str]:
-    """Строковые литералы, стоящие аргументами этого зова (включая элементы списков).
+def _split_literals(node: ast.AST) -> tuple[list[str], list[str]]:
+    """(argv-литералы, СЛОВАРНЫЕ литералы) этого зова — ОДИН обход, две роли.
 
     Контейнер разбирается НАМЕРЕННО: `subprocess.run(["git", "-C", root, "merge-base",
     …])` отдаёт подкоманду элементом списка, и «литералы только в аргументах» потеряли
     бы ровно эту форму.
+
+    **Поправка ADR-1235 (цикл #1401), найденная на СВОЁМ предмете.** Прежняя редакция
+    обходила аргументы `ast.walk`-ом целиком и отвечала на вопрос «встречается ли слово
+    где-нибудь внутри аргументов», а не «передаёт ли этот зов такую подкоманду git».
+    Литерал, стоящий СРАВНИВАЕМЫМ значением, — это СЛОВАРЬ самой меры, а не argv:
+
+        next((t for t in tokens if t in ("rev-parse", "merge-base", "log")), None)
+        any(a.value == "log" for a in args)
+
+    Ни один из этих зовов git не запускает и клона не спрашивает — спрашивать у него
+    способность нечего. Ошибка шла в сторону НАХОДКИ (замер 10.12: `subject` 27 против
+    истинных 26, и ложным носителем оказался `scripts/python_git_ref_provenance.py` —
+    ПРИБОР, которым гейт ADR-1112 судит КАЖДУЮ доставку; «починка» верного кода правила
+    бы дверь доставки на выдуманной предпосылке).
+
+    Граница УЗКАЯ намеренно: исключаются только литералы-`comparators` сравнения.
+    Спуск в генераторы и лямбды НЕ запрещён — форма `[*base, "rev-list", *flags]`
+    и argv, собранный пониманием списка, остаются argv (замер: 76 строгих и 453 слабых
+    метки argv не изменились ни одной).
+
+    Пропущенный литерал НЕ исчезает молча: он возвращается второй половиной пары и
+    доходит до читателя отдельной строкой — «посмотрели и это не вопрос» обязано быть
+    отличимо от «не посмотрели» (инв. #17).
     """
-    out: list[str] = []
+    argv: list[str] = []
+    vocab: list[str] = []
+
+    def walk(sub: ast.AST, *, compared: bool) -> None:
+        if isinstance(sub, ast.Constant):
+            if isinstance(sub.value, str):
+                (vocab if compared else argv).append(sub.value)
+            return
+        inner = compared or isinstance(sub, ast.Compare)
+        for child in ast.iter_child_nodes(sub):
+            walk(child, compared=inner)
+
     for arg in list(getattr(node, "args", ())) + [kw.value for kw in
                                                   getattr(node, "keywords", ())]:
-        for sub in ast.walk(arg):
-            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
-                out.append(sub.value)
-    return out
+        walk(arg, compared=False)
+    return argv, vocab
+
+
+def _literals(node: ast.AST) -> list[str]:
+    """Литералы, стоящие ЭЛЕМЕНТОМ argv этого зова (единственная дверь — выше)."""
+    return _split_literals(node)[0]
 
 
 def _is_strict_question(lits: list[str]) -> str | None:
@@ -269,6 +306,10 @@ def inspect_file(path: Path, rel: str) -> dict:
     # сцена «шов снят» оставалась зелёной. Та же подмена «файл» вместо «зов», что и
     # у хопа, только с другой стороны.
     source_to: set[str] = set()
+    # Литералы, которые ПРЕЖНЯЯ редакция зачла бы вопросом, а ADR-1235 отбросил как
+    # СЛОВАРЬ меры. Считаются и НАЗЫВАЮТСЯ: молча отброшенный литерал сделал бы
+    # «посмотрели и это не вопрос» неотличимым от «не посмотрели» (инв. #17).
+    vocabulary: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -277,7 +318,7 @@ def inspect_file(path: Path, rel: str) -> dict:
             called = fn.id if isinstance(fn, ast.Name) else getattr(fn, "attr", None)
             if called:
                 source_to.add(called)
-        lits = _literals(node)
+        lits, vocab = _split_literals(node)
         mark = _is_strict_question(lits)
         if mark is not None:
             strict.append(f"{mark}:{node.lineno}")
@@ -285,9 +326,16 @@ def inspect_file(path: Path, rel: str) -> dict:
         mark = _is_weak_question(lits)
         if mark is not None:
             weak.append(f"{mark}:{node.lineno}")
+            continue
+        # Вопроса в argv нет. Был ли он в СЛОВАРЕ — отдельное наблюдение: именно оно
+        # отличает «мера исправлена» от «мера ослеплена».
+        dropped = (_is_strict_question(vocab) or _is_weak_question(vocab))
+        if dropped is not None:
+            vocabulary.append(f"{dropped}:{node.lineno}")
 
     capability = _capability_asked(tree)
     return {"path": rel, "state": None, "strict": strict, "weak": weak,
+            "vocabulary": vocabulary,
             "capability": capability, "doors": sorted(_asking_functions(tree)),
             "imports": _imported_names(tree), "source_to": sorted(source_to)}
 
@@ -378,7 +426,8 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
         else:
             state = "subject"
         entries.append({"path": rel, "state": state, "strict": info["strict"],
-                        "weak": info["weak"], "hops": sorted(hops),
+                        "weak": info["weak"], "vocabulary": info["vocabulary"],
+                        "hops": sorted(hops),
                         "hops_closed": sorted(closed),
                         "capability": info["capability"]})
 
@@ -406,10 +455,15 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
 
     low = len(by_state.get("subject", ()))
     high = low + len(by_state.get("weak", ())) + len(by_state.get("unparsed", ()))
+    # Отброшенное СЛОВАРЁМ — ЗАМЕР, а не тишина: это цена поправки ADR-1235, и читатель
+    # обязан видеть её поимённо, иначе «мера стала точнее» неотличимо от «мера ослепла».
+    vocab_sites = sorted(f"{e['path']}::{mark}" for e in entries
+                         for mark in e.get("vocabulary") or ())
     return {"repo_root": str(repo_root), "surface_roots": [str(r) for r in surface_roots],
             "roots": roots, "files": len(files), "entries": entries,
             "counts": {k: len(v) for k, v in sorted(by_state.items())},
             "population": {"low": low, "high": high},
+            "vocabulary_dropped": vocab_sites,
             "known_members": list(known), "known_absent": absent}
 
 
@@ -447,6 +501,13 @@ def render(report: dict) -> str:
                  f"признаком достижимости, сверху они же плюс {c.get('weak', 0)} "
                  f"кандидат(ов) слабой оси и {c.get('unparsed', 0)} НЕ РАЗОБРАНО. "
                  f"Скаляром население не является.")
+    dropped = report.get("vocabulary_dropped") or []
+    lines.append(
+        f"  📖 отброшено как СЛОВАРЬ меры (литерал стои́т СРАВНИВАЕМЫМ значением, а не "
+        f"элементом argv — ADR-1235): {len(dropped)}"
+        + (" — " + ", ".join(dropped[:6]) + (f" … и ещё {len(dropped) - 6}"
+                                             if len(dropped) > 6 else "")
+           if dropped else " (ИЗМЕРЕННЫЙ ноль, а не отсутствие вопроса)"))
     present = [m for m in report["known_members"] if m not in report["known_absent"]]
     lines.append("  известные члены УВИДЕНЫ все: " + (", ".join(present) or "(в дереве нет)"))
     if report["known_absent"]:
