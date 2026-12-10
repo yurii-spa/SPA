@@ -713,3 +713,41 @@ class TestOracleRateIsLabelledAsAnotherMethod(unittest.TestCase):
         self.assertNotIn("metricRow(m.real)", body)
         self.assertNotIn("metricRow(m.readiness)", body)
         self.assertIn("ux.money.source_of", body)
+
+
+def test_stale_age_is_said_in_minutes_then_hours_then_days():
+    """«Данные устарели: … 89581 мин назад» владелец не читает: с двух часов — часы, с двух суток — дни."""
+    js = (Path(__file__).resolve().parents[1] / "studio_os" / "mission_ui" / "app.js").read_text(encoding="utf-8")
+    start = js.index("function staleAgeText(")
+    body = js[start:js.index("function renderStatusStrip()", start)]
+    assert "m < 120" in body and "hrs < 48" in body and '" дн"' in body and '" ч"' in body and '" мин"' in body
+    strip = js[js.index("function renderStatusStrip()"):js.index("function renderStatusStrip()") + 900]
+    assert "staleAgeText(ageMin" in strip and 'Math.round(ageMin) + unit' not in strip
+
+
+def test_write_button_label_follows_the_language_toggle():
+    """Подпись «+ Записать» ставилась один раз при загрузке и после RU/EN оставалась на прежнем языке."""
+    js = (Path(__file__).resolve().parents[1] / "studio_os" / "mission_ui" / "app.js").read_text(encoding="utf-8")
+    assert "function paintWriteButton()" in js
+    toggle = js[js.index("function initLangToggle()"):js.index("function initLangToggle()") + 900]
+    assert "paintWriteButton();" in toggle and toggle.index("paintWriteButton();") < toggle.index("renderAll(")
+
+
+def test_money_chip_is_never_a_clipping_pill_on_a_phone():
+    """На телефоне плашка «Настоящие деньги» переносится на несколько строк; радиус 999px с overflow:hidden
+    срезал углы текста. Последнее слово каскада для ≤ 479 px — прямоугольник со скруглением без обрезки."""
+    css = (Path(__file__).resolve().parents[1] / "studio_os" / "mission_ui" / "styles.css").read_text(encoding="utf-8")
+    last_pill = css.rindex("border-radius: 999px", 0, css.rindex(".chip--money"))
+    tail = css[css.rindex("@media (max-width: 479px)"):]
+    assert css.rindex("@media (max-width: 479px)") > last_pill
+    assert ".chip--money" in tail and "border-radius: 12px" in tail and "overflow: visible" in tail
+
+
+def test_composer_keeps_keyboard_focus_inside_the_modal_window():
+    """Окно записи объявляет aria-modal — значит Tab не должен уходить на страницу под ним."""
+    js = (Path(__file__).resolve().parents[1] / "studio_os" / "mission_ui" / "app.js").read_text(encoding="utf-8")
+    oc = js[js.index("function openComposer("):]
+    key = oc[oc.index("composer.onKey = function"):oc.index("composer.onKey = function") + 900]
+    assert '"aria-modal": "true"' in oc
+    assert 'e.key !== "Tab"' in key and "e.shiftKey && cur === first" in key and "cur === last" in key
+    assert "!dlg.contains(cur)" in key and 'e.key === "Escape"' in key

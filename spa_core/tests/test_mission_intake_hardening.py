@@ -490,6 +490,8 @@ def test_requests_time_out_and_name_non_json_and_retry_csrf_once():
     assert "JSON.parse" in _span(js, "readIntakeResponse") and '"not_json"' in _span(js, "readIntakeResponse")
     et = _span(js, "intakeErrorText")
     assert 't("intake.err_timeout")' in et and 't("intake.err_not_json")' in et
+    # обрыв связи при отправке называется СВОИМИ словами окна записи, а не фразой шапки про данные
+    assert 't("intake.err_network")' in et and 't("header.no_connection")' not in et
     cr = _span(js, "withCsrfRetry")
     assert 'res.d.code === "CSRF"' in cr and cr.count("send()") == 2   # one send + ONE retry
     assert "withCsrfRetry(" in _span(js, "submitComposer") and "withCsrfRetry(" in _span(js, "transcribeAudio")
@@ -503,6 +505,8 @@ def test_new_messages_exist_in_both_languages_and_name_the_owner_words():
     assert "Сервер не ответил вовремя" in i18n
     assert "Нужно заново войти в пульт (Cloudflare Access) или сервер недоступен" in i18n
     assert "Повторить расшифровку" in i18n and "Уже записано" in i18n
+    assert i18n.count('"intake.err_network"') == 2
+    assert "Текст сохранён на этой странице" in i18n and "второй карточки не будет" in i18n
 
 
 # ── over the real socket: a retried POST (same id) answers duplicate, the page sees one card ───────

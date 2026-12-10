@@ -2453,3 +2453,13 @@ details.mk-devfold[open] > summary::after { content: "▾"; }
 /* S4 K4 — лестница записи */
 .rec-ladder{list-style:none;padding:0;margin:6px 0 0;display:flex;flex-direction:column;gap:2px;font-size:12.5px;min-width:0;overflow-wrap:anywhere}
 .rec-stage{opacity:.75}.rec-stage.done{opacity:1}
+
+/* Плашка «Настоящие деньги» на телефоне читается целиком (правило выше, блок ≤ 479 px): круглая «таблетка»
+   из блока шапки v4 возвращала радиус 999px и при переносе на 3–4 строки (крупный текст) срезала углы текста. */
+@media (max-width: 479px) {
+  .chip--money {
+    border-radius: 12px;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}

@@ -499,6 +499,16 @@
     el.appendChild(h("span", { class: "chip chip--money" }, [text]));
   }
 
+  // Возраст устаревших данных словами владельца: минуты — до двух часов, дальше часы, с двух суток — дни
+  // (89581 мин читается хуже, чем 62 дн). Округление вниз: возраст не преувеличивается.
+  function staleAgeText(ageMin, ru) {
+    var m = Math.round(ageMin);
+    if (m < 120) return m + (ru ? " мин" : " min");
+    var hrs = Math.floor(m / 60);
+    if (hrs < 48) return hrs + (ru ? " ч" : " h");
+    return Math.floor(hrs / 24) + (ru ? " дн" : " d");
+  }
+
   function renderStatusStrip() {
     var strip = document.getElementById("status-strip");
     clear(strip);
@@ -508,8 +518,7 @@
     }
     if (staleFlag) {
       var ageMin = dataAgeMin(currentModel);
-      var unit = window.MC_I18N.getLang() === "ru" ? " мин" : " min";
-      var ageText = ageMin === null ? t("state.NOT_MEASURED") : Math.round(ageMin) + unit;
+      var ageText = ageMin === null ? t("state.NOT_MEASURED") : staleAgeText(ageMin, window.MC_I18N.getLang() === "ru");
       strip.appendChild(h("div", { class: "status-banner status-banner--warn" }, [tf("header.stale", { age: ageText })]));
     }
   }
@@ -2609,9 +2618,17 @@
   function initWriteButton() {
     var btn = document.getElementById("write-btn");
     if (!btn) return;
+    paintWriteButton();
+    btn.addEventListener("click", function () { openComposer({}); });
+  }
+
+  // Подпись кнопки записи следует за языком: раньше она ставилась один раз при загрузке и после
+  // переключения RU/EN оставалась на прежнем языке.
+  function paintWriteButton() {
+    var btn = document.getElementById("write-btn");
+    if (!btn) return;
     btn.textContent = t("v4.write");
     btn.setAttribute("aria-label", t("intake.title"));
-    btn.addEventListener("click", function () { openComposer({}); });
   }
 
   // ── theme: owner 15.10 — dark only («белая тема вообще не нужна»); no toggle, nothing stored ──
@@ -2697,7 +2714,7 @@
   function intakeErrorText(res) {
     if (res.kind === "timeout") return t("intake.err_timeout");
     if (res.kind === "not_json") return t("intake.err_not_json");
-    if (res.kind === "network") return t("header.no_connection");
+    if (res.kind === "network") return t("intake.err_network");
     return (res.d && res.d.message) || t("state.NOT_MEASURED");
   }
 
@@ -2950,7 +2967,20 @@
     dlg.appendChild(h("div", { class: "mk-modal-foot" }, [composer.status, h("div", { class: "mk-modal-actions" }, [composer.cancel, composer.send])]));
     root.appendChild(backdrop);
     root.appendChild(dlg);
-    composer.onKey = function (e) { if (e.key === "Escape") softClose(); };
+    // Окно объявлено модальным (aria-modal): Tab и Shift+Tab ходят по кругу ВНУТРИ окна и не уходят на
+    // страницу под ним (раньше после «Отмена» фокус попадал в навигацию за затемнением).
+    composer.onKey = function (e) {
+      if (e.key === "Escape") softClose();
+      if (e.key !== "Tab" || !composer) return;
+      var items = Array.prototype.filter.call(
+        dlg.querySelectorAll("button, textarea, input, select, a[href]"),
+        function (x) { return !x.disabled && !x.hidden && x.getClientRects().length > 0; });
+      if (!items.length) return;
+      var first = items[0], last = items[items.length - 1], cur = document.activeElement;
+      if (!dlg.contains(cur)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && cur === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && cur === last) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener("keydown", composer.onKey);
     composer.text.focus();
     if (restored) setComposerStatus(t("intake.draft_restored"), "info");
@@ -3065,6 +3095,7 @@
       window.MC_I18N.setLang(lang === "ru" ? "en" : "ru");
       document.documentElement.setAttribute("lang", window.MC_I18N.getLang());
       paint();
+      paintWriteButton();
       renderAll({ keepState: true });
     });
     paint();
