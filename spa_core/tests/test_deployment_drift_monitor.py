@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import spa_core.monitoring.deployment_drift_monitor as ddm
 from spa_core.monitoring.deployment_drift_monitor import (
     CRITICAL,
     OK,
@@ -24,6 +25,30 @@ from spa_core.monitoring.deployment_drift_monitor import (
     format_report_text,
     run_deployment_drift_monitor,
 )
+
+
+@pytest.fixture(autouse=True)
+def _declared_graph_capability(monkeypatch):
+    """Способность клона отвечать об ИСТОРИИ — ВХОД СЦЕНЫ, а не свойство ХОСТА.
+
+    Добавлено циклом #1395 (ADR-1230) ВМЕСТЕ с новой дверью `_commit_distance`,
+    и это УСИЛЕНИЕ сцен, а не ослабление проверки (инв. #16): без объявления
+    дверь спросила бы НАСТОЯЩИЙ git о `tmp_path` и о зеркале той машины, где
+    идёт прогон, и вердикт сцены стал бы зависеть от глубины её клонов — ровно
+    тот класс, что § «GIT-ОКРУЖЕНИЕ в тестах» в `.claude/rules/deployment.md`.
+    Сцены этого файла описывают git ИНЪЕКЦИЕЙ `git_runner`; граф обязан
+    описываться там же. Ни одно утверждение сцен не смягчено: расстояние
+    по-прежнему берётся из `counts` инъецированного раннера.
+
+    Установщик ОДИН и с возвратом (`monkeypatch`): подмена, пережившая сцену,
+    вредит СОСЕДУ по процессу (§ «СОСЕД ПО ПРОЦЕССУ», ADR-1075).
+
+    Своя дверь класса — `spa_core/tests/test_drift_counts_graph_door.py`: там
+    способность клона и есть ПРЕДМЕТ, и там она объявляется посценно.
+    """
+    monkeypatch.setattr(ddm, "_history_capability",
+                        lambda repo: {"state": "complete", "repo": str(repo),
+                                      "reachable_from_head": 1})
 
 
 def _runner(*, head="a" * 40, branch="main", remote="a" * 40, diff="",
@@ -179,7 +204,23 @@ def test_monitor_never_mutates_the_checkout(tmp_path: Path) -> None:
         return _runner()(args, cwd, stdin)
 
     check_deployment_drift(repo_root=_tree(tmp_path, []), git_runner=run)
-    assert set(seen) <= {"rev-parse", "fetch", "rev-list", "ls-tree", "hash-object"}
+    # `cat-file` добавлен циклом #1395 (ADR-1230) и добавлен ОСОЗНАННО:
+    # `cat-file -e <sha>^{commit}` спрашивает НАЛИЧИЕ объекта кодом возврата и
+    # по построению ничего не пишет — это тот же род read-only вопроса, что
+    # `rev-parse`. Утверждение проверки («монитор НЕ МУТИРУЕТ дерево») не
+    # ослаблено ни на глагол: мутирующие `fetch --prune`, `checkout`, `reset`,
+    # `pull`, `clean` в набор по-прежнему не входят, и любой из них красит эту
+    # строку (инв. #16, запись — docs/journal/2026-W50.md, цикл #1395).
+    allowed = {"rev-parse", "fetch", "rev-list", "ls-tree", "hash-object", "cat-file"}
+    # Разрешённый набор есть СПИСОК, и расширение списка мутацией НЕ СУДИТСЯ:
+    # цикл #1395 это ИЗМЕРИЛ — мутация «дописать `checkout` в набор» пережила
+    # весь прогон, потому что строку-перечень никто не исполняет. Поэтому у
+    # перечня свой сторож: мутирующий глагол внутри него — красный тест, а не
+    # молчаливое расширение (инв. #16).
+    assert allowed.isdisjoint({"fetch --prune", "checkout", "reset", "pull", "clean",
+                               "merge", "rebase", "apply", "stash", "switch",
+                               "restore", "commit", "add", "rm", "mv", "gc"})
+    assert set(seen) <= allowed
     for forbidden in ("pull", "checkout", "reset", "merge", "clean"):
         assert forbidden not in seen
 

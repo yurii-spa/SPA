@@ -85,6 +85,123 @@ def _is_money_path(path: str) -> bool:
 CODE_SYNC_INTERVAL_SEC = 86400.0
 
 
+# ── Расстояние между вершинами есть вопрос об ИСТОРИИ (ADR-1230) ────────────
+#: Порядок клонов, которым задаётся вопрос о РАССТОЯНИИ между вершинами.
+#: Прод-клон первым: если он полон, спрашивать чужой граф незачем. Зеркало
+#: вторым — и ВЫБОР ПЕЧАТАЕТСЯ, потому что молча подставить второй клон хуже
+#: ошибки: читатель не узнает, о чьём графе ему ответили (§ поправка #1031 в
+#: `.claude/rules/deployment.md`).
+MIRROR_ROOT = Path.home() / "Documents" / "SPA_mirror"
+
+
+def _history_capability(repo: Path) -> dict:
+    """Способен ли клон `repo` отвечать на вопрос об ИСТОРИИ — спрашивается ПЕРВЫМ.
+
+    Шов ОДИН — `acceptance_tree_lineage.history_completeness` (ADR-918). Своя
+    копия означала бы, что эта дверь пускает через себя ровно те клоны, из-за
+    которых понадобилась. Ввоз ленивый, и **отсутствие шва — тоже НЕ ИЗМЕРЕНО с
+    названной причиной**, а не молчаливый возврат к доверию любому графу.
+
+    Три исхода различимы (инв. #17): клон ПОЛНЫЙ · клон УСЕЧЁН (или git не
+    ответил) · шов НЕ ВВЕЗЁН — и последние два несут причину.
+    """
+    try:
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО, не «клон годен»
+        return {"state": "unmeasured", "repo": str(repo),
+                "reason": ("дверь способности клона не ввезена ({}): способен ли {} "
+                           "ответить об истории, НЕ ИЗМЕРЕНО".format(exc, repo))}
+    try:
+        verdict = history_completeness(Path(repo))
+    except Exception as exc:  # noqa: BLE001
+        return {"state": "unmeasured", "repo": str(repo),
+                "reason": "дверь способности не ответила о {}: {}".format(repo, exc)}
+    state = verdict.get("state")
+    if state == "complete":
+        return {"state": "complete", "repo": str(repo),
+                "reachable_from_head": verdict.get("reachable_from_head")}
+    return {"state": "shallow" if state == "shallow" else "unmeasured",
+            "repo": str(repo),
+            "reason": ("{}. На таком графе `rev-list --left-right --count` отвечает "
+                       "кодом 0 и числами, ограниченными не расстоянием, а глубиной "
+                       "клона".format(verdict.get("reason") or state))}
+
+
+def _commit_distance(head_sha: str, remote_sha: str, run, *,
+                     clone_order, capability) -> dict:
+    """Насколько ВЕРШИНЫ разошлись — спрошено у графа, СПОСОБНОГО ответить (ADR-1230).
+
+    **Это вопрос об ИСТОРИИ, а не о вершине, и в этом вся разница.** Сверка
+    СОДЕРЖИМОГО (`_content_mismatches`) держится на двух вершинах и на усечённом
+    клоне совершенно исправна — поэтому усечение НЕ переводит весь отчёт в
+    `UNCHECKED`: это было бы отключением работающего сторожа под видом починки
+    (инв. #16). Усечение отнимает ровно одно утверждение — расстояние.
+
+    Цена ИЗМЕРЕНА дифференциально 2026-12-10 (цикл #1395; ОДИН вопрос об ОДНОЙ
+    паре вершин `aeaab8bdc` ↔ `7272a7890`, РАЗНЫЕ клоны):
+
+    | клон | `rev-list --left-right --count` | достижимо от каждой вершины |
+    |---|---|---|
+    | `~/Documents/SPA_Claude` (**УСЕЧЁН**) | **443 вперёд, 13 назад** | 443 и 13 |
+    | `~/Documents/SPA_mirror` (полный) | **4 вперёд, 3705 назад** | — |
+
+    Числа усечённого клона РАВНЫ числам достижимого от каждой вершины, и это не
+    совпадение: за границей усечения истории нет вовсе, поэтому ответ ограничен
+    не расстоянием, а тем, сколько графа клон случайно держит. То есть монитор
+    докладывал «прод на 443 коммита ВПЕРЕДИ origin и всего на 13 позади» о
+    дереве, которое на 3705 коммитов ПОЗАДИ, — ошибка в ОПАСНУЮ сторону, ровно
+    того рода, против которого этот модуль и написан.
+
+    Вершины спрашиваются ИММУТАБЕЛЬНЫМИ sha, разрешёнными в прод-клоне, и
+    НИКОГДА по имени ссылки: `origin/main` в зеркале есть ДРУГАЯ вершина, и
+    вопрос молча сменился бы (урок ADR-1112 п. 4). `git fetch` здесь ЗАПРЕЩЁН —
+    он сдвинул бы `refs/remotes/origin/*` того клона, на который в том же
+    прогоне опираются соседние читатели.
+
+    Четыре исхода различимы (инв. #17): измерено · ни один клон НЕ СПОСОБЕН ·
+    клон полон, но ЭТОЙ вершины в нём НЕТ · граф назван и полон, а `rev-list` не
+    ответил. Ни один из трёх последних не выдаётся за ноль.
+    """
+    rejected: List[dict] = []
+    for repo in clone_order:
+        cap = capability(Path(repo))
+        if cap.get("state") != "complete":
+            rejected.append(cap)
+            continue
+        # Полный клон может просто не держать ЭТОЙ вершины (прод-дерево уехало
+        # локальным коммитом, которого на origin нет). Спрашивается КОДОМ
+        # ВОЗВРАТА: `cat-file -e` на успехе МОЛЧИТ, и «пусто ⇒ объекта нет» было
+        # бы подменой «не измерено» вердиктом (урок ADR-1112 п. 4).
+        absent = [sha for sha in (head_sha, remote_sha)
+                  if not run(["cat-file", "-e", sha + "^{commit}"], Path(repo))[0]]
+        if absent:
+            rejected.append({**cap, "state": "unmeasured",
+                             "reason": ("клон {} ПОЛОН, но вершин(ы) {} в нём НЕТ"
+                                        .format(repo, ", ".join(s[:12] for s in absent)))})
+            continue
+        ok, counts = run(["rev-list", "--left-right", "--count",
+                          "{}...{}".format(head_sha, remote_sha)], Path(repo))
+        parts = counts.split() if ok else []
+        if not ok or len(parts) != 2:
+            return {"repo": str(repo), "rejected": rejected,
+                    "unmeasured_reason": ("граф `{}` НАЗВАН и полон, но `rev-list "
+                                          "--left-right --count` не ответил: {}"
+                                          .format(repo, counts or "пусто"))}
+        try:
+            ahead, behind = int(parts[0]), int(parts[1])
+        except ValueError:
+            return {"repo": str(repo), "rejected": rejected,
+                    "unmeasured_reason": ("граф `{}` НАЗВАН и полон, но `rev-list` "
+                                          "ответил неразбираемым: {!r}".format(repo, counts))}
+        return {"repo": str(repo), "rejected": rejected,
+                "ahead": ahead, "behind": behind}
+    why = " · ".join("`{}` — {}".format(r.get("repo"), r.get("reason") or r.get("state"))
+                     for r in rejected) or "объявленный порядок клонов ПУСТ"
+    return {"repo": None, "rejected": rejected,
+            "unmeasured_reason": ("ни один объявленный клон не способен ответить о "
+                                  "расстоянии между вершинами по графу: {}".format(why))}
+
+
 def _launchd_entrypoints(
     root: Path,
     agent_dir: Optional[Path] = None,
@@ -210,6 +327,12 @@ class DriftReport:
     reasons: List[str] = field(default_factory=list)
     unchecked_reason: Optional[str] = None
     entrypoints_unchecked: Optional[str] = None
+    #: Какой граф ответил о расстоянии между вершинами, кого отвергли и почему
+    #: (ADR-1230). Выбор ПЕЧАТАЕТСЯ: «443 вперёд / 13 назад» усечённого клона и
+    #: «4 / 3705» полного — числа об ОДНОЙ паре вершин.
+    distance_repo: Optional[str] = None
+    distance_rejected: List[dict] = field(default_factory=list)
+    distance_unmeasured_reason: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -237,6 +360,8 @@ def check_deployment_drift(
     git_runner: Optional[Callable[[List[str], Path], tuple]] = None,
     agent_dir: Optional[Path] = None,
     plist_reader: Optional[Callable[[Path], List[dict]]] = None,
+    clone_order: Optional[List[Path]] = None,
+    distance_capability: Optional[Callable[[Path], dict]] = None,
 ) -> DriftReport:
     """Compare the checkout that RUNS the code against the delivered ref.
 
@@ -281,15 +406,20 @@ def check_deployment_drift(
         return rep
     rep.remote_head = remote_head[:12]
 
-    ok, counts = run(["rev-list", "--left-right", "--count",
-                      "HEAD...{}".format(remote_ref)], root)
-    if ok:
-        parts = counts.split()
-        if len(parts) == 2:
-            try:
-                rep.commits_ahead, rep.commits_behind = int(parts[0]), int(parts[1])
-            except ValueError:
-                pass
+    # Расстояние между вершинами — вопрос об ИСТОРИИ, и до ADR-1230 он задавался
+    # прод-клону, который УСЕЧЁН. Вершины уже разрешены в иммутабельные sha ВЫШЕ,
+    # в прод-клоне; дальше тот же вопрос задаётся графу, способному ответить, и
+    # ВЫБОР ПЕЧАТАЕТСЯ. Усечение отнимает ровно это утверждение, а не весь отчёт:
+    # сверка СОДЕРЖИМОГО ниже держится на двух вершинах и исправна всегда.
+    dist = _commit_distance(
+        head, remote_head, run,
+        clone_order=list(clone_order) if clone_order is not None else [root, MIRROR_ROOT],
+        capability=distance_capability or _history_capability,
+    )
+    rep.distance_repo = dist.get("repo")
+    rep.distance_rejected = dist.get("rejected") or []
+    rep.distance_unmeasured_reason = dist.get("unmeasured_reason")
+    rep.commits_ahead, rep.commits_behind = dist.get("ahead"), dist.get("behind")
 
     # Content comparison against the delivered ref (see _content_mismatches).
     changed, err = _content_mismatches(root, remote_ref, run)
@@ -447,9 +577,20 @@ def format_report_text(doc: dict) -> str:
              "  checkout : {}".format(doc.get("repo_root")),
              "  branch   : {} @ {}".format(doc.get("branch"), doc.get("head")),
              "  delivered: {} @ {}".format(doc.get("remote_ref"), doc.get("remote_head"))]
+    # Число расстояния НЕ печатается без графа, который его назвал: «443 вперёд /
+    # 13 назад» усечённого клона и «4 / 3705» полного суть ответы об ОДНОЙ паре
+    # вершин, и без имени графа читатель не узнает, который перед ним (ADR-1230).
     if doc.get("commits_behind") is not None:
-        lines.append("  behind   : {} commit(s), ahead {}".format(
-            doc.get("commits_behind"), doc.get("commits_ahead")))
+        lines.append("  behind   : {} commit(s), ahead {} — граф: {}".format(
+            doc.get("commits_behind"), doc.get("commits_ahead"),
+            doc.get("distance_repo") or "НЕ НАЗВАН"))
+    else:
+        lines.append("  behind   : НЕ ИЗМЕРЕНО — {}".format(
+            doc.get("distance_unmeasured_reason")
+            or "расстояние между вершинами не спрашивали"))
+    for r in doc.get("distance_rejected", []):
+        lines.append("    [граф отвергнут] {} — {}".format(
+            r.get("repo"), r.get("reason") or r.get("state")))
     if doc.get("unchecked_reason"):
         lines.append("  UNCHECKED: {}".format(doc["unchecked_reason"]))
     for e in doc.get("entrypoint_files", []):

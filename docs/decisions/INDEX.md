@@ -358,6 +358,7 @@
 | ADR-1227 | ADR-1227 — вопрос об истории пути в очереди владельца задаётся клону, СПОСОБНОМУ ответить: 1 фантом из 6 «потерянных» | Accepted | [ADR-1227](ADR-1227-owner-queue-history-asks-the-clone.md) |
 | ADR-1228 | ADR-1228 — родословная решения в ПАМЯТИ КОМПАНИИ спрашивает историю у клона, СПОСОБНОГО ответить: доставленное решение читалось как «release UNKNOWN» | Accepted | [ADR-1228](ADR-1228-memory-lineage-asked-a-shallow-clone.md) |
 | ADR-1229 | ADR-1229 — отставание git-индекса в брифинге спрашивалось у УСЕЧЁННОГО клона: 11 против 3703 на той же паре вершин | Accepted | [ADR-1229](ADR-1229-the-briefing-lag-was-asked-of-a-shallow-clone.md) |
+| ADR-1230 | ADR-1230 — Монитор дрейфа докладывал расстояние до origin с УСЕЧЁННОГО графа: 443/13 против 4/3705 | Accepted | [ADR-1230](ADR-1230-drift-counts-asked-a-shallow-clone.md) |
 
 ## Соглашения
 
