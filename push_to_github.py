@@ -2118,40 +2118,211 @@ def _git_bytes(args: list, cwd) -> Optional[bytes]:
     return r.stdout
 
 
-def base_version(abs_path, repo_path: str, branch: str = "main") -> tuple:
+# ══════════════════════════════════════════════════════════════════════════════
+# СПОСОБЕН ЛИ КЛОН ОТВЕТИТЬ — у стража перезаписи этого вопроса не было (ADR-1232)
+# ══════════════════════════════════════════════════════════════════════════════
+# ЗАЧЕМ. :func:`base_version` ниже спрашивает
+# `merge-base --is-ancestor HEAD refs/remotes/origin/<ветка>` и ОТРИЦАТЕЛЬНЫЙ
+# ответ принимает за ответ. На усечённом графе это не ответ: «не предок» там
+# НЕОТЛИЧИМО от «предок, которого здесь нет», и git об этом молчит — код
+# возврата тот же (`.claude/rules/deployment.md`, § поправка #1031 к
+# «GIT-ОКРУЖЕНИЮ», ADR-918).
+#
+# ЦЕНА ИЗМЕРЕНА (цикл #1397, живой прод-клон против полного зеркала). Прод-клон
+# `~/Documents/SPA_Claude` УСЕЧЁН, и от его `refs/remotes/origin/main` достижим
+# РОВНО ОДИН коммит. Дерево на ПРЕДЫДУЩЕЙ вершине (`d43ef265`, настоящий предок
+# `800a82c30`): усечённый клон — rc=1 («не предок»), полное зеркало — rc=0
+# («предок»). Ответ был НЕВЕРЕН, а причина при нём ВЫДУМАНА: «копия не основана
+# на ветке доставки» — про worktree, сделанный ровно от этой ветки.
+#
+# И ошибка идёт в ДВЕ стороны сразу:
+#   * у КОДА `DIVERGENCE_UNMEASURED` — это нота, пуш идёт, и страж перезаписи
+#     МОЛЧА слепнет (fail-OPEN тише красного отказа, поэтому опаснее);
+#   * у ОБЩЕЙ ПАМЯТИ (:data:`SHARED_MEMORY_DOCS`) это отказ — верный, но с
+#     ложной причиной, и совет при нём НЕИСПОЛНИМ: «пушить из копии, основанной
+#     на ветке доставки» уже выполнен. Единственным рычагом остаётся
+#     `--allow-overwrite`, то есть СНЯТИЕ стража. Ложная причина приглашает
+#     ровно то действие, против которого страж и написан.
+#
+# ЧТО ДЕЛАЕМ. Способность клона спрашивается ЕДИНСТВЕННОЙ дверью ADR-918
+# (`spa_core.monitoring.acceptance_tree_lineage.history_completeness`, своей
+# копии нет) и ТОЛЬКО на ОТРИЦАТЕЛЬНОМ ответе: положительный ответ верен и на
+# усечённом графе — наличие пути ДОКАЗЫВАЕТ предка, усечение выдумать его не
+# может. Спроси способность на обоих ответах — и каждый пуш общей памяти из
+# любого усечённого worktree стал бы отказом, то есть «починка» запретила бы
+# доставку (краснота на ВЕРНОМ состоянии, урок ADR-1073).
+#
+# ВЕРДИКТ НЕ МЕНЯЕТСЯ НИ У ОДНОГО ИСХОДА: все роды ниже остаются
+# `unmeasured`, поэтому поведение стража (отказ общей памяти, нота коду)
+# прежнее до байта. Меняются РОД и ПРИЧИНА — различимые значения вместо одной
+# слитой строки (инв. #17).
+# ══════════════════════════════════════════════════════════════════════════════
+
+#: Почему базу установить НЕЧЕМ. Роды РАЗЛИЧИМЫ (инв. #17): слитая строка
+#: делала «клон не способен ответить» неотличимым от «копия не с той ветки», а
+#: лечатся эти два ПРОТИВОПОЛОЖНО.
+BASE_UNMEASURED_NO_TREE = "no_tree"
+BASE_UNMEASURED_NO_GIT = "no_git"
+BASE_UNMEASURED_REF_UNRESOLVED = "ref_unresolved"
+BASE_UNMEASURED_OFF_BRANCH = "off_branch"
+BASE_UNMEASURED_SHALLOW = "shallow_clone"
+BASE_UNMEASURED_CAPABILITY = "capability_unmeasured"
+
+#: Роды, в которых отрицательный ответ графа ОТВЕТОМ не является.
+BASE_UNMEASURED_GRAPH_KINDS = (BASE_UNMEASURED_SHALLOW, BASE_UNMEASURED_CAPABILITY)
+
+
+def ancestry_answerable(parent) -> dict:
+    """Способен ли клон дать ОТРИЦАТЕЛЬНЫЙ ответ об истории (ADR-918 / ADR-1232).
+
+    Дверь ОДНА и ввезена из дерева ЗАПУЩЕННОГО CLI (ADR-796): своя копия
+    разошлась бы с прибором класса и пускала бы через себя ровно те клоны,
+    из-за которых понадобилась.
+
+    Три исхода различимы: клон ПОЛНЫЙ · клон УСЕЧЁН · способность НЕ ИЗМЕРЕНА
+    (прибор не ввезён, упал либо ответил непонятным). Третий во «полный» не
+    схлопывается: подстановка «полный» вернула бы ложную причину, подстановка
+    «усечён» объявила бы находку, которой никто не видел.
+    """
+    try:
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except BaseException as exc:  # noqa: BLE001 — нечем измерить ≠ «клон полный»
+        return {"state": "unmeasured",
+                "reason": (f"прибор способности клона не ввозится: "
+                           f"{type(exc).__name__}: {exc}")}
+    try:
+        verdict = history_completeness(Path(parent))
+    except BaseException as exc:  # noqa: BLE001 — упавший прибор это «не измерено»
+        return {"state": "unmeasured",
+                "reason": (f"прибор способности клона упал: "
+                           f"{type(exc).__name__}: {exc}")}
+    if (not isinstance(verdict, dict)
+            or verdict.get("state") not in ("complete", "shallow", "unmeasured")):
+        return {"state": "unmeasured",
+                "reason": (f"прибор способности клона вернул непонятное: "
+                           f"{verdict!r} — вердикта брать неоткуда")}
+    return verdict
+
+
+def _base_shape(doc: dict, detail: bool):
+    """Одна форма ответа в две: dict для рода, 3-кортеж для давних читателей."""
+    return doc if detail else (doc["state"], doc["blob"], doc["reason"])
+
+
+def base_version_detail(abs_path, repo_path: str, branch: str = "main") -> dict:
+    """То же, что :func:`base_version`, но с РОДОМ причины, когда базы нет.
+
+    ``{"state": ..., "blob": ..., "reason": ..., "kind": ...}``; ``kind`` — один
+    из ``BASE_UNMEASURED_*`` при ``state == "unmeasured"`` и ``None`` иначе.
+    Реализация ОДНА и живёт в :func:`base_version`; здесь только переходник.
+
+    **ПОЧЕМУ реализация осталась в `base_version`, а не переехала сюда.**
+    Личность чтения ссылки, которую мерит храповик ADR-1112, — это
+    ``<файл>::<функция>::<команда>:<ссылка>``, и ИМЯ ФУНКЦИИ входит в неё.
+    Перенеси зов `merge-base` в новую функцию — и для гейта свежести ссылки это
+    НОВЫЙ непроверенный зов: замер #1397 на живом пушере дал `ОТКАЗ … доставка
+    ДОБАВЛЯЕТ 1 зов` (код 20), хотя дифференциал по базе показал ПЕРЕЕЗД — одна
+    личность ушла, та же пришла, чистый ноль. Обойти это
+    `--allow-ungated-ref-read` значило бы записать переезд как новый долг;
+    дешевле и честнее оставить зов там, где он был.
+    """
+    return base_version(abs_path, repo_path, branch, _detail=True)
+
+
+def base_version(abs_path, repo_path: str, branch: str = "main",
+                 *, _detail: bool = False):
     """Версия пути в БАЗЕ рабочей копии → ``(state, blob_bytes, reason)``.
 
     ``state``:
       * ``"measured"``       — база прочитана, ``blob_bytes`` заполнен;
       * ``"absent_in_base"`` — база достоверна, но этого пути в ней НЕТ (новый файл);
       * ``"unmeasured"``     — базу установить нечем (нет git / не рабочая копия /
-        HEAD не является предком ветки доставки). Это НЕ «всё в порядке».
+        ссылка не разрешается / HEAD не является её предком / **граф клона не
+        способен это сказать**). Это НЕ «всё в порядке».
+
+    РОД причины отдаёт :func:`base_version_detail` (``kind``). Арность этой
+    двери и её читатели не менялись; ``_detail`` — внутренний вход переходника.
     """
     parent = Path(abs_path).parent
     if not parent.exists():
-        return "unmeasured", None, f"каталога {parent} нет"
+        return _base_shape({"state": "unmeasured", "blob": None,
+                            "kind": BASE_UNMEASURED_NO_TREE,
+                            "reason": f"каталога {parent} нет"}, _detail)
     if _git_out(["rev-parse", "--verify", "HEAD"], parent) is None:
-        return "unmeasured", None, "git недоступен или это не рабочая копия git"
+        return _base_shape({"state": "unmeasured", "blob": None,
+                            "kind": BASE_UNMEASURED_NO_GIT,
+                            "reason": "git недоступен или это не рабочая копия git"},
+                           _detail)
     ref = f"refs/remotes/origin/{branch}"
     rc = _git_rc(["merge-base", "--is-ancestor", "HEAD", ref], parent)
     if rc is None:
-        return "unmeasured", None, "git не запустился"
+        return _base_shape({"state": "unmeasured", "blob": None,
+                            "kind": BASE_UNMEASURED_NO_GIT,
+                            "reason": "git не запустился"}, _detail)
+    # КОД этого ОДНОГО зова различает три исхода, и второго чтения ссылки здесь
+    # НЕТ намеренно: `rev-parse --verify <ref>` был бы НОВЫМ чтением
+    # `origin/<ветка>` по имени и нарастил бы долг ADR-1112 (замер #1397: 77 → 78,
+    # собственный гейт пушера отказал бы кодом 20). Коды измерены на настоящем
+    # git: 0 — предок · 1 — ссылка ЕСТЬ и HEAD ей не предок · 128 — git не
+    # разрешил ссылку или объект.
+    if rc not in (0, 1):
+        return _base_shape({"state": "unmeasured", "blob": None,
+                            "kind": BASE_UNMEASURED_REF_UNRESOLVED,
+                            "reason": (f"git не разрешил {ref} либо HEAD (код {rc}) — "
+                                       f"сравнивать не с чем; «ссылка не разрешается» "
+                                       f"и «HEAD не предок» это РАЗНЫЕ ответы, и "
+                                       f"склеивать их значило бы назвать причину, "
+                                       f"которой не мерили")}, _detail)
     if rc != 0:
-        return "unmeasured", None, (
-            f"HEAD рабочей копии не является предком {ref} — копия не основана на "
-            f"ветке доставки, сравнивать не с чем")
+        # ОТРИЦАТЕЛЬНЫЙ ответ — и только здесь он требует способного графа.
+        cap = ancestry_answerable(parent)
+        cap_state = cap.get("state")
+        if cap_state == "shallow":
+            return _base_shape({"state": "unmeasured", "blob": None,
+                                "kind": BASE_UNMEASURED_SHALLOW,
+                                "reason": (
+                                    f"базу НЕ ИЗМЕРИТЬ: {cap.get('reason')}. Ответ "
+                                    f"«HEAD не предок {ref}» на усечённом графе "
+                                    f"ОТВЕТОМ не является, поэтому это НЕ «копия не "
+                                    f"с той ветки». Починка — углубить граф (`git "
+                                    f"fetch --unshallow origin {branch}` либо "
+                                    f"`--deepen <N>`), а НЕ `--allow-overwrite`: он "
+                                    f"базу не измеряет, он СНИМАЕТ стража")}, _detail)
+        if cap_state == "complete":
+            return _base_shape({"state": "unmeasured", "blob": None,
+                                "kind": BASE_UNMEASURED_OFF_BRANCH,
+                                "reason": (
+                                    f"HEAD рабочей копии не является предком {ref} — "
+                                    f"копия не основана на ветке доставки, сравнивать "
+                                    f"не с чем (клон ПОЛНЫЙ, отрицательный ответ "
+                                    f"ИЗМЕРЕН)")}, _detail)
+        return _base_shape({"state": "unmeasured", "blob": None,
+                            "kind": BASE_UNMEASURED_CAPABILITY,
+                            "reason": (
+                                f"HEAD не назван предком {ref}, а способность клона "
+                                f"ответить НЕ ИЗМЕРЕНА: {cap.get('reason')} — «не "
+                                f"предок» и «граф не способен сказать» этим клоном "
+                                f"не различаются")}, _detail)
     blob = _git_bytes(["cat-file", "blob", f"HEAD:{repo_path}"], parent)
     if blob is None:
-        return "absent_in_base", None, f"пути {repo_path} нет в базовом коммите"
-    return "measured", blob, ""
+        return _base_shape({"state": "absent_in_base", "blob": None, "kind": None,
+                            "reason": f"пути {repo_path} нет в базовом коммите"},
+                           _detail)
+    return _base_shape({"state": "measured", "blob": blob, "kind": None,
+                        "reason": ""}, _detail)
 
 
 def divergence_verdict(abs_path, repo_path: str, remote_sha: Optional[str],
                        branch: str = "main") -> dict:
     """Что случится с ЧУЖИМИ правками, если запушить наш файл как есть."""
-    state, base, reason = base_version(abs_path, repo_path, branch)
+    detail = base_version_detail(abs_path, repo_path, branch)
+    state, base, reason = detail["state"], detail["blob"], detail["reason"]
     if state == "unmeasured":
-        return {"state": DIVERGENCE_UNMEASURED, "reason": reason, "base": None}
+        # `base_kind` — различимое ЗНАЧЕНИЕ рода (инв. #17), а не разбор строки
+        # причины: «клон не способен ответить» и «копия не с той ветки» лечатся
+        # ПРОТИВОПОЛОЖНО, и читатель обязан их различать не глазами.
+        return {"state": DIVERGENCE_UNMEASURED, "reason": reason, "base": None,
+                "base_kind": detail["kind"]}
     if state == "absent_in_base":
         if remote_sha is None:
             return {"state": DIVERGENCE_SAFE, "base": None,
@@ -5434,15 +5605,27 @@ def guard_overwrite(pat: str, repo: str, branch: str, repo_path: str, abs_path,
         # (потеря ТЕЛА записи — её объявленная граница) и `_BOARD.md`, которого она
         # не касается вовсе.
         if not allow_overwrite and is_shared_memory_doc(repo_path):
+            # СОВЕТ ЗАВИСИТ ОТ РОДА (ADR-1232). Прежний был ОДИН на все роды и
+            # на усечённом клоне НЕИСПОЛНИМ: копия УЖЕ сделана от ветки
+            # доставки, graph просто не способен это сказать, — и единственным
+            # рычагом оставался `--allow-overwrite`, то есть снятие стража.
+            if verdict.get("base_kind") in BASE_UNMEASURED_GRAPH_KINDS:
+                todo = (f"Что делать: дать клону СПОСОБНОСТЬ ответить — "
+                        f"`git fetch --unshallow origin {branch}` (либо "
+                        f"`--deepen <N>` до общего предка) и запушить снова. "
+                        f"Копия уже основана на ветке доставки, менять её НЕ "
+                        f"надо. `--allow-overwrite` здесь НЕ починка: он не "
+                        f"измеряет базу, а СНИМАЕТ стража с общей памяти.")
+            else:
+                todo = (f"Что делать: пушить общую память из рабочей копии, "
+                        f"основанной на ветке доставки (протокол §3.4 — worktree "
+                        f"от `origin/{branch}`), перенеся свою запись на свежее "
+                        f"содержимое; осознанная перезапись — `--allow-overwrite`.")
             raise UnmeasuredBaseRefused(
                 f"{note}\n{repo_path} — общая память проекта, а базу пуша "
                 f"установить нечем: сказать, не стираем ли мы чужую запись, "
                 f"НЕЧЕМ. Пуш отменён (fail-CLOSED, инвариант #2, решение "
-                f"владельца ADR-070 п.7).\n"
-                f"Что делать: пушить общую память из рабочей копии, основанной "
-                f"на ветке доставки (протокол §3.4 — worktree от `origin/{branch}`), "
-                f"перенеся свою запись на свежее содержимое; осознанная "
-                f"перезапись — `--allow-overwrite`.")
+                f"владельца ADR-070 п.7).\n{todo}")
         return local_bytes, (f"{note}\n{name_note}" if name_note else note)
 
     # DIVERGENCE_DIVERGED
