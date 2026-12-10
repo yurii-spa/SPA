@@ -120,7 +120,9 @@ class ProbeCatchesASilentAxis(_Tree):
         self.assertEqual(verdict, ca.NOT_SATISFIED, detail)
 
     def test_phantoms_counted_but_not_named_is_not_satisfied(self):
-        self.patch('"origin_phantom_cards": phantom}', '"origin_phantom_cards": []}')
+        # Адрес якоря сдвинут ADR-1231 (за `phantom` теперь запятая, а не скобка).
+        # Мутация ТА ЖЕ: фантомы посчитаны, но не названы поимённо.
+        self.patch('"origin_phantom_cards": phantom,', '"origin_phantom_cards": [],')
         verdict, detail = _probe(self.root)
         self.assertEqual(verdict, ca.NOT_SATISFIED, detail)
         self.assertIn("поимённо", detail)
@@ -157,16 +159,22 @@ class ProbeCatchesAPhraseThatSaysNothing(_Tree):
 class ProbeCatchesAFailOpenThirdOutcome(_Tree):
     def test_unmeasured_turned_into_zeros_is_not_satisfied(self):
         """fail-OPEN тише красного, поэтому опаснее: ноль сказал бы «дереву видно всё»."""
+        # Адрес якоря сдвинут ADR-1231: у блока появилась строка
+        # `**ORIGIN_AXES_UNMEASURED}` (поля осей рода). Мутация ТА ЖЕ — третий исход
+        # подменяется нулями, — и хвост осей остаётся «не измерено», чтобы мутация
+        # била РОВНО по счётным полям, которые читает проба.
         self.patch('return {"origin_axis": ORIGIN_UNMEASURED, "origin_ref": ref,\n'
                    '                "origin_ref_sha": None, "origin_unmeasured": why,\n'
                    '                "origin_cards_total": None, "origin_new_total": None,\n'
                    '                "origin_invisible_total": None, "origin_invisible_new": None,\n'
-                   '                "origin_phantom_new": None, "origin_phantom_cards": None}',
+                   '                "origin_phantom_new": None, "origin_phantom_cards": None,\n'
+                   '                **ORIGIN_AXES_UNMEASURED}',
                    'return {"origin_axis": ORIGIN_MEASURED, "origin_ref": ref,\n'
                    '                "origin_ref_sha": None, "origin_unmeasured": why,\n'
                    '                "origin_cards_total": 0, "origin_new_total": 0,\n'
                    '                "origin_invisible_total": 0, "origin_invisible_new": 0,\n'
-                   '                "origin_phantom_new": 0, "origin_phantom_cards": []}')
+                   '                "origin_phantom_new": 0, "origin_phantom_cards": [],\n'
+                   '                **ORIGIN_AXES_UNMEASURED}')
         verdict, detail = _probe(self.root)
         self.assertEqual(verdict, ca.NOT_SATISFIED, detail)
 

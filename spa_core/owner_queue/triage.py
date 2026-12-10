@@ -50,7 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
-SCHEMA = "inbox-triage/3"
+SCHEMA = "inbox-triage/4"  # /4 — ось origin несёт РОД·приоритет·готовность (ADR-1231)
 
 #: Словарь рода записи — ОДИН на всю систему и живёт ЗДЕСЬ, у читателя оси.
 #: Писатели (`telegram/inbox_intake.py`, `studio_os/mission_intake.py`) берут свои меню
@@ -74,6 +74,15 @@ ORIGIN_NOT_ASKED = "not_asked"
 ORIGIN_MEASURED = "measured"
 ORIGIN_UNMEASURED = "unmeasured"
 ORIGIN_VERDICTS = (ORIGIN_NOT_ASKED, ORIGIN_MEASURED, ORIGIN_UNMEASURED)
+
+#: Поля оси, считающие РОД · приоритет · готовность на населении ref (ADR-1231).
+#: Объявлены ОДНИМ перечнем, чтобы «не измерено» у них не разъехалось с «не измерено»
+#: у счётных полей: ноль здесь означал бы «на ref род объявлен у всех», то есть ответ,
+#: ПРОТИВОПОЛОЖНЫЙ наблюдению (инв. #17).
+ORIGIN_AXES_FIELDS = ("origin_new_rows", "origin_kind_counts", "origin_kind_declared",
+                      "origin_kind_invalid", "origin_kind_unknown",
+                      "origin_no_priority", "origin_ready", "origin_row_reader_spat")
+ORIGIN_AXES_UNMEASURED = {f: None for f in ORIGIN_AXES_FIELDS}
 
 #: Статусы, при которых карточка на origin УЖЕ закрыта. Список свой, а не «всё, что не
 #: new»: `in-progress`, `blocked` и `needs-owner` открыты, и считать их закрытыми значило
@@ -131,6 +140,68 @@ def declared_kind(fm: Dict[str, str]) -> str:
     return raw if raw in KINDS_RU else KIND_INVALID
 
 
+def declared_ready(fm: Dict[str, str], text: str) -> bool:
+    """Объявлена ли у карточки проверка результата (поле `acceptance_probe` либо «проба: …»).
+
+    Дверь ОДНА на оба населения — дерево и ref (ADR-1231). Предикат жил строкой внутри
+    цикла по дереву, и ось origin своей копии не имела вовсе: написать её второй раз
+    значило бы сравнивать два населения ДВУМЯ мерками, а расхождение такой пары
+    неотличимо от находки о карточках.
+    """
+    return bool(fm.get("acceptance_probe") or _PROBE_RE.search(text))
+
+
+def row_for(card_name: str, text: str, *, now: datetime) -> Optional[Dict]:
+    """Строка разбора ОДНОЙ карточки по её тексту. ``None`` ⇒ статус не ``new``.
+
+    **Дверь ОДНА, и это несущая половина ADR-1231.** До него строку собирал цикл по
+    ДЕРЕВУ, а ось origin считала только КАРТОЧКИ (`origin_new_total`, невидимые,
+    фантомы) — род записи, приоритет и готовность оставались прод-только. Замер 10.12
+    (цикл #1396, ref `21e317b68`, дверь производителя):
+
+    | ось | прод-дерево (его читает КАЖДЫЙ цикл) | `origin/main` |
+    |---|---|---|
+    | `new` | 55 | **444** |
+    | род НЕ ОБЪЯВЛЕН | **3** | **392** |
+    | без приоритета | 40 | **342** |
+    | готовы к исполнению | **0** | **5** |
+
+    Недоучёт рода — **в 130 раз** и в сторону «почти всё разобрано». У готовности
+    ошибка идёт в ДРУГУЮ сторону и опаснее: «готовы 0» читается как «брать нечего»,
+    и пять объявивших пробу карточек ref не видит никто.
+
+    Статус читается ТЕМ ЖЕ `_fm`, что и остальные поля строки: ось дополнительно
+    сверяет своё население с населением двери `origin_view` и СПОР называет вслух
+    (`origin_row_reader_spat`), а не выбирает одно из двух чисел молча.
+    """
+    fm = _fm(text)
+    if fm.get("status") != "new":
+        return None
+    created = _date(fm.get("submitted_at") or fm.get("created"))
+    return {"card": card_name, "title": fm.get("title") or Path(card_name).stem,
+            "kind": declared_kind(fm),
+            "ready": declared_ready(fm, text),
+            "priority": fm.get("priority") or None,
+            "age_days": round((now - created).total_seconds() / 86400.0, 1)
+            if created else None}
+
+
+def axes_of(rows: List[Dict]) -> Dict:
+    """Счётчики РОДА, приоритета и готовности по строкам разбора. Одна свёртка на оба населения.
+
+    Зовётся и для дерева, и для ref (ADR-1231). Вторая копия свёртки разошлась бы с
+    первой ровно на третьем исходе — на `UNKNOWN`/`INVALID`, то есть там, где счёт и
+    нужен; и тогда «стало лучше» снова нечем было бы поверить.
+    """
+    kind_counts = {k: sum(r["kind"] == k for r in rows) for k in KINDS}
+    return {"new_total": len(rows), "kind_counts": kind_counts,
+            "kind_declared": sum(kind_counts.values()),
+            "kind_invalid": sum(r["kind"] == KIND_INVALID for r in rows),
+            "kind_unknown": sum(r["kind"] == KIND_UNDECLARED for r in rows),
+            "no_priority": sum(r["priority"] is None for r in rows),
+            "ready": sum(bool(r["ready"]) for r in rows)}
+
+
 def _tracker_provenance(tracker_dir: Path) -> tuple:
     """ГДЕ мерено и СКОЛЬКО там inbox-карточек ВСЕГО. Три исхода (инв. #17).
 
@@ -153,7 +224,8 @@ def _tracker_provenance(tracker_dir: Path) -> tuple:
         return str(d), None, f"каталог не перечисляется: {exc}"
 
 
-def origin_axis(tracker_dir: Path, rows: List[Dict], *, ref: str = ORIGIN_REF) -> Dict:
+def origin_axis(tracker_dir: Path, rows: List[Dict], *, now: datetime,
+                ref: str = ORIGIN_REF) -> Dict:
     """Ось «а что об этих же карточках говорит `origin`». Три исхода, ни одного числа без них.
 
     **Зачем.** `new N` этого отчёта — утверждение о ТОМ ДЕРЕВЕ, которое дали шагу, а
@@ -205,7 +277,8 @@ def origin_axis(tracker_dir: Path, rows: List[Dict], *, ref: str = ORIGIN_REF) -
                 "origin_ref_sha": None, "origin_unmeasured": why,
                 "origin_cards_total": None, "origin_new_total": None,
                 "origin_invisible_total": None, "origin_invisible_new": None,
-                "origin_phantom_new": None, "origin_phantom_cards": None}
+                "origin_phantom_new": None, "origin_phantom_cards": None,
+                **ORIGIN_AXES_UNMEASURED}
 
     tdir = Path(tracker_dir)
     if not tdir.is_dir():
@@ -215,8 +288,12 @@ def origin_axis(tracker_dir: Path, rows: List[Dict], *, ref: str = ORIGIN_REF) -
         rel = tdir.resolve().relative_to(root.resolve()).as_posix()
         sha = origin_view.ref_sha(root, ref)
         blobs = origin_view.snapshot(root, ref, rel)
-        on_ref = origin_view.read_cards(
+        # ОДИН пакет текстов на ДВА вопроса: статус карточки (дверь `cards_from_texts`)
+        # и её frontmatter (дверь `row_for` ниже). Два отдельных чтения были бы двумя
+        # процессами git по одним байтам, а между ними ref мог бы сдвинуться.
+        texts = origin_view.read_texts(
             root, {cid: b for cid, b in blobs.items() if cid.startswith("inbox-")})
+        on_ref = origin_view.cards_from_texts(texts)
     except origin_view.Unmeasured as exc:
         return unmeasured(str(exc))
     except ValueError as exc:
@@ -233,13 +310,38 @@ def origin_axis(tracker_dir: Path, rows: List[Dict], *, ref: str = ORIGIN_REF) -
     hidden = [c for c in on_ref if c.card_id not in in_tree]
     phantom = sorted(c.card_id for c in on_ref
                      if c.card_id in local_new and c.status in TERMINAL_STATUSES)
+    on_ref_new = sum(c.status == "new" for c in on_ref)
+
+    # РОД · приоритет · готовность НА НАСЕЛЕНИИ REF — теми же дверями, что у дерева
+    # (ADR-1231). Без них счётные поля выше отвечали «карточек мимо 703», а соседняя
+    # фраза той же строки говорила «род НЕ ОБЪЯВЛЕН 3» о дереве — и читалась как
+    # утверждение о проекте.
+    ref_rows = [r for r in (row_for(f"{cid}.md", text, now=now)
+                            for cid, text in sorted(texts.items())) if r is not None]
+    ref_axes = axes_of(ref_rows)
+    # Население `new` спрашивают ДВЕ двери — `_fm` (строка разбора) и
+    # `queue.load_card_text` (счётные поля). Разойдись они, числа ниже говорили бы о
+    # ДРУГОМ населении, чем `origin_new_total`; молчаливый выбор одной из двух и есть
+    # тот класс, против которого написана вся ось, поэтому спор НАЗЫВАЕТСЯ.
+    spat = None if ref_axes["new_total"] == on_ref_new else (
+        f"две двери дали РАЗНОЕ население `new` на ref: строка разбора "
+        f"{ref_axes['new_total']}, разбор карточки {on_ref_new} — числа рода, "
+        f"приоритета и готовности ниже про ПЕРВОЕ население")
     return {"origin_axis": ORIGIN_MEASURED, "origin_ref": ref, "origin_ref_sha": sha,
             "origin_unmeasured": None,
             "origin_cards_total": len(on_ref),
-            "origin_new_total": sum(c.status == "new" for c in on_ref),
+            "origin_new_total": on_ref_new,
             "origin_invisible_total": len(hidden),
             "origin_invisible_new": sum(c.status == "new" for c in hidden),
-            "origin_phantom_new": len(phantom), "origin_phantom_cards": phantom}
+            "origin_phantom_new": len(phantom), "origin_phantom_cards": phantom,
+            "origin_new_rows": ref_axes["new_total"],
+            "origin_kind_counts": ref_axes["kind_counts"],
+            "origin_kind_declared": ref_axes["kind_declared"],
+            "origin_kind_invalid": ref_axes["kind_invalid"],
+            "origin_kind_unknown": ref_axes["kind_unknown"],
+            "origin_no_priority": ref_axes["no_priority"],
+            "origin_ready": ref_axes["ready"],
+            "origin_row_reader_spat": spat}
 
 
 def triage(tracker_dir: Path, *, now: Optional[datetime] = None,
@@ -262,44 +364,38 @@ def triage(tracker_dir: Path, *, now: Optional[datetime] = None,
             text = p.read_text(encoding="utf-8")
         except OSError:
             continue
-        fm = _fm(text)
-        if fm.get("status") != "new":
+        # Строка собирается ЕДИНСТВЕННОЙ дверью `row_for` — той же, которой ось
+        # считает население ref (ADR-1231). Копия предиката здесь означала бы, что
+        # два населения сравниваются двумя мерками.
+        row = row_for(p.name, text, now=now)
+        if row is None:
             continue
-        created = _date(fm.get("submitted_at") or fm.get("created"))
-        row = {"card": p.name, "title": fm.get("title") or p.stem,
-               "kind": declared_kind(fm),
-               "ready": bool(fm.get("acceptance_probe") or _PROBE_RE.search(text)),
-               "priority": fm.get("priority") or None,
-               "age_days": round((now - created).total_seconds() / 86400.0, 1) if created else None}
         rows.append(row)
         by_title[_norm_title(row["title"])].append(p.name)
     dups = sorted([sorted(v) for k, v in by_title.items() if k and len(v) > 1], key=len, reverse=True)
     ages = [r["age_days"] for r in rows if r["age_days"] is not None]
-    kind_counts = {k: sum(r["kind"] == k for r in rows) for k in KINDS}
     return {"schema": SCHEMA, "generated_at": now.isoformat(),
             # ГДЕ мерено и СКОЛЬКО там карточек всего: без этих двух полей `new_total`
             # читается как утверждение о проекте, а оно про одно дерево (ADR-914).
             "tracker": tracker, "cards_total": cards_total,
             "tracker_unmeasured": tracker_unmeasured,
-            "new_total": len(rows),
-            "ready": sum(r["ready"] for r in rows), "no_priority": sum(r["priority"] is None for r in rows),
             # ТРИ исхода оси рода различимы и каждый несёт своё число (инв. #17):
             # объявлен (`kind_counts`) · объявлен значением вне словаря (`kind_invalid`) ·
-            # НЕ объявлен (`kind_unknown` — не измерено).
-            "kind_counts": kind_counts,
-            "kind_declared": sum(kind_counts.values()),
-            "kind_invalid": sum(r["kind"] == KIND_INVALID for r in rows),
-            "kind_unknown": sum(r["kind"] == KIND_UNDECLARED for r in rows),
+            # НЕ объявлен (`kind_unknown` — не измерено). Свёртка — та же `axes_of`,
+            # которой ось считает ref: одно правило счёта на оба населения.
+            **axes_of(rows),
             "age_unmeasured": len(rows) - len(ages), "oldest_days": max(ages) if ages else None,
             "dup_groups": dups, "rows": rows,
             # Ось «а что на origin»: без неё `new_total` читается как утверждение о
             # ПРОЕКТЕ, хотя оно про одно дерево — и мимо в ОБЕ стороны сразу (ADR-1214).
-            **(origin_axis(Path(tracker_dir), rows, ref=origin_ref) if origin_ref
+            # С ADR-1231 ось несёт и РОД · приоритет · готовность населения ref.
+            **(origin_axis(Path(tracker_dir), rows, now=now, ref=origin_ref) if origin_ref
                else {"origin_axis": ORIGIN_NOT_ASKED, "origin_ref": None,
                      "origin_ref_sha": None, "origin_unmeasured": None,
                      "origin_cards_total": None, "origin_new_total": None,
                      "origin_invisible_total": None, "origin_invisible_new": None,
-                     "origin_phantom_new": None, "origin_phantom_cards": None})}
+                     "origin_phantom_new": None, "origin_phantom_cards": None,
+                     **ORIGIN_AXES_UNMEASURED})}
 
 
 def summary_line(rep: Dict) -> str:
@@ -373,11 +469,43 @@ def origin_line(rep: Dict) -> str:
     ref = rep.get("origin_ref") or "ref НЕ НАЗВАН"
     if not inv_all and not phantom:
         return (f"ось origin ИЗМЕРЕНА и РАВНА ({ref} {sha}): невидимых дереву 0, "
-                f"фантомных «new» 0, на ref `new` {on_ref} — ноль здесь ИЗМЕРЕН;")
+                f"фантомных «new» 0, на ref `new` {on_ref} — ноль здесь ИЗМЕРЕН;"
+                f" {origin_axes_phrase(rep)}")
     return (f"ось origin ИЗМЕРЕНА ({ref} {sha}) и число выше мимо в ОБЕ стороны: "
             f"на ref `new` {on_ref}, дереву НЕ ВИДНО {inv_all} карточ(ка/ки/ек) ref "
             f"(из них открытых {inv_new}), а из показанных «new» на ref уже закрыты "
-            f"{phantom};")
+            f"{phantom}; {origin_axes_phrase(rep)}")
+
+
+def origin_axes_phrase(rep: Dict) -> str:
+    """ОДНА фраза про РОД · приоритет · готовность НА REF (ADR-1231). Исходы различимы.
+
+    **Зачем отдельная фраза.** Счётные поля оси (ADR-1214) отвечали «карточек мимо
+    703», а соседняя фраза той же строки говорила «род записи: НЕ ОБЪЯВЛЕН 3» — и это
+    число про ДЕРЕВО читалось как утверждение о проекте. Замер 10.12 (цикл #1396, ref
+    `21e317b68`): род НЕ ОБЪЯВЛЕН в дереве **3**, на ref **392** — недоучёт в **130
+    раз** в сторону «почти всё разобрано»; без приоритета **40** против **342**;
+    готовых **0** против **5**, и у готовности ошибка идёт в ДРУГУЮ сторону — «брать
+    нечего» при пяти объявивших пробу карточках ref.
+
+    Исходы (инв. #17): отчёт схемы ≤3 поля не несёт вовсе ⇒ «НЕ ИЗМЕРЕНЫ» с причиной
+    (ноль сказал бы «на ref род объявлен у всех» — ответ ПРОТИВОПОЛОЖНЫЙ наблюдению) ·
+    поля есть ⇒ числа, и рядом ДРЕВЕСНОЕ число, иначе «392» не с чем сравнить ·
+    две двери разошлись в населении `new` ⇒ СПОР назван вслух, а не замазан.
+    """
+    unknown = rep.get("origin_kind_unknown")
+    no_prio = rep.get("origin_no_priority")
+    ready = rep.get("origin_ready")
+    rows = rep.get("origin_new_rows")
+    if unknown is None or no_prio is None or ready is None or rows is None:
+        return ("РОД · приоритет · готовность на ref НЕ ИЗМЕРЕНЫ (отчёт схемы без этих "
+                "полей) — это не нули;")
+    spat = rep.get("origin_row_reader_spat")
+    tail = f" ⚠️ {spat};" if spat else ";"
+    return (f"а РОД · приоритет · готовность на ref (население `new` {rows}) тоже мимо: "
+            f"род НЕ ОБЪЯВЛЕН {unknown} против {rep.get('kind_unknown')} в дереве, "
+            f"без приоритета {no_prio} против {rep.get('no_priority')}, готовы к "
+            f"исполнению {ready} против {rep.get('ready')}{tail}")
 
 
 def tracker_line(rep: Dict) -> str:

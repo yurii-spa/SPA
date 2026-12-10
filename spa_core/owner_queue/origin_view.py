@@ -194,16 +194,21 @@ def read_texts(root: Path, blobs: dict[str, str]) -> dict[str, str]:
     return texts
 
 
-def read_cards(root: Path, blobs: dict[str, str]) -> list[OriginCard]:
-    """Разобрать карточки по их blob-sha. Разбор — `queue.load_card_text`, один на репо.
+def cards_from_texts(texts: dict[str, str]) -> list[OriginCard]:
+    """Разобрать УЖЕ ПРОЧИТАННЫЕ тексты. Разбор — `queue.load_card_text`, один на репо.
 
-    По sha, а не по `ref:path`: sha уже добыты `snapshot()`, и второй способ
-    адресовать тот же объект — второй способ ошибиться.
+    Вынесено из :func:`read_cards` не ради краткости, а потому что у одного пакета
+    blob-ов бывает ДВА вопроса: «каков статус карточки на ref» (здесь) и «что говорит
+    её frontmatter» (у читателя оси). Читатель, которому нужны оба, иначе звал бы
+    `read_cards` и `read_texts` по отдельности — то есть ДВА процесса `git` по ОДНИМ
+    байтам, и между этими двумя чтениями ref мог бы сдвинуться. Один пакет текстов,
+    два разбора над ним.
 
-    Неразобравшаяся карточка — Unmeasured с причиной, НЕ пропуск.
+    Неразобравшаяся карточка — Unmeasured с причиной, НЕ пропуск: молча выпавшая
+    карточка и есть тот самый потерянный вопрос владельцу.
     """
     cards: list[OriginCard] = []
-    for card_id, text in sorted(read_texts(root, blobs).items()):
+    for card_id, text in sorted(texts.items()):
         try:
             card = load_card_text(text, f"{card_id}.md")
         except ValueError as exc:
@@ -212,6 +217,17 @@ def read_cards(root: Path, blobs: dict[str, str]) -> list[OriginCard]:
                                 status=(card.status or "").strip(),
                                 title=card.title or card_id))
     return cards
+
+
+def read_cards(root: Path, blobs: dict[str, str]) -> list[OriginCard]:
+    """Разобрать карточки по их blob-sha. Разбор — `queue.load_card_text`, один на репо.
+
+    По sha, а не по `ref:path`: sha уже добыты `snapshot()`, и второй способ
+    адресовать тот же объект — второй способ ошибиться.
+
+    Неразобравшаяся карточка — Unmeasured с причиной, НЕ пропуск.
+    """
+    return cards_from_texts(read_texts(root, blobs))
 
 
 def _locate(tracker_dir: Path, ref: str) -> tuple[Path, str, str]:
