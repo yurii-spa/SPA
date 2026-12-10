@@ -1074,33 +1074,123 @@ def build_knowledge_graph_section() -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_backlog_movement_section() -> str:
+def build_backlog_movement_section(capability=None, clone_order=None) -> str:
     """Движется ли бэклог карточек — на одном источнике, и он назван (ADR-152).
 
     Вопрос владельца 27.08. Тогда ответа не вышло: утро мерили локальным деревом,
     вечер — origin, и числа были несравнимы. Считает `scripts/tracker_counts.py`
     (единственный счётчик карточек, обязанный называть источник); обе точки — один
     ref в два момента. Не посчиталось ⇒ «НЕ ИЗМЕРЕНО» с причиной.
+
+    **Движение бэклога есть вопрос об ИСТОРИИ, и до ADR-1236 способность графа
+    здесь не спрашивалась.** Соседняя секция ТОГО ЖЕ файла
+    (:func:`build_git_index_lag_section`) шов получила ещё ADR-1229 — то есть
+    починка оставила второй сайт того же класса в том же файле.
+
+    Цена ИЗМЕРЕНА дифференциально 10.12 (цикл #1403; ОДИН и тот же вопрос об
+    ОДНОЙ и той же вершине `ce74d4ac9`, РАЗНЫЕ клоны):
+
+    | клон | достижимо от `origin/main` | `before_ref` | что печатала секция |
+    |---|---|---|---|
+    | `~/Documents/SPA_Claude` (**УСЕЧЁН**) | **5** | нет | «НЕ ИЗМЕРЕНО — на ref нет коммита старше окна» |
+    | `~/Documents/SPA_mirror` (полный) | **28 637** | `9536004ab` | `backlog` **124 → 125** |
+
+    Ошибка шла не в «тихий ноль», а в **НАЗВАННУЮ ЛОЖНУЮ ПРИЧИНУ**, и это хуже
+    молчания: инв. #17 требует у «не измерено» причину, а причина отправляла
+    читателя думать, что на `origin/main` истории нет, — то есть прятала
+    усечение клона за свойством репозитория. Движение при этом БЫЛО и было
+    измеримо.
+
+    Три исхода различимы (инв. #17): движение ИЗМЕРЕНО на НАЗВАННОМ графе ·
+    граф полон и коммита старше окна действительно НЕТ (ИЗМЕРЕННЫЙ отказ, а не
+    слепота) · ни один объявленный клон не способен ответить ⇒ НЕ ИЗМЕРЕНО с
+    перечислением отвергнутых и ПРИЧИНОЙ у каждого.
+
+    Счёт карточек «сейчас» — вопрос о СОДЕРЖИМОМ вершины, а не об истории, и на
+    усечённом графе он верен (замер: оба клона дали одни и те же восемь чисел).
+    Поэтому при неспособном графе секция сохраняет строку «сейчас» и гасит
+    только строку движения: отказать целиком значило бы потерять измеренное.
+
+    **Способность — ВХОД, а не окружение**, и дверь ЕДИНСТВЕННАЯ (шов ADR-918
+    через :func:`_history_capability`). Умолчания — настоящие двери, боевой путь
+    не меняется ни одним зовом.
     """
     head = "## 📇 Бэклог карточек"
+    ask = _history_capability if capability is None else capability
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location(
             "_tracker_counts", os.path.join(PROJECT_ROOT, "scripts", "tracker_counts.py"))
         tc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tc)
-        m = tc.movement(24)
     except Exception as exc:  # noqa: BLE001 — секция не имеет права уронить брифинг
         return f"{head}\n- **НЕ ИЗМЕРЕНО** — {type(exc).__name__}: {str(exc)[:160]}\n"
+
+    order = list(clone_order) if clone_order is not None else [PROJECT_ROOT, MIRROR_ROOT]
+    rejected: list = []
+    chosen = None
+    m = None
+    for repo in order:
+        cap = ask(repo)
+        if cap.get("state") != "complete":
+            rejected.append(cap)
+            continue
+        try:
+            m = tc.movement(24, repo=repo)
+        except Exception as exc:  # noqa: BLE001
+            rejected.append({**cap, "state": "unmeasured",
+                             "reason": (f"граф НАЗВАН и полон, но счётчик карточек не "
+                                        f"ответил: {type(exc).__name__}: {str(exc)[:120]}")})
+            m = None
+            continue
+        chosen = cap
+        break
+
+    if m is None:
+        # Движение НЕ ИЗМЕРЕНО — но счёт «сейчас» это вопрос о СОДЕРЖИМОМ вершины,
+        # и его терять незачем. Берётся первый клон, который вообще ответил.
+        fallback = None
+        for repo in order:
+            try:
+                fallback = tc.movement(24, repo=repo)
+            except Exception:  # noqa: BLE001
+                continue
+            break
+        why = " · ".join(f"`{r.get('repo')}` — {r.get('reason') or r.get('state')}"
+                         for r in rejected) or "объявленный порядок клонов ПУСТ"
+        if fallback is None:
+            return (f"{head}\n- **НЕ ИЗМЕРЕНО** — ни один объявленный клон не ответил "
+                    f"о карточках: {why}\n")
+        now = fallback["now"]
+        queue = now.get("new", 0) + now.get("backlog", 0)
+        return "\n".join([
+            head,
+            f"- источник: `{fallback['source']}` · граф: `{fallback.get('graph_asked')}`",
+            f"- всего **{sum(now.values())}** · очередь (new+backlog) **{queue}** · "
+            f"в работе **{now.get('in-progress', 0)}** · done **{now.get('done', 0)}** · "
+            f"ждёт владельца **{now.get('needs-owner', 0)}**",
+            f"- за {fallback['hours']} ч: **НЕ ИЗМЕРЕНО** — ни один объявленный клон не "
+            f"способен ответить по графу: {why}",
+        ]) + "\n"
+
     now = m["now"]
     queue = now.get("new", 0) + now.get("backlog", 0)
-    lines = [head, f"- источник: `{m['source']}`",
+    tail = ("; отвергнуто: "
+            + " · ".join(f"`{r.get('repo')}` ({r.get('state')})" for r in rejected)
+            ) if rejected else ""
+    lines = [head,
+             f"- источник: `{m['source']}`",
+             f"- граф, которому задан вопрос: `{m.get('graph_asked')}` — ВЫБОР НАПЕЧАТАН, "
+             f"не угадан (достижимо от HEAD {chosen.get('reachable_from_head')} "
+             f"коммит(ов)){tail}",
              f"- всего **{sum(now.values())}** · очередь (new+backlog) **{queue}** · "
              f"в работе **{now.get('in-progress', 0)}** · done **{now.get('done', 0)}** · "
              f"ждёт владельца **{now.get('needs-owner', 0)}**"]
     before = m.get("before")
     if before is None:
-        lines.append(f"- за {m['hours']} ч: **НЕ ИЗМЕРЕНО** — на ref нет коммита старше окна")
+        lines.append(f"- за {m['hours']} ч: **ИЗМЕРЕННЫЙ отказ** — граф `{m.get('graph_asked')}` "
+                     f"ПОЛОН, и коммита старше окна на нём действительно нет "
+                     f"({m.get('before_cause')})")
     else:
         def _d(k: str) -> str:
             return f"{now.get(k, 0) - before.get(k, 0):+d}"

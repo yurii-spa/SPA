@@ -364,6 +364,7 @@
 | ADR-1233 | ADR-1233 — «Ни один предок не объясняет» — ответ о ГРАФЕ, а граф бывает усечён: 0 предков пути против 202 в полном клоне | Accepted | [ADR-1233](ADR-1233-base-provenance-asks-a-truncated-graph.md) |
 | ADR-1234 | ADR-1234 — «Коммитов сверх базы — 267» о дереве-ПРЕДКЕ: уборщик судил по усечённому графу (истина 0) | Accepted | [ADR-1234](ADR-1234-reaper-counted-commits-on-a-truncated-graph.md) |
 | ADR-1235 | ADR-1235 — Перепись класса считала СЛОВАРНЫЙ литерал вопросом к git: subject 27 → 26, ложный носитель — прибор гейта доставки | Accepted | [ADR-1235](ADR-1235-census-counted-a-vocabulary-literal-as-a-git-question.md) |
+| ADR-1236 | ADR-1236 — Движение бэклога в брифинге спрашивалось у УСЕЧЁННОГО клона: «нет коммита старше окна» при измеримом +1 (5 против 28 637) | Accepted | [ADR-1236](ADR-1236-briefing-backlog-movement-asked-a-truncated-clone.md) |
 
 ## Соглашения
 
