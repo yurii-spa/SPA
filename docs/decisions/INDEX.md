@@ -361,6 +361,7 @@
 | ADR-1230 | ADR-1230 — Монитор дрейфа докладывал расстояние до origin с УСЕЧЁННОГО графа: 443/13 против 4/3705 | Accepted | [ADR-1230](ADR-1230-drift-counts-asked-a-shallow-clone.md) |
 | ADR-1231 | ADR-1231 — Ось origin разбора входящих считала КАРТОЧКИ и не считала РОД: 3 против 392 | Accepted | [ADR-1231](ADR-1231-origin-axis-of-inbox-triage-covers-kind-not-only-counts.md) |
 | ADR-1232 | ADR-1232 — Страж перезаписи пушера спрашивал историю у УСЕЧЁННОГО клона и называл ЛОЖНУЮ причину: rc=1 против rc=0 в полном графе | Accepted | [ADR-1232](ADR-1232-the-overwrite-guard-asks-a-truncated-clone.md) |
+| ADR-1233 | ADR-1233 — «Ни один предок не объясняет» — ответ о ГРАФЕ, а граф бывает усечён: 0 предков пути против 202 в полном клоне | Accepted | [ADR-1233](ADR-1233-base-provenance-asks-a-truncated-graph.md) |
 
 ## Соглашения
 
