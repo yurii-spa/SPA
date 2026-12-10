@@ -1111,8 +1111,85 @@ def build_backlog_movement_section() -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_git_index_lag_section() -> str:
-    """Отставание git-индекса рабочего дерева от origin (ADR-152).
+#: Объявленный ПОРЯДОК клонов для вопроса об ИСТОРИИ (ADR-1229).
+#: Прод-клон первым — вопрос про ЕГО рабочее дерево; зеркало вторым — оно полное.
+#: Порядок ОБЪЯВЛЕН, а выбор ПЕЧАТАЕТСЯ: молча подставить второй клон хуже ошибки,
+#: читатель не узнал бы, о чьём графе ему ответили (§ поправка #1031 в
+#: `.claude/rules/deployment.md`).
+MIRROR_ROOT = os.path.join(os.path.expanduser("~"), "Documents", "SPA_mirror")
+
+
+def _history_capability(repo: str) -> dict:
+    """Способен ли клон `repo` отвечать на вопрос об ИСТОРИИ — спрашивается ПЕРВЫМ (ADR-1229).
+
+    Отставание рабочего дерева есть вопрос об ИСТОРИИ: `rev-list --count
+    <вершина>..origin/main` считает коммиты ПО ГРАФУ. **На усечённом графе он
+    отвечает кодом возврата 0 и молча не тем:** граница усечения считается
+    беспарентной, истории за ней нет вовсе, и число оказывается ограничено не
+    отставанием, а тем, сколько истории этот клон случайно держит.
+
+    Цена ИЗМЕРЕНА дифференциально 2026-12-10 (цикл #1394; ОДИН и тот же вопрос об
+    ОДНОЙ и той же паре вершин, РАЗНЫЕ клоны):
+
+    | клон | `rev-list --count HEAD..origin/main` | достижимо от `origin/main` |
+    |---|---|---|
+    | `~/Documents/SPA_Claude` (**УСЕЧЁН**, 30 границ) | **11** | **11** |
+    | `~/Documents/SPA_mirror` (полный) | **3703** | **28 621** |
+
+    Два числа первой строки РАВНЫ, и это не совпадение: усечённый клон не может
+    назвать отставание больше того, сколько истории в нём есть вовсе. То есть
+    напечатанное число отвечало на вопрос «сколько `origin/main` лежит в этом
+    клоне», а не «насколько дерево отстало».
+
+    **Ошибка шла в ОПАСНУЮ сторону, и это не рассуждение, а замер.** Живой
+    `SYSTEM_BRIEFING.md` 10.12 печатал «отстаёт от origin/main на **11**
+    коммит(ов) — это штатно»; журнал W36 (05.09, тот же код, ещё не усечённый
+    клон) печатал **1576**. Отставание за три месяца ВЫРОСЛО, а число УПАЛО в
+    143 раза — и упало до величины, которую сессия читает как «ерунда, можно
+    рассуждать по локальным `docs/`». Ровно против этого написан ADR-152, и
+    `CLAUDE.md` рядом говорит «отстаёт от origin на сотни коммитов».
+
+    Шесть проверок `test_briefing_git_index_lag.py` при этом были ЗЕЛЁНЫМИ: они
+    спрашивали, НАЗВАНО ли отставание, взято ли число у git и не выдан ли отказ
+    за ноль, — и ни одна не спрашивала, СПОСОБЕН ли граф ответить. Зелёный ответ
+    сторожа на СВОЙ вопрос никогда не есть ответ на нужный.
+
+    Дверь способности ЕДИНСТВЕННАЯ — шов ADR-918
+    (:func:`spa_core.monitoring.acceptance_tree_lineage.history_completeness`).
+    Своей копии здесь нет намеренно: разойдись она со швом — секция пускала бы
+    через себя ровно те клоны, из-за которых дверь понадобилась. Ввоз ленивый, и
+    **отсутствие шва — тоже НЕ ИЗМЕРЕНО с названной причиной**, а не молчаливый
+    возврат к доверию любому графу.
+
+    Три исхода различимы (инв. #17): клон ПОЛНЫЙ · клон УСЕЧЁН (или git не
+    ответил) · шов НЕ ВВЕЗЁН — и последние два несут причину.
+    """
+    try:
+        from pathlib import Path
+        from spa_core.monitoring.acceptance_tree_lineage import history_completeness
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО, не «клон годен»
+        return {"state": "unmeasured", "repo": str(repo),
+                "reason": (f"дверь способности клона не ввезена ({exc}): способен ли "
+                           f"{repo} ответить об истории, НЕ ИЗМЕРЕНО")}
+    try:
+        verdict = history_completeness(Path(repo))
+    except Exception as exc:  # noqa: BLE001
+        return {"state": "unmeasured", "repo": str(repo),
+                "reason": f"дверь способности не ответила о {repo}: {exc}"}
+    state = verdict.get("state")
+    if state == "complete":
+        return {"state": "complete", "repo": str(repo),
+                "reachable_from_head": verdict.get("reachable_from_head")}
+    return {"state": "shallow" if state == "shallow" else "unmeasured",
+            "repo": str(repo),
+            "reason": (f"{verdict.get('reason') or state}. На таком графе "
+                       f"`rev-list --count` отвечает кодом 0 и числом, ограниченным "
+                       f"не отставанием, а глубиной клона")}
+
+
+def build_git_index_lag_section(capability=_history_capability,
+                                clone_order=None) -> str:
+    """Отставание git-индекса рабочего дерева от origin (ADR-152, починено ADR-1229).
 
     Замерено 27.08: сессия честно доложила «последний ADR — 078», тогда как на origin
     их 129 — включая ADR-125 о старте трёх пакетов. Сессия не проглядела: у неё
@@ -1123,8 +1200,34 @@ def build_git_index_lag_section() -> str:
     scripts/, tests/, architecture/ — и, с ADR-214 (02.09), CLAUDE.md с
     .claude/rules/. Поэтому строка не тревога, а указатель: читать ADR/STATE/
     карточки надо из зеркала.
+
+    **Способность графа — ВХОД, а не окружение** (ADR-1229). Иначе вердикт этой
+    секции зависел бы от того, с какой глубиной клонирован хост: на `ubuntu-latest`
+    с `fetch-depth: 1` зелёный тест покраснел бы, ничего не измерив, — тот самый
+    класс, что § «GIT-ОКРУЖЕНИЕ в тестах» в `.claude/rules/deployment.md`.
+    Умолчания — настоящие двери, боевой путь не меняется ни одним зовом.
     """
+    def _git_rc(*args, cwd=PROJECT_ROOT):
+        """Код возврата И вывод — РАЗНЫЕ вопросы (урок ADR-1112 п. 4).
+
+        `cat-file -e` на успехе МОЛЧИТ, поэтому «пусто ⇒ объекта нет» было бы
+        подменой «не измерено» вердиктом.
+        """
+        try:
+            r = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
+                               text=True, timeout=20)
+            return r.returncode, r.stdout.strip()
+        except Exception as exc:  # noqa: BLE001
+            return None, str(exc)
+
     def _git(*args, cwd=PROJECT_ROOT):
+        """Своя дверь, а НЕ обёртка над `_git_rc` — и это замер, не вкусовщина.
+
+        Делегирование добавляло второй хоп, и `scripts/python_git_ref_provenance.py`
+        (ADR-362) терял на нём ссылку: чтение `origin/main` уходило из `subject` в
+        «НЕ ИЗМЕРЕНО». Поведение при этом было верным, а измеримость падала —
+        то есть долг ПРЯТАЛСЯ, а не гасился (инв. #17).
+        """
         try:
             r = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
                                text=True, timeout=20)
@@ -1133,23 +1236,71 @@ def build_git_index_lag_section() -> str:
             return None
 
     lines = ["## 🪞 Git index vs origin"]
-    behind = _git("rev-list", "--count", "HEAD..origin/main")
-    if behind is None:
-        # «Не смогли посмотреть» ≠ «отставания нет» (инвариант #17).
-        lines.append("- отставание: **НЕ ИЗМЕРЕНО** (git недоступен или нет origin/main)")
-        return "\n".join(lines) + "\n"
 
-    mirror = os.path.join(os.path.expanduser("~"), "Documents", "SPA_mirror")
-    m_head = (_git("rev-parse", "--short", "HEAD", cwd=mirror)
-              if os.path.isdir(os.path.join(mirror, ".git")) else None)
-    lines.append(f"- рабочее дерево отстаёт от origin/main на **{behind}** коммит(ов) — "
-                 f"это штатно (пуши идут в origin через API, минуя локальный индекс)")
-    if m_head:
-        lines.append(f"- зеркало `~/Documents/SPA_mirror` @ `{m_head}` — "
-                     f"**ADR / STATE / карточки читать оттуда**")
+    # Вершина рабочего дерева разрешается в НЕИЗМЕНЯЕМЫЙ sha ОДИН раз, в прод-клоне:
+    # дальше тот же вопрос задаётся другому графу, а `HEAD` в чужом клоне означал бы
+    # ДРУГУЮ вершину (урок ADR-1112 п. 4).
+    head_sha = _git("rev-parse", "HEAD")
+
+    order = list(clone_order) if clone_order is not None else [PROJECT_ROOT, MIRROR_ROOT]
+    rejected: list = []
+    chosen = None
+    if head_sha:
+        for repo in order:
+            cap = capability(repo)
+            if cap.get("state") != "complete":
+                rejected.append(cap)
+                continue
+            # Полный клон может просто не держать ЭТОЙ вершины (прод-дерево уехало
+            # локальным коммитом). Спрашивается КОДОМ ВОЗВРАТА, не выводом.
+            code, _ = _git_rc("cat-file", "-e", head_sha + "^{commit}", cwd=repo)
+            if code != 0:
+                rejected.append({**cap, "state": "unmeasured",
+                                 "reason": (f"клон {repo} ПОЛОН, но вершины рабочего "
+                                            f"дерева {head_sha[:12]} в нём НЕТ")})
+                continue
+            chosen = cap
+            break
+
+    if head_sha is None:
+        lines.append("- отставание: **НЕ ИЗМЕРЕНО** — git не назвал вершину рабочего "
+                     "дерева (`rev-parse HEAD`)")
+    elif chosen is None:
+        why = " · ".join(f"`{r.get('repo')}` — {r.get('reason') or r.get('state')}"
+                         for r in rejected) or "объявленный порядок клонов ПУСТ"
+        lines.append(f"- отставание: **НЕ ИЗМЕРЕНО** — ни один объявленный клон не "
+                     f"способен ответить по графу: {why}")
     else:
+        behind = _git("rev-list", "--count", head_sha + "..origin/main",
+                      cwd=chosen["repo"])
+        if behind is None:
+            lines.append(f"- отставание: **НЕ ИЗМЕРЕНО** — граф `{chosen['repo']}` "
+                         f"НАЗВАН и полон, но `rev-list` не ответил")
+        else:
+            lines.append(f"- рабочее дерево отстаёт от origin/main на **{behind}** "
+                         f"коммит(ов) — это штатно (пуши идут в origin через API, "
+                         f"минуя локальный индекс)")
+            tail = (f"; отвергнуто: "
+                    + " · ".join(f"`{r.get('repo')}` ({r.get('state')})" for r in rejected)
+                    ) if rejected else ""
+            lines.append(f"- граф, которому задан вопрос: `{chosen['repo']}` — ВЫБОР "
+                         f"НАПЕЧАТАН, не угадан (достижимо от HEAD "
+                         f"{chosen.get('reachable_from_head')} коммит(ов)){tail}")
+
+    mirror_git = os.path.join(MIRROR_ROOT, ".git")
+    if not os.path.isdir(mirror_git):
         lines.append("- зеркало `~/Documents/SPA_mirror` **отсутствует** — "
                      "локальные `docs/` могут быть устаревшими, сверяться не с чем")
+    else:
+        m_head = _git("rev-parse", "--short", "HEAD", cwd=MIRROR_ROOT)
+        if m_head:
+            lines.append(f"- зеркало `~/Documents/SPA_mirror` @ `{m_head}` — "
+                         f"**ADR / STATE / карточки читать оттуда**")
+        else:
+            # «Зеркало есть, вершину не прочли» ≠ «зеркала нет» (инв. #17).
+            lines.append("- зеркало `~/Documents/SPA_mirror` есть, его вершина "
+                         "**НЕ ИЗМЕРЕНА** (git не ответил) — "
+                         "**ADR / STATE / карточки читать оттуда**")
     return "\n".join(lines) + "\n"
 
 
