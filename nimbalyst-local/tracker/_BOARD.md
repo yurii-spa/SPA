@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-10T07:02:59Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-10T07:26:51Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (59f0fdc11) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (31c179cfc) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1792** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -56,7 +56,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1792 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1772 · НЕ ИЗМЕРЕНО 0.
 
-- **66.2% хроники** · 122376 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **67.1% хроники** · 125861 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
