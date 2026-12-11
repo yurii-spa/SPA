@@ -9,12 +9,6 @@ priority: critical
 status_trail:
   - "2026-08-26T22:31:36.748790+00:00 new -> in-progress · queue.set_status · cycle-96657"
 acceptance_probe: apy_name_carries_one_kind
-claimed_by: cycle-46095
-claimed_at: 2026-12-11T18:34:51Z
-claimed_run_id: orchestrator-46095-DD330BD34E604688B692AF7E8E23E7F3
-claimed_pid: 46095
-claimed_pid_start: Fri Dec 11 19:07:17 2026
-claim_takeover_reason: держатель cycle-70800/pid70800 мёртв (kill -0 — no such process); шаг 0b дал state=stale по фронтматтеру прод-копии (pid78685, тоже мёртв, worker_axis=gone). Работа мёртвых сессий НЕ потеряна: шаг 0a дал код 2 при 33 находках, и ВСЕ 33 — foreign_only=true, то есть в СВОЁМ дереве объявившей сессии путь совпадает с origin/main; расходятся 17 ДАВНИХ чужих деревьев (направление: своё несут 17, отстали 0)
 ---
 
 ## УКАЗАНИЕ ВЛАДЕЛЬЦА 2026-08-22 (cloud-сессия): ЗАПУСТИТЬ СЛЕДУЮЩИМ ЦИКЛОМ
