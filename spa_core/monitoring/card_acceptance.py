@@ -36103,6 +36103,264 @@ def _probe_reaper_path_history_asks_a_capable_clone(
         f"`clone --depth=1` против полного клона")
 
 
+
+def _probe_delivery_door_fork_collapses_by_mutation(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: вилка ADR-1245 схлопывается ЗАМЕРОМ, и замер отказывает, пока
+    не доказано, что пробы читают мутируемое дерево.
+
+    Предмет — вилка цикла #1413 (ADR-1245): пять дверей доставки не называет НИ
+    ОДНА зарегистрированная проба, одиннадцать проб поднимают `main()` пушера
+    целиком, и РАЗЛИЧАЮТ ли они эти двери — статически неразрешимо. Перепись
+    честно останавливается на «предмет НЕ МЕНЬШЕ 0 и НЕ БОЛЬШЕ 5»; схлопнуть
+    вилку может только мутация, и прибор переписи её НЕ ДЕЛАЕТ.
+
+    **Меряется ИСХОД прибора `scripts/delivery_door_mutation_probe.py`**, а не
+    наличие файла и не структура исходника: проба строит ГЕРМЕТИЧНЫЕ сцены
+    (своя заглушка переписи, своё окно, свои пробы) и читает РОД исхода, а не
+    подстроку в тексте (ADR-333). Живой прогон по пяти дверям занимает минуты и
+    о ПРОВОДКЕ не отвечает.
+
+    Прибор, говорящий «предмет» ВСЕМУ, пробы бы не удовлетворил — спрашивается
+    каждый род:
+
+    * дверь, чью поломку НИКТО не заметил ⇒ `ПРЕДМЕТ`, вилка сходится в точку;
+    * дверь, на поломке которой проба сменила вердикт ⇒ РАЗЛИЧЕНА, предмет
+      пуст — обратная половина, без неё «предмет» был бы тавтологией;
+    * проба, СЛЕПАЯ к мутируемому дереву (вердикт не сменился даже на
+      НЕРАЗБИРАЕМОМ CLI), голоса НЕ ПОЛУЧАЕТ: её молчание — ответ о ней, а не
+      о двери. Склей эти два исхода, и число предмета стало бы артефактом
+      сцены (инв. #17);
+    * ВСЕ пробы слепы ⇒ отказ `unmeasured`, а НЕ «предмет равен числу дверей»;
+    * дверь БЕЗ написанной мутации ⇒ остаётся в вилке СВЕРХУ: «мутации нет» и
+      «мутация ничего не изменила» — разные утверждения;
+    * вилка переписи ПУСТА ⇒ отказ: схлопывать нечего, и это не «чисто».
+
+    **База снимается ПЕРВОЙ, и это проверяется порядком зовов:** у пробы,
+    красной на чистых байтах, мутация не меняет ничего, и её молчание читалось
+    бы как «не различает» (урок «порядок сцен внутри пробы есть часть МЕРЫ»).
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: прибор не ввезён / сцена не обеспечена ⇒ `unmeasured`
+    с названной причиной, и никогда `satisfied`.
+    """
+    import ast as _ast
+    import importlib.util as _ilu
+    import tempfile as _tmp
+    import textwrap as _tw
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    probe_path = os.path.join(root, "scripts", "delivery_door_mutation_probe.py")
+    if not os.path.exists(probe_path):
+        return UNMEASURED, f"{probe_path} не найден — прибор НЕ ИЗМЕРЕН"
+
+    def _load(path, name):
+        spec = _ilu.spec_from_file_location(name, str(path))
+        if spec is None or spec.loader is None:
+            return None
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    try:
+        tool = _load(probe_path, "_probe_ddmp_c1414")
+    except BaseException as exc:
+        return UNMEASURED, f"прибор не загружается: {type(exc).__name__}: {exc}"
+    if tool is None or not hasattr(tool, "measure"):
+        return UNMEASURED, "у прибора нет двери `measure` — исход НЕ ИЗМЕРЕН"
+
+    # Заглушка CLI несёт ОБА якоря в ТЕХ ЖЕ формах, что настоящий: якорь
+    # мутации двери и якорь КАНАРЕЙКИ. Без второго прибор отказывает (и
+    # отказывает ВЕРНО), но отказ читался бы как «прибор сломан», а не «сцена
+    # не обеспечена» — поэтому оба якоря ниже ИЗМЕРЯЮТСЯ, а не предполагаются.
+    stub_cli = _tw.dedent('''
+        _BOARD_ROW_GATE = {"called": False}
+
+
+        def enforce_delivery_board_row(file_args, allow=False):
+            _BOARD_ROW_GATE["called"] = True
+            return ["вердикт"]
+
+
+        def resolve_delivery_path(file_arg, *, project_root=None, runner_tree=None,
+                                  cwd=None):
+            trees = [("ПРОД-дерево", "/prod"), ("своё дерево", "/mine")]
+            local = file_arg
+            prod_path = trees[0][1] + "/" + local
+            if len(trees) == 1:
+                return prod_path
+            return trees[1][1] + "/" + local
+    ''')
+    stub_census = _tw.dedent('''
+        DEFAULT_DOOR_PREFIXES = ("enforce_delivery_",)
+        DEFAULT_CLIS = ("push_to_github.py",)
+        DEFAULT_REGISTRY = "spa_core/monitoring/card_acceptance.py"
+        CLI_WIDE = "cli_wide"
+        FORK = __FORK__
+        RUNNERS = __RUNNERS__
+
+        def census(repo_root, cli_names, registry_rel, prefixes, hops):
+            return {"cli_wide": list(FORK),
+                    "per_door": [{"door": d, "state": CLI_WIDE,
+                                  "cli_runners": list(RUNNERS)} for d in FORK]}
+    ''')
+    stub_window = _tw.dedent('''
+        def open_window(repo_root, spec, targets, originals, *, label=None,
+                        tool=None):
+            return {"state": "open"}
+
+        def close_window(repo_root):
+            return True
+    ''')
+    door = "enforce_delivery_board_row"
+
+    def _scene(tmp, tag, fork, runners, verdicts):
+        tool_root = _Path(tmp) / f"tool{tag}"
+        victim = _Path(tmp) / f"victim{tag}"
+        (tool_root / "scripts").mkdir(parents=True)
+        victim.mkdir(parents=True)
+        (victim / "push_to_github.py").write_text(stub_cli)
+        (tool_root / "scripts" / "delivery_door_probe_census.py").write_text(
+            stub_census.replace("__FORK__", repr(list(fork)))
+                       .replace("__RUNNERS__", repr(list(runners))))
+        (tool_root / "scripts" / "delta_mutation_run.py").write_text(stub_window)
+        calls = []
+
+        def _phase():
+            text = (victim / "push_to_github.py").read_text()
+            try:
+                _ast.parse(text)
+            except SyntaxError:
+                return "canary"
+            for name, (_old, new) in tool.MUTATIONS.items():
+                if new in text:
+                    return name
+            return "base"
+
+        def _run(name, tree, timeout):
+            phase = _phase()
+            calls.append((name, phase))
+            state = verdicts.get((name, phase))
+            if state is None:
+                state = verdicts.get((name, "*"), SATISFIED)
+                if phase == "canary":
+                    state = "RAISED:SyntaxError"
+            return {"probe": name, "state": state, "why": phase}
+
+        tool.run_probe = _run
+        return tool_root, victim, calls
+
+    # Предпосылки сцены ИЗМЕРЯЮТСЯ, а не предполагаются: якорь мутации двери и
+    # якорь канарейки обязаны стоять в заглушке ровно по одному разу. Не
+    # сошлось ⇒ `unmeasured` с названной предпосылкой, и никогда `satisfied`.
+    if stub_cli.count(tool.MUTATIONS.get(door, ("\x00", ""))[0]) != 1:
+        return UNMEASURED, (f"якорь мутации двери {door} в сцене не уникален — "
+                            f"предпосылка НЕ ОБЕСПЕЧЕНА")
+    if stub_cli.count(tool.CANARY[0]) != 1:
+        return UNMEASURED, ("якорь КАНАРЕЙКИ в сцене не уникален — "
+                            "прозрачность дерева измерить нечем, предпосылка "
+                            "НЕ ОБЕСПЕЧЕНА")
+    if tool.MUTATIONS[door][1] in stub_cli:
+        return UNMEASURED, ("заглушка сцены УЖЕ несёт мутированную форму — "
+                            "чистое дерево читалось бы как мутант, и база "
+                            "снималась бы «после»")
+
+    with _tmp.TemporaryDirectory() as tmp:
+        # (1) никто не заметил поломку ⇒ ПРЕДМЕТ, вилка сходится в точку
+        tr, vic, calls = _scene(tmp, "a", [door], ["p1", "p2"], {})
+        try:
+            subject_run = tool.measure(vic, tr, say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена ПРЕДМЕТА не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if subject_run.get("subject") != [door]:
+            return NOT_SATISFIED, (f"дверь сломана в fail-OPEN и не названа "
+                                   f"предметом: {subject_run.get('subject')}")
+        if (subject_run.get("subject_low"), subject_run.get("subject_high")) != (1, 1):
+            return NOT_SATISFIED, (f"вилка не сошлась в точку: "
+                                   f"{subject_run.get('subject_low')}…"
+                                   f"{subject_run.get('subject_high')}")
+        if [ph for _n, ph in calls][0] != "base":
+            return NOT_SATISFIED, ("база снята НЕ ПЕРВОЙ — у пробы, красной на "
+                                   "чистых байтах, мутация не меняет ничего")
+
+        # (2) обратная половина: вердикт сменился ⇒ дверь РАЗЛИЧЕНА
+        tr, vic, _ = _scene(tmp, "b", [door], ["p1", "p2"],
+                            {("p2", door): NOT_SATISFIED})
+        try:
+            seen = tool.measure(vic, tr, say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"обратная сцена не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if seen.get("subject") or seen.get("distinguished", {}).get(door) != ["p2"]:
+            return NOT_SATISFIED, ("различитель не назван: предмет "
+                                   f"{seen.get('subject')}, различили "
+                                   f"{seen.get('distinguished')}")
+
+        # (3) слепая проба голоса не получает
+        tr, vic, _ = _scene(tmp, "c", [door], ["p_blind", "p_sees"],
+                            {("p_blind", "*"): SATISFIED,
+                             ("p_blind", "canary"): SATISFIED,
+                             ("p_blind", door): NOT_SATISFIED})
+        try:
+            blind = tool.measure(vic, tr, say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена слепой пробы не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if blind.get("blind_to_named_tree") != ["p_blind"] or blind.get("subject") != [door]:
+            return NOT_SATISFIED, ("голос СЛЕПОЙ пробы зачтён за различение: "
+                                   f"слепы {blind.get('blind_to_named_tree')}, "
+                                   f"предмет {blind.get('subject')}")
+
+        # (4) все слепы ⇒ ОТКАЗ, а не «предмет равен числу дверей»
+        tr, vic, _ = _scene(tmp, "d", [door], ["p1"], {("p1", "canary"): SATISFIED})
+        try:
+            tool.measure(vic, tr, say=lambda *a, **k: None)
+        except tool.NotMeasured:
+            pass
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «все слепы» дала чужой исход: "
+                                f"{type(exc).__name__}: {exc}")
+        else:
+            return NOT_SATISFIED, ("все пробы слепы, а прибор выдал вердикт — "
+                                   "«не измерено» слилось с «предмет»")
+
+        # (5) дверь без мутации остаётся в вилке СВЕРХУ
+        tr, vic, _ = _scene(tmp, "e", [door, "дверь_без_мутации"], ["p1"], {})
+        try:
+            no_spec = tool.measure(vic, tr, say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «мутации нет» не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if no_spec.get("no_spec") != ["дверь_без_мутации"] or \
+                no_spec.get("subject_high") != 2:
+            return NOT_SATISFIED, ("дверь без написанной мутации схлопнута в "
+                                   f"предмет: {no_spec.get('no_spec')}, вилка "
+                                   f"до {no_spec.get('subject_high')}")
+
+        # (6) вилка переписи пуста ⇒ ОТКАЗ, а не «чисто»
+        tr, vic, _ = _scene(tmp, "f", [], ["p1"], {})
+        try:
+            tool.measure(vic, tr, say=lambda *a, **k: None)
+        except tool.NotMeasured:
+            pass
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «вилка пуста» дала чужой исход: "
+                                f"{type(exc).__name__}: {exc}")
+        else:
+            return NOT_SATISFIED, ("пустая вилка выдана за измеренный ноль — "
+                                   "схлопывать было нечего")
+
+    return SATISFIED, (
+        "вилка ADR-1245 схлопывается ЗАМЕРОМ: дверь, чью поломку в fail-OPEN не "
+        "заметила ни одна ВИДЯЩАЯ проба, названа предметом и вилка сходится в "
+        "точку; дверь, на которой проба сменила вердикт, названа различённой; "
+        "голос пробы, СЛЕПОЙ к мутируемому дереву (канарейка — неразбираемый "
+        "CLI), не зачтён, а слепота ВСЕХ даёт ОТКАЗ, а не число предмета; "
+        "дверь без написанной мутации остаётся в вилке сверху, пустая вилка "
+        "даёт отказ; база снимается ПЕРВОЙ (проверено порядком зовов)")
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "reaper_path_history_asks_a_capable_clone":
         _probe_reaper_path_history_asks_a_capable_clone,
@@ -36397,6 +36655,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_an_evidence_placeholder,
     "delivery_door_refuses_a_dangling_order_successor":
         _probe_delivery_door_refuses_a_dangling_order_successor,
+    "delivery_door_fork_collapses_by_mutation":
+        _probe_delivery_door_fork_collapses_by_mutation,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":

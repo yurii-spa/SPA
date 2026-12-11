@@ -374,6 +374,7 @@
 | ADR-1243 | ADR-1243 — Семнадцатая дверь доставки: существует ли ЗАКАЗ, на который ссылается заглушка снятого (замер: 6 висячих ссылок из 94 заглушек) | Accepted | [ADR-1243](ADR-1243-the-seventeenth-delivery-door-asks-whether-the-named-successor-order-exists.md) |
 | ADR-1244 | ADR-1244 — Приёмочная проба СЕМНАДЦАТОЙ двери доставки: дверь меряется ИСХОДОМ каждый цикл, а не прогоном, которого нет (контроль — 20 проверок, звено рвётся мутацией настоящего пушера) | Accepted | [ADR-1244](ADR-1244-acceptance-probe-for-the-seventeenth-delivery-door.md) |
 | ADR-1245 | ADR-1245 — Какая дверь доставки не имеет пробы в `PROBES`: класс ИЗМЕРЕН прибором (13 дверей от `main()`, названо 8, вилка предмета 0…5), и число «глазами» было неверно в ОБЕ стороны | Accepted | [ADR-1245](ADR-1245-which-delivery-door-has-no-acceptance-probe.md) |
+| ADR-1246 | ADR-1246 — Вилка «пять дверей доставки меряет только путь CLI» СХЛОПНУТА мутацией: предмет 4, различён 1 (`resolve_delivery_path`), канарейка прозрачности дерева — 11 из 11 | Accepted | [ADR-1246](ADR-1246-the-fork-of-five-delivery-doors-is-collapsed-by-mutation.md) |
 
 ## Соглашения
 

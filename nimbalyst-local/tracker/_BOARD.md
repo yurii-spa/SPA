@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-11T19:45:54Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-11T21:44:58Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (2f458cbba) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (a1a3c1e65) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1797** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1797 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1777 · НЕ ИЗМЕРЕНО 0.
 
-- **70.8% хроники** · 139722 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **70.1% хроники** · 136298 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -507,6 +507,7 @@
 - Цена класса «две сессии на одном предмете»: G38 п. 3 лежит остатком пятьдесят заказов  ·  `inbox-tsena-klassa-dve-sessii-na-odnom-predmet.md` · 2026-09-28
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
+- Вилка 0…5: пять дверей доставки меряет только ПУТЬ CLI, различает ли их хоть одна проба — НЕ ИЗМЕРЕНО  ·  `inbox-vilka-0-5-pyat-dverei-dostavki-meryaet-t.md` · 2026-12-11
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -1537,7 +1538,6 @@
 - Ветка «голое имя стенда» в переписи писателей не закреплена ни одной сценой (мутант M5 выжил)  ·  `inbox-vetka-goloe-imya-stenda-v-perepisi-pisat.md` · 2026-11-23
 - Ветка сверки по mtime срабатывает на свежем worktree всегда — у неё СВОЙ дефект, тактом не лечится (остаток ADR-264)  ·  `inbox-vetka-sverki-po-mtime-srabatyvaet-na-sve.md` · 2026-09-08
 - Вето храповика замороженных дат держится ТЕКСТОМ, а не формой: 311 комментариев против 71 докстроки, случайная форма пуста ТОЛЬКО сегодня  ·  `inbox-veto-hrapovika-zamorozhennyh-dat-derzhit.md` · 2026-11-02
-- Вилка 0…5: пять дверей доставки меряет только ПУТЬ CLI, различает ли их хоть одна проба — НЕ ИЗМЕРЕНО  ·  `inbox-vilka-0-5-pyat-dverei-dostavki-meryaet-t.md` · 2026-12-11
 - Внести артефакт в манифест «без срока» нельзя: B5 требует положительный slo_hours — предпосылка замера #426 верна только для B2  ·  `inbox-vnesti-artefakt-v-manifest-bez-sroka-nel.md` · 2026-08-30
 - Восемь карточек: машинный критерий приёмки выполнен, а статус держит их открытыми  ·  `inbox-vosem-kartochek-mashinnyi-kriterii-priem.md` · 2026-10-21
 - Восемь сроков годности без объявленной единицы — часы это или секунды, по документу не определить  ·  `inbox-vosem-srokov-godnosti-bez-obyavlennoi-ed.md` · 2026-10-26
