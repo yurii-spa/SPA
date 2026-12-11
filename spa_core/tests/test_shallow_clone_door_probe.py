@@ -116,19 +116,32 @@ class TestEveryBrokenLinkRedensWithItsLinkNamed:
         assert "guarded" in why or "лечение" in why, why
 
     def test_collapsing_the_weak_axis_into_findings_redens(self, probes, tree):
-        """Звено: слабая ось — верхняя граница, а не находка."""
+        """Звено: слабая ось — верхняя граница, а не находка.
+
+        ЯКОРЬ ОБНОВЛЁН циклом #1410 (ADR-1242) и только он: ветвь вердикта перестала
+        быть вложенной в `if not asks:` и потеряла четыре пробела отступа. Звено, тело
+        подмены и ожидание сцены — те же байт в байт; зубы проверяются тем, что сцена
+        по-прежнему требует NOT_SATISFIED. Правка теста НАЗВАНА (инв. #16) и записана
+        в журнал недели.
+        """
         _patch(tree, "scripts/shallow_clone_door_census.py",
-               '                state = "weak" if info["weak"] else "no_question"',
-               '                state = "subject" if info["weak"] else "no_question"')
+               '            state = "weak" if info["weak"] else "no_question"',
+               '            state = "subject" if info["weak"] else "no_question"')
         state, why = probes.PROBES[PROBE](None, repo_root=str(tree))
         assert state == probes.NOT_SATISFIED, why
         assert "слабую ось" in why or "вилка" in why, why
 
     def test_an_unparsed_file_folded_into_clean_redens(self, probes, tree):
-        """Звено: НЕ РАЗОБРАНО поднимает верхнюю границу (инв. #17)."""
+        """Звено: НЕ РАЗОБРАНО поднимает верхнюю границу (инв. #17).
+
+        ЯКОРЬ ОБНОВЛЁН циклом #1410 (ADR-1242): выражение верхней границы стало
+        многострочным — в состав вошёл род `delegated`. Подмена целит в ТО ЖЕ слагаемое
+        (`unparsed`) и обнуляет ровно его; звено и ожидание сцены не тронуты. Правка
+        теста НАЗВАНА (инв. #16) и записана в журнал недели.
+        """
         _patch(tree, "scripts/shallow_clone_door_census.py",
-               'high = low + len(by_state.get("weak", ())) + len(by_state.get("unparsed", ()))',
-               'high = low + len(by_state.get("weak", ()))')
+               '+ len(by_state.get("unparsed", ()))\n',
+               '+ 0 * len(by_state.get("unparsed", ()))\n')
         state, why = probes.PROBES[PROBE](None, repo_root=str(tree))
         assert state == probes.NOT_SATISFIED, why
         assert "не измерено" in why.lower() or "чисто" in why, why

@@ -25,13 +25,45 @@
 * Хоп через ввоз виден **ОДИН**: файл, ввозящий дверь, которая сама спрашивает историю,
   числится носителем — ровно тот член, что терялся у грубой оси. Второй хоп НЕ ИЗМЕРЕН
   и нулём не считается (та же граница, что у сторожа претензии `injected-clock`).
+* **Хоп судится ПОФУНКЦИОНАЛЬНО, и спрос способности САМОЙ дверью снимает ввозящего с
+  НИЖНЕЙ границы (ADR-1242).** Прежняя редакция делала `subject` всякого, кто дверь
+  только ВВОЗИТ и сам способность не спрашивает, — и тем приглашала ВТОРОЙ гейт на одно
+  утверждение, то есть избыточность, которую ADR-1237 измерил и СНЯЛ. Замер #1410 на
+  чистой вершине: из 26 `subject` восемь были носителями ТОЛЬКО из-за хопа, и у семи
+  дверь способность спрашивает.
 * Исходы различимы (инв. #17): `subject` (спрашивает, способность НЕ спрошена) ·
   `guarded` (спрашивает И спрашивает способность — носитель НАЗВАН, но закрыт) ·
-  `weak` (зовёт граф-способную подкоманду без признака достижимости — кандидат ВЕРХНЕЙ
-  границы, а не находка) · `no_question` · **`unparsed`** с причиной.
-* Ответ — **ВИЛКА**: снизу `subject`, сверху `subject + weak + unparsed`. Скаляром
-  население этого класса не является, и первая же попытка назвать его числом ошиблась
-  вдесятеро.
+  **`delegated`** (своего вопроса нет, а ввезённая дверь спрашивает способность САМА —
+  на пути ИМЕННО этого имени, доказано разбором её исходника) · `weak` (зовёт
+  граф-способную подкоманду без признака достижимости — кандидат ВЕРХНЕЙ границы, а не
+  находка) · `no_question` · **`unparsed`** с причиной.
+* Ответ — **ВИЛКА**: снизу `subject`, сверху `subject + weak + unparsed + delegated`.
+  Скаляром население этого класса не является, и первая же попытка назвать его числом
+  ошиблась вдесятеро. Поправка ADR-1242 двигает ТОЛЬКО нижнюю границу (замер #1410:
+  **26…136 → 22…136**): чистым не объявлен ни один файл, верхняя граница не сдвинулась
+  ни на одного.
+* **Мерка способности двери ОБЯЗАНА быть пофункциональной, и мерка «признак есть в
+  МОДУЛЕ двери» НЕ ГОДИТСЯ — это замер, а не осторожность.** Признак, стоящий в ДРУГОЙ
+  функции модуля, способности на пути ввезённого имени не доказывает, и у класса есть
+  ровно такой живой член: `check_undelivered_work.origin_blob_history` спрашивает её
+  ТОЛЬКО когда зовущий передал измеренный `source=`, а при `source=None` ведёт себя
+  «ПРЕЖНИМ поведением байт в байт». Сними шов у второго носителя ADR-1225
+  (`scripts/check_memory_in_git.py`) — и модульная мерка объявила бы ОБЪЯВЛЕННОГО ЧЛЕНА
+  не-носителем, то есть СПРЯТАЛА бы доказанный долг. Нашёл это не разбор, а
+  положительный контроль пробы приёмки
+  (`test_removing_the_seam_from_the_second_carrier_redens`), и до него поправка девять
+  минут выглядела верной.
+* Поэтому слабый признак НЕ СНИМАЕТ ничего и только **НАЗЫВАЕТ** слабое место находки
+  (`hops_weak_door`, печатается прямо при носителе). У трёх носителей дерева
+  способность действительно приезжает ЗНАЧЕНИЕМ (`capability=_history_capability`) или
+  готовым фактом (`a["shallow"]`), и там находка ЗАВЫШЕНА; статика одного хопа эти два
+  случая не различает, а из двух ошибок выбирается та, что не прячет долг (инв. #2).
+  Население «находка завышена» НЕ ИЗМЕРЕНО и нулём не считается — названы 3 кандидата.
+* **Собственный шов файла СТАРШЕ рассуждения о его хопе.** Первая редакция поправки
+  ставила новые роды впереди и увела в ВЕРХНЮЮ границу три файла, которые способность
+  спрашивают сами (ввоз `pick_lineage_repo` и есть её спрос): вилка выросла 136 → 139.
+  Поправка, раздувающая верхнюю границу, — такая же ложь о классе, как завышенная
+  нижняя.
 
 **Контроль ПОВЕРХНОСТИ, а не только вердикта.** Известные члены класса объявлены
 поимённо (`KNOWN_MEMBERS`): потерян хоть один ⇒ перепись **ОТКАЗЫВАЕТ** кодом 2.
@@ -45,6 +77,14 @@
 её ответ — о НАЛИЧИИ вопроса без спроса способности, а не о смене вердикта. Она не
 судит ОСМЫСЛЕННОСТЬ шва: файл, спросивший способность и выбросивший ответ, числится
 `guarded`.
+
+**Чего НЕ отвечает поправка ADR-1242.** Род `delegated` утверждает, что способность
+спрашивает ввезённая функция, а НЕ что она спрашивает её ВЕРНО: дверь, спросившая
+способность и выбросившая ответ, по-прежнему числится закрытой (та же граница, что у
+`guarded`). Хоп виден ОДИН: дверь, ввезённая ЧЕРЕЗ посредника, этой мерой не
+прослеживается. Код возврата по-прежнему говорит о НИЖНЕЙ границе: `subject` пуст при
+непустом `delegated`/`weak` даст **0**, и читать это как «класс закрыт» нельзя —
+верхняя граница печатается строкой рядом.
 
 Коды возврата: **0** — `subject` пуст · **1** — население НАЗВАНО (есть `subject`) ·
 **2** — НЕ ИЗМЕРЕНО (потерян известный член · ни одного `*.py` ни под одним корнем ·
@@ -281,6 +321,61 @@ def _asking_functions(tree: ast.AST) -> set[str]:
     return asking
 
 
+def _capability_functions(tree: ast.AST) -> set[str]:
+    """Функции модуля, чьё СОБСТВЕННОЕ тело спрашивает СПОСОБНОСТЬ клона.
+
+    Зеркало :func:`_asking_functions`, и написано оно по той же причине: «модуль, где
+    признак способности встречается» и «функция, которая его спрашивает» — РАЗНЫЕ
+    утверждения, а первая редакция ответа о хопе (ADR-1242, замер цикла #1410) мерила
+    МОДУЛЬ. Цена подмены ИЗМЕРЕНА и она в ОПАСНУЮ сторону: модульная мерка объявляла
+    дверь спрашивающей у **7** ввозящих, пофункциональная — у **4**; три разницы —
+    `deployment_drift_monitor.run_deployment_drift_monitor`, его же
+    `check_deployment_drift` и `shell_git_cd_repo_identity.histories_intersect`, и ни
+    у одной способность на пути ввезённого имени НЕ ДОКАЗАНА. Грубая мерка объявила бы
+    их чистыми, то есть СПРЯТАЛА бы долг — ровно то, против чего перепись написана, и
+    у класса есть живой член ровно такой формы (`origin_blob_history` спрашивает
+    способность только при переданном `source=`).
+
+    Делегирование внутри модуля прослеживается до неподвижной точки по ЗОВАМ. Признак,
+    переданный ЗНАЧЕНИЕМ (`capability=_history_capability`) либо приехавший готовым
+    фактом (`histories_intersect(a, b)` читает уже измеренный `a["shallow"]`), этой
+    мерой НЕ прослеживается — и такой хоп обязан стать ТРЕТЬИМ исходом, а не «нет».
+    """
+    bodies: dict[str, ast.AST] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            bodies[node.name] = node
+
+    asking: set[str] = set()
+    calls: dict[str, set[str]] = {}
+    for name, node in bodies.items():
+        local: set[str] = set()
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Name) and sub.id in CAPABILITY_MARKERS:
+                asking.add(name)
+            elif isinstance(sub, ast.Attribute) and sub.attr in CAPABILITY_MARKERS:
+                asking.add(name)
+            if not isinstance(sub, ast.Call):
+                continue
+            if "--is-shallow-repository" in _literals(sub):
+                asking.add(name)
+            target = sub.func
+            if isinstance(target, ast.Name):
+                local.add(target.id)
+            elif isinstance(target, ast.Attribute):
+                local.add(target.attr)
+        calls[name] = local
+
+    changed = True
+    while changed:
+        changed = False
+        for name, local in calls.items():
+            if name not in asking and local & asking:
+                asking.add(name)
+                changed = True
+    return asking
+
+
 def inspect_file(path: Path, rel: str) -> dict:
     """Что этот файл спрашивает и спрашивает ли способность клона.
 
@@ -337,6 +432,7 @@ def inspect_file(path: Path, rel: str) -> dict:
     return {"path": rel, "state": None, "strict": strict, "weak": weak,
             "vocabulary": vocabulary,
             "capability": capability, "doors": sorted(_asking_functions(tree)),
+            "capability_doors": sorted(_capability_functions(tree)),
             "imports": _imported_names(tree), "source_to": sorted(source_to)}
 
 
@@ -442,6 +538,20 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
         for key in (mod_dotted, mod_dotted.split(".")[-1]):
             doors.setdefault(key, set()).update(info["doors"])
 
+    # ПОФУНКЦИОНАЛЬНЫЙ ответ двери о СПОСОБНОСТИ и ОТДЕЛЬНО — спрашивает ли её модуль
+    # ХОТЬ ГДЕ-ТО (ADR-1242). Два вопроса, а не один, и ВЕС у них РАЗНЫЙ: первый
+    # снимает ввозящего с НИЖНЕЙ границы, второй не снимает НИЧЕГО и только НАЗЫВАЕТ,
+    # где у находки слабое место. Почему именно так — см. `cap_modules` ниже.
+    cap_doors: dict[str, set[str]] = {}
+    cap_modules: dict[str, bool] = {}
+    for rel, info in raw.items():
+        if info["state"] == "unparsed":
+            continue
+        mod_dotted = rel[:-3].replace("/", ".")
+        for key in (mod_dotted, mod_dotted.split(".")[-1]):
+            cap_doors.setdefault(key, set()).update(info.get("capability_doors") or ())
+            cap_modules[key] = cap_modules.get(key, False) or bool(info["capability"])
+
     entries: list[dict] = []
     for rel, info in sorted(raw.items()):
         if info["state"] == "unparsed":
@@ -449,6 +559,8 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
             continue
         hops: list[str] = []
         closed: list[str] = []
+        delegated: list[str] = []
+        weak_door_hops: list[str] = []
         for local, module in info["imports"].items():
             names = doors.get(module)
             if not (names and local in names and rel[:-3].replace("/", ".") != module):
@@ -456,21 +568,62 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
             # Хоп НЕЙТРАЛИЗОВАН, если ИМЕННО эта дверь получила измеренный `source=`.
             # Судить по наличию такого аргумента где-либо в файле значило бы закрывать
             # один хоп чужим швом.
-            (closed if local in info["source_to"] else hops).append(f"{module}.{local}")
+            if local in info["source_to"]:
+                closed.append(f"{module}.{local}")
+                continue
+            # Спрашивать способность на ЭТОЙ стороне, когда её спрашивает сама
+            # ввезённая функция, значит ставить ВТОРОЙ гейт на одно утверждение —
+            # ровно избыточность, которую ADR-1237 измерил и СНЯЛ. Поэтому такой
+            # ввозящий носителем НИЖНЕЙ границы не является.
+            if local in cap_doors.get(module, ()):
+                delegated.append(f"{module}.{local}")
+                continue
+            hops.append(f"{module}.{local}")
+            if cap_modules.get(module):
+                # ПРИЗНАК В МОДУЛЕ ДВЕРИ ЕСТЬ, а на пути ввезённого имени НЕ ДОКАЗАН.
+                # Хоп при этом остаётся ОТКРЫТЫМ, и это НЕ осторожность ради
+                # осторожности, а замер: `check_undelivered_work.origin_blob_history`
+                # спрашивает способность ТОЛЬКО когда зовущий передал ей измеренный
+                # `source=`, а при `source=None` ведёт себя «ПРЕЖНИМ поведением байт в
+                # байт» — то есть зовущий слеп. Сними у второго носителя ADR-1225
+                # (`scripts/check_memory_in_git.py`) его шов, и модульный признак
+                # объявил бы его не-носителем: перепись СПРЯТАЛА бы ДОКАЗАННЫЙ долг у
+                # собственного объявленного члена. Нашла это не рассуждение, а
+                # положительный контроль пробы приёмки
+                # (`test_removing_the_seam_from_the_second_carrier_redens`).
+                #
+                # Поэтому слабый признак НЕ СНИМАЕТ ничего и только НАЗЫВАЕТ, где у
+                # находки слабое место: у трёх носителей дерева способность
+                # действительно приезжает ЗНАЧЕНИЕМ (`capability=_history_capability`)
+                # или готовым фактом (`a["shallow"]`), и там находка завышена. Статика
+                # одного хопа различить эти два случая не может, а из двух ошибок
+                # выбирается та, что не прячет долг (инв. #2).
+                weak_door_hops.append(f"{module}.{local}")
         asks = bool(info["strict"]) or bool(hops)
-        if not asks:
-            if info["capability"] or closed:
-                state = "guarded" if closed else "no_question"
-            else:
-                state = "weak" if info["weak"] else "no_question"
-        elif info["capability"]:
+        # ПОРЯДОК ветвей — замер, а не вкус (цикл #1410, вторая редакция поправки).
+        # Первая ставила новые роды ПЕРЕД собственным швом файла, и ТРИ файла, которые
+        # сами спрашивают способность (`artifact_edition`, `duplicate_subject_census`,
+        # `test_push_base_provenance` — все ввозят `pick_lineage_repo`, а это и есть
+        # признак способности), уехали из `guarded` в ВЕРХНЮЮ границу: вилка выросла
+        # 136 → 139. Поправка, раздувающая ВЕРХНЮЮ границу, — такая же ложь о классе,
+        # как и завышенная нижняя. Собственный шов файла старше любого рассуждения о
+        # его хопе.
+        if asks:
+            state = "guarded" if info["capability"] else "subject"
+        elif closed:
             state = "guarded"
+        elif delegated:
+            state = "guarded" if info["capability"] else "delegated"
+        elif info["capability"]:
+            state = "no_question"
         else:
-            state = "subject"
+            state = "weak" if info["weak"] else "no_question"
         entries.append({"path": rel, "state": state, "strict": info["strict"],
                         "weak": info["weak"], "vocabulary": info["vocabulary"],
                         "hops": sorted(hops),
                         "hops_closed": sorted(closed),
+                        "hops_delegated": sorted(delegated),
+                        "hops_weak_door": sorted(weak_door_hops),
                         "capability": info["capability"]})
 
     by_state: dict[str, list[dict]] = {}
@@ -501,9 +654,13 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
     off_surface = [m for m in known if m not in absent
                    and not any(_within((repo_root / m).resolve(), d)
                                for d in surface_dirs)]
+    # Род `delegated` (ADR-1242) — тоже «вопрос УВИДЕН»: контроль
+    # утверждает, что перепись члена НЕ ПОТЕРЯЛА, а не то, каким родом он вышел.
+    # Оставь его за перечнем — и починка члена, уехавшая в делегирование, читалась бы
+    # как потеря мерки, то есть отказ пришёл бы на ВЕРНОЕ состояние.
     lost = [m for m in known
             if m not in absent and m not in off_surface
-            and seen.get(m) not in ("subject", "guarded")]
+            and seen.get(m) not in ("subject", "guarded", "delegated")]
     if lost:
         raise Unmeasured(
             "перепись потеряла известного члена класса — ответ о классе НЕ ВЫДАЁТСЯ: "
@@ -511,7 +668,12 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
                          f"ожидался носитель вопроса)" for m in lost))
 
     low = len(by_state.get("subject", ()))
-    high = low + len(by_state.get("weak", ())) + len(by_state.get("unparsed", ()))
+    # ВЕРХНЯЯ граница от поправки ADR-1242 НЕ СДВИГАЕТСЯ ни на одного: род
+    # `delegated` уходит из НИЖНЕЙ границы в ВЕРХНЮЮ, а не в тишину. Это и
+    # есть проверяемое свойство поправки — чистым не объявлен НИ ОДИН файл, честной
+    # стала только нижняя граница (замер #1410: 26…136 → 22…136).
+    high = (low + len(by_state.get("weak", ())) + len(by_state.get("unparsed", ()))
+            + len(by_state.get("delegated", ())))
     # Отброшенное СЛОВАРЁМ — ЗАМЕР, а не тишина: это цена поправки ADR-1235, и читатель
     # обязан видеть её поимённо, иначе «мера стала точнее» неотличимо от «мера ослепла».
     vocab_sites = sorted(f"{e['path']}::{mark}" for e in entries
@@ -535,6 +697,8 @@ def render(report: dict) -> str:
         f"  файлов разобрано: {report['files']}",
     ]
     for state, label in (("subject", "🚨 НОСИТЕЛЬ без спроса способности"),
+                         ("delegated", "↪️ долг не у ввозящего: ввезённая дверь "
+                                       "спрашивает способность САМА"),
                          ("guarded", "✅ носитель, способность СПРОШЕНА"),
                          ("weak", "⬜ кандидат ВЕРХНЕЙ границы (граф-способная подкоманда "
                                   "без признака достижимости)"),
@@ -547,7 +711,19 @@ def render(report: dict) -> str:
             for e in items:
                 why = e.get("reason") or (
                     "спрашивает " + ", ".join(e.get("strict") or e.get("hops") or ["?"]))
+                # Слабое место находки НАЗЫВАЕТСЯ прямо при ней: признак способности в
+                # модуле двери есть, на пути ввезённого имени не доказан. Находку это
+                # не снимает (см. `cap_modules`), но говорит читателю, где смотреть.
+                weak_door = e.get("hops_weak_door") or ()
+                if weak_door:
+                    why += (" [ПРИЗНАК В МОДУЛЕ ДВЕРИ ЕСТЬ, на пути НЕ ДОКАЗАН: "
+                            + ", ".join(weak_door) + " — находка ЗАВЫШЕНА, если "
+                            "способность приезжает значением либо готовым фактом]")
                 lines.append(f"       {e['path']} — {why}")
+        elif state == "delegated":
+            for e in items:
+                lines.append(f"       {e['path']} — хоп(ы): "
+                             + ", ".join(e.get("hops_delegated") or ["?"]))
         elif state == "guarded":
             for e in items[:6]:
                 lines.append(f"       {e['path']} — способность: "
@@ -557,8 +733,20 @@ def render(report: dict) -> str:
     pop = report["population"]
     lines.append(f"  НАСЕЛЕНИЕ — ВИЛКА {pop['low']}…{pop['high']}: снизу носители с "
                  f"признаком достижимости, сверху они же плюс {c.get('weak', 0)} "
-                 f"кандидат(ов) слабой оси и {c.get('unparsed', 0)} НЕ РАЗОБРАНО. "
-                 f"Скаляром население не является.")
+                 f"кандидат(ов) слабой оси, {c.get('delegated', 0)} делегирующ(их) в "
+                 f"дверь, которая спрашивает САМА, и {c.get('unparsed', 0)} "
+                 f"НЕ РАЗОБРАНО. Скаляром население не является.")
+    weak_door_subjects = [e["path"] for e in report["entries"]
+                          if e["state"] == "subject" and e.get("hops_weak_door")]
+    lines.append("  ⚖️ поправка ADR-1242 двигает ТОЛЬКО нижнюю границу: "
+                 f"{c.get('delegated', 0)} ввозящ(их) ушли из НИЖНЕЙ границы в "
+                 "ВЕРХНЮЮ, а не в тишину — чистым не объявлен НИ ОДИН файл, и верхняя "
+                 "граница не сдвинулась ни на одного. Мерка ПОФУНКЦИОНАЛЬНАЯ и "
+                 "fail-CLOSED: признака в МОДУЛЕ двери НЕ ДОСТАТОЧНО, иначе снятый шов "
+                 "у объявленного члена `check_memory_in_git.py` объявил бы его "
+                 f"не-носителем. Носителей со слабым признаком двери: "
+                 f"{len(weak_door_subjects)}"
+                 + (" — " + ", ".join(weak_door_subjects) if weak_door_subjects else ""))
     dropped = report.get("vocabulary_dropped") or []
     lines.append(
         f"  📖 отброшено как СЛОВАРЬ меры (литерал стои́т СРАВНИВАЕМЫМ значением, а не "
