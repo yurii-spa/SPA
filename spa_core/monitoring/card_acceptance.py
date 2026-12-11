@@ -35157,6 +35157,466 @@ def _probe_delivery_door_refuses_an_evidence_placeholder(
         f"(источник {source})")
 
 
+def _probe_delivery_door_refuses_a_dangling_order_successor(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки отказывает пушу, РАСТЯЩЕМУ висячие ссылки на
+    преемника заказа, и при этом НЕ отказывает ни давнему обрыву, ни починке.
+
+    Предмет — находка цикла #1404/#1411 и ADR-1243. 10.12 мёртвая сессия сняла
+    тело заказа в архив и НЕ НАПИСАЛА замену: заглушка `G1193` честно говорила
+    «живой заказ — G1194 ниже», `grep` по `G1194` давал НОЛЬ, и карточка
+    приказа владельца уехала на `origin/main` БЕЗ ЕДИНОГО живого заказа. По
+    этой ссылке следующий цикл и находит, что ему делать, — значит сломана не
+    косметика.
+
+    **Соседи молчали, и каждый ВЕРНО:** прибор ADR-1220 судит КРАТНОСТЬ и ТЕЛО,
+    а не СУЩЕСТВОВАНИЕ адресата; `guard_card_section_loss` — «раздел не
+    потерян» (у него сменился АДРЕС); пин байтов (ADR-774) сверил заглушку с
+    ней же. И СЧЁТ заголовков тоже молчит: заголовок становится заглушкой, итог
+    не меняется.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура исходника:
+    проба поднимает одноразовую сцену git, где ``origin/<ветка>`` несёт сторону
+    «ДО», и зовёт ``push_to_github.enforce_delivery_order_successor_exists``.
+    Вердикт читается по РОДУ исхода (`state`) и по типу исключения, а не
+    подстрокой в тексте (ADR-333).
+
+    **Сцена РОСТА идёт на НАСТОЯЩИХ байтах тетради** из ВЕРШИНЫ origin,
+    спрошенной У СЕРВЕРА той же дверью, что у гейтов доставки
+    (``origin_tip_sha`` → ``git ls-remote``): ссылку ПО ИМЕНИ проба не читает
+    ни разу — тринадцатая дверь доставки (ADR-1112) отказала бы этому самому
+    пушу кодом 20.
+
+    **Восемь обратных сторон — на СИНТЕТИЧЕСКИХ тетрадях, и это НАЗВАННЫЙ
+    выбор, а не экономия.** Строй их на живом долге (замер 11.12 — ШЕСТЬ
+    висячих ссылок), и проба ослепла бы РОВНО в тот день, когда долг погасят:
+    «сцена ДАВНЕГО обрыва не изобразима» неотличимо от «дверь сломалась».
+    Синтетическая тетрадь делает роды независимыми от состояния живой.
+
+    Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила — спрашивается
+    каждый род:
+
+    * ДАВНИЙ обрыв (та же пара лежит на origin) — `debt`, БЕЗ отказа: отказ
+      был бы краснотой на ВЕРНОМ состоянии и запер бы чужую починку (урок
+      ADR-1073);
+    * ПОЧИНКА (заглушка называет существующий заказ) — `clean`;
+    * ПЕРЕЕЗД той же пары на другую строку — `debt`, не `grown`: тождество
+      есть ПАРА, а номер строки назвал бы РОСТОМ обычный переезд текста
+      (тетрадь переезжает каждым архивированием);
+    * ПОДМЕНА ПРЕЕМНИКА у той же заглушки — `grown`: тождество несёт ОБА конца,
+      поэтому «перестала врать про одного, зато соврала про другого» видно;
+    * ВТОРАЯ ОСЬ, СИРОТСТВО (живого заказа не осталось ни одного) — отдельный
+      `orphaned`, и в первую ось он не схлопывается: осиротеть тетрадь может и
+      от заглушки, которая преемника не называет вовсе;
+    * ДАВНЕЕ сиротство — `debt_orphaned`, без отказа;
+    * карточка трекера БЕЗ заголовков заказа — `no_orders`, и это НЕ «цепь
+      цела»: объявить её цепь целой значило бы сказать о замере, которого не
+      было (инв. #17);
+    * путь ВНЕ охвата (не карточка трекера) — дверь молчит вовсе: охват
+      объявлен, и население за ним НЕ ИЗМЕРЕНО, а не объявлено пустым.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются** — каждая сцена сверяется
+    ЕДИНСТВЕННОЙ дверью разбора (``verdict`` прибора + дверь заголовков
+    ADR-1220, которую прибор добывает сам): номера заглушки и преемника
+    выбираются СВОБОДНЫМИ по замеру текста, а не литералом; у сцены РОСТА
+    проверяется, что пар стало ровно на одну больше и что новая пара — именно
+    моя. Не сошлось ⇒ ``unmeasured`` с названной сценой, и никогда
+    ``satisfied``.
+
+    **Обратная сторона предпосылки:** прежняя мера доставки
+    ``guard_content_loss`` (ADR-729/1066) и прибор ADR-1220 на паре РОСТА
+    МОЛЧАТ. Откажи любая — зелёный говорил бы «класс виден», не отвечая, НОВОЙ
+    ли мерой он виден.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушер, прибор или дверь заголовков не ввезены /
+    байтов тетради в вершине нет (усечённый клон) / предпосылка сцены не
+    обеспечена ⇒ ``unmeasured`` с названной причиной.
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    census_path = os.path.join(root, "scripts",
+                               "order_successor_reference_census.py")
+    for path in (pusher_path, census_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1412", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_succ_c1412", census_path)
+        census = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(census)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор цепи преемников не ввезён "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_order_successor_exists",
+                 "DeliveryGrowsDanglingSuccessors",
+                 "DANGLING_SUCCESSOR_EXIT", "guard_content_loss",
+                 "origin_tip_sha"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("verdict", "_order_door", "has_findings", "stub_blocks",
+                 "claimed_successors", "NOTEBOOK_REL"):
+        if not hasattr(census, attr):
+            return UNMEASURED, (f"у прибора цепи нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    #: Дверь заголовков ADR-1220 добывает САМ прибор из своего каталога — проба
+    #: её не выдумывает и не подменяет (ADR-796).
+    door, door_why = census._order_door(
+        _Path(os.path.abspath(census.__file__)).parent)
+    if door is None:
+        return UNMEASURED, (f"дверь заголовков ADR-1220 не ввезена "
+                            f"({door_why}) — предпосылку НЕ ИЗМЕРИТЬ")
+
+    def _verdict(raw: bytes) -> dict:
+        return census.verdict(raw.decode("utf-8"), source="сцена пробы",
+                              door=door)
+
+    def _pairs(v: dict) -> set:
+        return {(row["number"], miss) for row in v["dangling"]
+                for miss in row["missing"]}
+
+    # ── сторона «ДО» сцены РОСТА: НАСТОЯЩИЕ байты тетради из ВЕРШИНЫ origin ──
+    try:
+        tip, whence, tip_why = pusher.origin_tip_sha(root, "main")
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"вершина origin не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if not tip:
+        return UNMEASURED, (f"вершина origin НЕ ИЗМЕРЕНА ({tip_why}) — отказ "
+                            f"двери НЕ ИЗМЕРЕН")
+    rel = census.NOTEBOOK_REL
+    try:
+        r = _sp.run(["git", "-C", root, "cat-file", "blob", f"{tip}:{rel}"],
+                    capture_output=True, timeout=60)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"история git не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if r.returncode != 0 or not r.stdout:
+        return UNMEASURED, (f"байтов {rel} в вершине {tip[:9]} дерева {root} "
+                            f"нет (усечённый клон?) — отказ двери НЕ ИЗМЕРЕН")
+    before = r.stdout
+    try:
+        text_before = before.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return UNMEASURED, (f"байты {rel} в вершине {tip[:9]} не декодируются "
+                            f"как UTF-8 ({exc}) — сцену НЕ ПОСТРОИТЬ")
+    source = f"вершина {tip[:9]} ({whence}):{rel} ({len(before)} Б)"
+
+    v_before = _verdict(before)
+    if not v_before.get("headings"):
+        return UNMEASURED, (f"в тетради {source} заголовков заказа нет — РОСТ "
+                            f"на ней не изобразить")
+    if not v_before.get("live"):
+        return UNMEASURED, (f"тетрадь {source} и так осиротела (живых заказов "
+                            f"0) — первая ось на ней не изобразима, и это НЕ "
+                            f"ответ о двери")
+    pairs_before = _pairs(v_before)
+
+    #: Номера берутся СВОБОДНЫМИ ПО ЗАМЕРУ текста, а не литералом: занятый
+    #: номер превратил бы сцену РОСТА в сцену про чужую заглушку.
+    present = {number for number, *_ in census.stub_blocks(text_before, door)}
+
+    def _free(seed: int) -> str:
+        k = seed
+        while f"G{k}" in present:
+            k += 1
+        return f"G{k}"
+
+    stub_no, succ_no = _free(9100), _free(9400)
+    if stub_no == succ_no:
+        return UNMEASURED, (f"свободные номера сцены совпали ({stub_no}) — "
+                            f"ссылку на ОТСУТСТВУЮЩЕГО преемника не изобразить")
+    grown_tail = (
+        "\n### Заказ " + stub_no + " — В АРХИВЕ (сцена пробы ADR-1243)\n\n"
+        "Тело снято в архив. Живой заказ — " + succ_no + " ниже.\n")
+    after = before + grown_tail.encode("utf-8")
+
+    v_after = _verdict(after)
+    pairs_after = _pairs(v_after)
+    mine = (stub_no, succ_no)
+    if v_after.get("headings") != v_before["headings"] + 1:
+        return UNMEASURED, (f"сцена РОСТА не добавила РОВНО один заголовок "
+                            f"({v_before['headings']} → "
+                            f"{v_after.get('headings')}) — предпосылка НЕ "
+                            f"ОБЕСПЕЧЕНА (источник {source})")
+    if v_after.get("live") != v_before["live"]:
+        return UNMEASURED, (f"заглушка сцены прочитана как ЖИВОЙ заказ "
+                            f"(живых {v_before['live']} → "
+                            f"{v_after.get('live')}) — предпосылка НЕ "
+                            f"ОБЕСПЕЧЕНА")
+    if mine in pairs_before:
+        return UNMEASURED, (f"пара сцены {mine} лежит на origin и до доставки "
+                            f"— РОСТ ею не изобразить")
+    if pairs_after != pairs_before | {mine}:
+        return UNMEASURED, (f"сцена РОСТА добавила не РОВНО мою пару: "
+                            f"{sorted(pairs_after - pairs_before)} при долге "
+                            f"{len(pairs_before)} — предпосылка НЕ ОБЕСПЕЧЕНА")
+
+    # Обратная сторона предпосылки: прежние меры на паре РОСТА МОЛЧАТ.
+    try:
+        note = pusher.guard_content_loss(rel, before, after, "0" * 9)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пару видит и ПРЕЖНЯЯ мера (потеря разделов: "
+                            f"{type(exc).__name__}) — новый класс на ней НЕ "
+                            f"ИЗМЕРИТЬ")
+    if note:
+        return UNMEASURED, (f"прежняя мера на паре РОСТА не молчит "
+                            f"({note[:120]}) — новый класс на ней НЕ ИЗМЕРИТЬ")
+    if hasattr(door, "verdict"):
+        twin = door.verdict(after.decode("utf-8"), source="сцена пробы")
+        if twin.get("ambiguous"):
+            return UNMEASURED, (f"прибор ADR-1220 на паре РОСТА НЕ молчит "
+                                f"(двойники {twin['ambiguous']}) — новый "
+                                f"класс на ней НЕ ИЗМЕРИТЬ")
+
+    # ── синтетические тетради: роды, независимые от состояния живого долга ──
+    syn_live = ("### Заказ G9001 (следующему циклу)\n\n"
+                "Тело живого заказа сцены.\n\n")
+    syn_ok = ("### Заказ G9000 — В АРХИВЕ\n\n"
+              "Тело снято в архив. Живой заказ — G9001 ниже.\n\n")
+    syn_bad = ("### Заказ G9000 — В АРХИВЕ\n\n"
+               "Тело снято в архив. Живой заказ — G9002 ниже.\n\n")
+    syn_bad2 = ("### Заказ G9000 — В АРХИВЕ\n\n"
+                "Тело снято в архив. Живой заказ — G9003 ниже.\n\n")
+    syn_orphan = ("### Заказ G9001 — В АРХИВЕ\n\n"
+                  "Тело снято в архив, замены нет.\n\n")
+    syn_plain = "# Обычная карточка\n\nЗаголовков заказа не несёт.\n"
+
+    #: Сцена, чья форма не сверена ЕДИНСТВЕННОЙ дверью, проверяет не дверь, а
+    #: мою догадку о её правилах. Поэтому каждая сверяется ПЕРЕД зовом гейта.
+    scenes = {
+        "clean": (syn_ok + syn_live, syn_ok + syn_live, ["clean"]),
+        "debt": (syn_bad + syn_live, syn_bad + syn_live, ["debt"]),
+        "grown": (syn_ok + syn_live, syn_bad + syn_live, ["grown"]),
+        "move": (syn_bad + syn_live, syn_live + syn_bad, ["debt"]),
+        "swap": (syn_bad + syn_live, syn_bad2 + syn_live, ["grown"]),
+        "orphan": (syn_live, syn_orphan, ["orphaned"]),
+        "orphan_debt": (syn_orphan, syn_orphan + "допись.\n",
+                        ["debt_orphaned"]),
+        "plain": (syn_plain, syn_plain, ["no_orders"]),
+    }
+    expect = {
+        "clean": (0, 1, False), "debt": (1, 1, False),
+        "grown": (1, 1, False), "move": (1, 1, False),
+        "swap": (1, 1, False), "orphan": (0, 0, True),
+        "orphan_debt": (0, 0, True),
+    }
+    for name, (_ante, post, _want) in scenes.items():
+        if name not in expect:
+            continue
+        v = _verdict(post.encode("utf-8"))
+        want_dangling, want_live, want_orphan = expect[name]
+        got = (len(_pairs(v)), v.get("live") or 0, bool(v.get("orphaned")))
+        if got != (want_dangling, want_live, want_orphan):
+            return UNMEASURED, (f"синтетическая сцена {name!r} разобрана "
+                                f"прибором как {got}, а не "
+                                f"{(want_dangling, want_live, want_orphan)} "
+                                f"(висячих, живых, сиротство) — предпосылка НЕ "
+                                f"ОБЕСПЕЧЕНА")
+
+    scene = _tmp.mkdtemp(prefix="probe1243_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        branch = "main"
+        tracker = os.path.join(work, "nimbalyst-local", "tracker")
+        notebook = os.path.join(tracker, os.path.basename(rel))
+        syn_path = {n: os.path.join(tracker, f"inbox-scene-1243-{n}.md")
+                    for n in scenes}
+        outside = os.path.join(work, "docs", "scene_1243.md")
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(tracker, exist_ok=True)
+            os.makedirs(os.path.dirname(outside), exist_ok=True)
+            with open(notebook, "wb") as fh:
+                fh.write(before)
+            for name, (ante, _post, _want) in scenes.items():
+                with open(syn_path[name], "w", encoding="utf-8") as fh:
+                    fh.write(ante)
+            with open(outside, "wb") as fh:
+                fh.write(before)
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1243: сторона ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        def _ask(path: str) -> tuple:
+            """``(вердикты | None, отказ | None, поломка | None)``."""
+            try:
+                return (pusher.enforce_delivery_order_successor_exists(
+                    [path], runner_file=pusher_path, branch=branch),
+                    None, None)
+            except pusher.DeliveryGrowsDanglingSuccessors as exc:
+                return None, str(exc), None
+            except Exception as exc:                # noqa: BLE001
+                return None, None, f"{type(exc).__name__}: {str(exc)[:160]}"
+
+        # ── СНАЧАЛА тетрадь БЕЗ правки: отказа быть не должно ──
+        #: Порядок сцен ЗНАЧИМ, и это измерено контролем батареи: сними у
+        #: двери ДИФФЕРЕНЦИАЛ — и давний обрыв станет «ростом». Спроси
+        #: сперва сцену РОСТА, и такая дверь отказала бы ей ВЕРНО, а
+        #: назвала бы в голове ЧУЖУЮ пару: проба покраснела бы «голова
+        #: отказа не называет мою заглушку», то есть НЕ ТЕМ звеном
+        #: (класс «убита НЕ ТЕМ», урок #1411). База идёт первой.
+        with open(notebook, "wb") as fh:
+            fh.write(before)
+        verdicts, refused, broke = _ask(notebook)
+        #: ПОЛОМКА и ОТКАЗ — разные исходы, и склеить их значило бы назвать
+        #: упавшую дверь «слишком строгой» (инв. #17; найдено контролем
+        #: батареи, а не разбором).
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на тетради БЕЗ правки "
+                                   f"({broke}) — поломка защитой не является "
+                                   f"(источник {source})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает доставке, которая класс НЕ РАСТИТ "
+                f"(долг {len(pairs_before)} обрыв(ов) лежит на origin и "
+                f"так) — это краснота на ВЕРНОМ состоянии, она заперла бы "
+                f"чужую починку (урок ADR-1073); "
+                f"{refused.splitlines()[0][:200]}")
+        states = {v.get("state") for v in (verdicts or [])}
+        if not states or states - {"debt", "debt_orphaned", "clean"}:
+            return NOT_SATISFIED, (f"доставка без роста названа родами "
+                                   f"{sorted(states)} — «растит», «давний» и "
+                                   f"«цела» обязаны быть различимы (инв. #17)")
+
+        # ── ось 1, РОСТ на НАСТОЯЩЕЙ тетради: дверь обязана ОТКАЗАТЬ ──
+        with open(notebook, "wb") as fh:
+            fh.write(after)
+        verdicts, refused, broke = _ask(notebook)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является (источник "
+                                   f"{source})")
+        if refused is None:
+            states = [v.get("state") for v in (verdicts or [])]
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, добавляющий заглушку "
+                f"{stub_no} со ссылкой на отсутствующего преемника {succ_no} "
+                f"(вердикты {states}); прежние меры при этом молчат — "
+                f"следующий цикл не найдёт, что ему делать (источник "
+                f"{source})")
+        #: Спрашивается ГОЛОВА сообщения, а не весь текст: отказ сам
+        #: РАССКАЗЫВАЕТ про аварию 10.12 и называет в прозе номера G1193/G1194,
+        #: поэтому подстрока по всему тексту была бы ТАВТОЛОГИЕЙ (урок #1411б).
+        head = refused.split("\n", 1)[0]
+        for what, token in (("заглушку", stub_no), ("преемника", succ_no),
+                            ("файл", os.path.basename(rel))):
+            if token not in head:
+                return NOT_SATISFIED, (f"дверь отказала, но в ГОЛОВЕ отказа "
+                                       f"не названа {what} ({token!r}); "
+                                       f"голова: {head[:200]!r} — по такому "
+                                       f"отказу не узнать, что чинить")
+        if "БЕЗ ЕДИНОГО живого заказа" in head:
+            return NOT_SATISFIED, (f"голова отказа объявляет СИРОТСТВО, хотя "
+                                   f"живых заказов в тетради "
+                                   f"{v_after.get('live')} — оси обрыва и "
+                                   f"сиротства неразличимы; голова: "
+                                   f"{head[:200]!r}")
+
+        # ── восемь обратных сторон на синтетических тетрадях ──
+        for name, (_ante, post, want) in scenes.items():
+            with open(syn_path[name], "w", encoding="utf-8") as fh:
+                fh.write(post)
+            verdicts, refused, broke = _ask(syn_path[name])
+            if broke:
+                return NOT_SATISFIED, (f"сцена {name!r}: дверь УПАЛА "
+                                       f"({broke}) — поломка защитой не "
+                                       f"является")
+            must_refuse = want[0] in ("grown", "orphaned")
+            if must_refuse and refused is None:
+                return NOT_SATISFIED, (
+                    f"сцена {name!r}: дверь ПРОПУСКАЕТ рост "
+                    f"({want[0]}), вердикты "
+                    f"{[v.get('state') for v in (verdicts or [])]} — ось не "
+                    f"судится")
+            if must_refuse:
+                #: Обе оси спрашиваются В ГОЛОВЕ и в ОБЕ стороны: сиротство
+                #: обязано быть названо у своей сцены и НЕ названо у чужой.
+                #: Подстрока по всему тексту тут была бы ТАВТОЛОГИЕЙ — хвост
+                #: отказа РАССКАЗЫВАЕТ про аварию 10.12, где обрыв и сиротство
+                #: случились вместе (урок #1411б).
+                orphan_head = ("БЕЗ ЕДИНОГО живого заказа"
+                               in refused.split("\n", 1)[0])
+                if name == "orphan" and not orphan_head:
+                    return NOT_SATISFIED, (
+                        f"сцена {name!r}: ГОЛОВА отказа НЕ НАЗЫВАЕТ "
+                        f"сиротство — вторая ось схлопнута в первую, а "
+                        f"осиротеть тетрадь может и без висячей ссылки; "
+                        f"голова: {refused.split(chr(10), 1)[0][:200]!r}")
+                if name != "orphan" and orphan_head:
+                    return NOT_SATISFIED, (
+                        f"сцена {name!r}: ГОЛОВА отказа объявляет СИРОТСТВО "
+                        f"там, где живой заказ на месте — оси неразличимы, и "
+                        f"чинить по такому отказу будут не то; голова: "
+                        f"{refused.split(chr(10), 1)[0][:200]!r}")
+                continue
+            if refused is not None:
+                return NOT_SATISFIED, (
+                    f"сцена {name!r}: дверь ОТКАЗЫВАЕТ там, где ожидался род "
+                    f"{want} без отказа — сторож, говорящий «нет» всему, не "
+                    f"отличает обрыв от работы; отказ: "
+                    f"{refused.splitlines()[0][:200]!r}")
+            got = [v.get("state") for v in (verdicts or [])]
+            if got != want:
+                return NOT_SATISFIED, (f"сцена {name!r}: роды {got} вместо "
+                                       f"{want} — исходы обязаны быть "
+                                       f"различимы (инв. #17)")
+
+        # ── путь ВНЕ охвата: дверь молчит вовсе ──
+        with open(outside, "wb") as fh:
+            fh.write(after)
+        verdicts, refused, broke = _ask(outside)
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"дверь не молчит на файле ВНЕ охвата "
+                                   f"(не карточка трекера) — охват объявлен, "
+                                   f"и население за ним НЕ ИЗМЕРЕНО, а не "
+                                   f"объявлено пустым")
+        if verdicts:
+            return NOT_SATISFIED, (f"файл вне охвата судится дверью: "
+                                   f"{[v.get('state') for v in verdicts]}")
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, растящему висячую ссылку на "
+        f"преемника (код {pusher.DANGLING_SUCCESSOR_EXIT}), и называет в "
+        f"ГОЛОВЕ отказа заглушку, преемника и файл; прежние меры "
+        f"(`guard_content_loss`, прибор ADR-1220) на этой паре молчат; "
+        f"долг из {len(pairs_before)} обрыв(ов) на вершине назван БЕЗ отказа; "
+        f"роды различимы на восьми синтетических сценах (починка · давний "
+        f"обрыв · переезд пары · подмена преемника · сиротство · давнее "
+        f"сиротство · карточка без заказов · путь вне охвата) "
+        f"(источник {source})")
+
+
 def _probe_cause_of_unmeasured_reach_comes_from_the_door(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Причина НЕИЗМЕРЕННОЙ доходимости берётся У МЕРЯЩЕЙ ДВЕРИ, а не печатается
@@ -35935,6 +36395,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_order_heading_twin,
     "delivery_door_refuses_an_evidence_placeholder":
         _probe_delivery_door_refuses_an_evidence_placeholder,
+    "delivery_door_refuses_a_dangling_order_successor":
+        _probe_delivery_door_refuses_a_dangling_order_successor,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":
