@@ -367,6 +367,7 @@
 | ADR-1236 | ADR-1236 — Движение бэклога в брифинге спрашивалось у УСЕЧЁННОГО клона: «нет коммита старше окна» при измеримом +1 (5 против 28 637) | Accepted | [ADR-1236](ADR-1236-briefing-backlog-movement-asked-a-truncated-clone.md) |
 | ADR-1237 | ADR-1237 — Контроль поверхности переписи ADR-1225 отказывал ВЫДУМАННОЙ причиной: «перепись потеряла члена» вместо «корень вне дерева» | Accepted | [ADR-1237](ADR-1237-census-surface-control-named-a-false-cause.md) |
 | ADR-1238 | ADR-1238 — ЗАГЛУШКА в позиции доказательства: проза объявила «полный лог», а в блоке стоял токен-заглушка — на нём стояла вся приёмка ADR-1237 | Accepted | [ADR-1238](ADR-1238-placeholder-in-the-evidence-position.md) |
+| ADR-1239 | ADR-1239 — Шестнадцатая дверь доставки: есть ли в блоке улики сама улика; мерка ДИФФЕРЕНЦИАЛЬНАЯ и по КРАТНОСТИ токена, код 23 | Accepted | [ADR-1239](ADR-1239-the-sixteenth-delivery-door-asks-whether-the-evidence-block-holds-evidence.md) |
 
 ## Соглашения
 

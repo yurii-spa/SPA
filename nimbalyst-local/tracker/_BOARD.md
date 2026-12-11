@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-11T02:15:51Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-11T04:11:31Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (236490b4e) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (8ef38e2b1) · у **3** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1793** · ждёт владельца: **22** · занято сессиями: **14**.
 
@@ -56,7 +56,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1793 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1773 · НЕ ИЗМЕРЕНО 0.
 
-- **69.1% хроники** · 133894 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **69.1% хроники** · 133939 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -1092,6 +1092,7 @@
 - задача - сделать проверку агентов и поствить в расписание и разобраться почему…  ·  `inbox-zadacha-sdelat-proverku-agentov-i-postvi.md` · 2026-08-05
 - Задача, смотри, после того, как ты починил Telegram-бот и перестала мне слать,  ·  `inbox-zadacha-smotri-posle-togo-kak-ty-pochini.md` · 2026-08-13
 - Задча • 10% денег стоят без работы под 0% — это money-path, карточка «agent-all…  ·  `inbox-zadcha-10-deneg-stoyat-bez-raboty-pod-0.md` · 2026-08-05
+- Заглушка в позиции доказательства не судится в момент доставки  ·  `inbox-zaglushka-v-pozitsii-dokazatelstva-ne-su.md` · 2026-12-11
 - Захват карточки мерит ЗАПУСКАТЕЛЯ, а не работника: живой приказ владельца выдан второй сессии как stale  ·  `inbox-zahvat-kartochki-merit-zapuskatelya-a-ne.md` · 2026-10-14
 - Заказ #510: кто ЕЩЁ производит цель, кроме аллокатора — от этого зависит, находка три полусвязанных ограничения §41 или теория (+ инвентаризация оставшихся § приёмки)  ·  `inbox-zakaz-510-kto-esche-proizvodit-tsel-krom.md` · 2026-09-07
 - Закрытие карточки моста не возвращается на origin: находка, снятая 25 дней назад, каждый цикл читается как живая  ·  `inbox-zakrytie-kartochki-mosta-ne-vozvraschaet.md` · 2026-09-04
@@ -1548,7 +1549,6 @@
 - Второй артефакт: писатели из запрещённой папки и рукописные списки-исключения в двух отчётах  ·  `inbox-vtoroi-artefakt-pisateli-iz-zapreschenno.md` · 2026-10-12
 - Вторую половину формы пробы удовлетворяет НЕ ЧЛЕН: текст сообщения утверждения и ярлык в верхнем регистре  ·  `inbox-vtoruyu-polovinu-formy-proby-udovletvory.md` · 2026-11-18
 - Ярлык захвата карточки пишется в одно дерево, а тело карточки доставляется из другого — на origin держателем числится прошлый цикл  ·  `inbox-yarlyk-zahvata-kartochki-pishetsya-v-odn.md` · 2026-10-18
-- Заглушка в позиции доказательства не судится в момент доставки  ·  `inbox-zaglushka-v-pozitsii-dokazatelstva-ne-su.md` · 2026-12-11
 - Захват карточки живёт в ТРЁХ местах и даёт три разных ответа  ·  `inbox-zahvat-kartochki-zhivet-v-treh-mestah-i.md` · 2026-11-18
 - Закрепить morpho_blue_base за конкретным хранилищем (сейчас берётся «крупнейшее сегодня»)  ·  `inbox-zakrepit-morpho-blue-base-za-konkretnym.md` · 2026-08-26
 - Закрытость перечня исходов мутационного прибора не проверяется: единственный выживший дельты #870  ·  `inbox-zakrytost-perechnya-ishodov-mutatsionnog.md` · 2026-10-15

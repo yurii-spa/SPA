@@ -5066,6 +5066,327 @@ def delivery_order_heading_summary() -> str:
     return "однозначность заказа: живой заказ ОДНОЗНАЧЕН"
 
 
+# ── ШЕСТНАДЦАТАЯ ДВЕРЬ: ЗАГЛУШКА В ПОЗИЦИИ ДОКАЗАТЕЛЬСТВА (ADR-1239) ─────────
+#
+# Пятнадцать дверей выше спрашивают: тот ли ИНТЕРПРЕТАТОР · то ли ДЕРЕВО · те ли
+# БАЙТЫ · Python ли это · в пределе ли колонка реестра · называет ли карточку
+# доска · называет ли модуль перепись · не растит ли доставка чтений `origin` без
+# доказанной свежести · однозначен ли живой заказ. Шестнадцатая стои́т там же, у
+# доставки, и до ADR-1239 её не охранял никто: **уезжающая страница может нести
+# ЗАГЛУШКУ в позиции доказательства.**
+#
+# Авария — находка цикла #1406 (ADR-1238). `docs/journal/2026-W50.md` объявлял
+# строкой «**Мутационный прогон #1405 — полный лог**», открывал блок, и в блоке
+# стояла ОДИНОКАЯ строка-заглушка `MUTLOG_PLACEHOLDER`: сессия умерла, не дописав
+# её. На этом логе стояла ВСЯ приёмка ADR-1237 («объявлено 17 мутаций»), а дерево
+# `c1405mut2` при этом держало МУТАНТА — прогон прервался посередине.
+#
+# ПОЧЕМУ ЭТО ПРЕДМЕТ ИНВ. #17, А НЕ ОПЕЧАТКА. Три исхода «измерено · измерено и
+# равно нулю · НЕ ИЗМЕРЕНО» обязаны быть различимы у любого производителя числа.
+# Заглушка — ЧЕТВЁРТОЕ состояние, и выглядит оно как ПЕРВОЕ: читатель видит блок
+# там, где ждёт лог, и прозу, которая называет блок полным. Молчание было бы
+# честнее — пустой блок спросили бы, а заглушка ОТВЕЧАЕТ.
+#
+# ЧТО УЖЕ БЫЛО И ЧЕГО НЕ БЫЛО. Класс закрыт ХРАПОВИКОМ с 10.12
+# (`spa_core/tests/test_evidence_placeholder_ratchet.py`, база 0), то есть
+# находится ПРОГОНОМ. Вопроса в миг ДОСТАВКИ у него не было — дословно та же
+# разница, которую закрывали ADR-889 (колонка реестра), ADR-1060 (строка доски),
+# ADR-1073 (перепись), ADR-1112 (свежесть ссылки) и ADR-1220 (двойник заказа): у
+# каждого класса СТОРОЖ был, а цена отсутствия вопроса при доставке каждый раз
+# измерялась коммитами на `main`.
+#
+# ПОЧЕМУ МОЛЧАЛИ СОСЕДИ, И КАЖДЫЙ — ВЕРНО:
+#   · слепок байтов (ADR-774) «сверено» — он отвечает «байты не подменились», а
+#     не «в блоке лежит лог»: сверил заглушку с ней же;
+#   · гейт разбора (ADR-886/1200) молчит ВЕРНО — `*.md` не объявлял себя Python;
+#   · `guard_card_section_loss` (ADR-729) спрашивает ПОТЕРЮ раздела; заглушка не
+#     убирает НИ ОДНОГО, она ЗАПОЛНЯЕТ пустое место;
+#   · `guard_cycle_record_loss` (ADR-1066) судит ЗАПИСИ ЦИКЛА, а не блоки улик;
+#   · колонка реестра (ADR-889) · строка доски (ADR-1060) · перепись (ADR-1073) ·
+#     однозначность заказа (ADR-1220) спрашивают ДРУГИЕ проекции.
+EVIDENCE_PLACEHOLDER_EXIT = 23
+
+#: Дверь ADR-1238 — ЕДИНСТВЕННАЯ дверь разбора заглушек. Своей копии здесь нет
+#: намеренно: правило «что есть заглушка в позиции доказательства» непростое
+#: (судится строка, ВСЯ содержательная часть которой есть токен-заглушка;
+#: упоминание заглушки ВНУТРИ фразы предметом НЕ является, иначе рассказ о классе
+#: краснил бы сторожа класса). Разойдись копия с дверью — гейт пускал бы через
+#: себя ровно те заглушки, из-за которых понадобился.
+EVIDENCE_PLACEHOLDER_DOOR_REL = "spa_core/tests/_evidence_placeholder.py"
+
+#: Охват ОБЪЯВЛЕН: страницы, которые читает человек как доказательство. Население
+#: класса за его пределами (трекер вне `*.md`, `architecture/*.json`, докстринги
+#: `*.py`) НЕ ИЗМЕРЕНО — нулём это не считается (ADR-1238, «чего не закрыл»).
+EVIDENCE_PLACEHOLDER_SUFFIX = ".md"
+
+_EVIDENCE_PLACEHOLDER_VERDICTS: list = []
+_EVIDENCE_PLACEHOLDER_GATE: dict = {"called": False}
+
+
+class DeliveryGrowsEvidencePlaceholders(RuntimeError):
+    """Доставка добавляет заглушку в позицию доказательства."""
+
+
+def _placeholder_door(runner_file: Optional[str] = None):
+    """Ввозит ЕДИНСТВЕННУЮ дверь разбора заглушек → ``(модуль, причина)``.
+
+    Дверь берётся из дерева ЗАПУЩЕННОГО CLI (ADR-796), как у соседей: судья и его
+    инструмент приходят из одного дерева, иначе «что уедет» и «чем мерено»
+    разошлись бы молча.
+    """
+    import importlib.util as _ilu
+
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    path = base / EVIDENCE_PLACEHOLDER_DOOR_REL
+    try:
+        spec = _ilu.spec_from_file_location("_evidence_placeholder_for_gate",
+                                            path)
+        if spec is None or spec.loader is None:
+            return None, (f"дверь заглушек `{EVIDENCE_PLACEHOLDER_DOOR_REL}` не "
+                          f"ввезена из {base} — заглушки НЕ ИЗМЕРЕНЫ")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        return None, (f"дверь заглушек `{EVIDENCE_PLACEHOLDER_DOOR_REL}` не "
+                      f"ввезена ({type(e).__name__}: {e}) — заглушки НЕ "
+                      f"ИЗМЕРЕНЫ")
+    if not hasattr(mod, "is_placeholder_line"):
+        return None, (f"дверь `{EVIDENCE_PLACEHOLDER_DOOR_REL}` ввезена, но "
+                      f"разбора (`is_placeholder_line`) в ней НЕТ — заглушки "
+                      f"НЕ ИЗМЕРЕНЫ")
+    return mod, None
+
+
+def _placeholder_tally(mod, raw: bytes, source: str) -> tuple:
+    """``(Counter токен→кратность, строки находок | None, причина)``.
+
+    КРАТНОСТЬ, а не множество и не номер строки, и у обеих альтернатив ошибка
+    своя (урок ADR-1222): множество слепо к ВТОРОЙ заглушке того же токена, а
+    номер строки назвал бы РОСТОМ обычный переезд текста. Байты декодируются
+    РОВНО ОДИН раз и БЕЗ подстановки символов: `errors="replace"` дал бы разбор
+    КАЛЕКИ, а вердикт о нём читался бы как вердикт о странице.
+    """
+    from collections import Counter
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return None, None, f"байты {source} не декодируются как UTF-8 ({e})"
+    tally: "Counter[str]" = Counter()
+    rows = []
+    for i, line in enumerate(text.split("\n"), 1):
+        if mod.is_placeholder_line(line):
+            token = line.strip()
+            tally[token] += 1
+            rows.append({"token": token, "line": i})
+    return tally, rows, None
+
+
+def enforce_delivery_no_evidence_placeholder(
+        file_args: list, allow: bool = False,
+        runner_file: Optional[str] = None, branch: str = "main") -> list:
+    """Доставка не вправе ДОБАВИТЬ заглушку в позицию доказательства.
+
+    Предмет опознаётся по уезжающим БАЙТАМ, а не по имени файла: судится любая
+    уезжающая страница `*.md`, чей текст несёт строку-заглушку. Список путей
+    здесь был бы той же ошибкой, что константа охвата у прибора ADR-1217
+    (ADR-1219): вопрос «а в другом журнале?» нельзя было бы задать. Охват
+    `*.md` при этом ОБЪЯВЛЕН, и население за его пределами НЕ ИЗМЕРЕНО — это
+    граница ОХВАТА, а не замер его пустоты.
+
+    Мерка ДИФФЕРЕНЦИАЛЬНАЯ, и это несущая половина: заглушка чужого цикла может
+    уже лежать на `origin`, поэтому порог «заглушек нет» запер бы ЧУЖУЮ починку
+    краснотой на ВЕРНОМ состоянии — урок ADR-1073. Судится разница: кратность
+    токенов в уезжающих байтах против той же кратности в копии ТОГО ЖЕ пути на
+    `origin/<branch>`.
+
+    Исходы различимы (инв. #17): ЧИСТО · ДОСТАВКА РАСТИТ (отказ, с токеном,
+    файлом и номерами строк) · ДАВНЯЯ ЗАГЛУШКА (названа, доставку НЕ держит) ·
+    НЕ ИЗМЕРЕНО с названной причиной (доставку не держит — тот же названный
+    выбор, что у десятой…пятнадцатой двери: сбой git остановил бы доставку КОДА,
+    ничего не измерив).
+    """
+    _EVIDENCE_PLACEHOLDER_VERDICTS.clear()
+    _EVIDENCE_PLACEHOLDER_GATE["called"] = True
+
+    pages = []
+    for fa in file_args:
+        key = _delivery_abs(fa)
+        if key.replace(os.sep, "/").endswith(EVIDENCE_PLACEHOLDER_SUFFIX):
+            pages.append(key)
+    if not pages:
+        print(f"  {delivery_evidence_placeholder_summary()}")
+        return list(_EVIDENCE_PLACEHOLDER_VERDICTS)
+
+    mod, parser_why = _placeholder_door(runner_file)
+    if mod is None:
+        _EVIDENCE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
+                                               "reason": parser_why})
+        print(f"  {delivery_evidence_placeholder_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {parser_why}")
+        return list(_EVIDENCE_PLACEHOLDER_VERDICTS)
+
+    root, root_why = _delivery_repo_root(file_args)
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha
+    #: (ADR-1112 п. 4): ссылку по имени эта дверь не читает ни разу, и `git
+    #: fetch` здесь ЗАПРЕЩЁН — он сдвинул бы `refs/remotes/origin/<ветка>`, на
+    #: которую в том же прогоне опираются соседние гейты.
+    tip = tip_whence = None
+    tip_why = root_why
+    if root is not None:
+        tip, tip_whence, tip_why = origin_tip_sha(root, branch)
+
+    grown_rows, debt_rows, unmeasured_rows = [], [], []
+    for key in pages:
+        name = os.path.basename(key)
+        try:
+            mine = read_delivery_bytes(key)
+        except OSError as e:
+            unmeasured_rows.append({
+                "state": "unmeasured", "page": name,
+                "reason": (f"байты уезжающей страницы не прочитаны "
+                           f"({type(e).__name__}: {e})")})
+            continue
+        after, rows_after, why = _placeholder_tally(mod, mine,
+                                                    f"уезжающая {name}")
+        if after is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": why})
+            continue
+        if not after:
+            continue                     # заглушек не несёт — не предмет двери
+        #: `root is None` сюда НЕ пишется, и это не упущение: `tip` получает
+        #: значение ТОЛЬКО когда корень найден, поэтому «корня нет» всегда
+        #: означает «вершины нет», а причина в обоих случаях ОДНА
+        #: (`tip_why = root_why`). Мутация, добавляющая этот член, ВЫЖИЛА на
+        #: полном наборе — то есть он ИЗБЫТОЧНЫЙ ГЕЙТ, и равенство ИЗМЕРЕНО
+        #: (32 passed и с ним, и без него). Правило: такой член СНИМАЮТ.
+        if tip is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": tip_why})
+            continue
+        rel = _rel_within(root, key)
+        if rel is None:
+            unmeasured_rows.append({
+                "state": "unmeasured", "page": name,
+                "reason": (f"путь {_display_path(key)} не лежит внутри дерева "
+                           f"{root} — копию на origin спросить НЕЧЕМ")})
+            continue
+        raw, whence, why = card_on_origin(rel, root, tip, tip_whence or "")
+        if raw is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": why})
+            continue
+        before, _rows_before, why = _placeholder_tally(mod, raw,
+                                                       f"origin {name}")
+        if before is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": f"сторона «до доставки»: {why}"})
+            continue
+        for token in sorted(after):
+            delta = after[token] - before.get(token, 0)
+            lines = [r["line"] for r in rows_after if r["token"] == token]
+            if delta > 0:
+                grown_rows.append({"state": "grown", "page": name, "rel": rel,
+                                   "token": token, "delta": delta,
+                                   "before": before.get(token, 0),
+                                   "after": after[token], "lines": lines,
+                                   "whence": whence})
+            else:
+                debt_rows.append({"state": "debt", "page": name, "rel": rel,
+                                  "token": token, "after": after[token],
+                                  "before": before.get(token, 0),
+                                  "lines": lines, "whence": whence})
+
+    #: Страница, у которой заглушек НЕТ в уезжающих байтах, предметом двери не
+    #: является и вердикта не получает — кроме случая, когда она их УБРАЛА: такую
+    #: доставку надо НАЗВАТЬ чистой, иначе «починка» и «не судили» склеятся.
+    if pages and not (grown_rows or debt_rows or unmeasured_rows):
+        _EVIDENCE_PLACEHOLDER_VERDICTS.append(
+            {"state": "clean", "pages": len(pages)})
+    _EVIDENCE_PLACEHOLDER_VERDICTS.extend(grown_rows + debt_rows
+                                          + unmeasured_rows)
+    print(f"  {delivery_evidence_placeholder_summary()}")
+    for row in unmeasured_rows:
+        print(f"    НЕ ИЗМЕРЕНО   {row['page']}: {row['reason']}")
+    for row in debt_rows:
+        print(f"    ДАВНЯЯ ЗАГЛУШКА {row['page']}: `{row['token']}` ×"
+              f"{row['after']} (на origin ×{row['before']}) — долг не этой "
+              f"доставки, отказа по нему нет")
+    for row in grown_rows:
+        print(f"    РАСТИТ ЗАГЛУШКУ {row['page']}: `{row['token']}` "
+              f"×{row['before']} → ×{row['after']}, строки "
+              f"{', '.join(str(n) for n in row['lines'])}")
+
+    if grown_rows and allow:
+        print("    ⚠️  --allow-evidence-placeholder: доставка добавляет "
+              "заглушку в позицию доказательства, это НАЗВАНО, но доставку не "
+              "остановит")
+        return list(_EVIDENCE_PLACEHOLDER_VERDICTS)
+    if grown_rows:
+        first = grown_rows[0]
+        where = "\n".join(
+            f"    · строка {n}: `{first['token']}`" for n in first["lines"])
+        raise DeliveryGrowsEvidencePlaceholders(
+            f"{first['rel']}: пуш оставил бы на origin "
+            f"{len(grown_rows)} токен(а/ов)-заглушк(и/у) в позиции "
+            f"доказательства — первый `{first['token']}` "
+            f"×{first['before']} → ×{first['after']}:\n{where}\n"
+            f"Мерено дифференциально: уезжающие байты против копии того же "
+            f"пути в ВЕРШИНЕ origin/{branch}, спрошенной у СЕРВЕРА "
+            f"({first['whence']}); заглушка, уже лежащая там, отказа НЕ "
+            f"вызывает.\n"
+            f"Почему это дефект, а не косметика: заглушка есть ЧЕТВЁРТОЕ "
+            f"состояние числа, и выглядит оно как ПЕРВОЕ (инв. #17). 10.12 "
+            f"именно так на приёмке ADR-1237 стоял «полный лог» мутаций, "
+            f"которого не существовало: сессия умерла, не дописав блок, и "
+            f"следующий цикл прочёл заглушку как ответ. Молчание честнее — "
+            f"пустой блок спросили бы.\n"
+            f"Соседи молчат ВЕРНО: пин байтов (ADR-774) — «байты не "
+            f"подменились», гейт разбора (ADR-886/1200) — «это не Python», "
+            f"`guard_card_section_loss` — «раздел не потерян» (заглушка "
+            f"ЗАПОЛНЯЕТ, а не убирает), колонка реестра, строка доски, "
+            f"перепись и однозначность заказа — другие проекции.\n"
+            f"Что делать: дописать блок настоящим логом или числом — ЛИБО "
+            f"убрать блок вместе с прозой, которая называет его полным. "
+            f"Проверить одним зовом: `python3 -m pytest "
+            f"spa_core/tests/test_evidence_placeholder_ratchet.py -q`.\n"
+            f"Осознанный обход — `--allow-evidence-placeholder` "
+            f"(`SPA_PUSH_ALLOW_EVIDENCE_PLACEHOLDER=1`).")
+    return list(_EVIDENCE_PLACEHOLDER_VERDICTS)
+
+
+def delivery_evidence_placeholder_summary() -> str:
+    """Одна строка итога по шестнадцатой оси. Своя строка, а не слагаемое чужой.
+
+    Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
+    (библиотечный вызов минуя CLI), либо «звали, и страниц в наборе не было».
+    Склеить их — тот же дефект, что склеить «не измерено» со «сверено».
+    """
+    if not _EVIDENCE_PLACEHOLDER_VERDICTS:
+        if _EVIDENCE_PLACEHOLDER_GATE["called"]:
+            return (f"заглушка в доказательстве: страниц "
+                    f"`*{EVIDENCE_PLACEHOLDER_SUFFIX}` в наборе нет — "
+                    f"судить нечего")
+        return "заглушка в доказательстве: гейт не зван НИ РАЗУ"
+    grown = [v for v in _EVIDENCE_PLACEHOLDER_VERDICTS
+             if v["state"] == "grown"]
+    if grown:
+        return (f"заглушка в доказательстве: доставка РАСТИТ "
+                f"{len(grown)} токен(а/ов) — следующий цикл прочтёт заглушку "
+                f"как ответ")
+    unmeasured = [v for v in _EVIDENCE_PLACEHOLDER_VERDICTS
+                  if v["state"] == "unmeasured"]
+    if unmeasured:
+        return (f"заглушка в доказательстве: НЕ ИЗМЕРЕНО ({len(unmeasured)} "
+                f"причин(а)) — доставку не держит, но и «чисто» это не значит")
+    debt = [v for v in _EVIDENCE_PLACEHOLDER_VERDICTS if v["state"] == "debt"]
+    if debt:
+        return (f"заглушка в доказательстве: НЕ УХУДШЕНА (давних заглушек "
+                f"{len(debt)}, они не этой доставки)")
+    return "заглушка в доказательстве: нет ни одной в уезжающих байтах"
+
+
 def guard_card_section_loss(repo_path: str, remote_bytes: Optional[bytes],
                             content_bytes: bytes, remote_sha: Optional[str],
                             allow_overwrite: bool = False) -> str:
@@ -7107,6 +7428,14 @@ def main():
                              "перемерить такую претензию нечем, и следующий "
                              "цикл чинит то, чего нет — ADR-1124/1125; долг, "
                              "существовавший ДО доставки, отказа не вызывает)")
+    parser.add_argument("--allow-evidence-placeholder", action="store_true",
+                        help="ОСОЗНАННО доставить страницу, которая ДОБАВЛЯЕТ "
+                             "токен-заглушку в позицию доказательства (по "
+                             "умолчанию такой пуш отклоняется: заглушка есть "
+                             "ЧЕТВЁРТОЕ состояние числа и выглядит как первое, "
+                             "поэтому следующий цикл читает её как ответ — "
+                             "ADR-1239; заглушка, уже лежащая на origin, "
+                             "отказа не вызывает)")
     parser.add_argument("--allow-colliding-order-heading", action="store_true",
                         help="ОСОЗНАННО доставить карточку-тетрадь, у которой "
                              "ДВА РАЗНЫХ тела лежат под ОДНИМ заголовком "
@@ -7147,6 +7476,8 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_UNFALSIFIABLE_CI_CLAIM") == "1"
     allow_colliding_order = bool(args.allow_colliding_order_heading) or \
         os.environ.get("SPA_PUSH_ALLOW_COLLIDING_ORDER_HEADING") == "1"
+    allow_evidence_placeholder = bool(args.allow_evidence_placeholder) or \
+        os.environ.get("SPA_PUSH_ALLOW_EVIDENCE_PLACEHOLDER") == "1"
     allow_owner_choice = bool(args.allow_owner_choice_write) or \
         os.environ.get("SPA_PUSH_ALLOW_OWNER_CHOICE_WRITE") == "1"
     allow_ce_unmeasured = bool(args.allow_change_evidence_unmeasured) or \
@@ -7370,6 +7701,26 @@ def main():
         print(f"\nОТКАЗ (доставка делает живой заказ неоднозначным): {e}",
               file=sys.stderr)
         sys.exit(ORDER_HEADING_AMBIGUITY_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ РАСТИТ ЛИ ЭТОТ ПУШ ЗАГЛУШКИ В ПОЗИЦИИ ДОКАЗАТЕЛЬСТВА (ADR-1239) ────
+    # Седьмой сосед того же рода и шестнадцатая дверь семейства. Спрашивает он
+    # не байты кода, не претензию о прогоне и не однозначность заголовка, а
+    # ЕСТЬ ЛИ В БЛОКЕ УЛИКИ сама улика: 10.12 под строкой «полный лог» лежала
+    # ОДИНОКАЯ строка-заглушка, и на этом логе стояла ВСЯ приёмка ADR-1237.
+    # Мерка дифференциальная: заглушка чужого цикла может уже лежать на origin,
+    # поэтому порог «заглушек нет» запер бы чужую починку (урок ADR-1073).
+    # Гейт идёт и в `--dry-run`: превью обязано показывать тот же отказ.
+    # Реализация ОДНА, её же зовёт batch-CLI.
+    try:
+        enforce_delivery_no_evidence_placeholder(
+            all_files, allow=allow_evidence_placeholder, runner_file=__file__)
+    except DeliveryGrowsEvidencePlaceholders as e:
+        print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
+              f"{e}", file=sys.stderr)
+        sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

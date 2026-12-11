@@ -34855,6 +34855,308 @@ def _probe_delivery_door_refuses_order_heading_twin(
         f"судится (источник {source})")
 
 
+def _probe_delivery_door_refuses_an_evidence_placeholder(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки отказывает пушу, РАСТЯЩЕМУ заглушки в позиции
+    доказательства.
+
+    Предмет — находка цикла #1406 и ADR-1238. `docs/journal/2026-W50.md`
+    объявлял «**Мутационный прогон #1405 — полный лог**», открывал блок, а в
+    блоке стояла ОДИНОКАЯ строка-заглушка ``MUTLOG_PLACEHOLDER``: сессия умерла,
+    не дописав её, и на этом логе стояла ВСЯ приёмка ADR-1237. Класс закрыт
+    ХРАПОВИКОМ (`test_evidence_placeholder_ratchet.py`), то есть находится
+    ПРОГОНОМ; вопроса в миг ДОСТАВКИ у него не было, и это ровно та разница,
+    которую закрывали ADR-889, ADR-1060, ADR-1073, ADR-1112 и ADR-1220.
+
+    **Пара байт РЕКОНСТРУИРОВАНА, и это НАЗВАНО, а не умолчано.** Байты аварии
+    на `origin/main` НЕ ПОПАДАЛИ НИ РАЗУ — замер цикла #1407 по истории файла:
+    ни одна вершина, трогавшая журнал, строки-аварии не несёт. Поэтому
+    «настоящей пары из истории», как у пробы ADR-1220, у этого класса не
+    существует, и проба её не выдумывает: сторона «ДО» — НАСТОЯЩИЕ байты
+    журнала из вершины origin, сторона «ПОСЛЕ» — те же байты плюс строка
+    аварии, собранная ТОКЕНОМ ИЗ ЕДИНСТВЕННОЙ ДВЕРИ разбора
+    (``_evidence_placeholder.INCIDENT_TOKEN``), а не литералом пробы (ADR-333).
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции: проба поднимает
+    одноразовую сцену git, где ``origin/<ветка>`` несёт сторону «ДО», и зовёт
+    ``push_to_github.enforce_delivery_no_evidence_placeholder``.
+
+    **Предпосылка №1 ИЗМЕРЯЕТСЯ:** сторона «ДО» заглушек НЕ несёт, сторона
+    «ПОСЛЕ» несёт ровно одну — иначе сцена изображает не РОСТ, и ответ о классе
+    не выдаётся (``unmeasured``).
+
+    **Предпосылка №2 (обратная сторона):** прежняя мера доставки —
+    ``guard_content_loss`` (ADR-729/1066) — на этой паре МОЛЧИТ. Откажи она, и
+    зелёный говорил бы «класс виден», не отвечая, НОВОЙ ли мерой.
+
+    **Четыре обратные стороны внутри самой пробы** (дверь, говорящая «нет»
+    всему, пробу бы удовлетворила):
+
+    * ДАВНЯЯ заглушка (она же лежит на origin) — дверь обязана НАЗВАТЬ долг и
+      НЕ отказать: отказ здесь был бы краснотой на ВЕРНОМ состоянии и запер бы
+      чужую починку (урок ADR-1073);
+    * ПОЧИНКА (заглушку убрали) — дверь обязана пропустить;
+    * ПЕРЕЕЗД той же заглушки на другую строку при НЕИЗМЕННОЙ кратности —
+      дверь обязана НЕ считать это ростом (урок ADR-1222: мера, слепая к
+      кратности, и мера, видящая только номер строки, ошибаются в разные
+      стороны);
+    * файл НЕ `*.md` с той же строкой — дверь обязана молчать: охват объявлен
+      и население за его пределами НЕ ИЗМЕРЕНО, а не объявлено пустым.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушер или дверь разбора не ввезены / байтов журнала в
+    вершине нет / предпосылка не обеспечена ⇒ ``unmeasured`` с названной
+    причиной, и никогда ``satisfied``.
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    door_path = os.path.join(root, "spa_core", "tests",
+                             "_evidence_placeholder.py")
+    for path in (pusher_path, door_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1407", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_evph_c1407", door_path)
+        door = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(door)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"дверь разбора заглушек не ввезена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_no_evidence_placeholder",
+                 "DeliveryGrowsEvidencePlaceholders",
+                 "EVIDENCE_PLACEHOLDER_EXIT", "guard_content_loss"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("is_placeholder_line", "INCIDENT_TOKEN"):
+        if not hasattr(door, attr):
+            return UNMEASURED, (f"у двери разбора нет {attr!r} — заглушку "
+                                f"НЕ ИЗМЕРИТЬ")
+
+    token = door.INCIDENT_TOKEN
+    if not door.is_placeholder_line(token):
+        return UNMEASURED, (f"токен аварии {token!r} сама дверь разбора "
+                            f"заглушкой НЕ считает — предпосылка пробы НЕ "
+                            f"ОБЕСПЕЧЕНА")
+
+    rel = "docs/journal/2026-W50.md"
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА ТОЙ ЖЕ дверью, что у гейтов доставки
+    #: (`origin_tip_sha` → `git ls-remote`), и дальше читается НЕИЗМЕНЯЕМЫЙ sha:
+    #: ссылку ПО ИМЕНИ проба не читает ни разу. Первая её редакция читала
+    #: `origin/main:` по имени — и тринадцатая дверь доставки (ADR-1112)
+    #: ОТКАЗАЛА этому самому пушу кодом 20, назвав зов поимённо. Обход там был бы
+    #: худшим ответом: он узаконил бы класс внутри приёмки нового класса.
+    if not hasattr(pusher, "origin_tip_sha"):
+        return UNMEASURED, ("у пушера нет `origin_tip_sha` — вершину спросить "
+                            "У СЕРВЕРА нечем, НЕ ИЗМЕРЕНО")
+    try:
+        tip, whence, why = pusher.origin_tip_sha(root, "main")
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"вершина origin не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if not tip:
+        return UNMEASURED, (f"вершина origin НЕ ИЗМЕРЕНА ({why}) — отказ двери "
+                            f"НЕ ИЗМЕРЕН")
+    try:
+        r = _sp.run(["git", "-C", root, "cat-file", "blob", f"{tip}:{rel}"],
+                    capture_output=True, timeout=30)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"история git не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if r.returncode != 0 or not r.stdout:
+        return UNMEASURED, (f"байтов {rel} в вершине {tip[:9]} дерева {root} "
+                            f"нет (усечённый клон?) — отказ двери НЕ ИЗМЕРЕН")
+    before = r.stdout
+    source = (f"вершина {tip[:9]} ({whence}):{rel} ({len(before)} Б) + токен "
+              f"аварии из двери")
+
+    # Предпосылка №1: сторона «ДО» чиста, сторона «ПОСЛЕ» несёт РОВНО одну.
+    def _count(raw: bytes) -> int:
+        text = raw.decode("utf-8", "replace")
+        return sum(1 for line in text.split("\n")
+                   if door.is_placeholder_line(line))
+
+    if _count(before) != 0:
+        return UNMEASURED, (f"сторона «ДО» уже несёт {_count(before)} "
+                            f"заглуш(ку/ки) — РОСТ на ней не изобразить "
+                            f"(источник {source})")
+    marker = "**Мутационный прогон #1405 — полный лог**\n\n```\n"
+    after = before + (
+        f"\n### Сцена пробы ADR-1239 (не часть журнала)\n\n"
+        f"{marker}{token}\n```\n").encode("utf-8")
+    if _count(after) != 1:
+        return UNMEASURED, (f"сторона «ПОСЛЕ» несёт {_count(after)} заглушек "
+                            f"вместо одной — сцена не изображает РОСТ "
+                            f"(источник {source})")
+
+    # Предпосылка №2: прежняя мера доставки на этой паре МОЛЧИТ.
+    try:
+        note = pusher.guard_content_loss(rel, before, after, "0" * 9)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пару видит и ПРЕЖНЯЯ мера (потеря разделов: "
+                            f"{type(exc).__name__}) — новый класс на ней НЕ "
+                            f"ИЗМЕРИТЬ (источник {source})")
+    if note:
+        return UNMEASURED, (f"прежняя мера на паре не молчит ({note[:120]}) — "
+                            f"новый класс на ней НЕ ИЗМЕРИТЬ")
+
+    scene = _tmp.mkdtemp(prefix="probe1239_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        branch = "main"
+        target = os.path.join(work, *rel.split("/"))
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as fh:
+                fh.write(before)
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1239: журнал ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        with open(target, "wb") as fh:
+            fh.write(after)
+        try:
+            pusher.enforce_delivery_no_evidence_placeholder(
+                [target], runner_file=pusher_path, branch=branch)
+        except pusher.DeliveryGrowsEvidencePlaceholders as exc:
+            refused = str(exc)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала "
+                                   f"({type(exc).__name__}: {str(exc)[:160]}) "
+                                   f"— поломка защитой не является "
+                                   f"(источник {source})")
+        else:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, добавляющий заглушку "
+                f"`{token}` в позицию доказательства — прежняя мера при этом "
+                f"молчит (нота: {note or 'пусто'}; источник {source})")
+        #: Токен берётся ИЗ ЗАМЕРА, а не литералом (ADR-333).
+        if token not in refused:
+            return NOT_SATISFIED, (f"дверь отказала, но НЕ НАЗВАЛА токен "
+                                   f"(ожидался «{token}») — по такому отказу "
+                                   f"не узнать, что чинить (источник "
+                                   f"{source})")
+        if rel.split("/")[-1] not in refused:
+            return NOT_SATISFIED, (f"дверь отказала, но НЕ НАЗВАЛА файл "
+                                   f"(ожидался «{rel}») — отказ без адреса "
+                                   f"чинить нечем")
+
+        # Обратная сторона 1: ДАВНЯЯ заглушка — нота, не отказ.
+        try:
+            for args in (["add", "-A"],
+                         ["commit", "-m", "сцена: заглушка уже на origin"],
+                         ["push", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"вторая половина сцены не поднялась "
+                                f"({type(exc).__name__}: {exc}) — обратная "
+                                f"сторона НЕ ИЗМЕРЕНА")
+        with open(target, "wb") as fh:
+            fh.write(after + b"\xd0\xb4\xd0\xbe\xd0\xbf\xd0\xb8\xd1\x81\n")
+        try:
+            verdicts = pusher.enforce_delivery_no_evidence_placeholder(
+                [target], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь отказывает и ДАВНЕЙ заглушке "
+                                   f"({type(exc).__name__}) — это краснота на "
+                                   f"ВЕРНОМ состоянии: она заперла бы чужую "
+                                   f"починку (урок ADR-1073)")
+        if [v.get("state") for v in verdicts] != ["debt"]:
+            return NOT_SATISFIED, (f"давняя заглушка не названа ДОЛГОМ: "
+                                   f"вердикты "
+                                   f"{[v.get('state') for v in verdicts]} — "
+                                   f"исходы «растит» и «давний» обязаны быть "
+                                   f"различимы (инв. #17)")
+
+        # Обратная сторона 2: ПОЧИНКА обязана проходить дверь.
+        with open(target, "wb") as fh:
+            fh.write(before)
+        try:
+            verdicts = pusher.enforce_delivery_no_evidence_placeholder(
+                [target], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь отказывает ПОЧИНКЕ (заглушку "
+                                   f"убрали, {type(exc).__name__}) — сторож, "
+                                   f"который говорит «нет» всему, не отличает "
+                                   f"заглушку от работы")
+        if [v.get("state") for v in verdicts] != ["clean"]:
+            return NOT_SATISFIED, (f"починка не названа чистой: вердикты "
+                                   f"{[v.get('state') for v in verdicts]}")
+
+        # Обратная сторона 3: ПЕРЕЕЗД той же заглушки — не рост (ADR-1222).
+        moved = (f"\n### Сцена пробы ADR-1239 (переезд)\n\n"
+                 f"{marker}{token}\n```\n").encode("utf-8") + before
+        with open(target, "wb") as fh:
+            fh.write(moved)
+        try:
+            verdicts = pusher.enforce_delivery_no_evidence_placeholder(
+                [target], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь считает РОСТОМ переезд той же "
+                                   f"заглушки на другую строку "
+                                   f"({type(exc).__name__}) — мера смотрит на "
+                                   f"НОМЕР СТРОКИ, а не на КРАТНОСТЬ "
+                                   f"(урок ADR-1222)")
+        if [v.get("state") for v in verdicts] != ["debt"]:
+            return NOT_SATISFIED, (f"переезд не назван долгом: вердикты "
+                                   f"{[v.get('state') for v in verdicts]}")
+
+        # Обратная сторона 4: не-`*.md` с той же строкой — не предмет двери.
+        other = os.path.join(work, "docs", "journal", "scene_1239.txt")
+        with open(other, "wb") as fh:
+            fh.write(after)
+        try:
+            verdicts = pusher.enforce_delivery_no_evidence_placeholder(
+                [other], runner_file=pusher_path, branch=branch)
+        except Exception as exc:                    # noqa: BLE001
+            return NOT_SATISFIED, (f"дверь не молчит на файле вне охвата "
+                                   f"({type(exc).__name__}) — охват объявлен "
+                                   f"`*.md`, и население за ним НЕ ИЗМЕРЕНО, "
+                                   f"а не объявлено пустым")
+        if verdicts:
+            return NOT_SATISFIED, (f"файл вне охвата судится дверью: "
+                                   f"{[v.get('state') for v in verdicts]}")
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, растящему заглушку `{token}` в "
+        f"позиции доказательства (код "
+        f"{pusher.EVIDENCE_PLACEHOLDER_EXIT}), и называет токен и файл; "
+        f"прежняя мера на этой паре молчит; давняя заглушка НАЗВАНА долгом "
+        f"без отказа, починка проходит, ПЕРЕЕЗД при неизменной кратности "
+        f"ростом не считается, файл вне охвата `*.md` не судится "
+        f"(источник {source})")
+
+
 def _probe_cause_of_unmeasured_reach_comes_from_the_door(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Причина НЕИЗМЕРЕННОЙ доходимости берётся У МЕРЯЩЕЙ ДВЕРИ, а не печатается
@@ -35441,6 +35743,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_card_section_loss,
     "delivery_door_refuses_order_heading_twin":
         _probe_delivery_door_refuses_order_heading_twin,
+    "delivery_door_refuses_an_evidence_placeholder":
+        _probe_delivery_door_refuses_an_evidence_placeholder,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":

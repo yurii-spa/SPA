@@ -287,6 +287,20 @@ DeliveryGrowsAmbiguousOrderHeadings = \
 ORDER_HEADING_AMBIGUITY_EXIT = _root_push.ORDER_HEADING_AMBIGUITY_EXIT
 ORDER_CENSUS_REL = _root_push.ORDER_CENSUS_REL
 
+# Шестнадцатая дверь — «не растит ли этот пуш заглушку в позиции
+# доказательства» (ADR-1239) — та же ОДНА реализация и тот же порядок, что у
+# соседей: своя копия означала бы, что одна дверь отказывает, а вторая молча
+# везёт заглушку, и следующий цикл читает её как ответ.
+# ⚠️ Имена ввозятся ВСЕ, какие упомянуты ниже в `except` и в вызове (урок #1217).
+enforce_delivery_no_evidence_placeholder = \
+    _root_push.enforce_delivery_no_evidence_placeholder
+delivery_evidence_placeholder_summary = \
+    _root_push.delivery_evidence_placeholder_summary
+DeliveryGrowsEvidencePlaceholders = \
+    _root_push.DeliveryGrowsEvidencePlaceholders
+EVIDENCE_PLACEHOLDER_EXIT = _root_push.EVIDENCE_PLACEHOLDER_EXIT
+EVIDENCE_PLACEHOLDER_DOOR_REL = _root_push.EVIDENCE_PLACEHOLDER_DOOR_REL
+
 # Дверь «дерево, из которого читаются байты, НАЗВАНО» (ADR-796) — та же ОДНА
 # реализация и то же согласие на модуле канона. Своей копии здесь нет по той же
 # причине, что у пина: две копии означали бы, что одна дверь отказывает, а
@@ -368,6 +382,12 @@ def main():
                              "ДВА РАЗНЫХ тела лежат под ОДНИМ заголовком "
                              "живого заказа; по умолчанию такой пуш "
                              "ОТКЛОНЯЕТСЯ (ADR-1220), давний двойник отказа "
+                             "не вызывает")
+    parser.add_argument("--allow-evidence-placeholder", action="store_true",
+                        help="ОСОЗНАННО доставить страницу `*.md`, которая "
+                             "ДОБАВЛЯЕТ токен-заглушку в позицию "
+                             "доказательства; по умолчанию такой пуш "
+                             "ОТКЛОНЯЕТСЯ (ADR-1239), давняя заглушка отказа "
                              "не вызывает")
     parser.add_argument("--allow-prod-root-relative", action="store_true",
                         help="ОСОЗНАННО читать ОТНОСИТЕЛЬНЫЕ пути от ПРОД-дерева, даже "
@@ -576,6 +596,25 @@ def main():
         print(f"\nОТКАЗ (доставка делает живой заказ неоднозначным): {e}",
               file=sys.stderr)
         sys.exit(ORDER_HEADING_AMBIGUITY_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ РАСТИТ ЛИ ЭТОТ ПУШ ЗАГЛУШКИ В ПОЗИЦИИ ДОКАЗАТЕЛЬСТВА (ADR-1239) ────
+    # Тот же вызов и тот же порядок, что в push_to_github.py: реализация одна,
+    # дверей две. Спрашивается, есть ли в блоке улики сама улика, — соседи о
+    # ней не знают ничего: пин сверил бы заглушку с ней же, а потеря раздела
+    # молчит, потому что заглушка ЗАПОЛНЯЕТ, а не убирает.
+    allow_evidence_placeholder = bool(
+        getattr(args, "allow_evidence_placeholder", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_EVIDENCE_PLACEHOLDER") == "1"
+    try:
+        enforce_delivery_no_evidence_placeholder(
+            all_files, allow=allow_evidence_placeholder, runner_file=__file__)
+    except DeliveryGrowsEvidencePlaceholders as e:
+        print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
+              f"{e}", file=sys.stderr)
+        sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Заглушка в позиции доказательства не судится в момент доставки
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-11
 twin_key: "sha256:1156914fcdbcd3226fb8ca6352f48039546dc53e9543977289327020061e2002"
+acceptance_probe: delivery_door_refuses_an_evidence_placeholder
+status_trail:
+  - "2026-12-11T03:35:46.236485+00:00 new -> in-progress · queue.set_status · cycle-96801"
+  - "2026-12-11T04:08:22.684831+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1407 (orchestrator)/evidence:ADR-1239: проба delivery_door_refuses_an_evidence_placeholder = satisfied (исход у двери на одноразовой сцене git, 5 половин); батарея test_delivery_evidence_placeholder.py 32 passed; дифференциал на  · cycle-96801"
 ---
 
 ## Что найдено
