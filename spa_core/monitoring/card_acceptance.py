@@ -35617,6 +35617,442 @@ def _probe_delivery_door_refuses_a_dangling_order_successor(
         f"(источник {source})")
 
 
+def _probe_delivery_door_refuses_a_cardless_board(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки ADR-1060/1062 ОТКАЗЫВАЕТ пушу, оставляющему на
+    origin карточку, которой доска не называет — и НЕ отказывает ни работе,
+    ни чужому долгу, ни тому, что мерить нечем.
+
+    Предмет — не дверь, а ВИЛКА ADR-1245/1246. Перепись
+    ``scripts/delivery_door_probe_census.py`` ответила: дверей семьи,
+    достижимых от ``main()`` пушера, — 13, НАЗВАНА зарегистрированной пробой —
+    8, а пять остались в роде ``cli_wide`` («дверь стои́т на пути одиннадцати
+    проб, а РАЗЛИЧАЕТ ли её хоть одна — НЕ ИЗМЕРЕНО»). Мутационный прибор
+    ``scripts/delivery_door_mutation_probe.py`` (ADR-1246) вилку схлопнул
+    замером: предмет РОВНО **4**, и ``enforce_delivery_board_row`` — один из
+    четырёх. Эта проба выводит его из предмета: дверь получает меру, которая
+    КРАСНЕЕТ, когда дверь сломана.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура
+    исходника: проба поднимает одноразовую сцену git, где ``origin/<ветка>``
+    несёт СВОЮ доску, и зовёт ``push_to_github.enforce_delivery_board_row``
+    значением. Вердикт читается по РОДУ исхода (``state``) и по ТИПУ
+    исключения, а не подстрокой в тексте (ADR-333).
+
+    **Доска и карточки сцены СИНТЕТИЧЕСКИЕ, и это НАЗВАННЫЙ выбор, а не
+    экономия.** Возьми проба живую доску — она мерила бы сегодняшнее
+    состояние трекера (1659 карточек, статусы меняются каждым циклом) и
+    покраснела бы в день обычной пересборки, то есть на ВЕРНОМ состоянии
+    (урок ADR-1073). Синтетическая доска делает роды независимыми от того,
+    что лежит сегодня на `origin`.
+
+    **Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила** — спрашивается
+    каждый род, и обе оси ADR-1060/1062 различаются В ГОЛОВЕ отказа:
+
+    * строка ЕСТЬ и статус тот же — ``named``, БЕЗ отказа;
+    * строки НЕТ — отказ ``DeliveredCardHasNoBoardRow`` (ось 1);
+    * строка есть, СТАТУС другой — отказ ``DeliveredCardBoardStatusDiffers``
+      (ось 2), и в первую она не схлопывается: «строки нет вовсе» есть
+      утверждение сильнее, чем «статус на ней другой»;
+    * **доска УЕЗЖАЕТ в наборе и НАЗЫВАЕТ карточку, а на origin её строки
+      НЕТ** — ``named``, БЕЗ отказа. Это НЕСУЩАЯ половина ADR-1060 п. 2:
+      спроси дверь доску, лежащую на origin, — и она отказывала бы РОВНО той
+      доставке, которая класс и чинит;
+    * **доска УЕЗЖАЕТ и строку УБИРАЕТ, хотя на origin она есть** — отказ:
+      вопрос про состояние ПОСЛЕ доставки, а не «назвал ли кто-нибудь
+      когда-нибудь»;
+    * доска без НИ ОДНОЙ строки в объявленной форме — ``unmeasured`` БЕЗ
+      отказа: один непонятый файл иначе запер бы весь набор;
+    * карточка без поля ``status:`` вовсе — ``unmeasured`` у оси 2, а не
+      «статус совпал» (инв. #17);
+    * ``--allow-cardless-board`` / ``--allow-stale-board-status`` — обход
+      НАЗВАН и доставку не держит, но род вердикта остаётся прежним;
+    * сама доска в наборе и путь ВНЕ охвата (не карточка трекера) — дверь
+      молчит вовсе: охват объявлен, и население за ним НЕ ИЗМЕРЕНО, а не
+      объявлено пустым.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются.** Доска и карточки сцены
+    разбираются ЕДИНСТВЕННОЙ дверью (``board_status_map`` / ``card_status``
+    из ``scripts/build_tracker_board.py`` названного дерева) ПЕРЕД зовом
+    гейта: сцена, чья форма не сверена, проверяет не дверь, а мою догадку о
+    её правилах. Не сошлось ⇒ ``unmeasured`` с названной сценой, и никогда
+    ``satisfied``.
+
+    **Порядок сцен есть часть МЕРЫ: база ПЕРВОЙ.** Спроси сперва сцену
+    отказа — и дверь, отказывающая ВСЕМУ, прошла бы её верно, а проба
+    покраснела бы ниже, то есть «убита НЕ ТЕМ» звеном.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): пушер или дверь разбора не найдены /
+    не ввозятся / предпосылка сцены не обеспечена ⇒ ``unmeasured`` с
+    НАЗВАННОЙ причиной, а не ``satisfied``.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    parser_path = os.path.join(root, "scripts", "build_tracker_board.py")
+    for path in (pusher_path, parser_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1415", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    #: Дверь разбора ввозится ПО ПУТИ, а не через `_board_parser` пушера:
+    #: «гейт не нашёл свою дверь разбора» обязано оставаться наблюдением О
+    #: ДВЕРИ (она тогда даёт `unmeasured` и не отказывает), а не предпосылкой
+    #: пробы. Склей их — и сломанный ввоз у гейта читался бы как моя
+    #: неспособность измерить.
+    try:
+        spec = _ilu.spec_from_file_location("_probe_board_c1415", parser_path)
+        parser = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(parser)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"дверь разбора доски не ввезена "
+                            f"({type(exc).__name__}: {exc}) — предпосылку "
+                            f"сцены НЕ ИЗМЕРИТЬ")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_board_row", "DeliveredCardHasNoBoardRow",
+                 "DeliveredCardBoardStatusDiffers", "CARDLESS_BOARD_EXIT",
+                 "STALE_BOARD_STATUS_EXIT", "board_after_delivery",
+                 "BOARD_REL"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("board_status_map", "card_status"):
+        if not hasattr(parser, attr):
+            return UNMEASURED, (f"у двери разбора нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    board_rel = pusher.BOARD_REL
+    tracker_rel = os.path.dirname(board_rel)
+    named, absent = "inbox-scene-1247-named.md", "inbox-scene-1247-absent.md"
+    drift, mute = "inbox-scene-1247-drift.md", "inbox-scene-1247-mute.md"
+    st_a, st_b = "new", "in-progress"
+
+    def _card(status, title):
+        rows = ["---", "trackerStatus:", "  type: inbox", f'title: "{title}"']
+        if status is not None:
+            rows.append(f"status: {status}")
+        rows += ["source: nimbalyst", "created: 2026-12-11", "---", "",
+                 "## Что случилось и почему это важно", "",
+                 "Карточка сцены пробы ADR-1247.", ""]
+        return "\n".join(rows)
+
+    def _board(rows):
+        out = ["# Доска сцены пробы ADR-1247", ""]
+        groups: dict = {}
+        for name, status in rows.items():
+            groups.setdefault(status, []).append(name)
+        for status, names in groups.items():
+            out.append(f"### · {status}")
+            out += [f"- Карточка сцены · `{n}`" for n in names]
+            out.append("")
+        return "\n".join(out)
+
+    #: Доска БЕЗ ни одной строки в объявленной форме — не «строки нет», а
+    #: «неизвестно, какая строка является строкой карточки».
+    rowless = ("# Доска сцены ADR-1247\n\nНи одной строки в объявленной "
+               "форме здесь нет.\n")
+    origin_board = _board({named: st_a, drift: st_a, mute: st_a})
+    cards = {named: _card(st_a, "сцена: строка есть, статус тот же"),
+             absent: _card(st_a, "сцена: строки на доске нет"),
+             drift: _card(st_b, "сцена: статус на доске другой"),
+             mute: _card(None, "сцена: у карточки нет поля status")}
+
+    # ── предпосылка: сцена разобрана ЕДИНСТВЕННОЙ дверью, а не моей догадкой ──
+    rows = parser.board_status_map(origin_board)
+    want_rows = {named: st_a, drift: st_a, mute: st_a}
+    if rows != want_rows:
+        return UNMEASURED, (f"доска сцены разобрана дверью как {rows}, а не "
+                            f"{want_rows} — предпосылка НЕ ОБЕСПЕЧЕНА, и "
+                            f"исход у двери был бы ответом о моей догадке")
+    if parser.board_status_map(rowless):
+        return UNMEASURED, (f"доска БЕЗ строк разобрана как "
+                            f"{parser.board_status_map(rowless)} — сцену «НЕ "
+                            f"ИЗМЕРЕНО» на ней не изобразить")
+    for name, want in ((named, st_a), (drift, st_b), (mute, None)):
+        said = parser.card_status(cards[name])
+        if said != want:
+            return UNMEASURED, (f"карточка сцены {name} объявляет статус "
+                                f"{said!r}, а не {want!r} — предпосылка НЕ "
+                                f"ОБЕСПЕЧЕНА")
+
+    branch = "main"
+    scene = _tmp.mkdtemp(prefix="probe1247_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        tracker = os.path.join(work, tracker_rel)
+        board_path = os.path.join(work, board_rel)
+        card_path = {n: os.path.join(tracker, n) for n in cards}
+        outside = os.path.join(work, "docs", "scene_1247.md")
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(tracker, exist_ok=True)
+            os.makedirs(os.path.dirname(outside), exist_ok=True)
+            with open(board_path, "w", encoding="utf-8") as fh:
+                fh.write(origin_board)
+            for name, text in cards.items():
+                with open(card_path[name], "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("# Путь ВНЕ охвата двери\n")
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1247: сторона ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        # Предпосылка стороны «ДО»: дверь пушера обязана ВИДЕТЬ мою доску на
+        # origin. Не увидит — всякое «отказала» ниже было бы ответом о
+        # недоступной ссылке, а не о классе.
+        raw, whence, why = pusher.board_after_delivery(
+            [card_path[named]], branch=branch)
+        if raw is None:
+            return UNMEASURED, (f"доска сцены на `origin/{branch}` дверью НЕ "
+                                f"ПРОЧИТАНА ({why}) — отказ НЕ ИЗМЕРЕН")
+        if parser.board_status_map(raw.decode("utf-8")) != want_rows:
+            return UNMEASURED, (f"дверь прочитала со стороны «ДО» ({whence}) "
+                                f"НЕ мою доску — предпосылка НЕ ОБЕСПЕЧЕНА")
+
+        def _ask(paths, **kw):
+            """``(вердикты|None, отказ|None, ось|None, поломка|None)``."""
+            sink = _io.StringIO()
+            try:
+                with _ctx.redirect_stdout(sink):
+                    v = pusher.enforce_delivery_board_row(
+                        list(paths), runner_file=pusher_path, branch=branch,
+                        **kw)
+                return v, None, None, None
+            except pusher.DeliveredCardHasNoBoardRow as exc:
+                return None, str(exc), "absent", None
+            except pusher.DeliveredCardBoardStatusDiffers as exc:
+                return None, str(exc), "status", None
+            except Exception as exc:                    # noqa: BLE001
+                return None, None, None, (f"{type(exc).__name__}: "
+                                          f"{str(exc)[:160]}")
+
+        def _states(verdicts):
+            return [v.get("state") for v in (verdicts or [])]
+
+        # ── БАЗА ПЕРВОЙ: работа, которую дверь обязана ПРОПУСТИТЬ ──
+        # Порядок ЗНАЧИМ: дверь, отказывающая ВСЕМУ, прошла бы сцену отказа
+        # верно, и проба покраснела бы НЕ ТЕМ звеном (урок #1411).
+        verdicts, refused, axis, broke = _ask([card_path[named]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на карточке, которую доска "
+                                   f"называет ВЕРНО ({broke}) — поломка "
+                                   f"защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке карточки, которую доска называет "
+                f"с ТЕМ ЖЕ статусом — это краснота на ВЕРНОМ состоянии, она "
+                f"заперла бы обычную работу (урок ADR-1073); ось {axis}: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["named"]:
+            return NOT_SATISFIED, (f"карточка с ВЕРНОЙ строкой названа "
+                                   f"родами {_states(verdicts)}, а не "
+                                   f"['named'] — исходы обязаны быть "
+                                   f"различимы (инв. #17)")
+
+        # ── охват: сама доска и путь ВНЕ трекера ⇒ дверь молчит вовсе ──
+        for label, path in (("сама доска", board_path),
+                            ("путь вне трекера", outside)):
+            verdicts, refused, axis, broke = _ask([path])
+            if broke or refused is not None:
+                return NOT_SATISFIED, (f"дверь не молчит на пути ВНЕ охвата "
+                                       f"({label}) — охват объявлен, и "
+                                       f"население за ним НЕ ИЗМЕРЕНО, а не "
+                                       f"объявлено пустым")
+            if verdicts:
+                return NOT_SATISFIED, (f"путь вне охвата ({label}) судится "
+                                       f"дверью: {_states(verdicts)}")
+
+        # ── ОСЬ 1: строки на доске НЕТ ⇒ дверь обязана ОТКАЗАТЬ ──
+        verdicts, refused, axis, broke = _ask([card_path[absent]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, оставляющий на origin "
+                f"карточку {absent}, которой доска НЕ называет (вердикты "
+                f"{_states(verdicts)}); пин байтов при этом зелён и правдив — "
+                f"он отвечает «байты карточки не подменились», а не «индекс "
+                f"её называет», и для читателя доски такой карточки НЕ "
+                f"СУЩЕСТВУЕТ")
+        if axis != "absent":
+            return NOT_SATISFIED, (f"строки НЕТ, а дверь подняла ось {axis!r} "
+                                   f"— «строки нет вовсе» есть утверждение "
+                                   f"сильнее, чем «статус другой», и оси "
+                                   f"обязаны быть различимы")
+        #: Спрашивается ГОЛОВА сообщения, а не весь текст: хвост отказа
+        #: РАССКАЗЫВАЕТ про замер 47/400 и называет в прозе и доску, и
+        #: команду починки, поэтому подстрока по всему тексту была бы
+        #: ТАВТОЛОГИЕЙ (урок #1411б).
+        head = refused.split("\n", 1)[0]
+        if absent not in head:
+            return NOT_SATISFIED, (f"дверь отказала, но в ГОЛОВЕ отказа не "
+                                   f"названа карточка ({absent!r}); голова: "
+                                   f"{head[:200]!r} — по такому отказу не "
+                                   f"узнать, что чинить")
+        if "ДРУГОЙ статус" in head:
+            return NOT_SATISFIED, (f"голова отказа объявляет ось 2 (статус) "
+                                   f"там, где строки нет ВОВСЕ — оси "
+                                   f"схлопнуты; голова: {head[:200]!r}")
+
+        # ── ОСЬ 2: строка есть, СТАТУС другой ⇒ свой отказ ──
+        verdicts, refused, axis, broke = _ask([card_path[drift]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на расхождении статуса "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ карточку, о которой доска несёт ДРУГОЙ "
+                f"статус (карточка `{st_b}` ← доска `{st_a}`, вердикты "
+                f"{_states(verdicts)}) — ось ADR-1060 зелена и правдива, она "
+                f"отвечает «индекс её называет», а не «называет верно»")
+        if axis != "status":
+            return NOT_SATISFIED, (f"статус разошёлся, а дверь подняла ось "
+                                   f"{axis!r} — оси ADR-1060 и ADR-1062 "
+                                   f"обязаны быть различимы")
+        head = refused.split("\n", 1)[0]
+        for what, token in (("карточка", drift), ("статус карточки", st_b),
+                            ("статус доски", st_a)):
+            if token not in head:
+                return NOT_SATISFIED, (f"дверь отказала, но в ГОЛОВЕ отказа "
+                                       f"не назван {what} ({token!r}); "
+                                       f"голова: {head[:200]!r}")
+        if "НЕ называет" in head:
+            return NOT_SATISFIED, (f"голова отказа объявляет ось 1 (строки "
+                                   f"нет) там, где строка ЕСТЬ — оси "
+                                   f"схлопнуты; голова: {head[:200]!r}")
+
+        # ── НЕСУЩАЯ половина: доска УЕЗЖАЕТ и НАЗЫВАЕТ карточку ──
+        # На origin строки нет; спроси дверь доску ОТТУДА — и она отказала бы
+        # РОВНО той доставке, которая класс и чинит.
+        with open(board_path, "w", encoding="utf-8") as fh:
+            fh.write(_board({named: st_a, drift: st_a, mute: st_a,
+                             absent: st_a}))
+        verdicts, refused, axis, broke = _ask(
+            [card_path[absent], board_path])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на доставке с доской в "
+                                   f"наборе ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, которая везёт доску СО строкой о "
+                f"карточке: вопрос про состояние ПОСЛЕ доставки, а не про "
+                f"доску, лежащую на origin, — иначе гейт краснеет РОВНО на "
+                f"починке класса (ADR-1060 п. 2); ось {axis}: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["named"]:
+            return NOT_SATISFIED, (f"карточка, названная УЕЗЖАЮЩЕЙ доской, "
+                                   f"получила роды {_states(verdicts)}, а не "
+                                   f"['named']")
+
+        # ── обратная сторона той же половины: уезжающая доска строку УБИРАЕТ ──
+        with open(board_path, "w", encoding="utf-8") as fh:
+            fh.write(_board({drift: st_a, mute: st_a}))
+        verdicts, refused, axis, broke = _ask([card_path[named], board_path])
+        if refused is None or axis != "absent":
+            return NOT_SATISFIED, (
+                f"уезжающая доска строку о карточке УБИРАЕТ, а дверь молчит "
+                f"(вердикты {_states(verdicts)}, ось {axis!r}) — значит она "
+                f"спросила доску НЕ ТАМ, где та окажется после доставки: "
+                f"«кто-нибудь когда-нибудь назвал» не есть вопрос ADR-1060")
+
+        # ── доска БЕЗ строк в объявленной форме ⇒ НЕ ИЗМЕРЕНО, без отказа ──
+        with open(board_path, "w", encoding="utf-8") as fh:
+            fh.write(rowless)
+        verdicts, refused, axis, broke = _ask([card_path[named], board_path])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ по карточке, когда доска не несёт НИ ОДНОЙ "
+                f"строки в объявленной форме — один непонятый файл запер бы "
+                f"весь набор, а «неизвестно, какая строка является строкой "
+                f"карточки» не есть «строки нет»; ось {axis}: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"доска без строк дала роды "
+                                   f"{_states(verdicts)}, а не "
+                                   f"['unmeasured'] — третий исход слит с "
+                                   f"соседним (инв. #17)")
+
+        # ── карточка БЕЗ поля status ⇒ третий исход оси 2 ──
+        with open(board_path, "w", encoding="utf-8") as fh:
+            fh.write(origin_board)
+        verdicts, refused, axis, broke = _ask([card_path[mute]])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ карточке, у которой поля `status:` нет "
+                f"ВОВСЕ — доске нечего подтверждать, и отказ здесь судил бы "
+                f"замер, которого не было; ось {axis}: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"карточка без `status:` дала роды "
+                                   f"{_states(verdicts)}, а не "
+                                   f"['unmeasured'] — «поля нет» и «статус "
+                                   f"совпал» суть разные состояния")
+
+        # ── НАЗВАННЫЕ обходы: доставку не держат, род НЕ меняют ──
+        verdicts, refused, axis, broke = _ask([card_path[absent]], allow=True)
+        if refused is not None:
+            return NOT_SATISFIED, (f"--allow-cardless-board не снимает отказ "
+                                   f"({axis}) — названный обход обязан быть "
+                                   f"предупреждением")
+        if _states(verdicts) != ["absent"]:
+            return NOT_SATISFIED, (f"под обходом род стал "
+                                   f"{_states(verdicts)}, а не ['absent'] — "
+                                   f"обход ПЕЧАТАЕТ находку, а не стирает её")
+        verdicts, refused, axis, broke = _ask([card_path[drift]],
+                                              allow_stale_status=True)
+        if refused is not None:
+            return NOT_SATISFIED, (f"--allow-stale-board-status не снимает "
+                                   f"отказ оси 2 ({axis})")
+        if _states(verdicts) != ["status_differs"]:
+            return NOT_SATISFIED, (f"под обходом оси 2 род стал "
+                                   f"{_states(verdicts)}, а не "
+                                   f"['status_differs']")
+
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, оставляющему на origin карточку без "
+        f"строки на доске (ось 1, код {pusher.CARDLESS_BOARD_EXIT}) и пушу, у "
+        f"которого статус на доске ДРУГОЙ (ось 2, код "
+        f"{pusher.STALE_BOARD_STATUS_EXIT}), и называет в ГОЛОВЕ каждого "
+        f"отказа карточку и свою ось; доска спрошена ТАМ, где она окажется "
+        f"ПОСЛЕ доставки — уезжающая доска со строкой отказа НЕ вызывает, а "
+        f"уезжающая доска БЕЗ строки вызывает; «доска без строк в объявленной "
+        f"форме» и «у карточки нет поля status» суть НЕ ИЗМЕРЕНО без отказа; "
+        f"названные обходы доставку не держат и род вердикта не стирают; на "
+        f"самой доске и на пути вне трекера дверь молчит вовсе (сцена "
+        f"синтетическая — живая доска сделала бы пробу красной в день обычной "
+        f"пересборки)")
+
+
 def _probe_cause_of_unmeasured_reach_comes_from_the_door(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Причина НЕИЗМЕРЕННОЙ доходимости берётся У МЕРЯЩЕЙ ДВЕРИ, а не печатается
@@ -36657,6 +37093,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_a_dangling_order_successor,
     "delivery_door_fork_collapses_by_mutation":
         _probe_delivery_door_fork_collapses_by_mutation,
+    "delivery_door_refuses_a_cardless_board":
+        _probe_delivery_door_refuses_a_cardless_board,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":
