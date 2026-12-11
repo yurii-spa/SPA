@@ -365,6 +365,8 @@
 | ADR-1234 | ADR-1234 — «Коммитов сверх базы — 267» о дереве-ПРЕДКЕ: уборщик судил по усечённому графу (истина 0) | Accepted | [ADR-1234](ADR-1234-reaper-counted-commits-on-a-truncated-graph.md) |
 | ADR-1235 | ADR-1235 — Перепись класса считала СЛОВАРНЫЙ литерал вопросом к git: subject 27 → 26, ложный носитель — прибор гейта доставки | Accepted | [ADR-1235](ADR-1235-census-counted-a-vocabulary-literal-as-a-git-question.md) |
 | ADR-1236 | ADR-1236 — Движение бэклога в брифинге спрашивалось у УСЕЧЁННОГО клона: «нет коммита старше окна» при измеримом +1 (5 против 28 637) | Accepted | [ADR-1236](ADR-1236-briefing-backlog-movement-asked-a-truncated-clone.md) |
+| ADR-1237 | ADR-1237 — Контроль поверхности переписи ADR-1225 отказывал ВЫДУМАННОЙ причиной: «перепись потеряла члена» вместо «корень вне дерева» | Accepted | [ADR-1237](ADR-1237-census-surface-control-named-a-false-cause.md) |
+| ADR-1238 | ADR-1238 — ЗАГЛУШКА в позиции доказательства: проза объявила «полный лог», а в блоке стоял токен-заглушка — на нём стояла вся приёмка ADR-1237 | Accepted | [ADR-1238](ADR-1238-placeholder-in-the-evidence-position.md) |
 
 ## Соглашения
 

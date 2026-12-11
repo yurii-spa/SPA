@@ -342,6 +342,15 @@ def inspect_file(path: Path, rel: str) -> dict:
 
 # ── перепись ─────────────────────────────────────────────────────────────────
 
+def _within(path: Path, root: Path) -> bool:
+    """Лежит ли путь внутри корня. Вопрос задаётся ПУТЯМ, а не исключению."""
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
 def collect_surface(repo_root: Path, surface_roots) -> tuple[list[tuple[Path, str]], list[dict]]:
     """Файлы поверхности и ОТЧЁТ о каждом объявленном корне.
 
@@ -353,6 +362,17 @@ def collect_surface(repo_root: Path, surface_roots) -> tuple[list[tuple[Path, st
     roots: list[dict] = []
     for name in surface_roots:
         base = (repo_root / name) if not Path(name).is_absolute() else Path(name)
+        # Вопрос «внутри ли» задаётся РАЗРЕШЁННЫМ путям, иначе он про НАПИСАНИЕ: на
+        # macOS `/var` есть ссылка на `/private/var`, дерево разрешается
+        # (`repo_root.resolve()`), и несимметричное разрешение объявило бы ВНЕ ДЕРЕВА
+        # корень, лежащий внутри него. Разрешается при этом ПУТЬ ФАЙЛА (`q.resolve()`
+        # ниже) — ОДНОЙ дверью, а не двумя. Разрешать ЕЩЁ И корень было бы ИЗБЫТОЧНЫМ
+        # гейтом, и избыточность тут не теоретическая, а ИЗМЕРЕННАЯ (ADR-1237, цикл
+        # #1405): пока разрешались ОБА, мутации «корень не разрешается» и «путь файла
+        # не разрешается» ВЫЖИВАЛИ каждая по одиночке — вторая страховала первую, и ни
+        # одна сцена не могла их различить ПО ПОСТРОЕНИЮ. Избыточный гейт СНИМАЮТ, а не
+        # обставляют сценой: после снятия та же сцена со ссылкой УБИВАЕТ снятие
+        # `q.resolve()` (замер: 19 passed → 10 failed).
         if not base.exists():
             roots.append({"root": str(name), "state": "absent",
                           "reason": f"корня нет на диске: {base}"})
@@ -367,13 +387,26 @@ def collect_surface(repo_root: Path, surface_roots) -> tuple[list[tuple[Path, st
                           "reason": f"под корнем {base} нет ни одного *.py — "
                                     f"это ТРЕТИЙ исход, а не ноль носителей"})
             continue
+        # Адресация переписи — путь ОТНОСИТЕЛЬНО дерева: по нему сверяется объявленный
+        # член, по нему же читатель узнаёт файл. Корень, лежащий ВНЕ дерева, этой
+        # адресации не имеет вовсе, и прежняя редакция подставляла тут АБСОЛЮТНЫЙ путь
+        # (`except ValueError: rel = str(p)`) — молча. Цена подстановки измерена
+        # (ADR-1237): ни один ключ больше не совпадал с объявленным членом, и контроль
+        # поверхности объявлял ПОТЕРЮ МЕРКИ у ВСЕХ ЧЕТЫРЁХ, то есть отправлял чинить
+        # разборщик вместо зова. Это ТРЕТИЙ исход с НАЗВАННОЙ причиной, а не ключ.
+        outside = [q for q in found if not _within(q.resolve(), repo_root)]
+        if outside:
+            roots.append({"root": str(name), "state": "outside_repo",
+                          "files": len(found),
+                          "reason": f"корень поверхности {base} лежит ВНЕ дерева "
+                                    f"{repo_root}: путь относительно дерева у его "
+                                    f"файлов не определён, поэтому ни объявленный член, "
+                                    f"ни читатель их не адресуют. Назови ОБА входа "
+                                    f"одним деревом: --repo-root {base}"})
+            continue
         roots.append({"root": str(name), "state": "measured", "files": len(found)})
-        for p in found:
-            try:
-                rel = p.relative_to(repo_root).as_posix()
-            except ValueError:
-                rel = str(p)
-            files.append((p, rel))
+        for q in found:
+            files.append((q, q.resolve().relative_to(repo_root).as_posix()))
     return files, roots
 
 
@@ -381,6 +414,15 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
                known=KNOWN_MEMBERS) -> dict:
     repo_root = Path(repo_root).resolve()
     files, roots = collect_surface(repo_root, surface_roots)
+    # Корень ВНЕ дерева — отказ со СВОЕЙ причиной, и он стои́т ПЕРЕД контролем члена
+    # НАМЕРЕННО: иначе первым заговорит контроль поверхности и скажет «перепись
+    # потеряла члена» — утверждение О МЕРКЕ, которого замер не делал (ADR-1237).
+    outside = [r for r in roots if r["state"] == "outside_repo"]
+    if outside:
+        raise Unmeasured(
+            "корень поверхности лежит ВНЕ дерева, о котором спрашиваем — ответа о "
+            "классе НЕ ВЫДАЁТСЯ (это НЕ потеря мерки): "
+            + " · ".join(r["reason"] for r in outside))
     if not files:
         raise Unmeasured(
             "ни одного `*.py` ни под одним объявленным корнем — о классе НЕ СКАЗАНО "
@@ -444,9 +486,24 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
     # мерке. Отказывает только НЕУВИДЕННЫЙ член, который в дереве ЕСТЬ; отсутствующий
     # НАЗЫВАЕТСЯ отдельной строкой и ответа не отменяет.
     seen = {e["path"]: e["state"] for e in entries}
+    # Три утверждения о члене, и склеивать их нельзя (инв. #17):
+    #   «члена НЕТ в дереве»        — одноразовое дерево законно его не содержит;
+    #   «член ВНЕ объявленной поверхности» — зов СУЗИЛ охват, и это его право;
+    #   «перепись ПОТЕРЯЛА члена»   — он в поверхности ЕСТЬ, а носителем не увиден.
+    # Отказывает только третье. Прежняя редакция мерила отсутствие ОДНИМ вопросом —
+    # «есть ли файл в дереве» — и потому второе объявляла третьим: `--surface-root
+    # scripts` давал «перепись потеряла spa_core/monitoring/acceptance_tree_lineage.py»,
+    # то есть обвинял разборщик в том, что его об этом файле не спрашивали (ADR-1237).
     absent = [m for m in known if not (repo_root / m).is_file()]
+    surface_dirs = [(Path(r["root"]) if Path(r["root"]).is_absolute()
+                     else repo_root / r["root"]).resolve()
+                    for r in roots if r["state"] == "measured"]
+    off_surface = [m for m in known if m not in absent
+                   and not any(_within((repo_root / m).resolve(), d)
+                               for d in surface_dirs)]
     lost = [m for m in known
-            if m not in absent and seen.get(m) not in ("subject", "guarded")]
+            if m not in absent and m not in off_surface
+            and seen.get(m) not in ("subject", "guarded")]
     if lost:
         raise Unmeasured(
             "перепись потеряла известного члена класса — ответ о классе НЕ ВЫДАЁТСЯ: "
@@ -464,7 +521,8 @@ def run_census(repo_root: Path, surface_roots=SURFACE_ROOTS_DEFAULT,
             "counts": {k: len(v) for k, v in sorted(by_state.items())},
             "population": {"low": low, "high": high},
             "vocabulary_dropped": vocab_sites,
-            "known_members": list(known), "known_absent": absent}
+            "known_members": list(known), "known_absent": absent,
+            "known_off_surface": off_surface}
 
 
 def render(report: dict) -> str:
@@ -508,11 +566,18 @@ def render(report: dict) -> str:
         + (" — " + ", ".join(dropped[:6]) + (f" … и ещё {len(dropped) - 6}"
                                              if len(dropped) > 6 else "")
            if dropped else " (ИЗМЕРЕННЫЙ ноль, а не отсутствие вопроса)"))
-    present = [m for m in report["known_members"] if m not in report["known_absent"]]
-    lines.append("  известные члены УВИДЕНЫ все: " + (", ".join(present) or "(в дереве нет)"))
+    off = report.get("known_off_surface") or []
+    present = [m for m in report["known_members"]
+               if m not in report["known_absent"] and m not in off]
+    lines.append("  известные члены УВИДЕНЫ все: "
+                 + (", ".join(present) or "(в объявленной поверхности нет ни одного)"))
     if report["known_absent"]:
         lines.append("  [НЕ В ЭТОМ ДЕРЕВЕ] объявленные члены, которых тут нет (НЕ потеря "
                      "мерки и НЕ проверка): " + ", ".join(report["known_absent"]))
+    if off:
+        lines.append("  [ВНЕ ОБЪЯВЛЕННОЙ ПОВЕРХНОСТИ] члены, о которых зов не спрашивал "
+                     "(НЕ потеря мерки): " + ", ".join(off)
+                     + " — ответ дан о СУЖЕННОМ охвате, и это сказано вслух")
     lines.append("— перепись статическая и видит ОДИН хоп через ввоз; «красен сегодня» "
                  "мерой класса не является; дифференциальный прогон она НЕ заменяет —")
     lines.append("ADVISORY: прибор только ЧИТАЕТ — ни risk-логики, ни стоп-крана, ни "
