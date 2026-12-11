@@ -5387,6 +5387,329 @@ def delivery_evidence_placeholder_summary() -> str:
     return "заглушка в доказательстве: нет ни одной в уезжающих байтах"
 
 
+DANGLING_SUCCESSOR_EXIT = 24
+
+#: Прибор ADR-1243 — ЕДИНСТВЕННАЯ дверь разбора цепи преемников. Своей копии
+#: здесь нет НАМЕРЕННО: правило непростое (что есть заголовок заказа ВООБЩЕ ·
+#: где кончается тело · что есть ПРИТЯЗАНИЕ на преемника · где граница
+#: предложения, и звёздочки после точки в неё входят). Разойдись копия с
+#: прибором — гейт пускал бы через себя ровно те висячие ссылки, из-за которых
+#: понадобился.
+SUCCESSOR_CENSUS_REL = "scripts/order_successor_reference_census.py"
+
+_SUCCESSOR_VERDICTS: list = []
+_SUCCESSOR_GATE: dict = {"called": False}
+
+
+class DeliveryGrowsDanglingSuccessors(RuntimeError):
+    """Доставка обрывает цепь преемников тетради."""
+
+
+def _successor_census(runner_file: Optional[str] = None):
+    """Ввозит ЕДИНСТВЕННУЮ дверь разбора цепи преемников → ``(модуль, причина)``.
+
+    Прибор берётся из дерева ЗАПУЩЕННОГО CLI (ADR-796), как у соседей: судья и
+    его инструмент приходят из одного дерева, иначе «что уедет» и «чем мерено»
+    разошлись бы молча.
+    """
+    import importlib.util as _ilu
+
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    path = base / SUCCESSOR_CENSUS_REL
+    try:
+        spec = _ilu.spec_from_file_location("_successor_census_for_gate", path)
+        if spec is None or spec.loader is None:
+            return None, (f"прибор цепи `{SUCCESSOR_CENSUS_REL}` не ввезён из "
+                          f"{base} — цепь преемников НЕ ИЗМЕРЕНА")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        return None, (f"прибор цепи `{SUCCESSOR_CENSUS_REL}` не ввезён "
+                      f"({type(e).__name__}: {e}) — цепь преемников НЕ "
+                      f"ИЗМЕРЕНА")
+    for attr in ("verdict", "_order_door", "has_findings"):
+        if not hasattr(mod, attr):
+            return None, (f"прибор `{SUCCESSOR_CENSUS_REL}` ввезён, но двери "
+                          f"разбора (`{attr}`) в нём НЕТ — цепь преемников НЕ "
+                          f"ИЗМЕРЕНА")
+    return mod, None
+
+
+def _successor_verdict(mod, raw: bytes, source: str) -> tuple:
+    """``(вердикт прибора | None, причина)``; разбор — ЕДИНСТВЕННОЙ дверью.
+
+    Байты декодируются РОВНО ОДИН раз и БЕЗ подстановки символов: `errors=
+    "replace"` дал бы разбор КАЛЕКИ, а вердикт о нём читался бы как вердикт о
+    тетради. Дверь разбора ЗАГОЛОВКОВ прибор добывает сам из своего каталога —
+    гейт её не выдумывает и не подменяет.
+    """
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return None, f"байты {source} не декодируются как UTF-8 ({e})"
+    door, door_why = mod._order_door(
+        Path(os.path.abspath(mod.__file__)).parent)
+    if door is None:
+        return None, door_why
+    return mod.verdict(text, source=source, door=door), None
+
+
+def _dangling_pairs(v: dict) -> set:
+    """``{(заглушка, названный преемник)}`` — пары с ОБОРВАННОЙ ссылкой.
+
+    Тождество — ПАРА, а не номер строки и не кратность упоминания, и у каждой
+    альтернативы ошибка своя. Номер строки назвал бы РОСТОМ обычный переезд
+    текста (тетрадь переезжает каждым архивированием). Кратность здесь ничего
+    не добавляет: второе упоминание ТОЙ ЖЕ пары есть тот же один оборванный
+    указатель, а не второй, — и в этом отличие от двери ADR-1239, где второй
+    токен есть второй неотвеченный блок. Пара же несёт личность ОБОИХ концов,
+    поэтому «G1118 перестала врать про G1120, зато соврала про G1121» видно.
+    """
+    return {(row["number"], miss) for row in v["dangling"]
+            for miss in row["missing"]}
+
+
+def enforce_delivery_order_successor_exists(
+        file_args: list, allow: bool = False,
+        runner_file: Optional[str] = None, branch: str = "main") -> list:
+    """Заглушка снятого заказа не вправе ссылаться на преемника, которого НЕТ.
+
+    Предмет опознаётся по уезжающим БАЙТАМ, а не по имени файла: судится любая
+    карточка трекера, чей текст несёт хотя бы один заголовок `### Заказ
+    G<номер>`. Список путей здесь был бы той же ошибкой, что константа охвата
+    у прибора ADR-1217 (ADR-1219): вопрос «а в другой тетради?» нельзя было бы
+    задать.
+
+    Мерка ДИФФЕРЕНЦИАЛЬНАЯ, и это несущая половина: замер 11.12 на чистом
+    `origin/main` нашёл в тетради ШЕСТЬ висячих ссылок, поэтому порог «висячих
+    нет» запер бы ЧУЖУЮ починку краснотой на ВЕРНОМ состоянии — урок ADR-1073.
+    Судится разница: пары «заглушка → ненайденный преемник» в уезжающих байтах
+    против тех же пар в копии ТОГО ЖЕ пути на `origin/<branch>`.
+
+    Осей ДВЕ, и вторая не схлопывается в первую: тетрадь может остаться БЕЗ
+    ЕДИНОГО живого заказа — ровно то, что сессия #1404 доставила на origin.
+    Висячая ссылка и сиротство случились в тот день вместе, но осиротеть
+    тетрадь может и от заглушки, которая преемника не называет вовсе.
+
+    Исходы различимы (инв. #17): ЦЕПЬ ЦЕЛА · ДОСТАВКА ОБРЫВАЕТ (отказ, с
+    заглушкой, названным преемником и строкой) · ДАВНИЙ ОБРЫВ (назван,
+    доставку НЕ держит) · НЕ ИЗМЕРЕНО с названной причиной (доставку не
+    держит — тот же названный выбор, что у десятой…шестнадцатой двери: сбой
+    git остановил бы доставку КОДА, ничего не измерив).
+    """
+    _SUCCESSOR_VERDICTS.clear()
+    _SUCCESSOR_GATE["called"] = True
+
+    cards = []
+    for fa in file_args:
+        key = _delivery_abs(fa)
+        rel = key.replace(os.sep, "/")
+        if not any(f"/{p}" in rel or rel.startswith(p)
+                   for p in TRACKER_PREFIXES):
+            continue
+        if not rel.endswith(".md"):
+            continue
+        if os.path.basename(rel) in GENERATED_TRACKER_DOCS:
+            continue                      # производный индекс цепи заказов не несёт
+        cards.append(key)
+    if not cards:
+        print(f"  {delivery_order_successor_summary()}")
+        return list(_SUCCESSOR_VERDICTS)
+
+    mod, parser_why = _successor_census(runner_file)
+    if mod is None:
+        _SUCCESSOR_VERDICTS.append({"state": "unmeasured",
+                                    "reason": parser_why})
+        print(f"  {delivery_order_successor_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {parser_why}")
+        return list(_SUCCESSOR_VERDICTS)
+
+    root, root_why = _delivery_repo_root(file_args)
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha
+    #: (ADR-1112 п. 4): ссылку по имени эта дверь не читает ни разу, и `git
+    #: fetch` здесь ЗАПРЕЩЁН — он сдвинул бы `refs/remotes/origin/<ветка>`, на
+    #: которую в том же прогоне опираются соседние гейты.
+    tip = tip_whence = None
+    tip_why = root_why
+    if root is not None:
+        tip, tip_whence, tip_why = origin_tip_sha(root, branch)
+
+    grown_rows, debt_rows, unmeasured_rows, no_orders, judged = \
+        [], [], [], [], []
+    for key in cards:
+        name = os.path.basename(key)
+        try:
+            mine = read_delivery_bytes(key)
+        except OSError as e:
+            unmeasured_rows.append({
+                "state": "unmeasured", "card": name,
+                "reason": (f"байты уезжающей карточки не прочитаны "
+                           f"({type(e).__name__}: {e})")})
+            continue
+        after, why = _successor_verdict(mod, mine, f"уезжающая {name}")
+        if after is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": why})
+            continue
+        #: «Заказов не несёт» — СВОЙ исход, а не «цепь цела»: обычная карточка
+        #: трекера тетрадью не является, и объявить её цепь целой значило бы
+        #: сказать о замере, которого не было (инв. #17).
+        if after.get("headings") in (None, 0):
+            no_orders.append({"state": "no_orders", "card": name})
+            continue
+        judged.append(name)
+        if tip is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": tip_why})
+            continue
+        rel = _rel_within(root, key)
+        if rel is None:
+            unmeasured_rows.append({
+                "state": "unmeasured", "card": name,
+                "reason": (f"путь {_display_path(key)} не лежит внутри дерева "
+                           f"{root} — копию на origin спросить НЕЧЕМ")})
+            continue
+        raw, whence, why = card_on_origin(rel, root, tip, tip_whence or "")
+        if raw is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": why})
+            continue
+        before, why = _successor_verdict(mod, raw, f"origin {name}")
+        if before is None:
+            unmeasured_rows.append({"state": "unmeasured", "card": name,
+                                    "reason": f"сторона «до доставки»: {why}"})
+            continue
+        was, now = _dangling_pairs(before), _dangling_pairs(after)
+        for stub, miss in sorted(now):
+            row = next(r for r in after["dangling"] if r["number"] == stub)
+            payload = {"card": name, "rel": rel, "stub": stub,
+                       "successor": miss, "line": row["line"],
+                       "whence": whence}
+            if (stub, miss) in was:
+                debt_rows.append({"state": "debt", **payload})
+            else:
+                grown_rows.append({"state": "grown", **payload})
+        #: Сиротство судится ТОЛЬКО как РОСТ: тетрадь, пришедшая осиротевшей,
+        #: есть чужой долг, и отказ по нему запер бы починку — ту самую, что
+        #: пишет новый живой заказ.
+        if after["orphaned"]:
+            payload = {"card": name, "rel": rel, "stub": None,
+                       "successor": None, "line": None, "whence": whence}
+            if before.get("orphaned"):
+                debt_rows.append({"state": "debt_orphaned", **payload})
+            else:
+                grown_rows.append({"state": "orphaned", **payload})
+
+    #: Карточка, у которой обрывов НЕТ, вердикта не получает — кроме случая,
+    #: когда их не стало: такую доставку надо НАЗВАТЬ чистой, иначе «починка» и
+    #: «не судили» склеятся.
+    if judged and not (grown_rows or debt_rows or unmeasured_rows):
+        _SUCCESSOR_VERDICTS.append({"state": "clean", "cards": len(judged)})
+    _SUCCESSOR_VERDICTS.extend(grown_rows + debt_rows + unmeasured_rows
+                               + no_orders)
+    print(f"  {delivery_order_successor_summary()}")
+    for row in no_orders:
+        print(f"    НЕ ТЕТРАДЬ    {row['card']}: заголовков заказа не несёт — "
+              f"судить нечего, и «цепь цела» о ней НЕ сказано")
+    for row in unmeasured_rows:
+        print(f"    НЕ ИЗМЕРЕНО   {row['card']}: {row['reason']}")
+    for row in debt_rows:
+        if row["state"] == "debt_orphaned":
+            print(f"    ДАВНЕЕ СИРОТСТВО {row['card']}: живого заказа не было "
+                  f"и на origin — долг не этой доставки, отказа по нему нет")
+        else:
+            print(f"    ДАВНИЙ ОБРЫВ  {row['card']}: {row['stub']} → "
+                  f"{row['successor']} (так же и на origin) — долг не этой "
+                  f"доставки, отказа по нему нет")
+    for row in grown_rows:
+        if row["state"] == "orphaned":
+            print(f"    ОСИРОТИТ      {row['card']}: на origin живой заказ "
+                  f"ЕСТЬ, а в уезжающих байтах — НИ ОДНОГО")
+        else:
+            print(f"    ОБРЫВАЕТ ЦЕПЬ {row['card']}: заглушка {row['stub']} "
+                  f"(строка {row['line']}) называет преемника "
+                  f"{row['successor']}, которого в тетради НЕТ")
+
+    if grown_rows and allow:
+        print("    ⚠️  --allow-dangling-successor: доставка обрывает цепь "
+              "преемников, это НАЗВАНО, но доставку не остановит")
+        return list(_SUCCESSOR_VERDICTS)
+    if grown_rows:
+        first = grown_rows[0]
+        if first["state"] == "orphaned":
+            what = (f"{first['rel']}: пуш оставил бы тетрадь БЕЗ ЕДИНОГО "
+                    f"живого заказа — заголовка формы `### Заказ G<номер> "
+                    f"(следующему циклу)` в уезжающих байтах НЕТ ни одного, "
+                    f"а на origin он ЕСТЬ")
+        else:
+            what = (f"{first['rel']}: пуш оставил бы на origin "
+                    f"{len(grown_rows)} оборванн(ую/ых) ссылк(у/и) на "
+                    f"преемника — первая: заглушка {first['stub']} (строка "
+                    f"{first['line']}) называет {first['successor']}, "
+                    f"а заголовка `### Заказ {first['successor']}` в тетради "
+                    f"НЕТ ни в одной форме")
+        raise DeliveryGrowsDanglingSuccessors(
+            f"{what}\n"
+            f"Мерено дифференциально: уезжающие байты против копии того же "
+            f"пути в ВЕРШИНЕ origin/{branch}, спрошенной у СЕРВЕРА "
+            f"({first['whence']}); обрыв, уже лежащий там, отказа НЕ "
+            f"вызывает (замер 11.12 — их ШЕСТЬ).\n"
+            f"Почему это дефект, а не косметика: по этой ссылке следующий цикл "
+            f"и находит, что ему делать. 10.12 мёртвая сессия сняла тело "
+            f"заказа в архив и НЕ НАПИСАЛА замену: заглушка G1193 объявляла "
+            f"«живой заказ — G1194 ниже», `grep` по G1194 давал НОЛЬ, и "
+            f"карточка приказа осталась без единого живого заказа.\n"
+            f"Соседи молчат ВЕРНО: прибор ADR-1220 судит КРАТНОСТЬ и ТЕЛО, а "
+            f"не СУЩЕСТВОВАНИЕ адресата; `guard_card_section_loss` — «раздел "
+            f"не потерян» (у него сменился АДРЕС); пин байтов (ADR-774) — "
+            f"«байты не подменились»; заглушка в доказательстве (ADR-1239), "
+            f"колонка реестра, строка доски и перепись — другие проекции. И "
+            f"СЧЁТ заголовков тоже молчит: заголовок становится заглушкой, "
+            f"итог не меняется.\n"
+            f"Что делать: написать преемника заголовком объявленной формы — "
+            f"ЛИБО убрать из заглушки ссылку на того, кого нет. Проверить "
+            f"одним зовом: `python3 scripts/"
+            f"order_successor_reference_census.py --card <тетрадь>`.\n"
+            f"Осознанный обход — `--allow-dangling-successor` "
+            f"(`SPA_PUSH_ALLOW_DANGLING_SUCCESSOR=1`).")
+    return list(_SUCCESSOR_VERDICTS)
+
+
+def delivery_order_successor_summary() -> str:
+    """Одна строка итога по семнадцатой оси. Своя строка, а не слагаемое чужой.
+
+    Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
+    (библиотечный вызов минуя CLI), либо «звали, и карточек трекера в наборе не
+    было». Склеить их — тот же дефект, что склеить «не измерено» со «сверено».
+    """
+    if not _SUCCESSOR_VERDICTS:
+        if _SUCCESSOR_GATE["called"]:
+            return ("цепь преемников: карточек трекера в наборе нет — судить "
+                    "нечего")
+        return "цепь преемников: гейт не зван НИ РАЗУ"
+    if all(v["state"] == "no_orders" for v in _SUCCESSOR_VERDICTS):
+        return (f"цепь преемников: карточки в наборе есть "
+                f"({len(_SUCCESSOR_VERDICTS)}), но заказов не несёт ни одна — "
+                f"судить нечего")
+    grown = [v for v in _SUCCESSOR_VERDICTS
+             if v["state"] in ("grown", "orphaned")]
+    if grown:
+        return (f"цепь преемников: доставка ОБРЫВАЕТ {len(grown)} — следующий "
+                f"цикл не найдёт, что ему делать")
+    unmeasured = [v for v in _SUCCESSOR_VERDICTS
+                  if v["state"] == "unmeasured"]
+    if unmeasured:
+        return (f"цепь преемников: НЕ ИЗМЕРЕНО ({len(unmeasured)} причин(а)) "
+                f"— доставку не держит, но и «чисто» это не значит")
+    debt = [v for v in _SUCCESSOR_VERDICTS
+            if v["state"] in ("debt", "debt_orphaned")]
+    if debt:
+        return (f"цепь преемников: НЕ УХУДШЕНА (давних обрывов {len(debt)}, "
+                f"они не этой доставки)")
+    return "цепь преемников: цела в уезжающих байтах"
+
+
+
 def guard_card_section_loss(repo_path: str, remote_bytes: Optional[bytes],
                             content_bytes: bytes, remote_sha: Optional[str],
                             allow_overwrite: bool = False) -> str:
@@ -7444,6 +7767,14 @@ def main():
                              "`grep`-ом по этому заголовку и не узнает, какой "
                              "из двух читать — ADR-1220; двойник, уже лежащий "
                              "на origin, отказа не вызывает)")
+    parser.add_argument("--allow-dangling-successor", action="store_true",
+                        help="ОСОЗНАННО доставить карточку-тетрадь, в которой "
+                             "заглушка снятого заказа ссылается на преемника, "
+                             "которого в тетради НЕТ, либо которая остаётся "
+                             "БЕЗ ЕДИНОГО живого заказа (по умолчанию такой "
+                             "пуш отклоняется: по этой ссылке следующий цикл "
+                             "и находит, что ему делать — ADR-1243; обрыв, "
+                             "уже лежащий на origin, отказа не вызывает)")
     args = parser.parse_args()
 
     allow_overwrite = bool(args.allow_overwrite) or \
@@ -7478,6 +7809,8 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_COLLIDING_ORDER_HEADING") == "1"
     allow_evidence_placeholder = bool(args.allow_evidence_placeholder) or \
         os.environ.get("SPA_PUSH_ALLOW_EVIDENCE_PLACEHOLDER") == "1"
+    allow_dangling_successor = bool(args.allow_dangling_successor) or \
+        os.environ.get("SPA_PUSH_ALLOW_DANGLING_SUCCESSOR") == "1"
     allow_owner_choice = bool(args.allow_owner_choice_write) or \
         os.environ.get("SPA_PUSH_ALLOW_OWNER_CHOICE_WRITE") == "1"
     allow_ce_unmeasured = bool(args.allow_change_evidence_unmeasured) or \
@@ -7721,6 +8054,29 @@ def main():
         print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
               f"{e}", file=sys.stderr)
         sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ ОБРЫВАЕТ ЛИ ЭТОТ ПУШ ЦЕПЬ ПРЕЕМНИКОВ ТЕТРАДИ (ADR-1243) ───────────
+    # Восьмой сосед того же рода и семнадцатая дверь семейства. Спрашивает он
+    # не байты кода, не претензию о прогоне, не однозначность заголовка и не
+    # улику в блоке, а СУЩЕСТВОВАНИЕ АДРЕСАТА ССЫЛКИ: 10.12 заглушка G1193
+    # объявляла «живой заказ — G1194 ниже», а `### Заказ G1194` в карточке не
+    # существовало, и карточка приказа уехала на origin без единого живого
+    # заказа. Прибор ADR-1220 вышел тогда кодом 0 и был ПРАВ — он судит
+    # КРАТНОСТЬ и ТЕЛО, а не существование адресата. Мерка дифференциальная:
+    # замер 11.12 нашёл на чистом origin ШЕСТЬ висячих ссылок, поэтому порог
+    # «висячих нет» запер бы чужую починку (урок ADR-1073). Гейт идёт и в
+    # `--dry-run`: превью обязано показывать тот же отказ. Реализация ОДНА,
+    # её же зовёт batch-CLI.
+    try:
+        enforce_delivery_order_successor_exists(
+            all_files, allow=allow_dangling_successor, runner_file=__file__)
+    except DeliveryGrowsDanglingSuccessors as e:
+        print(f"\nОТКАЗ (доставка обрывает цепь преемников тетради): {e}",
+              file=sys.stderr)
+        sys.exit(DANGLING_SUCCESSOR_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

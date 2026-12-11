@@ -301,6 +301,20 @@ DeliveryGrowsEvidencePlaceholders = \
 EVIDENCE_PLACEHOLDER_EXIT = _root_push.EVIDENCE_PLACEHOLDER_EXIT
 EVIDENCE_PLACEHOLDER_DOOR_REL = _root_push.EVIDENCE_PLACEHOLDER_DOOR_REL
 
+# Семнадцатая дверь — «не обрывает ли этот пуш цепь преемников тетради»
+# (ADR-1243) — та же ОДНА реализация и тот же порядок, что у соседей: своя
+# копия означала бы, что одна дверь отказывает, а вторая молча везёт тетрадь,
+# в которой следующий цикл не найдёт, что ему делать.
+# ⚠️ Имена ввозятся ВСЕ, какие упомянуты ниже в `except` и в вызове (урок #1217).
+enforce_delivery_order_successor_exists = \
+    _root_push.enforce_delivery_order_successor_exists
+delivery_order_successor_summary = \
+    _root_push.delivery_order_successor_summary
+DeliveryGrowsDanglingSuccessors = \
+    _root_push.DeliveryGrowsDanglingSuccessors
+DANGLING_SUCCESSOR_EXIT = _root_push.DANGLING_SUCCESSOR_EXIT
+SUCCESSOR_CENSUS_REL = _root_push.SUCCESSOR_CENSUS_REL
+
 # Дверь «дерево, из которого читаются байты, НАЗВАНО» (ADR-796) — та же ОДНА
 # реализация и то же согласие на модуле канона. Своей копии здесь нет по той же
 # причине, что у пина: две копии означали бы, что одна дверь отказывает, а
@@ -389,6 +403,12 @@ def main():
                              "доказательства; по умолчанию такой пуш "
                              "ОТКЛОНЯЕТСЯ (ADR-1239), давняя заглушка отказа "
                              "не вызывает")
+    parser.add_argument("--allow-dangling-successor", action="store_true",
+                        help="ОСОЗНАННО доставить карточку-тетрадь, в которой "
+                             "заглушка ссылается на преемника, которого НЕТ, "
+                             "либо которая остаётся БЕЗ ЕДИНОГО живого "
+                             "заказа; по умолчанию такой пуш ОТКЛОНЯЕТСЯ "
+                             "(ADR-1243), давний обрыв отказа не вызывает")
     parser.add_argument("--allow-prod-root-relative", action="store_true",
                         help="ОСОЗНАННО читать ОТНОСИТЕЛЬНЫЕ пути от ПРОД-дерева, даже "
                              "когда позвали из другого дерева; по умолчанию такой путь "
@@ -615,6 +635,25 @@ def main():
         print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
               f"{e}", file=sys.stderr)
         sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ ОБРЫВАЕТ ЛИ ЭТОТ ПУШ ЦЕПЬ ПРЕЕМНИКОВ ТЕТРАДИ (ADR-1243) ───────────
+    # Тот же вызов и тот же порядок, что в push_to_github.py: реализация одна,
+    # дверей две. Спрашивается СУЩЕСТВОВАНИЕ АДРЕСАТА ССЫЛКИ — прибор ADR-1220
+    # о нём не знает ничего: он судит КРАТНОСТЬ и ТЕЛО, и 10.12 вышел кодом 0,
+    # когда карточка уехала без единого живого заказа.
+    allow_dangling_successor = bool(
+        getattr(args, "allow_dangling_successor", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_DANGLING_SUCCESSOR") == "1"
+    try:
+        enforce_delivery_order_successor_exists(
+            all_files, allow=allow_dangling_successor, runner_file=__file__)
+    except DeliveryGrowsDanglingSuccessors as e:
+        print(f"\nОТКАЗ (доставка обрывает цепь преемников тетради): {e}",
+              file=sys.stderr)
+        sys.exit(DANGLING_SUCCESSOR_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)
