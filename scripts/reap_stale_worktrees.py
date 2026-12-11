@@ -239,6 +239,33 @@ class Committed(tuple):
         return self
 
 
+class PathHistory(frozenset):
+    """Версии пути в истории базы: МНОЖЕСТВО blob-хешей + НАЗВАННЫЙ источник ответа.
+
+    Подкласс `frozenset` — тот же выбор и та же причина, что у :class:`Committed`: зовущий
+    спрашивает это «множеством» (`sha in history`), и менять его форму ради новой оси
+    значило бы переписывать проверки под правку.
+
+    **Три исхода РАЗЛИЧИМЫ, и это несущая половина ADR-1241** (инв. #17):
+
+    * ``state="measured"`` — история прочитана, ``source["repo"]`` НАЗВАН. Пустое множество
+      при этом есть ЗАМЕР («версий у пути в базе нет»), а не отговорка;
+    * ``state="unmeasured"`` — прочитать не удалось, ``reason`` НАЗВАНА, и множество пустое
+      ТОЛЬКО потому, что ответа нет. Зовущий обязан смотреть на ``state``, а не на длину:
+      до ADR-1241 «истории нет» и «клон не способен ответить» были неотличимы ровно здесь.
+
+    Отдельным значением (а не `None`) исход нужен затем, чтобы ПРИЧИНА доезжала до
+    читателя: `None` её не несёт по построению, и предыдущая редакция теряла её молча.
+    """
+
+    def __new__(cls, blobs, state="measured", reason=None, source=None):
+        self = super().__new__(cls, blobs or ())
+        self.state = state
+        self.reason = reason
+        self.source = source or {}
+        return self
+
+
 def _git(cwd, *args: str):
     """(rc, stdout, stderr). Никогда не бросает — «git не отработал» это тоже измерение."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -406,21 +433,6 @@ def newest_mtime(wt_path, grace_hours, now_ts=None, skip=(".git", "data", "__pyc
     return False, None
 
 
-def _origin_blob_history(root, base_ref, rel, git=_git):
-    """Множество blob-хешей всех версий пути в истории базы. None — прочитать не удалось."""
-    rc, out, _ = git(root, "log", "--format=%H", "--raw", "--no-abbrev", "--no-renames",
-                     base_ref, "--", rel)
-    if rc != 0:
-        return None
-    shas = set()
-    for line in out.splitlines():
-        if line.startswith(":"):
-            parts = line.split()
-            if len(parts) >= 4:
-                shas.add(parts[3])
-    return shas
-
-
 def refresh_base(root, base_ref, git=_git):
     """Прочитать базовый ref у remote ПЕРЕД вердиктом. (прочитана?, объяснение).
 
@@ -484,8 +496,19 @@ def _never_materialised(wt_path, rel, git=_git):
             and int(m_ctime.group(1)) == 0 and int(m_ctime.group(2)) == 0)
 
 
-def classify_path(root, base_ref, head, wt_path, rel, git=_git):
-    """(вердикт, объяснение) для одного расходящегося пути дерева."""
+def classify_path(root, base_ref, head, wt_path, rel, git=_git,
+                  capability=None, lineage=None, mirrors=LINEAGE_MIRRORS_DEFAULT):
+    """(вердикт, объяснение) для одного расходящегося пути дерева.
+
+    ``capability``/``lineage``/``mirrors`` уезжают в :func:`_origin_blob_history` (ADR-1241):
+    история пути на усечённом клоне есть НИЖНЯЯ ГРАНИЦА, и у двери есть названный полный
+    клон. `None` означает «настоящая дверь» — умолчания живут в одном месте, у самой двери,
+    а не копией в каждом зовущем."""
+    door = {"mirrors": mirrors}
+    if capability is not None:
+        door["capability"] = capability
+    if lineage is not None:
+        door["lineage"] = lineage
     rc, _, _ = git(root, "cat-file", "-e", f"{base_ref}:{rel}")
     if rc != 0:
         return ABSENT, f"на {base_ref} файла нет вовсе"
@@ -505,18 +528,39 @@ def classify_path(root, base_ref, head, wt_path, rel, git=_git):
         # как раньше. never is None ⇒ не измерено, и тем более судим как раньше (строже).
 
     sha = _blob_sha(Path(wt_path) / rel)
-    history = _origin_blob_history(root, base_ref, rel, git=git)
-    if history is None:
-        return None, f"историю {base_ref} по пути прочитать не удалось"
+    history = _origin_blob_history(root, base_ref, rel, git=git, want=sha, **door)
+    # Судится СОСТОЯНИЕ, а не длина: пустая ИЗМЕРЕННАЯ история («версий у пути в базе нет»)
+    # и «клон не способен ответить» до ADR-1241 были неотличимы ровно здесь, и второе молча
+    # читалось как первое — то есть как «содержимого в истории нет».
+    if history.state != "measured":
+        return None, (history.reason
+                      or f"историю {base_ref} по пути прочитать не удалось")
     if sha is not None and sha in history:
-        return DELIVERED, f"точное содержимое есть в истории {base_ref}"
+        src = history.source or {}
+        where = src.get("answered_by")
+        named = (f", история прочитана в НАЗВАННОМ полном клоне {where} по sha "
+                 f"{str(src.get('base_sha') or '')[:9]}… (свой клон усечён и дал "
+                 f"{src.get('own_lower_bound')} верси(ю/и/й) — НИЖНЯЯ граница)"
+                 if where else f", история прочитана в своём клоне {src.get('repo')}")
+        return DELIVERED, f"точное содержимое есть в истории {base_ref}{named}"
 
     moved = _base_moved_since(root, base_ref, head, rel, git=git)
     if moved is None:
         return None, f"движение {base_ref} по пути измерить не удалось"
+    # ГДЕ искали — часть отрицательного вердикта, а не украшение: «содержимого в истории
+    # нет» звучит одинаково и после слепого усечённого клона, и после названного полного,
+    # а стои́т за этими словами РАЗНОЕ (ADR-1241).
+    src = history.source or {}
+    asked = (f" (история прочитана в НАЗВАННОМ полном клоне {src['answered_by']}, "
+             f"верси(я/и/й) {src.get('versions')}; свой усечённый клон давал "
+             f"{src.get('own_lower_bound')})" if src.get("answered_by") else
+             f" (история прочитана в своём клоне {src.get('repo')}, верси(я/и/й) "
+             f"{len(history)})")
     if moved:
-        return SUPERSEDED, f"содержимого в истории нет, но {base_ref} двигался по пути после HEAD дерева"
-    return UNIQUE, f"содержимого нет в истории {base_ref}, и база по пути не двигалась с HEAD дерева"
+        return SUPERSEDED, (f"содержимого в истории нет, но {base_ref} двигался по пути "
+                            f"после HEAD дерева{asked}")
+    return UNIQUE, (f"содержимого нет в истории {base_ref}, и база по пути не двигалась "
+                    f"с HEAD дерева{asked}")
 
 
 def work_paths(wt_path, base_ref, git=_git):
@@ -610,14 +654,28 @@ def lineage_source(candidates, base_sha, head_sha, git=_git, capability=graph_ca
     ADR-1112 п. 4). ``git fetch`` здесь ЗАПРЕЩЁН: он сдвинул бы ссылки, на которые в том же
     прогоне опираются `refresh_base` и пофайловый вердикт.
 
+    ``head_sha=None`` — ОБЪЯВЛЕНИЕ «в этом вопросе вершины дерева нет» (ADR-1241). Такой
+    вопрос есть: история ПУТИ в базе спрашивается от одной только базы, вершина дерева в
+    него не входит ни одним концом. Требовать её значило бы отказать по признаку, которого
+    у вопроса нет. А вот ПУСТАЯ строка остаётся отказом: она означает «вершина
+    подразумевалась и не разрешилась в sha», то есть ровно тот случай, ради которого отказ
+    и написан. Два состояния РАЗЛИЧИМЫ, и склеивать их нельзя: `None` — свойство вопроса,
+    `""` — провал замера.
+
     ``candidates``/``capability``/``git`` — входы для сцен: настоящие двери остаются
     умолчанием, подставить их в бою нечем.
     """
-    if not base_sha or not head_sha:
+    if not base_sha:
         return {"state": "unmeasured", "repo": None, "rejected": [],
-                "reason": ("база или вершина дерева не названы НЕИЗМЕНЯЕМОЙ sha — "
+                "reason": ("база не названа НЕИЗМЕНЯЕМОЙ sha — спрашивать чужой клон по "
+                           "ИМЕНИ ссылки эта дверь не станет (урок ADR-1112 п. 4: имя у "
+                           "чужого клона значит другое)")}
+    if head_sha is not None and not head_sha:
+        return {"state": "unmeasured", "repo": None, "rejected": [],
+                "reason": ("вершина дерева ПОДРАЗУМЕВАЛАСЬ и не названа НЕИЗМЕНЯЕМОЙ sha — "
                            "спрашивать чужой клон по ИМЕНИ ссылки эта дверь не станет "
-                           "(урок ADR-1112 п. 4: имя у чужого клона значит другое)")}
+                           "(урок ADR-1112 п. 4); объявить отсутствие вершины в вопросе "
+                           "можно только явным `None`, а не пустой строкой")}
     rejected = []
     for cand in [str(c) for c in (candidates or ())]:
         if not Path(cand).exists():
@@ -640,7 +698,9 @@ def lineage_source(candidates, base_sha, head_sha, git=_git, capability=graph_ca
                                         or "способность клона назвать нечем")})
             continue
         absent = []
-        for sha, what in ((base_sha, "базы"), (head_sha, "вершины дерева")):
+        wanted = ([(base_sha, "базы")]
+                  + ([(head_sha, "вершины дерева")] if head_sha is not None else []))
+        for sha, what in wanted:
             rc, _, err = git(cand, "cat-file", "-e", f"{sha}^{{commit}}")
             if rc != 0:
                 tail = f" {err.strip()[:80]!r}" if (err or "").strip() else ""
@@ -656,6 +716,194 @@ def lineage_source(candidates, base_sha, head_sha, git=_git, capability=graph_ca
                        + ((": " + " · ".join(f"{r['repo']} — {r['reason']}"
                                              for r in rejected)) if rejected
                           else " — объявленных кандидатов нет"))}
+
+
+def _raw_blobs(out):
+    """blob-хеши из вывода `git log --raw --no-abbrev`. Разбор ОДИН на оба клона.
+
+    Своей копии разбора у чужого клона нет намеренно: разойдись она со своим — дверь
+    пускала бы через себя ровно те версии, из-за которых понадобилась."""
+    shas = set()
+    for line in (out or "").splitlines():
+        if line.startswith(":"):
+            parts = line.split()
+            if len(parts) >= 4:
+                shas.add(parts[3])
+    return shas
+
+
+#: Память ОДНОГО прогона: «какой клон вправе отвечать об истории ПУТИ» и «что он ответил
+#: про этот путь». Это НЕ ускорение ради ускорения, а ответ на цену, которую ADR-1225 назвал
+#: НЕ ИЗМЕРЕННОЙ: замер #1409 на живом флоте (173 регистрации, 1858 пофайловых вердиктов) —
+#: отрицательных путей **1029**, а РАЗНЫХ путей среди них **335**, то есть две трети вопросов
+#: были повторами, и вопрос «кто отвечает» повторялся все 1029 раз при неизменном ответе.
+#:
+#: **Кэшировать можно потому, что ключ НЕИЗМЕНЯЕМ.** Ответ чужого клона запоминается по
+#: `(клон, sha базы, путь)` — sha есть содержимое, а не имя: сдвинься база, и ключ станет
+#: другим, а не ответ. Решение «кто отвечает» — по `(своё дерево, база, объявленные клоны)`:
+#: смени любой из трёх, и это другой вопрос. Ключ, не включающий `mirrors`, склеил бы «полный
+#: клон не назван» с «назван» — ровно та ошибка, которую ловит сцена дифференциала.
+_HISTORY_SOURCE_MEMO: dict = {}
+_FOREIGN_HISTORY_MEMO: dict = {}
+
+
+def _origin_blob_history(root, base_ref, rel, git=_git, want=None,
+                         capability=graph_capability, lineage=lineage_source,
+                         mirrors=LINEAGE_MIRRORS_DEFAULT, memo=None):
+    """Версии пути в истории базы — :class:`PathHistory` (НИКОГДА не `None`).
+
+    **Вторая дверь усечения в этом файле, и до ADR-1241 она не охранялась ничем.** ADR-1240
+    закрыл первую — «сколько у дерева своих коммитов». Эта спрашивала историю ПУТИ в СВОЁМ
+    клоне и вопроса «а способен ли он ответить» не задавала НИ ОДНОГО: `git log` на
+    усечённом графе отвечает кодом 0 и без единого предупреждения.
+
+    Замер 2026-12-11 (цикл #1409, живые клоны, путь `scripts/reap_stale_worktrees.py`,
+    ссылка `origin/main`): прод-клон (усечён) — **2** версии, `~/Documents/SPA_mirror`
+    (полный) — **10**. Восемь из десяти исторических блобов усечённому клону не видны, то
+    есть содержимое, которое В ИСТОРИИ ЕСТЬ, получало вердикт `unique` («содержимого нет в
+    истории базы») и дерево ОСТАВАЛОСЬ.
+
+    **Ошибка однонаправленна, и на этом стои́т вся экономия вопроса.** Усечение способно
+    ТОЛЬКО СКРЫТЬ версию, но не ВЫДУМАТЬ её: найденный в своём клоне blob доказывает
+    «содержимое в истории базы есть» на любом графе. Поэтому чужой клон спрашивается ТОЛЬКО
+    когда искомого blob'а в своём клоне НЕ НАШЛОСЬ — дословно тот же порядок, что у
+    ``count == 0`` в :func:`committed_paths`. Спроси безусловно — и каждый путь каждого
+    дерева прод-клона платил бы за вопрос, ответ на который уже есть.
+
+    ``want`` — blob-хеш, который зовущий ищет (`None`, когда искать нечего: пути на диске
+    дерева нет). При ``want is None`` чужой клон не спрашивается вовсе и это ПЕЧАТАЕТСЯ:
+    членство `None` ложно при любой истории, и вердикт от неё не зависит ни одним исходом.
+
+    **ВЫБОР клона ПЕЧАТАЕТСЯ** (``source["repo"]``, `source["answered_by"]`): молча
+    подставить чужой граф хуже ошибки — читатель не узнает, о чьём `main` ему ответили
+    (§ «поправка #1031», `.claude/rules/deployment.md`). Своё число остаётся рядом
+    НИЖНЕЙ границей (``own_lower_bound``): у этой двери усечение ЗАНИЖАЕТ ответ, а у
+    :func:`committed_paths` — завышает, и назвать род границы обязана сама мера.
+
+    ``git fetch`` здесь ЗАПРЕЩЁН (урок ADR-1112 п. 4): он сдвинул бы ссылки, на которые в
+    том же прогоне опираются :func:`refresh_base` и :func:`_base_moved_since`. Чужой клон
+    спрашивается по НЕИЗМЕНЯЕМОЙ sha базы — `origin/main` у него значит ДРУГОЕ.
+
+    ``memo`` — память прогона (см. ``_HISTORY_SOURCE_MEMO`` выше); `None` = общая на процесс,
+    свой словарь — для сцен, которым нужна изоляция. Память НЕ ВПРАВЕ менять ответ: ключи
+    включают всё, от чего ответ зависит, и это закреплено дифференциальной сценой.
+    """
+    src_memo, far_memo = ((_HISTORY_SOURCE_MEMO, _FOREIGN_HISTORY_MEMO) if memo is None
+                          else (memo.setdefault("source", {}), memo.setdefault("far", {})))
+    rc, out, err = git(root, "log", "--format=%H", "--raw", "--no-abbrev", "--no-renames",
+                       base_ref, "--", rel)
+    if rc != 0:
+        return PathHistory((), state="unmeasured",
+                           reason=(f"`git log --raw {base_ref} -- {rel}` в своём клоне "
+                                   f"rc={rc} {err.strip()[:120]!r}"),
+                           source={"state": "not_asked", "repo": None,
+                                   "reason": ("своё дерево не ответило — чужой клон "
+                                              "не спрашивался")})
+    own = _raw_blobs(out)
+
+    if want is not None and want in own:
+        return PathHistory(own, source={
+            "state": "not_asked", "repo": str(root), "own": True, "versions": len(own),
+            "reason": ("искомый blob найден в СВОЁМ клоне — усечение способно СКРЫТЬ "
+                       "версию, но не ВЫДУМАТЬ, поэтому чужой клон спрашивать незачем")})
+
+    graph = capability(root)
+    if not isinstance(graph, dict) or graph.get("state") not in (
+            "complete", "shallow", "unmeasured"):
+        return PathHistory((), state="unmeasured",
+                           reason=(f"способность клона перечислить предков НЕ ИЗМЕРЕНА: "
+                                   f"дверь вернула не тот род ответа ({graph!r}) — а значит "
+                                   f"«версий {len(own)}» может быть рождено недостачей "
+                                   f"графа, а не историей базы"),
+                           source={"state": "not_asked", "repo": None,
+                                   "reason": ("род ответа своей двери не опознан — "
+                                              "спрашивать чужой клон на этом основании "
+                                              "нельзя")})
+    if graph["state"] == "complete":
+        return PathHistory(own, source={"state": "measured", "repo": str(root), "own": True,
+                                        "versions": len(own), "reason": None})
+
+    why = str(graph.get("reason") or "").strip() or f"род {graph['state']!r} без причины"
+    if want is None:
+        # Искать нечего ⇒ история ни на один вердикт не влияет, и платить за чужой клон
+        # незачем. Но исход НАЗЫВАЕТСЯ: «не спрашивали» и «спросили и не смогли» — разные
+        # состояния, и склеить их значило бы завести здесь молчание (инв. #17).
+        return PathHistory(own, source={
+            "state": "not_asked", "repo": str(root), "own": True, "versions": len(own),
+            "shallow": why,
+            "reason": ("искомого blob нет вовсе (пути нет на диске дерева) — членство "
+                       "ложно при любой истории, вердикт от неё не зависит")})
+
+    # «Кто вправе отвечать» — вопрос о ТРЁХ входах, а не о пути, поэтому он задаётся ОДИН
+    # раз на прогон. Ключ несёт все три: смени своё дерево, базу или объявленные клоны — и
+    # это другой вопрос, а не другой ответ на тот же.
+    skey = (str(root), base_ref, tuple(str(c) for c in (mirrors or ())))
+    decided = src_memo.get(skey)
+    if decided is None:
+        rc, base_out, base_err = git(root, "rev-parse", f"{base_ref}^{{commit}}")
+        base_sha = (base_out or "").strip()
+        if rc != 0 or not base_sha:
+            decided = {"state": "no_sha", "rc": rc,
+                       "err": (base_err or "").strip()[:60]}
+        else:
+            decided = {"state": "asked", "base_sha": base_sha,
+                       "source": lineage(mirrors, base_sha, None, git=git,
+                                         capability=capability)}
+        src_memo[skey] = decided
+
+    if decided["state"] == "no_sha":
+        return PathHistory((), state="unmeasured",
+                           reason=(f"история {base_ref} по пути НЕ ИЗМЕРЕНА: {why}. И "
+                                   f"спросить полный клон нечем — своё дерево не разрешило "
+                                   f"{base_ref} в sha (`rev-parse` rc={decided['rc']} "
+                                   f"{decided['err']!r})"),
+                           source={"state": "unmeasured", "repo": None, "rejected": [],
+                                   "reason": "sha базы не разрешилась в своём клоне"})
+    base_sha, source = decided["base_sha"], decided["source"]
+    if not isinstance(source, dict) or source.get("state") != "measured":
+        tail = ((source.get("reason") or "причина не названа")
+                if isinstance(source, dict) else f"дверь вернула {source!r}")
+        return PathHistory((), state="unmeasured",
+                           reason=(f"история {base_ref} по пути НЕ ИЗМЕРЕНА: {why}. Свой "
+                                   f"клон назвал {len(own)} верси(ю/и/й), но на усечённом "
+                                   f"графе это НИЖНЯЯ ГРАНИЦА, а не замер — усечение "
+                                   f"способно только СКРЫТЬ версию (замер #1409: 2 против "
+                                   f"10 в полном зеркале), поэтому «содержимого в истории "
+                                   f"нет» отсюда НЕ СЛЕДУЕТ. Полный клон спрошен и ответить "
+                                   f"не может: {tail}. Довезти граф: "
+                                   f"`git -C {root} fetch --unshallow` либо назвать полный "
+                                   f"клон флагом `--lineage-repo`"),
+                           source=(source if isinstance(source, dict)
+                                   else {"state": "unmeasured", "repo": None,
+                                         "rejected": [],
+                                         "reason": f"дверь выбора клона вернула {source!r}"}))
+
+    repo = source["repo"]
+    # Ответ чужого клона запоминается по НЕИЗМЕНЯЕМОМУ ключу `(клон, sha базы, путь)`:
+    # замер #1409 — 1029 отрицательных путей на флоте, а РАЗНЫХ среди них 335.
+    fkey = (str(repo), base_sha, rel)
+    answer = far_memo.get(fkey)
+    if answer is None:
+        rc, far, far_err = git(repo, "log", "--format=%H", "--raw", "--no-abbrev",
+                               "--no-renames", base_sha, "--", rel)
+        answer = (rc, _raw_blobs(far) if rc == 0 else None,
+                  (far_err or "").strip()[:120])
+        far_memo[fkey] = answer
+    rc, far_blobs, far_err = answer
+    if rc != 0:
+        return PathHistory((), state="unmeasured",
+                           reason=(f"история {base_ref} по пути НЕ ИЗМЕРЕНА: свой клон "
+                                   f"усечён ({why}), а НАЗВАННЫЙ полный клон {repo} не "
+                                   f"ответил: `git log --raw {base_sha[:9]}… -- {rel}` "
+                                   f"rc={rc} {far_err!r}"),
+                           source={**source, "state": "unmeasured",
+                                   "reason": (f"клон {repo} назван, но не ответил на "
+                                              f"`git log --raw`")})
+    merged = own | far_blobs
+    return PathHistory(merged, source={**source, "answered_by": repo,
+                                       "versions": len(merged),
+                                       "own_lower_bound": len(own),
+                                       "base_sha": base_sha, "shallow": why})
 
 
 def committed_paths(wt_path, base_ref, git=_git, capability=graph_capability,
@@ -1003,7 +1251,8 @@ def inspect(root, reg, base_ref, fresh_files, grace_hours, git=_git, now_ts=None
 
     verdicts = []
     for rel in paths:
-        state, why = classify_path(root, base_ref, out["head"], wt, rel, git=git)
+        state, why = classify_path(root, base_ref, out["head"], wt, rel, git=git,
+                                   mirrors=mirrors)
         verdicts.append({"path": rel, "state": state, "why": why})
     out["paths"] = verdicts
 

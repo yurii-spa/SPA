@@ -369,6 +369,7 @@
 | ADR-1238 | ADR-1238 — ЗАГЛУШКА в позиции доказательства: проза объявила «полный лог», а в блоке стоял токен-заглушка — на нём стояла вся приёмка ADR-1237 | Accepted | [ADR-1238](ADR-1238-placeholder-in-the-evidence-position.md) |
 | ADR-1239 | ADR-1239 — Шестнадцатая дверь доставки: есть ли в блоке улики сама улика; мерка ДИФФЕРЕНЦИАЛЬНАЯ и по КРАТНОСТИ токена, код 23 | Accepted | [ADR-1239](ADR-1239-the-sixteenth-delivery-door-asks-whether-the-evidence-block-holds-evidence.md) |
 | ADR-1240 | ADR-1240 — Уборщик спрашивает ПОЛНЫЙ клон, когда свой усечён: отказ ADR-1234 был второй половиной ТУПИКА (173 дерева: НЕ ИЗМЕРЕНО 134 → 0) | Accepted | [ADR-1240](ADR-1240-reaper-asks-a-full-clone-when-its-own-is-truncated.md) |
+| ADR-1241 | ADR-1241 — Пофайловый вердикт уборщика читал историю ПУТИ в УСЕЧЁННОМ клоне: 2 версии против 10; чужой клон спрашивается только на ОТРИЦАТЕЛЬНОМ пути | Accepted | [ADR-1241](ADR-1241-reaper-path-history-asks-a-truncated-clone.md) |
 
 ## Соглашения
 

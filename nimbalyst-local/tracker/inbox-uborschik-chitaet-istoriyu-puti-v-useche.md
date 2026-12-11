@@ -2,11 +2,15 @@
 trackerStatus:
   type: inbox
 title: "Уборщик читает историю пути в УСЕЧЁННОМ клоне: 1 версия против 9 в полном"
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-11
 priority: high
 twin_key: "sha256:ac533b3f32e36e4920e65fd8cbd5eca93e34cd2a9030114f04592a93228678e1"
+acceptance_probe: reaper_path_history_asks_a_capable_clone
+status_trail:
+  - "2026-12-11T08:18:11.344160+00:00 new -> in-progress · queue.set_status · cycle-8176"
+  - "2026-12-11T08:49:03.245525+00:00 in-progress -> done · queue.set_status/closed_by:cycle-8176 (#1409)/evidence:ADR-1241: шов ADR-918/1240 ввезён во вторую дверь усечения (_origin_blob_history); проба приёмки reaper_path_history_asks_a_capable_clone = satisfied в дереве доставки и not_satisfied на чистом origin · cycle-8176"
 ---
 
 ## Что случилось и почему это важно

@@ -35455,7 +35455,190 @@ def _probe_shallow_clone_door_population_is_measured(
         f"сценах, потеря известного члена ОТКАЗЫВАЕТ")
 
 
+def _probe_reaper_path_history_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: пофайловый вердикт уборщика читает историю у клона, СПОСОБНОГО ответить.
+
+    Предмет — карточка `inbox-uborschik-chitaet-istoriyu-puti-v-useche` (ADR-1241). Вторая
+    дверь усечения в `scripts/reap_stale_worktrees.py`: ADR-1240 закрыл «сколько у дерева
+    своих коммитов», а `classify_path` → `_origin_blob_history` спрашивала историю ПУТИ в
+    СВОЁМ клоне и вопроса «способен ли он ответить» не задавала НИ ОДНОГО. `git log` на
+    усечённом графе отвечает кодом 0 и молчит. Замер 11.12 на ЖИВЫХ клонах, один путь и
+    одна ссылка: прод-клон — **2** версии, полное зеркало — **10**.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни
+    слова «shallow»: она поднимает НАСТОЯЩИЙ git (upstream с четырьмя версиями пути,
+    `clone --depth=1` рядом с полным клоном) и читает вердикты ЗНАЧЕНИЯМИ. Подстрокой она
+    не проходит (ADR-333).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * blob, лежащий ГЛУБОКО в истории базы и усечённому клону НЕ ВИДНЫЙ, при названном
+      полном клоне ⇒ `delivered`, и ВЫБОР клона НАПЕЧАТАН. Порви звено — и дерево с
+      доставленной работой останется навсегда, то есть тупик диска не снимется;
+    * тот же blob БЕЗ названного полного клона ⇒ ТРЕТИЙ исход с названной причиной, и
+      ПРИЧИНА обязана назвать род границы своего числа. Порви звено — и «содержимого в
+      истории нет» вернётся утверждением о БАЙТАХ, которых клон не видел;
+    * содержимое, которого нет ни в одной версии базы ⇒ по-прежнему `unique` ДАЖЕ при
+      названном полном клоне. Порви звено — и шов стал бы кнопкой «снять что угодно»
+      (вердикт сдвинут в сторону снятия, п. 3 карточки);
+    * путь без истории в ПОЛНОМ клоне ⇒ история ИЗМЕРЕНА и ПУСТА, а не «не измерена».
+      Порви звено — и «истории нет» снова склеится с «клон не способен ответить», то
+      есть предмет карточки вернётся на шаг дальше.
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение
+    прод-дерева есть его СВОЙСТВО (ADR-1031), и порог «клон полный» краснел бы на верном
+    состоянии. Что деревья СНЯТЫ — тоже: снятие есть предмет №3 ADR-285, и шов делает его
+    ИЗМЕРИМЫМ, а не автоматическим.
+
+    Третий исход у пробы СВОЙ: прибор не ввезён, git недоступен либо сцена не поднялась ⇒
+    `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root
+            else _pathlib.Path(REPO_ROOT)).resolve()
+    script = root / "scripts" / "reap_stale_worktrees.py"
+    if not script.is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}: {script}"
+    try:
+        spec = _ilu.spec_from_file_location("_rsw_path_history_probe", script)
+        rsw = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(rsw)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("classify_path", "_origin_blob_history"):
+        if not hasattr(rsw, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить "
+                                f"нечем, и это НЕ «не выполнено»")
+    # «У двери НЕТ такого ВХОДА» — это ЗАМЕР о двери, а не отсутствие замера: объявленный
+    # полный клон до неё не доезжает ни одним путём, то есть шва нет. Отдай тут `unmeasured`
+    # — и снятие входа `mirrors` стало бы для карточки невидимым, хотя это ровно регрессия
+    # предмета. Прочие исключения сцены остаются третьим исходом ниже.
+    import inspect as _inspect
+    for door in ("classify_path", "_origin_blob_history"):
+        try:
+            params = _inspect.signature(getattr(rsw, door)).parameters
+        except (TypeError, ValueError) as exc:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: подпись двери {door!r} не прочитана "
+                                f"({type(exc).__name__}: {exc})")
+        if "mirrors" not in params:
+            return NOT_SATISFIED, (
+                f"у двери {door!r} нет входа `mirrors` — объявленный ПОЛНЫЙ клон до неё не "
+                f"доезжает ни одним путём, и история пути судится усечённым графом: "
+                f"содержимое, которое В ИСТОРИИ ЕСТЬ, получает «содержимого нет»")
+
+    rel = "scripts/thing.py"
+    buried = "v1 — эта версия лежит глубоко в истории базы\n"
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход, а не
+    # ноль, не скип и не исключение наружу (дословный урок `pyflakes`,
+    # `.claude/rules/deployment.md`). Код возврата РАБОЧЕГО прогона на этот вопрос не
+    # отвечает: `git` выходит ненулевым и когда он есть.
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть "
+                            "НАСТОЯЩИЙ git, и подменить его нечем")
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                           env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    with _tf.TemporaryDirectory(prefix="spa_reaper_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up, shallow, full = box / "upstream", box / "shallow", box / "full"
+        up.mkdir()
+        (up / "scripts").mkdir()
+        steps = [git(box, "init", "-b", "main", str(up))]
+        for body in (buried, "v2\n", "v3\n", "v4 — вершина\n"):
+            (up / rel).write_text(body, encoding="utf-8")
+            steps += [git(up, "add", rel), git(up, "commit", "-m", "touch")]
+        steps += [git(box, "clone", "--depth=1", "-b", "main", f"file://{up}",
+                      str(shallow)),
+                  git(box, "clone", "-b", "main", f"file://{up}", str(full))]
+        bad = [p for p in steps if p.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        try:
+            if rsw.graph_capability(str(shallow)).get("state") != "shallow":
+                return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` "
+                                    "не дал усечённого клона, мерить предмет нечем")
+            if rsw.graph_capability(str(full)).get("state") != "complete":
+                return UNMEASURED, ("НЕ ИЗМЕРЕНО: полный клон сцены не опознан полным — "
+                                    "спрашивать его не о чем")
+            head = git(shallow, "rev-parse", "HEAD").stdout.strip()
+            (shallow / rel).write_text(buried, encoding="utf-8")
+            named = rsw.classify_path(str(shallow), "origin/main", head, str(shallow), rel,
+                                      mirrors=(str(full),))
+            blind = rsw.classify_path(str(shallow), "origin/main", head, str(shallow), rel,
+                                      mirrors=())
+            (shallow / rel).write_text("этого содержимого нет ни в одной версии базы\n",
+                                       encoding="utf-8")
+            alien = rsw.classify_path(str(shallow), "origin/main", head, str(shallow), rel,
+                                      mirrors=(str(full),))
+            empty = rsw._origin_blob_history(str(full), "origin/main",
+                                             "scripts/never_existed.py",
+                                             want="0" * 40, mirrors=())
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+
+    state, why = named
+    if state != rsw.DELIVERED:
+        return NOT_SATISFIED, (
+            f"blob, лежащий ГЛУБОКО в истории базы, при НАЗВАННОМ полном клоне получил "
+            f"{state!r} вместо {rsw.DELIVERED!r}: {why} — дерево с доставленной работой "
+            f"осталось бы навсегда, и тупик диска не снялся бы")
+    if str(full) not in str(why):
+        return NOT_SATISFIED, (
+            f"вердикт есть, а ВЫБОР клона не НАПЕЧАТАН: {why!r} — молча подставить чужой "
+            f"граф хуже ошибки, читатель не узнает, о чьём `main` ему ответили")
+
+    blind_state, blind_why = blind
+    if blind_state is not None:
+        return NOT_SATISFIED, (
+            f"без названного полного клона вердикт {blind_state!r} ({blind_why}) вместо "
+            f"ТРЕТЬЕГО исхода: «содержимого в истории нет» — утверждение о БАЙТАХ, а "
+            f"усечённый клон этих байтов не видел")
+    if "НИЖНЯЯ ГРАНИЦА" not in str(blind_why or ""):
+        return NOT_SATISFIED, (
+            f"третий исход есть, а род границы своего числа не НАЗВАН: {blind_why!r} — "
+            f"у этой двери усечение ЗАНИЖАЕТ ответ, и сказать это обязана сама мера")
+
+    alien_state, alien_why = alien
+    if alien_state != rsw.UNIQUE:
+        return NOT_SATISFIED, (
+            f"содержимое, которого нет ни в одной версии базы, получило {alien_state!r} "
+            f"вместо {rsw.UNIQUE!r}: {alien_why} — шов стал кнопкой «снять что угодно», "
+            f"а `delivered` обязан остаться утверждением О БАЙТАХ")
+
+    if getattr(empty, "state", None) != "measured" or len(empty) != 0:
+        return NOT_SATISFIED, (
+            f"путь без истории в ПОЛНОМ клоне дал state="
+            f"{getattr(empty, 'state', None)!r}, верси(я/и/й) {len(empty)}: «истории нет» "
+            f"снова неотличимо от «клон не способен ответить» (инв. #17)")
+
+    return SATISFIED, (
+        f"история пути спрашивается у клона, СПОСОБНОГО ответить: blob из глубины базы, "
+        f"усечённому клону НЕ ВИДНЫЙ, получил {rsw.DELIVERED!r} через НАЗВАННЫЙ полный "
+        f"клон (выбор напечатан), БЕЗ него — третий исход с названной НИЖНЕЙ границей; "
+        f"чужое содержимое осталось {rsw.UNIQUE!r} даже при названном клоне (вердикт не "
+        f"сдвинут в сторону снятия), а путь без истории в полном клоне ИЗМЕРЕН и ПУСТ, "
+        f"а не «не измерен»; сцена — настоящий git, четыре версии пути, "
+        f"`clone --depth=1` против полного клона")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "reaper_path_history_asks_a_capable_clone":
+        _probe_reaper_path_history_asks_a_capable_clone,
     "cause_of_unmeasured_reach_comes_from_the_door":
         _probe_cause_of_unmeasured_reach_comes_from_the_door,
     "step_0a_names_the_direction_of_difference":
