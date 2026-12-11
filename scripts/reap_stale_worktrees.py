@@ -203,6 +203,14 @@ ARCHIVE_ROOT = Path.home() / "SPA_backups" / "worktree_reap"
 # перечислением путей» и «KEEP с числом коммитов», REAP за ним не стоит ни при каком значении.
 COMMITTED_PATHS_CAP = 200
 
+#: Клоны-кандидаты на вопрос «сколько коммитов у дерева сверх базы», когда СВОЙ клон
+#: усечён и ответить не способен (ADR-1240). Порядок ОБЪЯВЛЕН, а ВЫБОР ПЕЧАТАЕТСЯ: молча
+#: подставить чужой граф хуже ошибки — читатель не узнает, о чьём `main` ему ответили
+#: (§ «поправка #1031», `.claude/rules/deployment.md`). Зеркало источников на Маке
+#: (ADR-152) — ПОЛНЫЙ клон, и это здесь его СВОЙСТВО, а не удобство: прод-клон и КАЖДЫЙ
+#: его worktree усечены по построению.
+LINEAGE_MIRRORS_DEFAULT = (str(Path.home() / "Documents" / "SPA_mirror"),)
+
 DELIVERED, SUPERSEDED, UNIQUE, ABSENT = "delivered", "superseded", "unique", "absent"
 # Пятый вердикт по пути — «решено НЕ везти, вот почему» (цикл #354, карточка
 # `inbox-uborschik-ne-znaet-slova-namerenno-ne-dostavleno`). См. п. 4a шапки: он НЕ ослабляет
@@ -212,6 +220,23 @@ DROPPED = "dropped"
 # `inbox-uborschik-zovet-nedostavlennoi-rabotoi-otsutstvuyuschii-fail`). См. п. 4б шапки.
 NOT_IN_TREE = "not_in_tree"
 REAP, KEEP, UNMEASURED, PRUNABLE = "reap", "keep", "unmeasured", "prunable"
+
+
+class Committed(tuple):
+    """Тройка ``(коммиты, пути, причина)``, несущая ещё и НАЗВАННЫЙ источник ответа.
+
+    Подкласс `tuple` взят намеренно: пятнадцать сцен закалки ADR-1234 спрашивают эту
+    функцию ровно тройкой (`== (0, [], None)`, распаковка в три имени), и менять их форму
+    РАДИ новой оси значило бы переписывать проверки под правку — тот же порядок, что запрет
+    гасить сторожа (инв. #16). Равенство с обычной тройкой при этом сохраняется побайтово,
+    а читателю, которому нужен ВЫБОР клона, он доступен полем ``source`` (и словарём через
+    :func:`measure_committed`).
+    """
+
+    def __new__(cls, commits, paths, reason, source=None):
+        self = super().__new__(cls, (commits, paths, reason))
+        self.source = source
+        return self
 
 
 def _git(cwd, *args: str):
@@ -556,7 +581,85 @@ def graph_capability(root):
     return _clone_can_enumerate(Path(root))
 
 
-def committed_paths(wt_path, base_ref, git=_git, capability=graph_capability):
+def lineage_source(candidates, base_sha, head_sha, git=_git, capability=graph_capability):
+    """КАКОЙ клон вправе ответить «сколько коммитов у дерева сверх базы» — ЗАМЕР, а не умолчание.
+
+    Усечённый клон на этот вопрос отвечать НЕ СПОСОБЕН, и до ADR-1240 уборщик на этом
+    останавливался: ``unmeasured``, дерево ОСТАЁТСЯ. Отказ верен (ADR-1234), но он же и есть
+    половина ТУПИКА — деревья мёртвых сессий копятся по построению, потому что прод-клон и
+    каждый его worktree усечены ВСЕГДА. Шов ADR-918 (`history_completeness`) у шага 0a уже
+    спрашивает ПОЛНОЕ зеркало и ПЕЧАТАЕТ выбор; здесь — тот же шов у уборщика.
+
+    Исходы РАЗЛИЧИМЫ (инв. #17):
+
+    * ``state="measured"`` — клон НАЗВАН (``repo``), он ПОЛНЫЙ, и ОБА коммита в нём ЕСТЬ;
+    * ``state="unmeasured"`` — ни один объявленный клон ответить не может, и причина
+      НАЗВАНА (``reason``), каждый отвергнутый кандидат — со своей.
+
+    **Условие строго УЖЕ, чем «первый полный клон».** Нужен не просто полный клон, а тот,
+    у которого есть ИМЕННО ЭТА база и ИМЕННО ЭТА вершина дерева: зеркало отстаёт — штатное
+    состояние (ADR-152), а вершина дерева мёртвой сессии может не существовать нигде, кроме
+    её собственного клона. Принять ответ «первого полного» значило бы спросить родословную
+    у клона, которому один из двух коммитов неизвестен вовсе. Поэтому
+    :func:`~spa_core.monitoring.acceptance_tree_lineage.pick_lineage_repo` здесь НЕ зовётся,
+    а измеряющая часть не дублируется ни строкой: она ввезена — ``capability`` та же дверь,
+    что у :func:`graph_capability` (своей копии правила «усечён ли клон» здесь нет).
+
+    **Наличие коммита спрашивается КОДОМ ВОЗВРАТА** ``cat-file -e``, а не выводом: на успехе
+    он МОЛЧИТ, и «пусто ⇒ объекта нет» было бы подменой «не измерено» вердиктом (урок
+    ADR-1112 п. 4). ``git fetch`` здесь ЗАПРЕЩЁН: он сдвинул бы ссылки, на которые в том же
+    прогоне опираются `refresh_base` и пофайловый вердикт.
+
+    ``candidates``/``capability``/``git`` — входы для сцен: настоящие двери остаются
+    умолчанием, подставить их в бою нечем.
+    """
+    if not base_sha or not head_sha:
+        return {"state": "unmeasured", "repo": None, "rejected": [],
+                "reason": ("база или вершина дерева не названы НЕИЗМЕНЯЕМОЙ sha — "
+                           "спрашивать чужой клон по ИМЕНИ ссылки эта дверь не станет "
+                           "(урок ADR-1112 п. 4: имя у чужого клона значит другое)")}
+    rejected = []
+    for cand in [str(c) for c in (candidates or ())]:
+        if not Path(cand).exists():
+            rejected.append({"repo": cand, "state": "absent",
+                             "reason": f"клона нет на диске: {cand}"})
+            continue
+        try:
+            verdict = capability(cand) or {}
+        except Exception as exc:                                     # noqa: BLE001
+            rejected.append({"repo": cand, "state": "unmeasured",
+                             "reason": (f"способность клона не измерена "
+                                        f"({type(exc).__name__}: {exc})")})
+            continue
+        if not isinstance(verdict, dict) or verdict.get("state") != "complete":
+            rejected.append({"repo": cand,
+                             "state": (verdict.get("state")
+                                       if isinstance(verdict, dict) else None) or "unmeasured",
+                             "reason": ((verdict.get("reason")
+                                         if isinstance(verdict, dict) else None)
+                                        or "способность клона назвать нечем")})
+            continue
+        absent = []
+        for sha, what in ((base_sha, "базы"), (head_sha, "вершины дерева")):
+            rc, _, err = git(cand, "cat-file", "-e", f"{sha}^{{commit}}")
+            if rc != 0:
+                tail = f" {err.strip()[:80]!r}" if (err or "").strip() else ""
+                absent.append(f"{what} {str(sha)[:9]} (`cat-file -e` rc={rc}{tail})")
+        if absent:
+            rejected.append({"repo": cand, "state": "commit_absent",
+                             "reason": (f"клон ПОЛНЫЙ, но в нём НЕТ " + " и ".join(absent)
+                                        + " — про ЭТУ пару коммитов он не знает ничего")})
+            continue
+        return {"state": "measured", "repo": cand, "rejected": rejected, "reason": None}
+    return {"state": "unmeasured", "repo": None, "rejected": rejected,
+            "reason": ("ни один объявленный клон не способен ответить о коммитах дерева"
+                       + ((": " + " · ".join(f"{r['repo']} — {r['reason']}"
+                                             for r in rejected)) if rejected
+                          else " — объявленных кандидатов нет"))}
+
+
+def committed_paths(wt_path, base_ref, git=_git, capability=graph_capability,
+                    lineage=lineage_source, mirrors=LINEAGE_MIRRORS_DEFAULT):
     """(число коммитов сверх базы, пути этих коммитов, причина-если-не-измерено).
 
     Отвечает на вопрос, которого у уборщика не было до #294: «а не лежит ли работа дерева
@@ -602,43 +705,176 @@ def committed_paths(wt_path, base_ref, git=_git, capability=graph_capability):
     остаётся; разнятся имя причины и код возврата (2, fail-CLOSED). Поднимать глубину клона
     ВМЕСТО шва запрещено — это лечит симптом на одной машине.
 
-    ``capability`` — вход для сцен: ТОТ ЖЕ порядок, что у ``git``. Настоящая дверь остаётся
-    умолчанием, подставить её в бою нечем."""
+    **ЧЕГО ЗДЕСЬ НЕ ХВАТАЛО ДО ADR-1240: усечение закрывало не только ответ, но и ВЫХОД.**
+    Отказ выше верен, а деревья мёртвых сессий копятся по построению — прод-клон и КАЖДЫЙ
+    его worktree усечены ВСЕГДА, поэтому КАЖДОЕ дерево с ненулевым `base..HEAD` получало
+    ``unmeasured`` и оставалось. Замер #1407: уборщик так отказал на деревьях #1406, диск
+    18 Gi из 460, `git worktree list` — 168 регистраций. Шов для этого УЖЕ существовал
+    (ADR-918) и уборщику не был ввезён: если СВОЙ клон ответить не способен, тот же вопрос
+    задаётся ОБЪЯВЛЕННОМУ полному клону по НЕИЗМЕНЯЕМЫМ sha (:func:`lineage_source`), и
+    ВЫБОР клона ПЕЧАТАЕТСЯ. Поднимать глубину прод-клона ВМЕСТО шва запрещено — это лечит
+    симптом на одной машине и оставляет прибор, который верит любому графу.
+
+    **Чужой клон спрашивается по sha, а не по имени ссылки.** `origin/main` в зеркале и
+    `origin/main` в прод-клоне — РАЗНЫЕ вершины (зеркало отстаёт или опережает — штатное
+    состояние, ADR-152), и вопрос «сколько коммитов сверх базы» по имени получил бы ответ о
+    ЧУЖОЙ базе. Обе sha разрешаются в СВОЁМ клоне (он их знает: одна его вершина, вторая —
+    его база) и предъявляются чужому как условие допуска.
+
+    Исходы различимы (инв. #17) и их ЧЕТЫРЕ: ИЗМЕРЕНО в своём клоне · ИЗМЕРЕНО И РАВНО НУЛЮ
+    (без единого вопроса к чужому клону — ноль на усечении ДОКАЗЫВАЕТ истинный ноль) ·
+    ИЗМЕРЕНО в НАЗВАННОМ полном клоне · НЕ ИЗМЕРЕНО с названной причиной (усечение и ни
+    одного способного клона · git не ответил · дверь не ввезена · sha не разрешились).
+    Вердикт при этом НЕ СДВИНУТ в сторону снятия НИ ОДНИМ значением: снятие по-прежнему
+    решает пофайловый вердикт, а эта дверь отвечает только «есть ли у дерева свои коммиты».
+
+    ``capability``/``lineage``/``mirrors`` — входы для сцен: ТОТ ЖЕ порядок, что у ``git``.
+    Настоящие двери остаются умолчанием, подставить их в бою нечем."""
+    done = Committed
+
     rc, out, err = git(wt_path, "rev-list", "--count", f"{base_ref}..HEAD")
     if rc != 0:
-        return None, None, f"`git rev-list --count {base_ref}..HEAD` rc={rc} {err.strip()[:120]!r}"
+        return done(None, None,
+                    f"`git rev-list --count {base_ref}..HEAD` rc={rc} {err.strip()[:120]!r}",
+                    {"state": "not_asked", "repo": None, "rejected": [],
+                     "reason": "своё дерево не ответило — чужой клон не спрашивался"})
     try:
         count = int(out.strip())
     except ValueError:
-        return None, None, (f"`git rev-list --count {base_ref}..HEAD` вернул не число: "
-                            f"{out.strip()[:60]!r}")
+        return done(None, None,
+                    (f"`git rev-list --count {base_ref}..HEAD` вернул не число: "
+                     f"{out.strip()[:60]!r}"),
+                    {"state": "not_asked", "repo": None, "rejected": [],
+                     "reason": "своё дерево ответило не числом — чужой клон не спрашивался"})
     if count == 0:
-        return 0, [], None
+        # Дверь не зовётся ВОВСЕ: ноль на усечённом графе доказывает истинный ноль (ошибка
+        # однонаправленна, ему некуда расти вниз). Спроси здесь — и каждое дерево прод-клона
+        # платило бы за вопрос, ответ на который уже есть.
+        return done(0, [], None,
+                    {"state": "not_asked", "repo": None, "rejected": [],
+                     "reason": ("коммитов сверх базы ноль — на усечённом графе это ДОКАЗЫВАЕТ "
+                                "истинный ноль, чужой клон спрашивать незачем")})
     graph = capability(wt_path)
     if not isinstance(graph, dict) or graph.get("state") not in (
             "complete", "shallow", "unmeasured"):
-        return None, None, (f"способность клона перечислить предков НЕ ИЗМЕРЕНА: дверь "
-                            f"вернула не тот род ответа ({graph!r}) — а значит "
-                            f"`{base_ref}..HEAD` = {count} может быть рождено недостачей "
-                            f"графа, а не работой дерева")
+        return done(None, None,
+                    (f"способность клона перечислить предков НЕ ИЗМЕРЕНА: дверь "
+                     f"вернула не тот род ответа ({graph!r}) — а значит "
+                     f"`{base_ref}..HEAD` = {count} может быть рождено недостачей "
+                     f"графа, а не работой дерева"),
+                    {"state": "not_asked", "repo": None, "rejected": [],
+                     "reason": ("род ответа своей двери не опознан — спрашивать чужой клон "
+                                "на этом основании нельзя")})
     if graph["state"] != "complete":
         why = str(graph.get("reason") or "").strip() or f"род {graph['state']!r} без причины"
-        return None, None, (
-            f"коммитов сверх {base_ref} НЕ ИЗМЕРЕНО: {why}. `rev-list {base_ref}..HEAD` "
-            f"ответил {count}, но на недостающем графе это ВЕРХНЯЯ ГРАНИЦА, а не замер — "
-            f"вычитается только та часть предков базы, которая в клоне ЕСТЬ, поэтому ответ "
-            f"может быть только ЗАВЫШЕН (замер #1400: дерево-предок давало 267 при истинном "
-            f"0). Молчание уборщика тут НЕ означает «работа есть». Довезти граф: "
-            f"`git -C {wt_path} fetch --unshallow` либо спросить полный клон")
+        shas, missing = {}, []
+        for what, rev in (("base", f"{base_ref}^{{commit}}"), ("head", "HEAD^{commit}")):
+            src_rc, src_out, src_err = git(wt_path, "rev-parse", rev)
+            value = (src_out or "").strip()
+            if src_rc != 0 or not value:
+                missing.append(f"{rev} (`rev-parse` rc={src_rc} {src_err.strip()[:60]!r})")
+            shas[what] = value
+        if missing:
+            return done(None, None,
+                        (f"коммитов сверх {base_ref} НЕ ИЗМЕРЕНО: {why}. И спросить полный "
+                         f"клон нечем — своё дерево не разрешило в sha: "
+                         + " · ".join(missing)),
+                        {"state": "unmeasured", "repo": None, "rejected": [],
+                         "reason": "sha базы или вершины не разрешились в своём клоне"})
+        source = lineage(mirrors, shas["base"], shas["head"], git=git, capability=capability)
+        if not isinstance(source, dict) or source.get("state") != "measured":
+            tail = ((source.get("reason") or "причина не названа")
+                    if isinstance(source, dict) else f"дверь вернула {source!r}")
+            return done(None, None,
+                        (f"коммитов сверх {base_ref} НЕ ИЗМЕРЕНО: {why}. "
+                         f"`rev-list {base_ref}..HEAD` ответил {count}, но на недостающем "
+                         f"графе это ВЕРХНЯЯ ГРАНИЦА, а не замер — вычитается только та "
+                         f"часть предков базы, которая в клоне ЕСТЬ, поэтому ответ может "
+                         f"быть только ЗАВЫШЕН (замер #1400: дерево-предок давало 267 при "
+                         f"истинном 0). Молчание уборщика тут НЕ означает «работа есть». "
+                         f"Полный клон спрошен и ответить не может: {tail}. Довезти граф: "
+                         f"`git -C {wt_path} fetch --unshallow` либо назвать полный клон "
+                         f"флагом `--lineage-repo`"),
+                        (source if isinstance(source, dict)
+                         else {"state": "unmeasured", "repo": None, "rejected": [],
+                               "reason": f"дверь выбора клона вернула {source!r}"}))
+        return _committed_in(source["repo"], shas["base"], shas["head"], base_ref,
+                             wt_path, count, graph, source, git=git, done=done)
     rc, names, err = git(wt_path, "-c", "core.quotepath=false", "log", "--format=",
                          "--name-only", f"{base_ref}..HEAD")
     if rc != 0:
-        return count, None, f"`git log --name-only {base_ref}..HEAD` rc={rc} {err.strip()[:120]!r}"
-    return count, sorted({ln for ln in names.split("\n") if ln}), None
+        return done(count, None,
+                    f"`git log --name-only {base_ref}..HEAD` rc={rc} {err.strip()[:120]!r}",
+                    {"state": "measured", "repo": str(wt_path), "rejected": [],
+                     "reason": None, "own": True})
+    return done(count, sorted({ln for ln in names.split("\n") if ln}), None,
+                {"state": "measured", "repo": str(wt_path), "rejected": [],
+                 "reason": None, "own": True})
 
+
+def _committed_in(repo, base_sha, head_sha, base_ref, wt_path, own_count, graph, source,
+                  git=_git, done=None):
+    """Тот же вопрос, заданный НАЗВАННОМУ полному клону по НЕИЗМЕНЯЕМЫМ sha.
+
+    Число своего усечённого клона (``own_count``) при этом НЕ отбрасывается молча: оно
+    печатается рядом как ВЕРХНЯЯ ГРАНИЦА, чтобы читатель видел, насколько усечение
+    завышало ответ (замер #1400: 267 против истинного 0). Два числа у одного вопроса —
+    это не спор артефактов, а названная разница меры: своё — граница, чужое — замер.
+    """
+    rng = f"{base_sha}..{head_sha}"
+    rc, out, err = git(repo, "rev-list", "--count", rng)
+    if rc != 0:
+        return done(None, None,
+                    (f"коммитов сверх {base_ref} НЕ ИЗМЕРЕНО: свой клон усечён ("
+                     f"{str(graph.get('reason') or '')[:80]}), а НАЗВАННЫЙ полный клон "
+                     f"{repo} не ответил: `rev-list --count {rng[:21]}…` rc={rc} "
+                     f"{err.strip()[:120]!r}"),
+                    {**source, "state": "unmeasured",
+                     "reason": f"клон {repo} назван, но не ответил на `rev-list`"})
+    try:
+        count = int(out.strip())
+    except ValueError:
+        return done(None, None,
+                    (f"коммитов сверх {base_ref} НЕ ИЗМЕРЕНО: НАЗВАННЫЙ полный клон {repo} "
+                     f"вернул не число: {out.strip()[:60]!r}"),
+                    {**source, "state": "unmeasured",
+                     "reason": f"клон {repo} ответил не числом"})
+    answered = {**source, "answered_by": repo, "commits": count,
+                "own_upper_bound": own_count, "range": rng}
+    if count == 0:
+        return done(0, [], None, answered)
+    rc, names, err = git(repo, "-c", "core.quotepath=false", "log", "--format=",
+                         "--name-only", rng)
+    if rc != 0:
+        return done(count, None,
+                    (f"НАЗВАННЫЙ полный клон {repo} назвал {count} коммит(ов) сверх базы, "
+                     f"но путей не отдал: `git log --name-only` rc={rc} "
+                     f"{err.strip()[:120]!r}"),
+                    answered)
+    return done(count, sorted({ln for ln in names.split("\n") if ln}), None, answered)
+
+
+def measure_committed(wt_path, base_ref, **kw):
+    """Тот же ответ СЛОВАРЁМ — для читателя, которому нужен ИСТОЧНИК, а не только тройка.
+
+    Своего вопроса к git здесь нет ни одного: реализация ОДНА и живёт в
+    :func:`committed_paths`. Переходник отдельной функцией, а не наоборот, — выбор с
+    ИЗМЕРЕННОЙ причиной: храповик свежести ссылок (ADR-1112) опознаёт чтение как
+    ``<файл>::<функция>::<команда>:<ссылка>``, поэтому ПЕРЕНОС существующего зова
+    `rev-list origin/main..HEAD` в функцию с новым именем читается гейтом доставки как РОСТ
+    долга — замер #1408: предмет 77 → 77, а личностей ПРИШЛО 2 и УШЛО 2, то есть переезд
+    неотличим от нового долга, и обход `--allow-ungated-ref-read` вписал бы переезд в базу
+    как новый долг (то есть соврал бы в неё). Реализация поэтому осталась под ПРЕЖНИМ
+    именем — дословно порядок цикла #1397.
+    """
+    out = committed_paths(wt_path, base_ref, **kw)
+    commits, paths, reason = out
+    return {"commits": commits, "paths": paths, "reason": reason,
+            "source": getattr(out, "source", None)}
 
 def inspect(root, reg, base_ref, fresh_files, grace_hours, git=_git, now_ts=None,
-            explicit=False, base_read=(True, ""), dropped=None):
+            explicit=False, base_read=(True, ""), dropped=None,
+            mirrors=LINEAGE_MIRRORS_DEFAULT):
     """Вердикт по одной регистрации: reap / keep / unmeasured / prunable + причины.
 
     ``base_read`` — ИЗМЕРЕННЫЙ результат `refresh_base` парой (прочитана?, объяснение). По
@@ -723,8 +959,25 @@ def inspect(root, reg, base_ref, fresh_files, grace_hours, git=_git, now_ts=None
     out["churn"] = len(churn)
 
     # Работа дерева — не только его ПРАВКА, но и его КОММИТЫ (#294).
-    commits, committed, why = committed_paths(wt, base_ref, git=git)
+    measured = committed_paths(wt, base_ref, git=git, mirrors=mirrors)
+    commits, committed, why = measured
     out["unpushed_commits"] = commits
+    out["lineage_source"] = measured.source
+    # ВЫБОР клона ПЕЧАТАЕТСЯ, а не угадывается (§ «поправка #1031»): читатель обязан
+    # узнать, о чьём графе ему ответили. Молчит строка только там, где выбора НЕ БЫЛО —
+    # при нуле коммитов чужой клон не спрашивался ни разу, и объявлять выбор было бы
+    # рассказом о вопросе, которого никто не задавал.
+    src_note = measured.source or {}
+    if src_note.get("answered_by"):
+        out["reasons"].append(
+            f"коммиты сверх {base_ref} измерены в НАЗВАННОМ полном клоне "
+            f"{src_note['answered_by']} по sha ({src_note.get('range', '?')[:21]}…): "
+            f"{src_note.get('commits')}; свой клон усечён и давал ВЕРХНЮЮ ГРАНИЦУ "
+            f"{src_note.get('own_upper_bound')}"
+            + (f"; отвергнуты: "
+               + " · ".join(f"{r['repo']} — {r['reason']}"
+                            for r in (src_note.get('rejected') or []))
+               if src_note.get("rejected") else ""))
     if commits is None or committed is None:
         out["verdict"] = UNMEASURED
         out["reasons"].append(why)
@@ -893,7 +1146,7 @@ def record_reap(root, wt, base_ref, verdicts, churn, archive_dest, ledger=None, 
 
 
 def build_report(root, base_ref, log_path, grace_hours, git=_git, now=None, now_ts=None,
-                 base_read=None):
+                 base_read=None, mirrors=LINEAGE_MIRRORS_DEFAULT):
     regs, why = list_registrations(root, git=git)
     if base_read is None:
         base_read = refresh_base(root, base_ref, git=git)
@@ -921,7 +1174,7 @@ def build_report(root, base_ref, log_path, grace_hours, git=_git, now=None, now_
             continue
         report["trees"].append(inspect(root, reg, base_ref, fresh or [], grace_hours,
                                        git=git, now_ts=now_ts, base_read=base_read,
-                                       dropped=dropped))
+                                       dropped=dropped, mirrors=mirrors))
     return report
 
 
@@ -934,7 +1187,7 @@ def _same_path(a, b) -> bool:
 
 
 def build_self_report(root, base_ref, target, log_path, grace_hours, git=_git, now=None,
-                      now_ts=None, cwd=None, base_read=None):
+                      now_ts=None, cwd=None, base_read=None, mirrors=LINEAGE_MIRRORS_DEFAULT):
     """Отчёт по ОДНОМУ дереву, названному владельцем (`--worktree`).
 
     Не «ещё один уборщик», а тот же самый: регистрация ищется в `git worktree list`, вердикт
@@ -976,7 +1229,7 @@ def build_self_report(root, base_ref, target, log_path, grace_hours, git=_git, n
         # прода отвечала бы «перезапустись оттуда-то» вместо «этого не будет никогда».
         report["trees"].append(inspect(root, reg, base_ref, [], grace_hours, git=git,
                                        now_ts=now_ts, explicit=True, base_read=base_read,
-                                       dropped=dropped))
+                                       dropped=dropped, mirrors=mirrors))
         return report
 
     here = Path(cwd) if cwd is not None else Path.cwd()
@@ -1001,7 +1254,7 @@ def build_self_report(root, base_ref, target, log_path, grace_hours, git=_git, n
 
     report["trees"].append(inspect(root, reg, base_ref, fresh, grace_hours, git=git,
                                    now_ts=now_ts, explicit=True, base_read=base_read,
-                                   dropped=dropped))
+                                   dropped=dropped, mirrors=mirrors))
     return report
 
 
@@ -1069,8 +1322,15 @@ def main(argv=None) -> int:
                     help="не читать базовый ref у remote (офлайн). Вердикт от этого не "
                          "становится мягче: пути, которых «нет на базе», больше не выдаются "
                          "за недоставленную работу, а называются неизмеренными (код 2)")
+    ap.add_argument("--lineage-repo", action="append", default=None,
+                    help="полный клон-кандидат на вопрос «сколько коммитов у дерева сверх "
+                         "базы», когда СВОЙ клон усечён (можно повторять). Умолчание — "
+                         f"{', '.join(LINEAGE_MIRRORS_DEFAULT)}; УСЕЧЁННЫЙ кандидат и "
+                         "кандидат без этой пары коммитов ОТВЕРГАЮТСЯ с причиной, а ВЫБОР "
+                         "ПЕЧАТАЕТСЯ (ADR-1240)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
+    mirrors = tuple(args.lineage_repo) if args.lineage_repo else LINEAGE_MIRRORS_DEFAULT
 
     # `data/` в `.gitignore` ⇒ внутри worktree ни журнала объявлений, ни квитанции снятия НЕТ
     # и не будет: чтение даёт честный отказ (fail-CLOSED), а запись квитанции легла бы в
@@ -1103,9 +1363,10 @@ def main(argv=None) -> int:
         base_read = refresh_base(root, args.base)
     if args.worktree:
         report = build_self_report(root, args.base, args.worktree, log_path, args.grace_hours,
-                                   base_read=base_read)
+                                   base_read=base_read, mirrors=mirrors)
     else:
-        report = build_report(root, args.base, log_path, args.grace_hours, base_read=base_read)
+        report = build_report(root, args.base, log_path, args.grace_hours, base_read=base_read,
+                              mirrors=mirrors)
     if root_note:
         report["unmeasured_reasons"].append(root_note)
 

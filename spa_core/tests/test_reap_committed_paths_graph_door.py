@@ -130,7 +130,11 @@ def test_the_truncated_graph_invents_commits_beyond_base(shallow_island):
 def test_committed_paths_refuses_to_pass_a_graph_born_number(shallow_island):
     """На усечённом клоне ненулевой ответ — НЕ ИЗМЕРЕНО, а не «работа дерева»."""
     _, wt, _, _ = shallow_island
-    count, paths, why = R.committed_paths(str(wt), "origin/main")
+    # `mirrors=()` — ОБЪЯВЛЕННЫЙ вход сцены (ADR-1240): после ввоза шва ADR-918 отказ верен
+    # ровно тогда, когда ответить НЕ МОЖЕТ НИ ОДИН клон. Оставь вход умолчанию — и вердикт
+    # зависел бы от того, что лежит в зеркале ЭТОЙ машины, то есть от необъявленного входа
+    # (§ «GIT-ОКРУЖЕНИЕ в тестах»). Обратная половина — в test_reap_lineage_fallback.py.
+    count, paths, why = R.committed_paths(str(wt), "origin/main", mirrors=())
     assert count is None and paths is None, (count, paths)
     assert why, "третий исход обязан НАЗВАТЬ причину (инв. #17)"
 
@@ -138,7 +142,7 @@ def test_committed_paths_refuses_to_pass_a_graph_born_number(shallow_island):
 def test_the_refusal_names_truncation_the_bound_and_the_cure(shallow_island):
     """Причина обязана сказать ТРИ вещи: что клон усечён · что число — верхняя граница · чем лечить."""
     _, wt, _, _ = shallow_island
-    _, _, why = R.committed_paths(str(wt), "origin/main")
+    _, _, why = R.committed_paths(str(wt), "origin/main", mirrors=())
     assert "УСЕЧЁН" in why or "усеч" in why, why
     assert "ВЕРХНЯЯ ГРАНИЦА" in why, why
     assert "fetch --unshallow" in why, why
@@ -154,14 +158,14 @@ def test_the_refusal_does_not_hide_the_number_it_distrusts(shallow_island):
     _, wt, _, _ = shallow_island
     count = _run(wt, "rev-list", "--count", "origin/main..HEAD").strip()
     assert count == "1", count          # предпосылка: граф РОДИЛ единицу
-    _, _, why = R.committed_paths(str(wt), "origin/main")
+    _, _, why = R.committed_paths(str(wt), "origin/main", mirrors=())
     assert f"ответил {count}," in why, why
 
 
 def test_silence_is_not_cleanliness(shallow_island):
     """Отказ обязан сказать вслух, что молчание уборщика НЕ означает «работа есть»."""
     _, wt, _, _ = shallow_island
-    _, _, why = R.committed_paths(str(wt), "origin/main")
+    _, _, why = R.committed_paths(str(wt), "origin/main", mirrors=())
     assert "Молчание" in why, why
 
 
@@ -274,7 +278,7 @@ def test_a_named_kind_without_a_cause_still_names_something(shallow_island):
 
     Дословно находка #1399: асимметрия двух ветвей на одно утверждение и есть дефект."""
     _, wt, _, _ = shallow_island
-    out = R.committed_paths(str(wt), "origin/main",
+    out = R.committed_paths(str(wt), "origin/main", mirrors=(),
                             capability=lambda root: {"state": "shallow"})
     assert out[0] is None and out[1] is None, out
     assert "shallow" in out[2], out[2]
@@ -312,7 +316,7 @@ def test_the_verdict_is_unmeasured_and_never_turns_into_reap(shallow_island):
     shallow, wt, _, _ = shallow_island
     report = R.build_report(shallow, "origin/main",
                             wt / "data" / "session_changes.jsonl", 24.0,
-                            now=NOW, now_ts=NOW_TS)
+                            now=NOW, now_ts=NOW_TS, mirrors=())
     got = [t for t in report["trees"]
            if os.path.realpath(t["path"]) == os.path.realpath(str(wt))]
     assert got, [t["path"] for t in report["trees"]]
@@ -325,7 +329,7 @@ def test_the_report_no_longer_claims_undelivered_work_on_an_ancestor(shallow_isl
     shallow, wt, _, _ = shallow_island
     report = R.build_report(shallow, "origin/main",
                             wt / "data" / "session_changes.jsonl", 24.0,
-                            now=NOW, now_ts=NOW_TS)
+                            now=NOW, now_ts=NOW_TS, mirrors=())
     got = [t for t in report["trees"]
            if os.path.realpath(t["path"]) == os.path.realpath(str(wt))][0]
     joined = " ".join(got["reasons"])
@@ -364,7 +368,7 @@ def test_a_tree_whose_door_cannot_be_imported_is_unmeasured_not_measured(monkeyp
     """И тот же отказ обязан доехать ДО ВЕРДИКТА, а не остаться внутри обёртки."""
     _, wt, _, _ = shallow_island
     monkeypatch.setitem(sys.modules, "spa_core.monitoring.push_base_provenance", None)
-    count, paths, why = R.committed_paths(str(wt), "origin/main")
+    count, paths, why = R.committed_paths(str(wt), "origin/main", mirrors=())
     assert count is None and paths is None, (count, paths)
     assert "не ввезена" in why, why
 
