@@ -36975,6 +36975,522 @@ def _probe_reaper_path_history_asks_a_capable_clone(
 
 
 
+def _probe_delivery_door_refuses_an_unfalsifiable_ci_claim(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: четырнадцатая дверь доставки (ADR-1124/1125) ОТКАЗЫВАЕТ пушу,
+    добавляющему претензию о прогоне CI, которая своего прогона НЕ называет — и
+    НЕ отказывает ни чужому давнему долгу, ни пересказу, ни тому, что мерить
+    нечем.
+
+    Предмет — не дверь, а ВИЛКА ADR-1245/1246. Перепись
+    ``scripts/delivery_door_probe_census.py`` отвечает: дверей семьи,
+    достижимых от ``main()`` пушера, — 13, НАЗВАНА зарегистрированной пробой —
+    10, а три остались в роде «дверь стои́т на пути четырнадцати проб, а
+    РАЗЛИЧАЕТ ли её хоть одна — НЕ ИЗМЕРЕНО». Мутационный прибор
+    ``scripts/delivery_door_mutation_probe.py`` (ADR-1246) вилку схлопнул
+    замером: предмет РОВНО **2**, и ``enforce_delivery_ci_claim_identity`` —
+    один из двух. Эта проба выводит его из предмета: дверь получает меру,
+    которая КРАСНЕЕТ, когда дверь сломана.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура
+    исходника: проба поднимает одноразовую сцену git, где ``origin/<ветка>``
+    несёт СВОИ страницы носителя, и зовёт
+    ``push_to_github.enforce_delivery_ci_claim_identity`` значением. Вердикт
+    читается по РОДУ исхода (``state``) и по ТИПУ исключения, а не подстрокой
+    в тексте (ADR-333).
+
+    **Страницы сцены СИНТЕТИЧЕСКИЕ, и это НАЗВАННЫЙ выбор, а не экономия.**
+    Возьми проба живые журналы — она мерила бы сегодняшний долг репозитория
+    (замер 27.11: журналы 5 из 429, и число меняется каждым циклом) и
+    покраснела бы в день, когда чужая починка его сдвинула, то есть на
+    ВЕРНОМ состоянии (урок ADR-1073).
+
+    **Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила** — спрашивается
+    каждый род:
+
+    * доставка добавляет претензию, которая НАЗЫВАЕТ свой прогон, — ``clean``
+      БЕЗ отказа: перемеряемая претензия и есть то, чего дверь требует;
+    * доставка добавляет претензию БЕЗ прогона — отказ
+      ``DeliveryGrowsUnfalsifiableCiClaims``, и ГОЛОВА отказа называет и путь,
+      и сам сегмент;
+    * претензия без прогона уже лежала на origin, а доставка её не трогает —
+      ``debt`` БЕЗ отказа: порог «претензий без личности быть не должно»
+      запер бы ЧУЖУЮ починку (несущая половина ADR-1125);
+    * тот же сегмент приехал ВТОРЫМ экземпляром — отказ: тождество есть
+      множество С КРАТНОСТЬЮ, и дверь, сравнивающая МНОЖЕСТВА, пропустила бы
+      вторую копию бесплатно;
+    * та же претензия ПЕРЕЕХАЛА на другую строку — БЕЗ отказа: личность есть
+      САМ сегмент, и дверь, опознающая претензию номером строки, объявила бы
+      ростом сдвиг чужого абзаца;
+    * претензия добавлена ВНУТРИ цитаты «…» — БЕЗ отказа: она принадлежит
+      ДРУГОЙ записи, и спрашивать её у этого автора значило бы удвоить
+      население;
+    * у записи есть НЕЗАКРЫТЫЙ открыватель цитаты — род
+      ``grown_undecided`` БЕЗ отказа и БЕЗ схлопывания в «чисто»: ось цитаты
+      не ответила, и это верхний край вилки, а не ноль (инв. #17);
+    * файла в вершине НЕТ вовсе (страница НОВАЯ) — сторона «до» ИЗМЕРЕНА и
+      ПУСТА, поэтому претензия без прогона в ней есть РОСТ: склей «файл новый»
+      с «ссылка не прочитана» — и чужой долг читался бы как мой рост;
+    * уезжающие байты не декодируются — ``unmeasured`` БЕЗ отказа, и рядом НЕ
+      СТОИТ «чисто»: «сверено» и «не измерено» на одном файле есть ровно тот
+      дефект, который дверь нашла на себе уже ПОСЛЕ своего первого
+      мутационного прогона;
+    * вершина ``origin/<ветка>`` сервером не названа — ``unmeasured`` с
+      причиной, доставку НЕ держит;
+    * путь ВНЕ охвата носителей (не ``docs/journal/*.md`` и не
+      ``nimbalyst-local/tracker/*.md``, в том числе ПОДКАТАЛОГ носителя) —
+      дверь молчит вовсе, и её итог отличает «звали, носителей не было» от
+      «гейт не зван НИ РАЗУ»;
+    * ``--allow-unfalsifiable-ci-claim`` — обход НАЗВАН, доставку не держит, а
+      род вердикта остаётся ``grown``.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются.** Тексты сцены
+    разбираются ЕДИНСТВЕННОЙ дверью прибора ADR-1125
+    (``markdown_records`` / ``carrier_census`` из
+    ``spa_core/monitoring/ci_claim_provenance.py`` названного дерева) ПЕРЕД
+    зовом гейта, а принадлежность пути носителю — дверью пушера
+    ``ci_claim_carrier_of``. Сцена, чья форма не сверена, проверяет не дверь, а
+    мою догадку о правилах разбора. Не сошлось ⇒ ``unmeasured`` с названной
+    сценой, и никогда ``satisfied``.
+
+    **Порядок сцен есть часть МЕРЫ: база ПЕРВОЙ.** Спроси сперва сцену
+    отказа — и дверь, отказывающая ВСЕМУ, прошла бы её верно, а проба
+    покраснела бы ниже, то есть «убита НЕ ТЕМ» звеном.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): пушера или прибора разбора нет / они не
+    ввозятся / предпосылка сцены не обеспечена ⇒ ``unmeasured`` с НАЗВАННОЙ
+    причиной, а не ``satisfied``.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    prober_rel = os.path.join("spa_core", "monitoring", "ci_claim_provenance.py")
+    prober_path = os.path.join(root, prober_rel)
+    for path in (pusher_path, prober_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1417", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    #: Прибор разбора ввозится ПО ПУТИ, а не через `pusher._ci_claim_prober`:
+    #: «гейт не нашёл свою дверь разбора» обязано оставаться наблюдением О
+    #: ДВЕРИ (она тогда даёт `unmeasured` и не отказывает), а не предпосылкой
+    #: пробы. Склей их — и сломанный ввоз у гейта читался бы как моя
+    #: неспособность измерить.
+    try:
+        spec = _ilu.spec_from_file_location("_probe_ciclaim_c1417", prober_path)
+        prober = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(prober)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"прибор разбора претензии не ввезён "
+                            f"({type(exc).__name__}: {exc}) — предпосылку "
+                            f"сцены НЕ ИЗМЕРИТЬ")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_ci_claim_identity",
+                 "DeliveryGrowsUnfalsifiableCiClaims",
+                 "CI_CLAIM_IDENTITY_EXIT", "delivery_ci_claim_summary",
+                 "ci_claim_carrier_of"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("markdown_records", "carrier_census", "CARRIER_PATHS",
+                 "FINDING_KINDS", "QUOTATION_UNDECIDED", "UNFALSIFIABLE",
+                 "NO_CANONICAL", "QUOTED"):
+        if not hasattr(prober, attr):
+            return UNMEASURED, (f"у прибора разбора нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    # ── тексты сцены: каждый абзац есть АВТОРСКАЯ запись прибора ──
+    named = ("Контрольный прогон 48462800727: RED 130 — прогон назван, "
+             "претензия перемеряема.")
+    nameless = ("Контрольный прогон: RED 130 — этот сегмент своего прогона не "
+                "называет вовсе.")
+    quoted = ("Запись пересказывает чужую сводку: «контрольный прогон: "
+              "RED 130» — и своего не утверждает.")
+    inline = ("Пересказ вставкой кода: `контрольный прогон: RED 130` — "
+              "дословная чужая строка.")
+    undecided = ("Открыватель «не закрылся в этой записи, и контрольный "
+                 "прогон: RED 130.")
+    prose = "Проза сцены ADR-1249 без единого маркера претензии."
+
+    def _page(*blocks):
+        return "\n\n".join(blocks) + "\n"
+
+    # ── предпосылка 1: прибор читает мои тексты РОВНО так, как объявлено ──
+    want_kinds = {"named": prober.NO_CANONICAL,
+                  "nameless": prober.UNFALSIFIABLE,
+                  "quoted": prober.QUOTED,
+                  "inline": prober.QUOTED,
+                  "undecided": prober.QUOTATION_UNDECIDED}
+    for label, text in (("named", named), ("nameless", nameless),
+                        ("quoted", quoted), ("inline", inline),
+                        ("undecided", undecided)):
+        try:
+            recs = prober.markdown_records(text)
+            doc = prober.carrier_census("journal", records=recs, markup=True,
+                                        files=1)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"прибор не разобрал текст сцены {label!r} "
+                                f"({type(exc).__name__}: {exc}) — предпосылку "
+                                f"НЕ ИЗМЕРИТЬ")
+        kinds = [c.get("kind") for c in (doc.get("claims") or [])]
+        if kinds != [want_kinds[label]]:
+            return UNMEASURED, (f"текст сцены {label!r} разобран дверью как "
+                                f"{kinds}, а не [{want_kinds[label]!r}] — "
+                                f"предпосылка НЕ ОБЕСПЕЧЕНА, и исход у двери "
+                                f"был бы ответом о моей догадке")
+    if prober.UNFALSIFIABLE not in prober.FINDING_KINDS:
+        return UNMEASURED, ("прибор не числит претензию без прогона НАХОДКОЙ — "
+                            "сцену роста на нём не изобразить")
+    if prober.QUOTATION_UNDECIDED in prober.FINDING_KINDS:
+        return UNMEASURED, ("прибор числит НАХОДКОЙ претензию, у которой ось "
+                            "цитаты не ответила — третий исход на нём не "
+                            "изобразить")
+
+    # ── предпосылка 2: принадлежность пути носителю — дверью, не догадкой ──
+    carrier_rel = "docs/journal"
+    inside = f"{carrier_rel}/scene-c1417-probe.md"
+    if pusher.ci_claim_carrier_of(prober, inside) is None:
+        return UNMEASURED, (f"дверь пушера не числит {inside!r} носителем — "
+                            f"сцену охвата НЕ ИЗМЕРИТЬ")
+    for outside_rel in ("docs/scene-c1417-outside.md",
+                        f"{carrier_rel}/sub/scene-c1417-deep.md"):
+        if pusher.ci_claim_carrier_of(prober, outside_rel) is not None:
+            return UNMEASURED, (f"дверь пушера числит {outside_rel!r} "
+                                f"носителем — сцену «вне охвата» НЕ ИЗМЕРИТЬ")
+
+    branch = "main"
+    pages = {
+        # имя страницы → (текст на origin, текст уезжающих байтов)
+        "clean":     (_page(prose, named), _page(prose, named, named)),
+        "grows":     (_page(prose, named), _page(prose, named, nameless)),
+        "debt":      (_page(prose, nameless), _page(prose, nameless, named)),
+        "twice":     (_page(prose, nameless), _page(prose, nameless, nameless)),
+        "moved":     (_page(prose, nameless), _page(prose, prose, nameless)),
+        "quoted":    (_page(prose, named), _page(prose, named, quoted)),
+        "inline":    (_page(prose, named), _page(prose, named, inline)),
+        "undecided": (_page(prose, named), _page(prose, named, undecided)),
+        # страницы в вершине НЕТ вовсе: сторона «до» ИЗМЕРЕНА и ПУСТА
+        "fresh":     (None, _page(prose, nameless)),
+    }
+    scene = _tmp.mkdtemp(prefix="probe1249_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        journal = os.path.join(work, carrier_rel)
+        deep = os.path.join(journal, "sub")
+        path_of = {name: os.path.join(journal, f"scene-c1417-{name}.md")
+                   for name in pages}
+        outside = os.path.join(work, "docs", "scene-c1417-outside.md")
+        deep_path = os.path.join(deep, "scene-c1417-deep.md")
+        broken = os.path.join(journal, "scene-c1417-broken.md")
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(deep, exist_ok=True)
+            for name, (before, _after) in pages.items():
+                if before is None:
+                    continue
+                with open(path_of[name], "w", encoding="utf-8") as fh:
+                    fh.write(before)
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write(_page(prose, named))
+            with open(deep_path, "w", encoding="utf-8") as fh:
+                fh.write(_page(prose, named))
+            with open(broken, "w", encoding="utf-8") as fh:
+                fh.write(_page(prose, named))
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1249: сторона ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+            # Уезжающие байты кладутся ПОСЛЕ коммита: сторона «до» берётся из
+            # GIT, и рабочее дерево ей не принадлежит (ADR-1112 п. 3).
+            for name, (_before, after) in pages.items():
+                with open(path_of[name], "w", encoding="utf-8") as fh:
+                    fh.write(after)
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write(_page(prose, named, nameless))
+            with open(deep_path, "w", encoding="utf-8") as fh:
+                fh.write(_page(prose, named, nameless))
+            with open(broken, "wb") as fh:
+                fh.write(b"# \xff\xfe\x00 \xc3(\n")
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        def _ask(paths, *, branch_name=None, **kw):
+            """``(вердикты|None, отказ|None, итог, поломка|None)``."""
+            sink = _io.StringIO()
+            try:
+                with _ctx.redirect_stdout(sink):
+                    v = pusher.enforce_delivery_ci_claim_identity(
+                        list(paths), runner_file=pusher_path,
+                        branch=branch_name or branch, **kw)
+                    said = pusher.delivery_ci_claim_summary()
+                return v, None, said, None
+            except pusher.DeliveryGrowsUnfalsifiableCiClaims as exc:
+                with _ctx.redirect_stdout(sink):
+                    said = pusher.delivery_ci_claim_summary()
+                return None, str(exc), said, None
+            except Exception as exc:                    # noqa: BLE001
+                return None, None, "", (f"{type(exc).__name__}: "
+                                        f"{str(exc)[:160]}")
+
+        def _states(verdicts):
+            return [v.get("state") for v in (verdicts or [])]
+
+        # ── БАЗА ПЕРВОЙ: работа, которую дверь обязана ПРОПУСТИТЬ ──
+        # Порядок ЗНАЧИМ: дверь, отказывающая ВСЕМУ, прошла бы сцену отказа
+        # верно, и проба покраснела бы НЕ ТЕМ звеном (урок #1411).
+        verdicts, refused, said, broke = _ask([path_of["clean"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на претензии, которая свой "
+                                   f"прогон НАЗЫВАЕТ ({broke}) — поломка "
+                                   f"защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, добавляющей претензию, которая "
+                f"СВОЙ ПРОГОН НАЗЫВАЕТ — это краснота на ВЕРНОМ состоянии, она "
+                f"заперла бы ровно ту форму, которой дверь и требует (урок "
+                f"ADR-1073): {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"перемеряемая претензия дала роды "
+                                   f"{_states(verdicts)}, а не ['clean'] — "
+                                   f"исходы обязаны быть различимы (инв. #17)")
+
+        # ── охват: путь вне носителей и ПОДКАТАЛОГ носителя ⇒ дверь молчит ──
+        for label, path in (("путь вне носителей", outside),
+                            ("подкаталог носителя", deep_path)):
+            verdicts, refused, said, broke = _ask([path])
+            if broke or refused is not None:
+                return NOT_SATISFIED, (f"дверь не молчит на пути ВНЕ охвата "
+                                       f"({label}) — охват объявлен ПРИБОРОМ "
+                                       f"(`glob`, не `rglob`), и население за "
+                                       f"ним НЕ ИЗМЕРЕНО, а не объявлено "
+                                       f"пустым")
+            if verdicts:
+                return NOT_SATISFIED, (f"путь вне охвата ({label}) судится "
+                                       f"дверью: {_states(verdicts)}")
+            if "носителей в наборе нет" not in said:
+                return NOT_SATISFIED, (
+                    f"итог двери на наборе БЕЗ носителей не отличает «звали, и "
+                    f"носителей не было» от «гейт не зван НИ РАЗУ»: {said!r} — "
+                    f"пустой перечень НЕ ЕСТЬ один исход")
+
+        # ── РОСТ: претензия без своего прогона ⇒ дверь обязана ОТКАЗАТЬ ──
+        verdicts, refused, said, broke = _ask([path_of["grows"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, ДОБАВЛЯЮЩИЙ претензию о "
+                f"прогоне CI без своего прогона (вердикты "
+                f"{_states(verdicts)}); пин байтов при этом зелён и правдив — "
+                f"он сверил безличную претензию с нею же, и перемерить её "
+                f"читателю нечем (ADR-1124: аудит доложил «RED 140 имён», "
+                f"канонический читатель на том же дне — 84)")
+        #: Спрашивается ГОЛОВА сообщения, а не весь текст: хвост отказа
+        #: РАССКАЗЫВАЕТ про замер и называет в прозе и форму починки, и
+        #: команду, поэтому подстрока по всему тексту была бы ТАВТОЛОГИЕЙ
+        #: (урок #1411б).
+        head = refused.split("\n", 1)[0]
+        for what, token in (("путь", "scene-c1417-grows.md"),
+                            ("сам сегмент претензии", "своего прогона не")):
+            if token not in head:
+                return NOT_SATISFIED, (f"дверь отказала, но в ГОЛОВЕ отказа не "
+                                       f"назван {what} ({token!r}); голова: "
+                                       f"{head[:200]!r} — по такому отказу не "
+                                       f"узнать, что чинить")
+
+        # ── НЕСУЩАЯ половина: давний долг origin доставку НЕ держит ──
+        verdicts, refused, said, broke = _ask([path_of["debt"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на чужом давнем долге "
+                                   f"({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, которая безличную претензию НЕ "
+                f"ДОБАВЛЯЛА — она уже лежала в вершине origin: порог "
+                f"«претензий без личности быть не должно» запер бы ЧУЖУЮ "
+                f"починку краснотой на ВЕРНОМ состоянии (несущая половина "
+                f"ADR-1125, урок ADR-1073): {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["debt"]:
+            return NOT_SATISFIED, (f"чужой давний долг дал роды "
+                                   f"{_states(verdicts)}, а не ['debt'] — "
+                                   f"«не растит» и «давнего долга нет» суть "
+                                   f"РАЗНЫЕ состояния (инв. #17)")
+        if "НЕ РАСТИТ" not in said:
+            return NOT_SATISFIED, (f"итог двери на чужом долге не говорит «НЕ "
+                                   f"РАСТИТ»: {said!r}")
+
+        # ── КРАТНОСТЬ: тот же сегмент ВТОРЫМ экземпляром ⇒ отказ ──
+        verdicts, refused, said, broke = _ask([path_of["twice"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на второй копии той же "
+                                   f"претензии ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ ВТОРОЙ экземпляр той же безличной "
+                f"претензии (вердикты {_states(verdicts)}) — значит она "
+                f"сравнила МНОЖЕСТВА, а множество второй копии не видит ПО "
+                f"ПОСТРОЕНИЮ: второй член класса уехал бы бесплатно")
+
+        # ── ПЕРЕЕЗД: та же претензия на другой строке ⇒ роста НЕТ ──
+        verdicts, refused, said, broke = _ask([path_of["moved"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на переехавшей претензии "
+                                   f"({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь объявила РОСТОМ ПЕРЕЕЗД той же претензии на другую "
+                f"строку — значит личность она берёт НОМЕРОМ СТРОКИ, и тогда "
+                f"ростом становится сдвиг чужого абзаца: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["debt"]:
+            return NOT_SATISFIED, (f"переехавшая претензия дала роды "
+                                   f"{_states(verdicts)}, а не ['debt']")
+
+        # ── ЦИТАТА: пересказ чужой сводки ростом не является ──
+        verdicts, refused, said, broke = _ask([path_of["quoted"]])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, добавляющей претензию ВНУТРИ "
+                f"цитаты «…» — она принадлежит ДРУГОЙ записи, и спрашивать её "
+                f"у этого автора значило бы удвоить население и наказать "
+                f"разбор: {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"пересказ в кавычках дал роды "
+                                   f"{_states(verdicts)}, а не ['clean']")
+
+        # ── РАЗМЕТКА: вставка кода ``…`` — тоже цитата, и это ВХОД двери ──
+        # Сцена кавычек «…» ось разметки НЕ МЕРИТ: она отвечает одинаково при
+        # `markup=True` и `markup=False`. Дверь, спросившая прибор без
+        # разметки, объявила бы находкой дословный пересказ строки аудита —
+        # ошибка в сторону НАХОДКИ (замер 27.11: ровно одно такое ложное
+        # срабатывание в `docs/journal/2026-W48.md`).
+        verdicts, refused, said, broke = _ask([path_of["inline"]])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, добавляющей претензию ВНУТРИ "
+                f"вставки кода ``…`` — значит прибор спрошен БЕЗ разметки, и "
+                f"дословный пересказ чужой сводки стал находкой: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"пересказ вставкой кода дал роды "
+                                   f"{_states(verdicts)}, а не ['clean'] — "
+                                   f"ось разметки у двери не спрошена")
+
+        # ── ТРЕТИЙ ИСХОД: ось цитаты НЕ ОТВЕТИЛА ⇒ свой род, БЕЗ отказа ──
+        verdicts, refused, said, broke = _ask([path_of["undecided"]])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ по претензии, у которой ось цитаты НЕ "
+                f"ОТВЕТИЛА: «принадлежит претензия автору или пересказу, по "
+                f"этой записи НЕ ВИДНО» не есть «прогон не назван», и отказ "
+                f"здесь судил бы замер, которого не было: "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["grown_undecided", "clean"]:
+            return NOT_SATISFIED, (
+                f"ось цитаты, не давшая ответа, дала роды {_states(verdicts)}, "
+                f"а не ['grown_undecided', 'clean'] — верхний край вилки "
+                f"схлопнут в ноль либо в находку (инв. #17)")
+        if "ось цитаты молчит" not in said:
+            return NOT_SATISFIED, (f"итог двери молчит о верхнем крае вилки: "
+                                   f"{said!r} — «чисто» это не значит")
+
+        # ── страница НОВАЯ: сторона «до» ИЗМЕРЕНА и ПУСТА ⇒ это РОСТ ──
+        verdicts, refused, said, broke = _ask([path_of["fresh"]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на НОВОЙ странице ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ безличную претензию в странице, которой в "
+                f"вершине НЕТ ВОВСЕ (вердикты {_states(verdicts)}) — «файла в "
+                f"вершине нет» есть ЗАМЕР нуля, а не отсутствие замера, и "
+                f"склеив его с «ссылка не прочитана», дверь пропускала бы "
+                f"каждую новую страницу")
+
+        # ── НЕ ИЗМЕРЕНО: байты не декодируются, и «чисто» рядом НЕ СТОИТ ──
+        verdicts, refused, said, broke = _ask([broken])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ по странице, уезжающие байты которой не "
+                f"декодируются: «не прочитано» есть третий исход, а не "
+                f"находка: {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (
+                f"нечитаемые байты дали роды {_states(verdicts)}, а не "
+                f"['unmeasured'] — «сверено» рядом с «не измерено» на ОДНОМ "
+                f"файле есть ровно тот дефект, который дверь нашла на себе "
+                f"(инв. #17)")
+
+        # ── НЕ ИЗМЕРЕНО: вершину origin сервер не назвал ⇒ причина, не отказ ──
+        verdicts, refused, said, broke = _ask(
+            [path_of["grows"]], branch_name="net-takoi-vetki-c1417")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ, когда вершина `origin/<ветка>` НЕ ИЗМЕРЕНА "
+                f"— сбой git остановил бы доставку КОДА, ничего не измерив "
+                f"(ADR-1125, названный выбор): "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"неизмеренная вершина дала роды "
+                                   f"{_states(verdicts)}, а не ['unmeasured']")
+        if not (verdicts and (verdicts[0].get("reason") or "").strip()):
+            return NOT_SATISFIED, ("род `unmeasured` пришёл БЕЗ причины — это "
+                                   "молчание под видом замера")
+
+        # ── НАЗВАННЫЙ обход: доставку не держит, род НЕ меняет ──
+        verdicts, refused, said, broke = _ask([path_of["grows"]], allow=True)
+        if refused is not None:
+            return NOT_SATISFIED, (f"--allow-unfalsifiable-ci-claim отказ НЕ "
+                                   f"СНЯЛ — названный обход обязан быть "
+                                   f"предупреждением: "
+                                   f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["grown"]:
+            return NOT_SATISFIED, (f"под обходом род стал {_states(verdicts)}, "
+                                   f"а не ['grown'] — обход ПЕЧАТАЕТ находку, "
+                                   f"а переписывать её род не вправе")
+
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, ДОБАВЛЯЮЩЕМУ претензию о прогоне CI "
+        f"без своего прогона (код {pusher.CI_CLAIM_IDENTITY_EXIT}), и называет "
+        f"в ГОЛОВЕ отказа путь и сам сегмент; мерка ДИФФЕРЕНЦИАЛЬНА — чужой "
+        f"давний долг получает род `debt` БЕЗ отказа, а страница, которой в "
+        f"вершине нет вовсе, судится как ЗАМЕР нуля; тождество есть множество "
+        f"С КРАТНОСТЬЮ (вторая копия того же сегмента — отказ) и НЕ номер "
+        f"строки (переезд отказа не вызывает); пересказ в кавычках «…» И вставкой кода "
+        f"``…`` находкой не является, а незакрытый открыватель даёт свой род "
+        f"`grown_undecided` БЕЗ схлопывания в «чисто»; нечитаемые байты и "
+        f"неназванная сервером вершина — `unmeasured` с причиной и БЕЗ "
+        f"«чисто» рядом; на пути вне носителей и в ПОДКАТАЛОГЕ носителя дверь "
+        f"молчит вовсе и отличает это от «гейт не зван»; названный обход "
+        f"доставку не держит и род вердикта не стирает (сцена синтетическая — "
+        f"живые журналы сделали бы пробу красной в день чужой починки)")
+
+
 def _probe_delivery_door_fork_collapses_by_mutation(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -37532,6 +38048,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_a_cardless_board,
     "delivery_door_refuses_an_uncensused_module":
         _probe_delivery_door_refuses_an_uncensused_module,
+    "delivery_door_refuses_an_unfalsifiable_ci_claim":
+        _probe_delivery_door_refuses_an_unfalsifiable_ci_claim,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":
