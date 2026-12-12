@@ -37491,6 +37491,706 @@ def _probe_delivery_door_refuses_an_unfalsifiable_ci_claim(
         f"живые журналы сделали бы пробу красной в день чужой починки)")
 
 
+def _probe_delivery_door_refuses_an_ungated_ref_read(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: тринадцатая дверь доставки (ADR-1112) ОТКАЗЫВАЕТ пушу,
+    ДОБАВЛЯЮЩЕМУ зов, который читает `origin/<ветка>` без доказанной свежести —
+    и НЕ отказывает ни чужому давнему долгу, ни переезду того же зова, ни тому,
+    что мерить нечем.
+
+    Предмет — не дверь, а **ВИЛКА ADR-1245/1246**, и это ПОСЛЕДНЯЯ дверь в её
+    предмете. Перепись ``scripts/delivery_door_probe_census.py`` (свой зов
+    цикла #1418): дверей семьи, достижимых от ``main()`` пушера, — 13, НАЗВАНА
+    зарегистрированной пробой — 11, вилка **0…2**. Мутационный прибор
+    ``scripts/delivery_door_mutation_probe.py`` вилку схлопнул замером:
+    ``resolve_delivery_path`` РАЗЛИЧАЕТ проба ``delivery_refuses_an_unnamed_tree``
+    (база ``satisfied`` → мутант ``not_satisfied``), а про эту дверь он сказал
+    дословно: «дверь сломана в fail-OPEN, и ни одна из 14 видящих проб вердикта
+    НЕ СМЕНИЛА — её исход не меряет никто». ПРЕДМЕТ 1…1. Эта проба выводит его
+    из предмета, и вилка становится 0…0.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура исходника:
+    проба поднимает одноразовую сцену git, где у рабочей копии есть СВОЙ
+    `origin` (bare-репозиторий), и зовёт
+    ``push_to_github.enforce_delivery_ref_provenance`` значением. Вердикт
+    читается по РОДУ исхода (``state``) и по ТИПУ исключения, а не подстрокой в
+    тексте (ADR-333).
+
+    **Сцена СИНТЕТИЧЕСКАЯ, и это НАЗВАННЫЙ выбор, а не экономия.** Возьми проба
+    живое дерево — она мерила бы сегодняшний долг репозитория (замер 26.11: 80
+    личностей, и число меняется каждым циклом) и покраснела бы в день, когда
+    чужая починка его сдвинула, то есть на ВЕРНОМ состоянии (урок ADR-1073).
+    О сегодняшнем живом долге эта проба поэтому не говорит НИЧЕГО.
+
+    **Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила** — спрашивается
+    каждый род:
+
+    * доставка не добавляет ни одного зова — ``clean`` БЕЗ отказа;
+    * доставка ДОБАВЛЯЕТ зов — отказ ``DeliveryGrowsUngatedRefReads``, и ГОЛОВА
+      отказа называет и личность зова, и ветку;
+    * зов уже лежал на origin, а доставка его не трогает — ``debt`` БЕЗ отказа:
+      порог «непроверенных чтений быть не должно» запер бы ЧУЖУЮ починку
+      (несущая половина ADR-1112 п. 2);
+    * тот же зов ПЕРЕЕХАЛ строками — БЕЗ отказа: личность семантическая
+      (``файл::функция::подкоманда:ссылка``), и дверь, опознающая зов номером
+      строки, объявила бы ростом сдвиг чужого абзаца;
+    * база храповика УЕЗЖАЕТ этим же пушем и зов в ней назван — БЕЗ отказа, и
+      ``whence`` говорит «уезжает этим пушем»; она же, НЕ включённая в набор, —
+      отказ. **Это несущая пара:** вопрос двери про origin ПОСЛЕ доставки, а не
+      про базу в ДЕРЕВЕ (тот же довод, что у ADR-1060/1073);
+    * `*.py` в наборе нет вовсе — гейт зван, вердиктов НОЛЬ, и итог отличает
+      «звали, кода не было» от «гейт не зван НИ РАЗУ»;
+    * `origin` не назван сервером (``ls-remote`` отказал) — ``unmeasured`` с
+      причиной И БЕЗ отказа, даже когда кэш `refs/remotes/origin/<ветка>` в
+      клоне ЕСТЬ и ответил бы «растит»: читать кэш вместо ответа сервера
+      запрещено — это предмет этой самой двери (её собственная находка на себе);
+    * кэш УСТАРЕЛ, а вершина сервера зов уже несёт — род ``debt``, а не
+      ``clean``: дверь судит против ответа СЕРВЕРА;
+    * сервер назвал вершину, которой в клоне НЕТ — ``unmeasured``, и `git fetch`
+      НЕ делается (он сдвинул бы ссылку, на которую в том же прогоне опираются
+      соседние гейты);
+    * базы храповика нет ни в вершине, ни в наборе — ``unmeasured`` с названной
+      причиной;
+    * база не той схемы ⇒ прибор вердикта не вынес — ``unmeasured``, и рядом НЕ
+      СТОИТ «чисто»: «сверено» и «не измерено» на одном наборе есть ровно тот
+      дефект, против которого инв. #17;
+    * путь вне дерева доставки — ``unmeasured`` со СВОЕЙ причиной;
+    * ветка — ВХОД: сцена на `release` судится, а неназванная сервером ветка
+      даёт ``unmeasured``;
+    * ``--allow-ungated-ref-read`` — обход НАЗВАН, доставку не держит, а род
+      вердикта остаётся ``grown``.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются.** Исходники сцены
+    разбираются ЕДИНСТВЕННОЙ дверью прибора ADR-362 (``census`` /
+    ``subject_keys`` из ``scripts/python_git_ref_provenance.py`` названного
+    дерева) ПЕРЕД зовом гейта, а схема базы храповика берётся У ПРИБОРА
+    (``BASELINE_SCHEMA``), а не литералом. Сцена, чья форма не сверена,
+    проверяет не дверь, а мою догадку о правилах разбора. Не сошлось ⇒
+    ``unmeasured`` с названной сценой, и никогда ``satisfied``.
+
+    **Порядок сцен есть часть МЕРЫ: база ПЕРВОЙ.** Спроси сперва сцену отказа —
+    и дверь, отказывающая ВСЕМУ, прошла бы её верно, а проба покраснела бы
+    ниже, то есть «убита НЕ ТЕМ» звеном.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): пушера или прибора разбора нет / они не
+    ввозятся / предпосылка сцены не обеспечена ⇒ ``unmeasured`` с НАЗВАННОЙ
+    причиной, а не ``satisfied``.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import json as _json
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    prober_rel = os.path.join("scripts", "python_git_ref_provenance.py")
+    prober_path = os.path.join(root, prober_rel)
+    for path in (pusher_path, prober_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1418", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    #: Прибор разбора ввозится ПО ПУТИ, а не через `pusher._provenance_prober`:
+    #: «гейт не нашёл свою дверь разбора» обязано оставаться наблюдением О
+    #: ДВЕРИ (она тогда даёт `unmeasured` и не отказывает), а не предпосылкой
+    #: пробы. Склей их — и сломанный ввоз у гейта читался бы как моя
+    #: неспособность измерить.
+    try:
+        spec = _ilu.spec_from_file_location("_probe_refprov_c1418", prober_path)
+        prober = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(prober)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"прибор разбора свежести не ввезён "
+                            f"({type(exc).__name__}: {exc}) — предпосылку "
+                            f"сцены НЕ ИЗМЕРИТЬ")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_ref_provenance",
+                 "DeliveryGrowsUngatedRefReads", "UNGATED_REF_READ_EXIT",
+                 "delivery_ref_provenance_summary", "origin_tip_sha",
+                 "provenance_baseline_after_delivery",
+                 "PROVENANCE_BASELINE_REL"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("main", "census", "subject_keys", "unresolved_keys",
+                 "semantic_key", "BASELINE_SCHEMA"):
+        if not hasattr(prober, attr):
+            return UNMEASURED, (f"у прибора разбора нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    # ── исходники сцены: каждый есть ВХОД прибора ADR-362 ──
+    quiet = ("import subprocess\n\n\n"
+             "def quiet():\n"
+             "    return subprocess.run(['git', 'status'],\n"
+             "                          capture_output=True)\n")
+    reads = ("import subprocess\n\n\n"
+             "def read_the_ref():\n"
+             "    return subprocess.run(\n"
+             "        ['git', 'rev-parse', 'origin/main'],\n"
+             "        capture_output=True).stdout\n")
+    moved = ("import subprocess\n\n"
+             "# тот же зов, сдвинутый посторонней правкой выше по файлу\n"
+             "# вторая строка сдвига\n\n\n"
+             "def read_the_ref():\n"
+             "    return subprocess.run(\n"
+             "        ['git', 'rev-parse', 'origin/main'],\n"
+             "        capture_output=True).stdout\n")
+    identity = "reader.py::read_the_ref::rev-parse:origin/main"
+
+    # ── предпосылка 1: прибор читает мои исходники РОВНО так, как объявлено ──
+    def _subject_of(source):
+        """``(личности|None, причина)`` — ЕДИНСТВЕННОЙ дверью прибора."""
+        box = _tmp.mkdtemp(prefix="refprovpre_")
+        try:
+            with _io.open(os.path.join(box, "reader.py"), "w",
+                          encoding="utf-8") as fh:
+                fh.write(source)
+            try:
+                rep = prober.census(_Path(box))
+            except Exception as exc:                    # noqa: BLE001
+                return None, f"{type(exc).__name__}: {exc}"
+            if "unmeasured_fatal" in rep:
+                return None, str(rep["unmeasured_fatal"])
+            return prober.subject_keys(rep["rows"]), None
+        finally:
+            _shutil.rmtree(box, ignore_errors=True)
+
+    for label, source, want in (("quiet", quiet, []),
+                                ("reads", reads, [identity]),
+                                ("moved", moved, [identity])):
+        got, why = _subject_of(source)
+        if got is None:
+            return UNMEASURED, (f"прибор не разобрал исходник сцены {label!r} "
+                                f"({why}) — предпосылку НЕ ИЗМЕРИТЬ")
+        if got != want:
+            return UNMEASURED, (f"исходник сцены {label!r} разобран прибором "
+                                f"как {got}, а не {want} — предпосылка НЕ "
+                                f"ОБЕСПЕЧЕНА, и исход у двери был бы ответом "
+                                f"о моей догадке")
+
+    # ── предпосылка 2: схема базы храповика — У ПРИБОРА, а не литералом ──
+    base_rel = pusher.PROVENANCE_BASELINE_REL
+    if not str(base_rel).endswith(".json"):
+        return UNMEASURED, (f"пушер называет базой храповика {base_rel!r} — "
+                            f"сцену «база уезжает» НЕ ИЗМЕРИТЬ")
+
+    def _baseline(subject):
+        return _json.dumps({"schema": prober.BASELINE_SCHEMA,
+                            "_why": "одноразовая сцена пробы ADR-1250",
+                            "subject": list(subject), "unresolved": {},
+                            "admitted_after_migration": {}},
+                           ensure_ascii=False) + "\n"
+
+    scenes = _tmp.mkdtemp(prefix="probe1250_")
+    made = []
+
+    def _refprov_scene(name, *, tip=quiet, tip_subject=(), branch="main",
+               with_baseline=True):
+        """Одноразовая пара «bare origin + рабочая копия» → ``(work, причина)``."""
+        home = os.path.join(scenes, name)
+        remote = os.path.join(home, "remote.git")
+        work = os.path.join(home, "work")
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(os.path.join(work, os.path.dirname(base_rel)),
+                        exist_ok=True)
+            with _io.open(os.path.join(work, "reader.py"), "w",
+                          encoding="utf-8") as fh:
+                fh.write(tip)
+            if with_baseline:
+                with _io.open(os.path.join(work, base_rel), "w",
+                              encoding="utf-8") as fh:
+                    fh.write(_baseline(tip_subject))
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["config", "commit.gpgsign", "false"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1250: сторона ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+        except Exception as exc:                        # noqa: BLE001
+            return None, (f"одноразовая сцена git {name!r} не поднялась "
+                          f"({type(exc).__name__}: {exc}) — отказ двери "
+                          f"НЕ ИЗМЕРЕН")
+        made.append(work)
+        return work, None
+
+    def _put(work, rel, text):
+        """Уезжающие байты кладутся ПОСЛЕ коммита: сторона «до» берётся из GIT,
+        и рабочее дерево ей не принадлежит (ADR-1112 п. 3)."""
+        path = os.path.join(work, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with _io.open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        return path
+
+    try:
+        def _refprov_ask(paths, *, branch_name="main", runner=None, **kw):
+            """``(вердикты|None, отказ|None, итог, поломка|None)``.
+
+            ``runner`` — дерево, из которого гейт возьмёт СВОЙ прибор
+            разбора (ADR-796). Умолчание — тот же пушер, которым
+            проба меряет: иначе «чем мерено» и «что уедет» разошлись
+            бы молча.
+            """
+            sink = _io.StringIO()
+            try:
+                with _ctx.redirect_stdout(sink):
+                    v = pusher.enforce_delivery_ref_provenance(
+                        list(paths), runner_file=runner or pusher_path,
+                        branch=branch_name, **kw)
+                    said = pusher.delivery_ref_provenance_summary()
+                return v, None, said, None
+            except pusher.DeliveryGrowsUngatedRefReads as exc:
+                with _ctx.redirect_stdout(sink):
+                    said = pusher.delivery_ref_provenance_summary()
+                return None, str(exc), said, None
+            except Exception as exc:                    # noqa: BLE001
+                return None, None, "", (f"{type(exc).__name__}: "
+                                        f"{str(exc)[:160]}")
+
+        def _refprov_states(verdicts):
+            return [v.get("state") for v in (verdicts or [])]
+
+        # ── БАЗА ПЕРВОЙ: работа, которую дверь обязана ПРОПУСТИТЬ ──
+        # Порядок ЗНАЧИМ: дверь, отказывающая ВСЕМУ, прошла бы сцену отказа
+        # верно, и проба покраснела бы НЕ ТЕМ звеном (урок #1411).
+        work, why = _refprov_scene("clean")
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "reader.py", quiet)])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на доставке, не добавляющей "
+                                   f"ни одного чтения ({broke}) — поломка "
+                                   f"защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, которая НЕ добавляет ни одного "
+                f"зова к `origin/<ветка>` — это краснота на ВЕРНОМ состоянии "
+                f"(урок ADR-1073): {refused.splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"чистая доставка дала роды "
+                                   f"{_refprov_states(verdicts)}, а не ['clean'] — "
+                                   f"исходы обязаны быть различимы (инв. #17)")
+        #: Итог ЧИСТОГО набора запоминается, чтобы ниже сравнивать с ним, а не
+        #: искать слово «чисто» подстрокой: строка НЕ ИЗМЕРЕННОГО набора сама
+        #: содержит его в обороте «и «чисто» это не значит» — подстрока по
+        #: ВСЕМУ тексту есть тавтология (урок #1411).
+        said_clean = said
+
+        # ── РОСТ: отказ, и ГОЛОВА отказа называет личность и ветку ──
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "reader.py", reads)])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА там, где обязана ОТКАЗАТЬ "
+                                   f"({broke}) — поломка отказом не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь НЕ ОТКАЗАЛА доставке, ДОБАВЛЯЮЩЕЙ зов {identity!r}, "
+                f"читающий `origin/main` без доказанной свежести — вердикты "
+                f"{_refprov_states(verdicts)}, итог {said!r}")
+        head = refused.splitlines()[0]
+        if identity not in head:
+            return NOT_SATISFIED, (f"ГОЛОВА отказа не называет личность зова "
+                                   f"{identity!r}: {head[:200]} — читатель "
+                                   f"видит первую строку (урок #1407в)")
+        #: Ветка спрашивается в ФОРМЕ двери — в обратных кавычках.
+        #: Подстрока `origin/main` по ВСЕЙ голове есть ТАВТОЛОГИЯ: её
+        #: несёт сама личность зова (`rev-parse:origin/main`), и
+        #: мутация, снявшая имя ветки из отказа, ПЕРЕЖИЛА эту иглу —
+        #: её убил СОСЕДНИЙ needle, то есть «убита НЕ ТЕМ» (замер
+        #: первого мутационного прогона #1418).
+        if "`origin/main`" not in head:
+            return NOT_SATISFIED, (f"ГОЛОВА отказа не называет ветку, о "
+                                   f"которой речь: {head[:200]}")
+        if str(pusher.UNGATED_REF_READ_EXIT) != "20":
+            return NOT_SATISFIED, (f"код отказа тринадцатой оси "
+                                   f"{pusher.UNGATED_REF_READ_EXIT}, а правило "
+                                   f"доставки объявляет 20")
+
+        # ── ОБХОД НАЗВАН: доставку не держит, род вердикта не стирает ──
+        verdicts, refused, said, broke = _refprov_ask(
+            [os.path.join(work, "reader.py")], allow=True)
+        if broke or refused is not None:
+            return NOT_SATISFIED, ("названный обход "
+                                   "`--allow-ungated-ref-read` доставку "
+                                   "ОСТАНОВИЛ — обход, который не обходит, "
+                                   "есть отсутствие обхода")
+        if _refprov_states(verdicts) != ["grown"]:
+            return NOT_SATISFIED, (f"под обходом род стал {_refprov_states(verdicts)}, "
+                                   f"а не ['grown'] — обход НАЗЫВАЕТ рост, а "
+                                   f"не стирает его")
+
+        # ── ДАВНИЙ ДОЛГ: чужой зов уже на origin, доставка его не трогает ──
+        work, why = _refprov_scene("debt", tip=reads)
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "other.py", quiet)])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ из-за ЧУЖОГО давнего долга: порог «зовов "
+                f"без доказанной свежести быть не должно» запер бы чужую "
+                f"починку (несущая половина ADR-1112 п. 2) — "
+                f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["debt"]:
+            return NOT_SATISFIED, (f"давний долг дал роды {_refprov_states(verdicts)}, "
+                                   f"а не ['debt'] — «долг не мой» и «долга "
+                                   f"нет» обязаны быть различимы")
+
+        # ── ПЕРЕЕЗД: личность семантическая, а не номер строки ──
+        work, why = _refprov_scene("moved", tip=reads, tip_subject=(identity,))
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "reader.py", moved)])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь объявила РОСТОМ переезд того же зова строками — "
+                f"личность есть `файл::функция::подкоманда:ссылка`, и дверь, "
+                f"опознающая зов номером строки, краснела бы на сдвиге чужого "
+                f"абзаца: {(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"переезд дал роды {_refprov_states(verdicts)}, а "
+                                   f"не ['clean']")
+
+        # ── НЕСУЩАЯ ПАРА: база СУДИТСЯ ПОСЛЕ доставки, а не в дереве ──
+        work, why = _refprov_scene("after")
+        if work is None:
+            return UNMEASURED, why
+        py = _put(work, "reader.py", reads)
+        shipped = _put(work, base_rel, _baseline((identity,)))
+        verdicts, refused, said, broke = _refprov_ask([py, shipped])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗАЛА, хотя база храповика УЕЗЖАЕТ этим же пушем и "
+                f"зов в ней назван — вопрос двери про origin ПОСЛЕ доставки "
+                f"(ADR-1112 п. 2): {(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["clean"]:
+            return NOT_SATISFIED, (f"уезжающая база дала роды "
+                                   f"{_refprov_states(verdicts)}, а не ['clean']")
+        if "уезжает" not in " ".join(str(v.get("whence")) for v in verdicts):
+            return NOT_SATISFIED, ("дверь не НАЗВАЛА, откуда взята база "
+                                   "храповика — молча подставить чужой граф "
+                                   "хуже ошибки (§ поправка #1031)")
+        # обратная половина той же пары: те же байты, базы в наборе НЕТ
+        verdicts, refused, said, broke = _refprov_ask([py])
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь НЕ ОТКАЗАЛА, когда база храповика в наборе ОТСУТСТВУЕТ "
+                f"и на origin останется прежней: «база в дереве» и «база на "
+                f"origin ПОСЛЕ пуша» — РАЗНЫЕ утверждения, и первое объявило "
+                f"бы безопасным ровно тот случай, ради которого дверь "
+                f"написана — вердикты {_refprov_states(verdicts)}")
+
+        # ── `*.py` в наборе НЕТ: гейт зван, судить нечего ──
+        verdicts, refused, said, broke = _refprov_ask(
+            [_put(work, "notes.md", "# страница сцены\n")])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"дверь судит набор БЕЗ `*.py`, хотя "
+                                   f"перепись прибора читает только их: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if verdicts:
+            return NOT_SATISFIED, (f"набор без `*.py` дал вердикты "
+                                   f"{_refprov_states(verdicts)} — судить там нечего")
+        if "судить нечего" not in said:
+            return NOT_SATISFIED, (f"итог на наборе без `*.py` — {said!r}; "
+                                   f"«звали, кода не было» обязано отличаться "
+                                   f"от «гейт не зван НИ РАЗУ»")
+
+        # ── «гейт не зван НИ РАЗУ» — ДРУГОЕ утверждение, и оно отдельно ──
+        try:
+            spec = _ilu.spec_from_file_location("_probe_pusher_c1418_fresh",
+                                                pusher_path)
+            fresh = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(fresh)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"второй ввоз пушера не удался "
+                                f"({type(exc).__name__}: {exc}) — «гейт не "
+                                f"зван» НЕ ИЗМЕРИТЬ")
+        never = fresh.delivery_ref_provenance_summary()
+        if "не зван" not in never:
+            return NOT_SATISFIED, (f"итог НЕЗВАНОГО гейта — {never!r}; пустой "
+                                   f"перечень не есть один исход, и склейка "
+                                   f"его с «судить нечего» прячет «гейт "
+                                   f"выпал из пути»")
+        if never == said:
+            return NOT_SATISFIED, ("«гейт не зван НИ РАЗУ» и «звали, `*.py` в "
+                                   "наборе нет» звучат ОДИНАКОВО — два разных "
+                                   "состояния под одной строкой")
+
+        # ── НЕ ИЗМЕРЕНО: прибора разбора в названном дереве нет ──
+        empty = os.path.join(scenes, "noprober")
+        os.makedirs(empty, exist_ok=True)
+        verdicts, refused, said, broke = _refprov_ask(
+            [os.path.join(work, "reader.py")],
+            runner=os.path.join(empty, "push_to_github.py"))
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"дверь ОТКАЗАЛА там, где прибора разбора "
+                                   f"нет вовсе — «не измерено» выдано за "
+                                   f"находку: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"без прибора разбора роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured'] "
+                                   f"— инв. #17")
+        if "python_git_ref_provenance.py" not in str(
+                verdicts[0].get("reason")):
+            return NOT_SATISFIED, (
+                f"род верен, а ПРИЧИНА не называет прибор, которого "
+                f"нет: {verdicts[0].get('reason')} — «двери разбора "
+                f"нет» и «разбор упал на сцене» ведут к ОДНОМУ роду, и "
+                f"склейка их прячет, что именно не измерено")
+
+        # ── НЕ ИЗМЕРЕНО: сервер не отвечает, а КЭШ в клоне ЕСТЬ ──
+        work, why = _refprov_scene("noremote")
+        if work is None:
+            return UNMEASURED, why
+        py = _put(work, "reader.py", reads)
+        try:
+            #: Удалять `origin` НЕЛЬЗЯ: вместе с ним git сносит и
+            #: `refs/remotes/origin/*`, а тогда сцена «сервер молчит,
+            #: кэш ЕСТЬ» перестаёт существовать — ровно её и меряем.
+            _sp.run(["git", "-C", work, "remote", "set-url", "origin",
+                     os.path.join(scenes, "noremote", "gone.git")],
+                    check=True, capture_output=True, timeout=60)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"сцену «сервер молчит» не поднять "
+                                f"({type(exc).__name__}: {exc})")
+        #: Предпосылка «кэш ЕСТЬ» мерится ФАЙЛОВОЙ СИСТЕМОЙ, а не git-зовом, и
+        #: это НАЗВАННЫЙ выбор, а не экономия: любой зов, называющий
+        #: `refs/remotes/origin/<ветка>` токеном, САМ попадает в предмет
+        #: храповика ADR-362, и дверь объявила бы РОСТОМ долга мою же пробу
+        #: (замер #1418 — она это и сделала, на себе). Кэш создан
+        #: `git push -u`, который сцена уже прогнала с `check=True`; здесь
+        #: спрашивается только, лежит ли он на диске — россыпью или в
+        #: `packed-refs`.
+        loose = os.path.join(work, ".git", "refs", "remotes", "origin", "main")
+        packed = os.path.join(work, ".git", "packed-refs")
+        cached = os.path.exists(loose)
+        if not cached and os.path.exists(packed):
+            try:
+                with _io.open(packed, encoding="utf-8",
+                              errors="replace") as fh:
+                    cached = "refs/remotes/origin/main" in fh.read()
+            except OSError as exc:
+                return UNMEASURED, (f"`packed-refs` сцены не прочитан "
+                                    f"({exc}) — есть ли кэш, НЕ ИЗМЕРЕНО")
+        if not cached:
+            return UNMEASURED, ("в сцене «сервер молчит» кэша "
+                                "`refs/remotes/origin/main` НЕТ — тогда сцена "
+                                "не различает «спросил сервер» от «прочитал "
+                                "кэш», и предпосылка НЕ ОБЕСПЕЧЕНА")
+        verdicts, refused, said, broke = _refprov_ask([py])
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"сервер не ответил, а дверь ОТКАЗАЛА — значит она прочитала "
+                f"КЭШ `refs/remotes/origin/main`, и это предмет этой самой "
+                f"двери (её собственная находка на себе): "
+                f"{refused.splitlines()[0][:200]}")
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на недоступном сервере "
+                                   f"({broke}) — третий исход не есть поломка")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"недоступный сервер дал роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured']")
+        if "ls-remote" not in str(verdicts[0].get("reason")):
+            return NOT_SATISFIED, (f"причина не называет дверь, которая не "
+                                   f"ответила: {verdicts[0].get('reason')}")
+
+        # ── КЭШ УСТАРЕЛ: дверь судит против вершины СЕРВЕРА ──
+        work, why = _refprov_scene("stale")
+        if work is None:
+            return UNMEASURED, why
+        try:
+            first = _sp.run(["git", "-C", work, "rev-parse", "HEAD"],
+                            capture_output=True, text=True, timeout=60,
+                            check=True).stdout.strip()
+            _put(work, "reader.py", reads)
+            #: Три вершины РАЗНЫЕ, и это несущая часть сцены: сервер
+            #: несёт зов, а КЭШ и локальный HEAD — нет. Сравни дверь
+            #: хоть с тем, хоть с другим — и ответ будет `clean`, то
+            #: есть ответ о клоне, а не о origin.
+            for args in (["add", "-A"], ["commit", "-m", "вершина сервера"],
+                         ["push", "origin", "main"]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+            _put(work, "reader.py", quiet)
+            for args in (["add", "-A"],
+                         ["commit", "-m", "локальная вершина, НЕ на origin"],
+                         ["update-ref", "refs/remotes/origin/main", first]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"сцену «кэш устарел» не поднять "
+                                f"({type(exc).__name__}: {exc})")
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "other.py", quiet)])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"дверь ОТКАЗАЛА на устаревшем кэше: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["debt"]:
+            return NOT_SATISFIED, (
+                f"при УСТАРЕВШЕМ кэше роды {_refprov_states(verdicts)}, а не ['debt'] "
+                f"— зов лежит в вершине СЕРВЕРА и не лежит в кэше, поэтому "
+                f"'clean' здесь есть ответ о кэше, а не о origin")
+
+        # ── НЕ ИЗМЕРЕНО: сервер назвал вершину, которой в клоне НЕТ ──
+        work, why = _refprov_scene("absent")
+        if work is None:
+            return UNMEASURED, why
+        try:
+            side = os.path.join(scenes, "absent", "side")
+            _sp.run(["git", "clone", os.path.join(scenes, "absent",
+                                                  "remote.git"), side],
+                    check=True, capture_output=True, timeout=180)
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"]):
+                _sp.run(["git", "-C", side, *args], check=True,
+                        capture_output=True, timeout=60)
+            with _io.open(os.path.join(side, "reader.py"), "w",
+                          encoding="utf-8") as fh:
+                fh.write(reads)
+            for args in (["add", "-A"], ["commit", "-m", "чужая вершина"],
+                         ["push", "origin", "main"]):
+                _sp.run(["git", "-C", side, *args], check=True,
+                        capture_output=True, timeout=120)
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"сцену «объекта нет в клоне» не поднять "
+                                f"({type(exc).__name__}: {exc})")
+        verdicts, refused, said, broke = _refprov_ask(
+            [_put(work, "reader.py", reads)])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (
+                f"сервер назвал вершину, которой в клоне НЕТ, а дверь "
+                f"ОТКАЗАЛА — тень origin при этом НЕ ИЗМЕРЕНА: "
+                f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"отсутствующий в клоне объект дал роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured']")
+        if "в клоне НЕТ" not in str(verdicts[0].get("reason")):
+            return NOT_SATISFIED, (
+                f"род верен, а ПРИЧИНА не называет отсутствие объекта: "
+                f"{verdicts[0].get('reason')} — «объекта нет в клоне» и "
+                f"«архив не собрался» ведут к одному роду, и склейка их "
+                f"прячет, какая дверь ответила (урок #1407а)")
+
+        # ── НЕ ИЗМЕРЕНО: базы храповика нет ни в вершине, ни в наборе ──
+        work, why = _refprov_scene("nobase", with_baseline=False)
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask([_put(work, "reader.py", reads)])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"базы храповика взять неоткуда, а дверь "
+                                   f"ОТКАЗАЛА: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"без базы храповика роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured']")
+        if base_rel not in str(verdicts[0].get("reason")):
+            return NOT_SATISFIED, (
+                f"род верен, а ПРИЧИНА не называет базу, которой нет: "
+                f"{verdicts[0].get('reason')} — «базы взять неоткуда» "
+                f"и «прибор вердикта не вынес» ведут к ОДНОМУ роду")
+
+        # ── НЕ ИЗМЕРЕНО: прибор вердикта не вынес, и рядом НЕ «чисто» ──
+        work, why = _refprov_scene("badschema")
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask(
+            [_put(work, "reader.py", reads),
+             _put(work, base_rel,
+                  _json.dumps({"schema": "сцена/0", "subject": []},
+                              ensure_ascii=False))])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"база не той схемы, а дверь ОТКАЗАЛА — "
+                                   f"«не измерено» выдано за находку: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (
+                f"база чужой схемы дала роды {_refprov_states(verdicts)}, а не "
+                f"['unmeasured'] — «сверено» и «не измерено» на одном наборе "
+                f"есть ровно тот дефект, против которого инв. #17")
+        if "НЕ ИЗМЕРЕНО" not in said or said == said_clean:
+            return NOT_SATISFIED, (
+                f"итог НЕ ИЗМЕРЕННОГО набора — {said!r}, и он не отличается "
+                f"от итога ЧИСТОГО набора {said_clean!r}: «сверено» и «не "
+                f"измерено» под одной строкой есть ровно тот дефект, против "
+                f"которого инв. #17")
+
+        # ── НЕ ИЗМЕРЕНО: путь вне дерева доставки ──
+        outside = os.path.join(scenes, "outside")
+        os.makedirs(outside, exist_ok=True)
+        with _io.open(os.path.join(outside, "stray.py"), "w",
+                      encoding="utf-8") as fh:
+            fh.write(quiet)
+        work, why = _refprov_scene("stray")
+        if work is None:
+            return UNMEASURED, why
+        verdicts, refused, said, broke = _refprov_ask(
+            [_put(work, "reader.py", quiet),
+             os.path.join(outside, "stray.py")])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"путь ВНЕ дерева доставки дал отказ, а не "
+                                   f"третий исход: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"путь вне дерева дал роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured']")
+
+        # ── ВЕТКА — ВХОД, а не литерал `main` ──
+        work, why = _refprov_scene("release", branch="release")
+        if work is None:
+            return UNMEASURED, why
+        py = _put(work, "reader.py", reads)
+        verdicts, refused, said, broke = _refprov_ask([py], branch_name="release")
+        if refused is None:
+            return NOT_SATISFIED, (f"на ветке `release` дверь рост НЕ НАШЛА — "
+                                   f"ветка обязана быть ВХОДОМ, а не "
+                                   f"литералом: вердикты {_refprov_states(verdicts)}")
+        if "`origin/release`" not in refused.splitlines()[0]:
+            return NOT_SATISFIED, (f"отказ называет не ту ветку: "
+                                   f"{refused.splitlines()[0][:200]}")
+        verdicts, refused, said, broke = _refprov_ask([py], branch_name="nosuch")
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"неназванная сервером ветка дала отказ, а "
+                                   f"не третий исход: "
+                                   f"{(refused or broke).splitlines()[0][:200]}")
+        if _refprov_states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"неназванная ветка дала роды "
+                                   f"{_refprov_states(verdicts)}, а не ['unmeasured']")
+    finally:
+        _shutil.rmtree(scenes, ignore_errors=True)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу, ДОБАВЛЯЮЩЕМУ зов, который читает "
+        f"`origin/<ветка>` без доказанной свежести (код "
+        f"{pusher.UNGATED_REF_READ_EXIT}), и называет в ГОЛОВЕ отказа личность "
+        f"зова и ветку; мерка ДИФФЕРЕНЦИАЛЬНА — чужой давний долг получает род "
+        f"`debt` БЕЗ отказа, а переезд того же зова строками отказа не "
+        f"вызывает; база храповика судится ПОСЛЕ доставки (уезжает в наборе ⇒ "
+        f"БЕЗ отказа, не уезжает ⇒ отказ) и её источник НАЗВАН; вершина "
+        f"спрашивается У СЕРВЕРА — недоступный сервер даёт `unmeasured` ДАЖЕ "
+        f"когда кэш в клоне есть, устаревший кэш даёт `debt`, а неизвестный "
+        f"клону объект — `unmeasured` без `fetch`; нет базы · база чужой схемы "
+        f"· путь вне дерева · неназванная ветка — `unmeasured` с причиной и БЕЗ "
+        f"«чисто» рядом; набор без `*.py` судить нечего, и это отличается от "
+        f"«гейт не зван НИ РАЗУ»; названный обход доставку не держит и род "
+        f"`grown` не стирает (сцена синтетическая — живое дерево сделало бы "
+        f"пробу красной в день чужой починки)")
+
+
 def _probe_delivery_door_fork_collapses_by_mutation(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -38050,6 +38750,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_an_uncensused_module,
     "delivery_door_refuses_an_unfalsifiable_ci_claim":
         _probe_delivery_door_refuses_an_unfalsifiable_ci_claim,
+    "delivery_door_refuses_an_ungated_ref_read":
+        _probe_delivery_door_refuses_an_ungated_ref_read,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":
