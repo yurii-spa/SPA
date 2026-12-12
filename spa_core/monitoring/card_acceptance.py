@@ -36033,6 +36033,455 @@ def _probe_delivery_door_refuses_a_delivered_mutant(
         f"НАСТОЯЩИМ писателем `delta_mutation_run.open_window`")
 
 
+def _probe_delivery_door_refuses_a_colliding_adr_number(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки ОТКАЗЫВАЕТ набору, чьи решения сталкиваются
+    номерами, — и НЕ отказывает ни честному набору, ни пушу без решений.
+
+    Предмет — не дверь, а ВИЛКА ADR-1251/1252. Перепись
+    ``scripts/delivery_gate_exit_code_census.py`` ключует дверь КОДОМ ОТКАЗА,
+    а не семьёй имён, и этим нашла восемь гейтов, которых ось имени не видит
+    вовсе. Замер #1420 (ADR-1252) один из них снял и оставил **семь**:
+    ``enforce_adr_numbers`` (код 7) — тот, чей пропуск заказ G1209 п. 4
+    называет самым дорогим после мутанта, потому что столкновение номеров
+    краснит `main` ПОСЛЕ приземления, по чужим следам.
+
+    **Чем это кончается в мире** (авария 26.08, ADR-145): интерлок жил
+    СТРОКАМИ внутри ``push_to_github.py::main()``, а второй CLI — drop-in на
+    ту же доставку — этих строк не имел. Замер того дня, один и тот же набор:
+    корневой CLI ``rc=7`` ОТКАЗ, второй — «DRY OK» и ``rc=0``. Через эту дверь
+    уехал ВТОРОЙ ``ADR-145``, и `main` покраснел на два падения.
+
+    **Соседи молчат, и каждый ВЕРНО:** слепок байтов (ADR-774) пинует байты
+    ТОГО ЖЕ решения и сверяет второй ``ADR-145`` с ним же; гейт разбора
+    (ADR-886/1200) молчит верно — `*.md` не объявлял себя Python; колонка
+    реестра (ADR-889) спрашивает ДЛИНУ ячейки и о занятости номера не знает
+    ничего.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура
+    исходника: проба поднимает одноразовые деревья, кладёт в каждое
+    СИНТЕТИЧЕСКОГО сторожа номеров с объявленным кодом возврата и зовёт
+    ``push_to_github.enforce_adr_numbers`` значением. Вердикт читается по
+    ТИПУ исключения, по РОДУ возврата (``True`` против ``False``) и по
+    ЯРЛЫКАМ САМОГО ГЕЙТА, а не подстрокой по всему тексту отказа (урок
+    ADR-1252: слова, которые гейт лишь ПЕРЕДАЁТ от соседа, мерой его
+    собственного вердикта не являются).
+
+    **Сторож номеров СИНТЕТИЧЕСКИЙ, и это НАЗВАННЫЙ выбор, а не экономия.**
+    Возьми проба настоящий ``scripts/adr_number.py`` — она мерила бы
+    сегодняшнее состояние реестра решений (номера занимаются каждым циклом) и
+    покраснела бы в день обычной доставки ADR, то есть на ВЕРНОМ состоянии
+    (урок ADR-1073). Предмет пробы — ДВЕРЬ: что она делает с ответом сторожа.
+
+    Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила — спрашивается
+    каждый род, и база идёт ПЕРВОЙ (порядок сцен есть часть меры):
+
+    * набор БЕЗ решений — отказа нет, возврат РОВНО ``False`` («сторожу нечего
+      сказать»), и сторож НЕ ЗВАН ни разу: триггер узкий намеренно, иначе
+      предсуществующий дубль запирал бы посторонние доставки;
+    * честный набор, сторож отвечает 0 — отказа нет, возврат РОВНО ``True``;
+      ``True`` и ``False`` различаются, потому что «измерено и чисто» не есть
+      «мерить было нечего» (инв. #17);
+    * СТОЛКНОВЕНИЕ (сторож отвечает 7) — ОТКАЗ ``AdrNumberCollision``, и в
+      тексте названы код возврата сторожа, путь наверх
+      (``scripts/adr_number.py next``) и флаг обхода;
+    * **ПОРЦИЯ сторожу — ВЕСЬ набор доставки, а не одни решения.** Это
+      несущая ось (замер 09.08): отбор ``docs/decisions/ADR-`` есть ТРИГГЕР, а
+      порция обязана быть полной, потому что вопрос сторожа — «что будет на
+      origin ПОСЛЕ пуша», и ответ зависит от ``docs/decisions/INDEX.md``,
+      решением не являющегося. Сузь порцию — и сторож читает реестр С ORIGIN,
+      где строки нового решения ещё нет ПО ПОСТРОЕНИЮ: честная пара получала
+      «в INDEX.md нет ни одной строки ADR-078» и ``rc=7``, сессия обходила
+      отказ флагом, а сторож, который краснеет на верную работу, обходят
+      каждый раз;
+    * СТОРОЖА НЕТ в дереве — отказ fail-CLOSED со СВОИМ ярлыком, называющий
+      ПУТЬ ненайденного сторожа и слова «НЕ измерено»; ярлык находки он
+      нести не вправе, иначе третий исход слит с находкой (инв. #17);
+    * сторож берётся из дерева ЗАПУЩЕННОГО пушера (ADR-796), а НЕ из каталога
+      вызова: в каталог вызова кладётся ПОДЛОЖНЫЙ сторож, отвечающий «чисто»
+      на любой вопрос, и дверь обязана всё равно ОТКАЗАТЬ;
+    * ``allow=True`` на ОБОИХ родах отказа — отказа нет, возврат ``True``, и
+      обход ПЕЧАТАЕТСЯ: молчащий обход неотличим от неработающего гейта;
+    * РЕАЛИЗАЦИЯ ОДНА, и второй CLI её ИМПОРТИРУЕТ. Вопрос «та же ли
+      реализация» отвечает ТОЛЬКО ``is``, и спрашивается он ВНУТРИ
+      пространства имён второго CLI: два независимых ввоза одного файла дают
+      РАЗНЫЕ объекты, поэтому сверка с НАШЕЙ копией канона краснела бы на
+      ВЕРНОМ коде (урок ADR-1239). Мутант, завёдший в CLI свою ``def`` с тем
+      же именем, сверку имён ПЕРЕЖИЛ БЫ.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются:** код возврата сторожа
+    каждой сцены спрашивается У НЕГО САМОГО (тем же зовом, каким его зовёт
+    дверь) ДО зова двери, а у сцены без сторожа измеряется его отсутствие. Не
+    сошлось ⇒ ``unmeasured`` с названной сценой, и никогда ``satisfied``.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушера или второго CLI нет / они не ввозятся / сцена
+    не поднялась ⇒ ``unmeasured`` с названной причиной.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import json as _json
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import sys as _sys
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    batch_path = os.path.join(root, "push_to_github_batch.py")
+    for path in (pusher_path, batch_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1421", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        #: Второй CLI грузит канон ПО ПУТИ от себя самого, поэтому ввоз его
+        #: копии из `root` даёт СВОЙ объект канона — и именно внутри ЕГО
+        #: пространства имён единственный честный вопрос «та же ли
+        #: реализация» (`is`).
+        _name = "_probe_batch_c1421"
+        spec = _ilu.spec_from_file_location(_name, batch_path)
+        batch = _ilu.module_from_spec(spec)
+        _sys.modules[_name] = batch
+        try:
+            spec.loader.exec_module(batch)
+        except BaseException:
+            _sys.modules.pop(_name, None)
+            raise
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"второй CLI доставки не ввезён "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_adr_numbers", "AdrNumberCollision",
+                 "ADR_INTERLOCK_EXIT", "adr_interlock_payload"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+
+    #: Ярлыки родов — текст САМОГО ГЕЙТА, а не слова, принесённые сторожем.
+    _LABEL_FIND = "ОТКАЗ (номера ADR, rc="
+    _LABEL_UNM = "ОТКАЗ (номера ADR): сторож "
+    _MARK_UNM = "НЕ измерено"
+    _WAY_UP = "scripts/adr_number.py next"
+    _BYPASS = "--allow-adr-collision"
+
+    _ADR_REL = "docs/decisions/ADR-9001-probe-of-the-number-interlock.md"
+    _INDEX_REL = "docs/decisions/INDEX.md"
+    _PLAIN_REL = "scripts/some_delivered_helper.py"
+    _GUARD_REL = "scripts/adr_number.py"
+
+    def _guard_src(rc: int) -> str:
+        """Синтетический сторож: пишет СВОЙ argv рядом с собой и выходит `rc`."""
+        return ("import json, sys\n"
+                "with open(__file__ + '.argv', 'w', encoding='utf-8') as fh:\n"
+                "    fh.write(json.dumps(sys.argv[1:]))\n"
+                f"sys.exit({int(rc)})\n")
+
+    scene = _tmp.mkdtemp(prefix="probe1421_")
+
+    def _tree(name: str, *, rc: int = 0, guard: bool = True) -> str:
+        top = _os.path.join(scene, name)
+        for rel in (_ADR_REL, _INDEX_REL, _PLAIN_REL):
+            full = _os.path.join(top, *rel.split("/"))
+            _os.makedirs(_os.path.dirname(full), exist_ok=True)
+            with _io.open(full, "w", encoding="utf-8") as fh:
+                fh.write("# сцена пробы ADR-1253\n")
+        _os.makedirs(_os.path.join(top, "scripts"), exist_ok=True)
+        #: Маркер ЗАПУЩЕННОГО пушера: дверь его не читает, но дерево сцены
+        #: обязано быть похоже на настоящее — иначе `runner_file` указывал бы
+        #: в пустоту, и сцена проверяла бы мою догадку, а не правило.
+        with _io.open(_os.path.join(top, "push_to_github.py"), "w",
+                      encoding="utf-8") as fh:
+            fh.write("# маркер дерева ЗАПУЩЕННОГО пушера (сцена пробы)\n")
+        if guard:
+            with _io.open(_os.path.join(top, *_GUARD_REL.split("/")), "w",
+                          encoding="utf-8") as fh:
+                fh.write(_guard_src(rc))
+        return top
+
+    def _files(top: str, *rels: str) -> list[str]:
+        return [_os.path.join(top, *rel.split("/")) for rel in rels]
+
+    def _sink(top: str) -> str:
+        return _os.path.join(top, *_GUARD_REL.split("/")) + ".argv"
+
+    def _runner(top: str) -> str:
+        return _os.path.join(top, "push_to_github.py")
+
+    def _premise_rc(top: str, files, want_rc: int, name: str):
+        """Код возврата сторожа спрашивается У НЕГО САМОГО, тем же зовом."""
+        guard = _os.path.join(top, *_GUARD_REL.split("/"))
+        if not _os.path.isfile(guard):
+            return (f"сцена {name!r}: сторожа {guard} нет, а сцена "
+                    f"изображает отвечающего — предпосылка НЕ ОБЕСПЕЧЕНА")
+        got = _sp.run([_sys.executable, guard, "check", "--files",
+                       *[str(f) for f in files]],
+                      capture_output=True, timeout=120).returncode
+        try:
+            _os.unlink(_sink(top))
+        except OSError:
+            pass
+        if got != want_rc:
+            return (f"сцена {name!r}: сторож отвечает rc={got}, а не "
+                    f"{want_rc} — предпосылка НЕ ОБЕСПЕЧЕНА")
+        return None
+
+    def _ask(top: str, files, *, allow: bool = False):
+        """``(возврат | None, отказ | None, поломка | None, напечатано)``."""
+        err = _io.StringIO()
+        try:
+            with _ctx.redirect_stderr(err):
+                out = pusher.enforce_adr_numbers(
+                    files, allow=allow, runner_file=_runner(top))
+            return out, None, None, err.getvalue()
+        except pusher.AdrNumberCollision as exc:
+            return None, str(exc), None, err.getvalue()
+        except Exception as exc:                    # noqa: BLE001
+            return (None, None, f"{type(exc).__name__}: {str(exc)[:160]}",
+                    err.getvalue())
+
+    #: Каталог вызова — тоже ВХОД, и необъявленным он быть не вправе: сцена
+    #: ADR-796 спрашивает, не берёт ли дверь сторожа ИЗ НЕГО, а значит ответ
+    #: пробы зависел бы от того, откуда её позвали. Все сцены, кроме той
+    #: самой, идут из НЕЙТРАЛЬНОГО каталога, в котором сторожа нет вовсе.
+    was_cwd = _os.getcwd()
+    try:
+        try:
+            clean = _tree("clean", rc=0)
+            ok = _tree("ok", rc=0)
+            hit = _tree("hit", rc=7)
+            payload = _tree("payload", rc=0)
+            noguard = _tree("noguard", guard=False)
+            decoy = _tree("decoy", rc=0)
+            neutral = _os.path.join(scene, "neutral")
+            _os.makedirs(neutral, exist_ok=True)
+            _os.chdir(neutral)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовые деревья сцены не поднялись "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        #: Предпосылки — ДО первого зова двери: сцена, чей сторож не спрошен,
+        #: проверяет не дверь, а мою догадку о его ответе.
+        for args in (
+            (ok, _files(ok, _ADR_REL, _INDEX_REL), 0, "честный набор"),
+            (hit, _files(hit, _ADR_REL, _INDEX_REL), 7, "столкновение"),
+            (payload, _files(payload, _ADR_REL, _INDEX_REL, _PLAIN_REL), 0,
+             "полная порция"),
+            (decoy, _files(decoy, _ADR_REL, _INDEX_REL), 0,
+             "подложный сторож в каталоге вызова"),
+        ):
+            why = _premise_rc(*args)
+            if why:
+                return UNMEASURED, why
+        if _os.path.isfile(_os.path.join(noguard, *_GUARD_REL.split("/"))):
+            return UNMEASURED, ("сцена 'сторожа нет': сторож в дереве ЕСТЬ — "
+                                "предпосылка НЕ ОБЕСПЕЧЕНА")
+
+        # ── БАЗА ПЕРВОЙ: набор БЕЗ решений — отказа нет, и сторож не зван ──
+        verdict, refused, broke, _ = _ask(clean, _files(clean, _PLAIN_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на наборе БЕЗ решений "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает пушу, в котором решений нет вовсе — это "
+                f"краснота на ВЕРНОМ состоянии: предсуществующий дубль "
+                f"запирал бы любую постороннюю доставку; "
+                f"{refused.splitlines()[0][:200]}")
+        if verdict is not False:
+            return NOT_SATISFIED, (
+                f"на наборе БЕЗ решений дверь вернула {verdict!r}, а не False "
+                f"— «мерить было нечего» слито с «измерено и чисто», и по "
+                f"отчёту двери не узнать, работал ли интерлок (инв. #17)")
+        if _os.path.exists(_sink(clean)):
+            return NOT_SATISFIED, (
+                "дверь позвала сторожа номеров на наборе БЕЗ решений — "
+                "триггер узок намеренно: пуш без решений интерлок не трогает, "
+                "иначе чужой дубль запирает постороннюю работу")
+
+        # ── ЧЕСТНЫЙ НАБОР: отказа нет, и род возврата РОВНО True ──
+        verdict, refused, broke, _ = _ask(ok, _files(ok, _ADR_REL, _INDEX_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на честном наборе ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает набору, у которого сторож номеров нашёл "
+                f"НОЛЬ столкновений — сторожа, который краснеет на верную "
+                f"работу, обходят каждый раз, и настоящее столкновение он уже "
+                f"не поймает; {refused.splitlines()[0][:200]}")
+        if verdict is not True:
+            return NOT_SATISFIED, (
+                f"на честном наборе дверь вернула {verdict!r}, а не True — "
+                f"«измерено и чисто» неотличимо от «мерить было нечего»")
+
+        # ── СТОЛКНОВЕНИЕ: дверь обязана ОТКАЗАТЬ ──
+        verdict, refused, broke, _ = _ask(hit,
+                                          _files(hit, _ADR_REL, _INDEX_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ набор, в котором сторож номеров "
+                f"нашёл столкновение (вернула {verdict!r}) — ровно так 26.08 "
+                f"уехал ВТОРОЙ ADR-145, и `main` покраснел уже ПОСЛЕ "
+                f"приземления, по чужим следам")
+        for what, token in (("ярлык находки", _LABEL_FIND),
+                            ("код возврата сторожа", "rc=7"),
+                            ("путь наверх", _WAY_UP),
+                            ("флаг обхода", _BYPASS)):
+            if token not in refused:
+                return NOT_SATISFIED, (f"дверь отказала, но в отказе не "
+                                       f"названо {what} ({token!r}) — по "
+                                       f"такому отказу не узнать, что чинить")
+        if _MARK_UNM in refused or _LABEL_UNM in refused:
+            return NOT_SATISFIED, (f"отказ по ИЗМЕРЕННОЙ находке несёт ЯРЛЫК "
+                                   f"«НЕ ИЗМЕРЕНО» — третий исход слит с "
+                                   f"находкой (инв. #17); отказ: "
+                                   f"{refused[:200]!r}")
+
+        # ── ПОРЦИЯ СТОРОЖУ — ВЕСЬ НАБОР, а не одни решения (замер 09.08) ──
+        verdict, refused, broke, _ = _ask(
+            payload, _files(payload, _ADR_REL, _INDEX_REL, _PLAIN_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на сцене ПОРЦИИ ({broke})")
+        try:
+            with _io.open(_sink(payload), encoding="utf-8") as fh:
+                seen = _json.load(fh)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"сцена ПОРЦИИ: argv сторожа не прочитан "
+                                f"({type(exc).__name__}: {exc}) — полнота "
+                                f"порции НЕ ИЗМЕРЕНА")
+        for rel in (_INDEX_REL, _PLAIN_REL):
+            if not any(str(a).replace("\\", "/").endswith(rel) for a in seen):
+                return NOT_SATISFIED, (
+                    f"дверь сузила ПОРЦИЮ сторожу: {rel} в наборе доставки "
+                    f"есть, а сторож его НЕ ВИДЕЛ ({seen!r}). Тогда сторож "
+                    f"читает реестр С ORIGIN, где строки нового решения ещё "
+                    f"нет по построению, и честная пара получает отказ — "
+                    f"замер 09.08; отказ на верной работе обходят флагом")
+
+        # ── СТОРОЖА НЕТ: отказ fail-CLOSED со СВОИМ ярлыком ──
+        verdict, refused, broke, _ = _ask(noguard,
+                                          _files(noguard, _ADR_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на дереве БЕЗ сторожа "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ решения, про которые НЕЧЕМ сказать, "
+                f"свободен ли их номер (сторожа в дереве нет, вернула "
+                f"{verdict!r}) — fail-OPEN тише красного отказа и потому "
+                f"опаснее")
+        if _LABEL_UNM not in refused or _MARK_UNM not in refused:
+            return NOT_SATISFIED, (
+                f"отказ по НЕИЗМЕРЕННОМУ не несёт своего ЯРЛЫКА "
+                f"({_LABEL_UNM!r} + {_MARK_UNM!r}) — неизвестное выдано за "
+                f"находку, и чинить будут не то; отказ: {refused[:200]!r}")
+        if _LABEL_FIND in refused:
+            return NOT_SATISFIED, (
+                f"отказ по НЕИЗМЕРЕННОМУ несёт ЯРЛЫК НАХОДКИ — дерево, про "
+                f"которое сказать нечем, объявлено столкнувшимся номерами; "
+                f"отказ: {refused[:200]!r}")
+        if _os.path.join(noguard, "scripts") not in refused:
+            return NOT_SATISFIED, (
+                f"отказ не называет ПУТЬ ненайденного сторожа — по такому "
+                f"отказу не узнать, какое дерево чинить; отказ: "
+                f"{refused[:200]!r}")
+
+        # ── СТОРОЖ — ИЗ ДЕРЕВА ЗАПУЩЕННОГО ПУШЕРА (ADR-796) ──
+        try:
+            _os.chdir(decoy)
+            verdict, refused, broke, _ = _ask(
+                hit, _files(hit, _ADR_REL, _INDEX_REL))
+        finally:
+            _os.chdir(neutral)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА из каталога с подложным "
+                                   f"сторожем ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь взяла сторожа номеров ИЗ КАТАЛОГА ВЫЗОВА: подложный "
+                f"`{_GUARD_REL}` ответил «чисто», и столкновение прошло — "
+                f"вопрос «свободен ли номер» обязан задаваться копией рядом с "
+                f"ЗАПУЩЕННЫМ пушером (ADR-796)")
+
+        # ── ОСОЗНАННЫЙ ОБХОД обоих родов: отказа нет, и он ПЕЧАТАЕТСЯ ──
+        for top, files, name in (
+            (hit, _files(hit, _ADR_REL, _INDEX_REL), "столкновение"),
+            (noguard, _files(noguard, _ADR_REL), "сторожа нет"),
+        ):
+            verdict, refused, broke, printed = _ask(top, files, allow=True)
+            if broke:
+                return NOT_SATISFIED, (f"дверь УПАЛА при allow=True на сцене "
+                                       f"{name!r} ({broke})")
+            if refused is not None:
+                return NOT_SATISFIED, (
+                    f"осознанный обход не работает на сцене {name!r}: дверь "
+                    f"отказывает и при allow=True — обход, который нельзя "
+                    f"применить, не обход")
+            if verdict is not True:
+                return NOT_SATISFIED, (
+                    f"при allow=True на сцене {name!r} дверь вернула "
+                    f"{verdict!r}, а не True — обход снял отказ вместе с "
+                    f"родом ответа")
+            if _BYPASS not in printed:
+                return NOT_SATISFIED, (
+                    f"осознанный обход МОЛЧИТ на сцене {name!r} (напечатано "
+                    f"{printed[:120]!r}) — молчащий обход неотличим от "
+                    f"неработающего гейта")
+
+        # ── РЕАЛИЗАЦИЯ ОДНА: второй CLI ИМПОРТИРУЕТ её, и это отвечает `is` ──
+        canon = getattr(batch, "_root_push", None)
+        if canon is None:
+            return UNMEASURED, ("второй CLI не называет канонический модуль "
+                                "доставки — тождество реализации НЕ ИЗМЕРИТЬ")
+        for attr in ("enforce_adr_numbers", "AdrNumberCollision",
+                     "adr_interlock_payload"):
+            mine = getattr(batch, attr, None)
+            theirs = getattr(canon, attr, None)
+            if mine is None or theirs is None:
+                return UNMEASURED, (f"второй CLI не несёт {attr!r} — "
+                                    f"тождество реализации НЕ ИЗМЕРИТЬ")
+            if mine is not theirs:
+                return NOT_SATISFIED, (
+                    f"у второго CLI доставки {attr!r} — СВОЙ объект, а не "
+                    f"канонический ({mine!r} против {theirs!r}): ровно так "
+                    f"26.08 один CLI отказывал кодом 7, а второй печатал "
+                    f"«DRY OK» и уехал второй ADR-145. Вопрос «та же ли "
+                    f"реализация» отвечает только `is` — сверка ИМЁН мутанта "
+                    f"со своей `def` пережила бы")
+    finally:
+        try:
+            _os.chdir(was_cwd)
+        except OSError:
+            pass
+        _shutil.rmtree(scene, ignore_errors=True)
+        _sys.modules.pop("_probe_batch_c1421", None)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ набору со столкновением номеров ADR "
+        f"(код {pusher.ADR_INTERLOCK_EXIT}) и называет код возврата сторожа, "
+        f"путь наверх и флаг обхода; роды различимы на девяти сценах (набор "
+        f"без решений — РОВНО False и сторож не зван · честный набор — РОВНО "
+        f"True · столкновение · полная ПОРЦИЯ сторожу, включая INDEX.md и "
+        f"файлы, решениями не являющиеся · сторожа нет — fail-CLOSED со своим "
+        f"ярлыком и путём · подложный сторож в каталоге вызова · осознанный "
+        f"обход на ОБОИХ родах, и он печатается): «чисто», «столкнулись» и "
+        f"«НЕ ИЗМЕРЕНО» не склеены, сторож берётся рядом с ЗАПУЩЕННЫМ пушером "
+        f"(ADR-796), а тождество реализации со вторым CLI доставки измерено "
+        f"`is` внутри ЕГО пространства имён")
+
+
 def _probe_delivery_door_refuses_a_cardless_board(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -39160,6 +39609,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_a_dangling_order_successor,
     "delivery_door_refuses_a_delivered_mutant":
         _probe_delivery_door_refuses_a_delivered_mutant,
+    "delivery_door_refuses_a_colliding_adr_number":
+        _probe_delivery_door_refuses_a_colliding_adr_number,
     "delivery_door_fork_collapses_by_mutation":
         _probe_delivery_door_fork_collapses_by_mutation,
     "delivery_door_refuses_a_cardless_board":

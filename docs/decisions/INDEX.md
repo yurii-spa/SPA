@@ -381,6 +381,7 @@
 | ADR-1250 | Проба приёмки ТРИНАДЦАТОЙ двери доставки (`enforce_delivery_ref_provenance`, ADR-1112): предмет вилки ADR-1245/1246 схлопнут в НОЛЬ | Accepted | [ADR-1250](ADR-1250-acceptance-probe-for-the-ref-provenance-delivery-door.md) |
 | ADR-1251 | Ось КОДА ОТКАЗА: гейтов доставки не меньше 19, а семья имён ADR-1245 видит 13 — вилка класса 0…8 вместо 0…1; `publication_gate_verdict` и внешний `check_owner_gate.py` не выражаются ИМЕНЕМ вовсе | Accepted | [ADR-1251](ADR-1251-the-exit-code-axis-of-delivery-gates.md) |
 | ADR-1252 | Приёмочная проба двери `enforce_no_delivered_mutant`: вилка ADR-1251 сужена 0…8 → 0…7 | Accepted | [ADR-1252](ADR-1252-acceptance-probe-for-the-delivered-mutant-door.md) |
+| ADR-1253 | Проба приёмки интерлока номеров ADR (код 7): вилка ADR-1252 сужена 0…7 → 0…6 | Accepted | [ADR-1253](ADR-1253-acceptance-probe-for-the-adr-number-interlock.md) |
 
 ## Соглашения
 
