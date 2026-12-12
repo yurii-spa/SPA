@@ -36053,6 +36053,441 @@ def _probe_delivery_door_refuses_a_cardless_board(
         f"пересборки)")
 
 
+def _probe_delivery_door_refuses_an_uncensused_module(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки ADR-1073 ОТКАЗЫВАЕТ пушу, оставляющему на origin
+    НОВЫЙ публичный модуль аналитики, которого перепись не называет — и НЕ
+    отказывает ни работе, ни чужому давнему долгу, ни тому, что мерить нечем.
+
+    Предмет — не дверь, а ПРЕДМЕТ ВИЛКИ ADR-1245/1246. Мутационный прибор
+    ``scripts/delivery_door_mutation_probe.py`` ломает каждую дверь семьи в
+    fail-OPEN и спрашивает, сменила ли вердикт хоть одна зарегистрированная
+    проба. Замер цикла #1416 (свой зов, дерево названо): вилка **3**, и
+    ``enforce_delivery_census_names`` — один из трёх: «дверь сломана в
+    fail-OPEN, и ни одна из 12 видящих проб вердикта НЕ СМЕНИЛА — её исход не
+    меряет никто». Эта проба выводит её из предмета.
+
+    **Почему именно эта дверь из трёх — ПО ЧИТАТЕЛЮ.** Перепись
+    ``spa_core/analytics/_untiered_census.py`` — знаменатель метрики «доля
+    работающего слоя»: модуль, которого нет ни в реестре тиров, ни в переписи,
+    для метрики НЕ СУЩЕСТВУЕТ и не может её ни улучшить, ни ухудшить. Это
+    ровно исходный дефект ADR-165, и он возвращается через доставку, а метрика
+    есть прямой ответ на приказ владельца «90 % должно РАБОТАТЬ».
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура исходника:
+    проба поднимает одноразовую сцену git, где ``origin/<ветка>`` несёт СВОЮ
+    перепись и СВОИ модули, и зовёт ``push_to_github.enforce_delivery_census_names``
+    значением. Вердикт читается по РОДУ исхода (``state``) и по ТИПУ
+    исключения, а не подстрокой в тексте (ADR-333).
+
+    **Перепись и модули сцены СИНТЕТИЧЕСКИЕ, и это НАЗВАННЫЙ выбор.** Возьми
+    проба живую перепись — она мерила бы сегодняшнее состояние пакета
+    аналитики и покраснела бы в день обычного ``--emit-markup``, то есть на
+    ВЕРНОМ состоянии (урок ADR-1073).
+
+    **Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила** — спрашивается
+    каждый род:
+
+    * новый модуль, которого перепись НАЗЫВАЕТ — ``named``, БЕЗ отказа (БАЗА);
+    * путь вне охвата (вне пакета · приватный ``_*`` · ``test_*``) — дверь
+      молчит ВОВСЕ, и итог говорит «судить нечего», а не «чисто»;
+    * сама перепись в наборе — не судится: себя она не называет;
+    * НОВЫЙ модуль, которого перепись не называет — отказ
+      ``DeliveredModuleIsNotInTheCensus``, род ``absent``;
+    * ДАВНИЙ модуль, которого перепись не называет — ``pre_existing``, БЕЗ
+      отказа: это НЕСУЩАЯ половина ADR-1073 п. 5, иначе гейт запер бы чужую
+      починку краснотой на ВЕРНОМ состоянии;
+    * **перепись УЕЗЖАЕТ в наборе и НАЗЫВАЕТ модуль, а на origin его имени
+      НЕТ** — ``named``, БЕЗ отказа. Это НЕСУЩАЯ половина ADR-1073 п. 2:
+      спроси дверь перепись, лежащую на origin, — и она отказывала бы РОВНО
+      той доставке, которая класс и чинит;
+    * **перепись УЕЗЖАЕТ и имя УБИРАЕТ, хотя на origin оно есть** — отказ:
+      вопрос про состояние ПОСЛЕ доставки, а не «назвал ли кто-нибудь
+      когда-нибудь»;
+    * перепись без НИ ОДНОГО объявленного набора — ``unmeasured`` БЕЗ отказа:
+      один непонятый файл иначе запер бы весь набор;
+    * ``--allow-uncensused-module`` — обход НАЗВАН и доставку не держит, но род
+      вердикта остаётся ``absent``;
+    * дерево без ``scripts/audit_untiered_analytics.py`` — ``unmeasured`` БЕЗ
+      отказа: «единственной двери разбора нет» есть наблюдение О ДВЕРИ, а не
+      находка о модуле.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются.** Пути и текст переписи
+    сцены разбираются ЕДИНСТВЕННЫМИ дверями (``census_key_for_path`` /
+    ``census_names_from_source`` из ``scripts/audit_untiered_analytics.py``
+    названного дерева) ПЕРЕД зовом гейта: сцена, чья форма не сверена,
+    проверяет не дверь, а мою догадку о её правилах. Не сошлось ⇒
+    ``unmeasured`` с названной сценой, и никогда ``satisfied``.
+
+    **Порядок сцен есть часть МЕРЫ: база ПЕРВОЙ**, за ней самый дешёвый и
+    независимый вопрос — охват. Спроси сперва сцену отказа — и дверь,
+    отказывающая ВСЕМУ, прошла бы её верно, а проба покраснела бы ниже, то
+    есть «убита НЕ ТЕМ» звеном (урок #1411/#1415).
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): пушер или дверь разбора не найдены /
+    не ввозятся / предпосылка сцены не обеспечена ⇒ ``unmeasured`` с
+    НАЗВАННОЙ причиной, а не ``satisfied``.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    parser_rel = os.path.join("scripts", "audit_untiered_analytics.py")
+    parser_path = os.path.join(root, parser_rel)
+    for path in (pusher_path, parser_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1416", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    #: Дверь разбора ввозится ПО ПУТИ, а не через `_census_parser` пушера:
+    #: «гейт не нашёл свою дверь разбора» обязано оставаться наблюдением О
+    #: ДВЕРИ (она тогда даёт `unmeasured` и не отказывает), а не предпосылкой
+    #: пробы. Склей их — и сломанный ввоз у гейта читался бы как моя
+    #: неспособность измерить.
+    try:
+        spec = _ilu.spec_from_file_location("_probe_census_c1416", parser_path)
+        parser = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(parser)
+    except Exception as exc:                            # noqa: BLE001
+        return UNMEASURED, (f"дверь разбора переписи не ввезена "
+                            f"({type(exc).__name__}: {exc}) — предпосылку "
+                            f"сцены НЕ ИЗМЕРИТЬ")
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_delivery_census_names",
+                 "DeliveredModuleIsNotInTheCensus", "UNCENSUSED_MODULE_EXIT",
+                 "census_after_delivery", "delivery_census_name_summary",
+                 "CENSUS_REL"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("census_key_for_path", "census_names_from_source",
+                 "CENSUS_BUCKETS"):
+        if not hasattr(parser, attr):
+            return UNMEASURED, (f"у двери разбора нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    census_rel = pusher.CENSUS_REL
+    pkg_rel = os.path.dirname(census_rel)
+    bucket = parser.CENSUS_BUCKETS[0]
+
+    #: Роли модулей сцены. `old`/`debt` лежат на origin, `new`/`absent` — нет.
+    mod_old, mod_new = "scene_c1416_old", "scene_c1416_new"
+    mod_debt, mod_absent = "scene_c1416_debt", "scene_c1416_absent"
+    priv, tst = "_scene_c1416_private", "test_scene_c1416"
+
+    def _census(names):
+        """Текст переписи, называющей РОВНО `names` в объявленном наборе."""
+        rows = [f'    "{n}": "сцена пробы ADR-1248",' for n in sorted(names)]
+        return ("#: СГЕНЕРИРОВАН ЗАМЕРОМ сцены пробы ADR-1248, руками не "
+                "набран.\n"
+                f"{bucket} = {{\n" + "\n".join(rows) + "\n}\n"
+                f"ALL_UNTIERED = dict({bucket})\n")
+
+    #: Перепись БЕЗ ни одного объявленного набора — не «имён нет», а
+    #: «неизвестно, какой словарь является переписью».
+    bucketless = ('"""Сцена ADR-1248: ни одного объявленного набора."""\n'
+                  'SOMETHING_ELSE = {"x": "не набор переписи"}\n')
+
+    origin_names = {mod_old, mod_new}
+
+    # ── предпосылка: сцена разобрана ЕДИНСТВЕННЫМИ дверями, а не догадкой ──
+    said, why = parser.census_names_from_source(_census(origin_names))
+    if said != origin_names:
+        return UNMEASURED, (f"перепись сцены разобрана дверью как {said!r} "
+                            f"(причина {why!r}), а не {origin_names!r} — "
+                            f"предпосылка НЕ ОБЕСПЕЧЕНА, и исход у двери был "
+                            f"бы ответом о моей догадке")
+    said, why = parser.census_names_from_source(bucketless)
+    if said is not None or not why:
+        return UNMEASURED, (f"перепись БЕЗ объявленного набора разобрана как "
+                            f"{said!r} при причине {why!r} — сцену «НЕ "
+                            f"ИЗМЕРЕНО» на ней не изобразить")
+    for name in (mod_old, mod_new, mod_debt, mod_absent):
+        got = parser.census_key_for_path(f"{pkg_rel}/{name}.py")
+        if got != name:
+            return UNMEASURED, (f"дверь «путь → имя» зовёт {pkg_rel}/{name}.py "
+                                f"именем {got!r}, а не {name!r} — предпосылка "
+                                f"НЕ ОБЕСПЕЧЕНА")
+    for name in (priv, tst):
+        got = parser.census_key_for_path(f"{pkg_rel}/{name}.py")
+        if got is not None:
+            return UNMEASURED, (f"дверь «путь → имя» считает {name}.py "
+                                f"принадлежащим переписи ({got!r}) — сцену "
+                                f"«вне охвата» на нём не изобразить")
+
+    branch = "main"
+    scene = _tmp.mkdtemp(prefix="probe1248_")
+    try:
+        remote = os.path.join(scene, "remote.git")
+        work = os.path.join(scene, "work")
+        pkg = os.path.join(work, pkg_rel)
+        census_path = os.path.join(work, census_rel)
+        outside = os.path.join(work, "docs", "scene_1248.md")
+
+        def _mod_path(name):
+            return os.path.join(pkg, f"{name}.py")
+
+        try:
+            _sp.run(["git", "init", "--bare", "-b", branch, remote],
+                    check=True, capture_output=True, timeout=60)
+            _sp.run(["git", "init", "-b", branch, work], check=True,
+                    capture_output=True, timeout=60)
+            os.makedirs(pkg, exist_ok=True)
+            os.makedirs(os.path.dirname(outside), exist_ok=True)
+            with open(census_path, "w", encoding="utf-8") as fh:
+                fh.write(_census(origin_names))
+            #: На origin ложатся ТОЛЬКО `old` и `debt`: «новизна пути» у двери
+            #: есть вопрос к origin, а не к диску.
+            for name in (mod_old, mod_debt, priv, tst):
+                with open(_mod_path(name), "w", encoding="utf-8") as fh:
+                    fh.write(f'"""Модуль сцены ADR-1248: {name}."""\n')
+            with open(outside, "w", encoding="utf-8") as fh:
+                fh.write("# Путь ВНЕ охвата двери\n")
+            for args in (["config", "user.email", "probe@spa"],
+                         ["config", "user.name", "probe"],
+                         ["add", "-A"],
+                         ["commit", "-m", "сцена ADR-1248: сторона ДО"],
+                         ["remote", "add", "origin", remote],
+                         ["push", "-u", "origin", branch]):
+                _sp.run(["git", "-C", work, *args], check=True,
+                        capture_output=True, timeout=120)
+            #: `new` и `absent` появляются ПОСЛЕ пуша — доставка их ДОБАВЛЯЕТ.
+            for name in (mod_new, mod_absent):
+                with open(_mod_path(name), "w", encoding="utf-8") as fh:
+                    fh.write(f'"""Модуль сцены ADR-1248: {name}."""\n')
+        except Exception as exc:                        # noqa: BLE001
+            return UNMEASURED, (f"одноразовая сцена git не поднялась "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        # Предпосылка стороны «ДО»: дверь обязана ВИДЕТЬ мою перепись на
+        # origin. Не увидит — всякое «отказала» ниже было бы ответом о
+        # недоступной ссылке, а не о классе.
+        raw, whence, why = pusher.census_after_delivery(
+            [_mod_path(mod_new)], branch=branch)
+        if raw is None:
+            return UNMEASURED, (f"перепись сцены на `origin/{branch}` дверью "
+                                f"НЕ ПРОЧИТАНА ({why}) — отказ НЕ ИЗМЕРЕН")
+        got, _ = parser.census_names_from_source(raw.decode("utf-8"))
+        if got != origin_names:
+            return UNMEASURED, (f"дверь прочитала со стороны «ДО» ({whence}) "
+                                f"имена {got!r}, а не {origin_names!r} — "
+                                f"предпосылка НЕ ОБЕСПЕЧЕНА")
+
+        def _ask(paths, **kw):
+            """``(вердикты|None, отказ|None, поломка|None)``."""
+            sink = _io.StringIO()
+            try:
+                with _ctx.redirect_stdout(sink):
+                    v = pusher.enforce_delivery_census_names(
+                        list(paths), runner_file=kw.pop("runner_file",
+                                                        pusher_path),
+                        branch=branch, **kw)
+                return v, None, None
+            except pusher.DeliveredModuleIsNotInTheCensus as exc:
+                return None, str(exc), None
+            except Exception as exc:                    # noqa: BLE001
+                return None, None, (f"{type(exc).__name__}: "
+                                    f"{str(exc)[:160]}")
+
+        def _states(verdicts):
+            return [v.get("state") for v in (verdicts or [])]
+
+        # ── БАЗА ПЕРВОЙ: работа, которую дверь обязана ПРОПУСТИТЬ ──
+        verdicts, refused, broke = _ask([_mod_path(mod_new)])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на новом модуле, которого "
+                                   f"перепись НАЗЫВАЕТ ({broke}) — поломка "
+                                   f"защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке нового модуля, которого перепись "
+                f"НАЗЫВАЕТ — это краснота на ВЕРНОМ состоянии, она заперла бы "
+                f"обычную работу: {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["named"]:
+            return NOT_SATISFIED, (f"названный переписью модуль получил рода "
+                                   f"{_states(verdicts)}, а не ['named'] — "
+                                   f"исходы обязаны быть различимы (инв. #17)")
+
+        # ── охват: вне пакета · приватный · тест ⇒ дверь молчит ВОВСЕ ──
+        for label, path in (("путь вне пакета", outside),
+                            ("приватный модуль", _mod_path(priv)),
+                            ("тест пакета", _mod_path(tst))):
+            verdicts, refused, broke = _ask([path])
+            if broke or refused is not None:
+                return NOT_SATISFIED, (f"дверь не молчит на пути ВНЕ охвата "
+                                       f"({label}) — охват объявлен, и "
+                                       f"население за ним НЕ ИЗМЕРЕНО, а не "
+                                       f"объявлено пустым")
+            if verdicts:
+                return NOT_SATISFIED, (f"путь вне охвата ({label}) судится "
+                                       f"дверью: {_states(verdicts)}")
+            #: «Судить нечего» и «гейт не зван» — РАЗНЫЕ утверждения, и
+            #: пустой перечень сам их не различает (ADR-1073, итог двери).
+            summary = pusher.delivery_census_name_summary()
+            if "судить нечего" not in summary:
+                return NOT_SATISFIED, (f"итог двери на пути вне охвата "
+                                       f"({label}) звучит {summary!r} — «звали, "
+                                       f"и модулей не было» неотличимо от "
+                                       f"«гейт не зван НИ РАЗУ»")
+
+        # ── сама перепись в наборе: себя она не называет ⇒ не судится ──
+        verdicts, refused, broke = _ask([census_path])
+        if broke or refused is not None:
+            return NOT_SATISFIED, (f"дверь судит САМУ перепись "
+                                   f"(отказ {bool(refused)}, поломка {broke}) "
+                                   f"— себя перепись не называет по построению")
+        if verdicts:
+            return NOT_SATISFIED, (f"сама перепись судится дверью: "
+                                   f"{_states(verdicts)}")
+
+        # ── ОСЬ: НОВЫЙ модуль, которого перепись не называет ⇒ ОТКАЗ ──
+        verdicts, refused, broke = _ask([_mod_path(mod_absent)])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш, оставляющий на origin НОВЫЙ "
+                f"модуль аналитики {mod_absent}, которого перепись НЕ "
+                f"называет (вердикты {_states(verdicts)}); пин байтов при "
+                f"этом зелён и правдив — он отвечает «байты переписи не "
+                f"подменились», а не «перепись называет модуль», и модуль "
+                f"уехал бы вне знаменателя метрики (ADR-165)")
+        if mod_absent not in refused:
+            return NOT_SATISFIED, (f"отказ двери не называет модуль "
+                                   f"{mod_absent} — читатель не узнает, что "
+                                   f"именно чинить: {refused[:200]}")
+
+        # ── ДАВНИЙ долг: модуль на origin ЕСТЬ ⇒ отказа НЕТ, долг НАЗВАН ──
+        verdicts, refused, broke = _ask([_mod_path(mod_debt)])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на давнем долге ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ из-за ДАВНЕГО модуля {mod_debt}, который "
+                f"эта доставка не добавляла — отказ запер бы ЧУЖУЮ починку "
+                f"краснотой на ВЕРНОМ состоянии (ADR-1073 п. 5): "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["pre_existing"]:
+            return NOT_SATISFIED, (f"давний долг назван родами "
+                                   f"{_states(verdicts)}, а не "
+                                   f"['pre_existing'] — склей его с 'absent', "
+                                   f"и отказ пришёл бы за чужой долг")
+
+        # ── НЕСУЩАЯ половина: перепись УЕЗЖАЕТ и имя приносит ⇒ отказа НЕТ ──
+        with open(census_path, "w", encoding="utf-8") as fh:
+            fh.write(_census(origin_names | {mod_absent}))
+        verdicts, refused, broke = _ask([_mod_path(mod_absent), census_path])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на починке ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь ОТКАЗЫВАЕТ доставке, которая класс и ЧИНИТ: перепись "
+                f"уезжает тем же пушем и модуль {mod_absent} НАЗЫВАЕТ. Спроси "
+                f"дверь перепись, лежащую на origin, — и гейт запирал бы "
+                f"ровно ту работу, ради которой написан (ADR-1073 п. 2): "
+                f"{refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["named"]:
+            return NOT_SATISFIED, (f"починка названа родами "
+                                   f"{_states(verdicts)}, а не ['named'] — "
+                                   f"дверь читает перепись НЕ из набора")
+
+        # ── обратная половина: перепись УЕЗЖАЕТ и имя УБИРАЕТ ⇒ ОТКАЗ ──
+        with open(census_path, "w", encoding="utf-8") as fh:
+            fh.write(_census({mod_old}))
+        verdicts, refused, broke = _ask([_mod_path(mod_new), census_path])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на снятии имени ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"перепись УЕЗЖАЕТ и имя {mod_new} УБИРАЕТ, хотя на origin "
+                f"оно есть, а дверь молчит (вердикты {_states(verdicts)}) — "
+                f"вопрос про состояние ПОСЛЕ доставки, а не «назвал ли "
+                f"кто-нибудь когда-нибудь»")
+
+        # ── перепись без объявленного набора ⇒ unmeasured, БЕЗ отказа ──
+        with open(census_path, "w", encoding="utf-8") as fh:
+            fh.write(bucketless)
+        verdicts, refused, broke = _ask([_mod_path(mod_absent), census_path])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на непонятой переписи "
+                                   f"({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"перепись без НИ ОДНОГО объявленного набора даёт ОТКАЗ — один "
+                f"непонятый файл запер бы весь набор, а «не измерено» стало бы "
+                f"находкой (инв. #17): {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"непонятая перепись дала рода "
+                                   f"{_states(verdicts)}, а не ['unmeasured'] "
+                                   f"— третий исход слит с соседним")
+        if not (verdicts and verdicts[0].get("reason")):
+            return NOT_SATISFIED, ("род `unmeasured` пришёл БЕЗ причины — "
+                                   "«не измерено» без названной причины "
+                                   "неотличимо от молчания")
+        with open(census_path, "w", encoding="utf-8") as fh:
+            fh.write(_census(origin_names))
+
+        # ── НАЗВАННЫЙ обход: отказа нет, а род вердикта ТОТ ЖЕ ──
+        verdicts, refused, broke = _ask([_mod_path(mod_absent)], allow=True)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА под обходом ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (f"`--allow-uncensused-module` отказ НЕ "
+                                   f"СНЯЛ: {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["absent"]:
+            return NOT_SATISFIED, (f"под обходом род вердикта стал "
+                                   f"{_states(verdicts)}, а не ['absent'] — "
+                                   f"обход обязан НАЗЫВАТЬ находку, а не "
+                                   f"переписывать её в «чисто»")
+
+        # ── дерево БЕЗ двери разбора ⇒ unmeasured, БЕЗ отказа ──
+        lonely = os.path.join(scene, "lonely")
+        os.makedirs(lonely, exist_ok=True)
+        lonely_pusher = os.path.join(lonely, "push_to_github.py")
+        _shutil.copyfile(pusher_path, lonely_pusher)
+        verdicts, refused, broke = _ask([_mod_path(mod_absent)],
+                                       runner_file=lonely_pusher)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА без своей двери разбора "
+                                   f"({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дерево без `{parser_rel}` даёт ОТКАЗ — «единственной двери "
+                f"разбора нет» есть наблюдение О ДВЕРИ, а не находка о "
+                f"модуле: {refused.splitlines()[0][:200]}")
+        if _states(verdicts) != ["unmeasured"]:
+            return NOT_SATISFIED, (f"дерево без двери разбора дало рода "
+                                   f"{_states(verdicts)}, а не "
+                                   f"['unmeasured']")
+
+        return SATISFIED, (
+            f"дверь ADR-1073 ОТКАЗЫВАЕТ (`DeliveredModuleIsNotInTheCensus`, "
+            f"код {pusher.UNCENSUSED_MODULE_EXIT}) пушу, оставляющему на "
+            f"origin НОВЫЙ модуль аналитики вне переписи, и называет его; и НЕ "
+            f"отказывает ни работе (`named`), ни ДАВНЕМУ долгу "
+            f"(`pre_existing`), ни починке (перепись в наборе приносит имя), "
+            f"ни непонятой переписи (`unmeasured` с причиной); имя, УБРАННОЕ "
+            f"уезжающей переписью, даёт отказ; обход НАЗВАН и род вердикта не "
+            f"переписывает; пути вне охвата (вне пакета · `_*` · `test_*`) и "
+            f"сама перепись не судятся, а итог говорит «судить нечего»; сцена "
+            f"одноразовая, предпосылки сверены дверями `census_key_for_path` / "
+            f"`census_names_from_source`")
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+
 def _probe_cause_of_unmeasured_reach_comes_from_the_door(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Причина НЕИЗМЕРЕННОЙ доходимости берётся У МЕРЯЩЕЙ ДВЕРИ, а не печатается
@@ -37095,6 +37530,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_fork_collapses_by_mutation,
     "delivery_door_refuses_a_cardless_board":
         _probe_delivery_door_refuses_a_cardless_board,
+    "delivery_door_refuses_an_uncensused_module":
+        _probe_delivery_door_refuses_an_uncensused_module,
     "drift_names_direction_of_record_loss":
         _probe_drift_names_direction_of_record_loss,
     "queue_reader_names_record_memory_loss":
