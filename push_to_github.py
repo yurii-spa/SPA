@@ -7493,7 +7493,16 @@ def enforce_owner_choice_authorship(all_files, allow: bool = False,
             print(msg + "\n(продолжаю: запись owner_choice разрешена явно)", file=sys.stderr)
             return True
         print(msg, file=sys.stderr)
-        raise OwnerChoiceUnattributed(msg)
+        # ВТОРОЙ САЙТ ТОГО ЖЕ КЛАССА, что ADR-871 закрыл ниже (замер #1423, ADR-1255).
+        # Эта ветка — «измерить НЕЧЕМ» (сторожа в дереве нет), и своя проза у неё
+        # была с самого начала; а ТИП она бросала базовый, то есть CLI выходил кодом
+        # OWNER_CHOICE_INTERLOCK_EXIT (8) — кодом НАХОДКИ. Единственное, чем «нашли
+        # безымянную запись» машинно отличается от «подделку измерить нечем», — это
+        # код возврата, и здесь он был слит (инв. #17). Проза различала, код — нет.
+        # Ослаблением это не является: отказ остаётся fail-CLOSED, а
+        # `OwnerChoiceUnmeasured` — ПОДКЛАСС, поэтому каждый, кто ловил базовый,
+        # продолжает ловить и этот исход; меняется РОВНО названная причина.
+        raise OwnerChoiceUnmeasured(msg)
 
     rc = subprocess.run([sys.executable, guard, "--root", base,
                          "--files", *[str(f) for f in all_files]]).returncode

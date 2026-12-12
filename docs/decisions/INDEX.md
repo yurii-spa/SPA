@@ -383,6 +383,7 @@
 | ADR-1252 | Приёмочная проба двери `enforce_no_delivered_mutant`: вилка ADR-1251 сужена 0…8 → 0…7 | Accepted | [ADR-1252](ADR-1252-acceptance-probe-for-the-delivered-mutant-door.md) |
 | ADR-1253 | Проба приёмки интерлока номеров ADR (код 7): вилка ADR-1252 сужена 0…7 → 0…6 | Accepted | [ADR-1253](ADR-1253-acceptance-probe-for-the-adr-number-interlock.md) |
 | ADR-1254 | Проба приёмки интерлока записи изменения (код 9): вилка ADR-1251 сужена 0…6 → 0…5 | Accepted | [ADR-1254](ADR-1254-acceptance-probe-for-the-change-evidence-interlock.md) |
+| ADR-1255 | Проба приёмки интерлока подписи ответа владельца (коды 8/14): вилка ADR-1251 сужена 0…5 → 0…4, и у двери НАЙДЕН ВТОРОЙ сайт «измерить нечем» | Accepted | [ADR-1255](ADR-1255-acceptance-probe-for-the-owner-choice-interlock-and-its-second-unmeasured-site.md) |
 
 ## Соглашения
 

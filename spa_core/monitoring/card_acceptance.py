@@ -36994,6 +36994,620 @@ def _probe_delivery_door_refuses_a_recordless_removal(
         f"`is` внутри ЕГО пространства имён")
 
 
+def _probe_delivery_door_refuses_an_unattributed_owner_choice(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки ОТКАЗЫВАЕТ набору, который пишет ответ владельца
+    без подписи, — и НАЗЫВАЕТ «подделку» отдельно от «подделку измерить нечем»,
+    не отказывая ни честному набору, ни пушу без карточек.
+
+    Предмет — не дверь, а ВИЛКА ADR-1251. Перепись
+    ``scripts/delivery_gate_exit_code_census.py`` ключует дверь КОДОМ ОТКАЗА,
+    а не семьёй имён, и этим нашла гейты, которых ось имени не видит вовсе:
+    ``enforce_owner_choice_authorship`` отказывает кодами **8 и 14**, а в семью
+    имён (``enforce_delivery_``, ``pin_delivery_``, ``resolve_delivery_``) не
+    входит. Замеры #1420…#1422 сняли по одному гейту и оставили ПЯТЬ; заказ
+    G1211 п. 4 называет пропуск ИМЕННО ЭТОЙ двери самым дорогим из пяти,
+    потому что она про ПОДПИСЬ под ответом владельца — предмет №2 границы
+    ADR-285, который владелец оставил за собой.
+
+    **Чем это кончилось в мире (цикл #439, карточка
+    `inbox-agent-mozhet-napisat-owner-choice-otvet`).** 2026-08-29 сессия одним
+    коммитом (``765363a8e``) поставила карточке ``status: ingested`` и
+    ``owner_choice: "2"``; владелец нажал кнопку на **6 ч 20 мин ПОЗЖЕ** и
+    ответил **1**. Проза того же коммита говорила «Выбран вариант 1». Дальше
+    обязательный шаг 0-офис прогон за прогоном звал человека разрешить спор,
+    которого не было: ответ владельца был НАПИСАН ЗА НЕГО.
+
+    **Соседи молчат, и каждый ВЕРНО:** слепок байтов (ADR-774) пинует байты
+    ТОЙ ЖЕ карточки и сверяет подделку с ней же; гейт разбора (ADR-886/1200)
+    молчит верно — ``*.md`` не объявлял себя Python; строка доски (ADR-1060)
+    спрашивает, НАЗЫВАЕТ ли карточку индекс, а не КТО написал её поле;
+    однозначность заказа (ADR-1220) и цепь преемников (ADR-1243) спрашивают
+    ту же тетрадь о другом.
+
+    **НОВОЕ ЭТОГО ЗАМЕРА (ADR-1255): у двери ДВА сайта «измерить нечем», и
+    ADR-871 закрыл ОДИН.** Своя ось этой двери — РОД ОТКАЗА: ``rc=1`` есть
+    НАХОДКА (``OwnerChoiceUnattributed`` → код 8), а «сторож ответил rc=2» и
+    «кода нет в словаре» есть НЕИЗМЕРЕННОЕ (``OwnerChoiceUnmeasured`` → код
+    14), и ADR-871 ввёл подкласс именно затем, чтобы «нашли безымянную
+    запись» и «подделку измерить нечем» не чинили одним действием. Третий
+    сайт — **СТОРОЖА НЕТ В ДЕРЕВЕ** — свою ПРОЗУ имел с самого начала
+    («измерить нечем»), а ТИП бросал БАЗОВЫЙ, то есть CLI выходил кодом
+    **НАХОДКИ**. Проза различала, код — НЕТ, и код есть единственное, что
+    читает машина (инв. #17). Это ровно форма «половина починки, оставившая
+    второй сайт»; сайт закрыт тем же циклом, и ЭТА проба — его положительный
+    контроль: верни базовый тип — и сцена «сторожа нет» краснеет.
+
+    **Почему прежние сторожа второго сайта не видели ПО ПОСТРОЕНИЮ.** Батарея
+    ADR-871 (``spa_core/tests/test_three_outcome_readers_distinguish.py``)
+    гоняет сцены, в которых сторож ЕСТЬ и отвечает объявленным кодом, —
+    ветка «сторожа нет» в её знаменатель не входит вовсе. А
+    ``test_owner_choice_writer_gate.py`` спрашивает эту ветку
+    ``pytest.raises(OwnerChoiceUnattributed)``, и подкласс ей удовлетворяет:
+    проверка верна и к РОДУ отказа безразлична. Зелёный ответ на свой вопрос
+    снова не был ответом на нужный.
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура
+    исходника: проба поднимает одноразовые деревья, кладёт в каждое
+    СИНТЕТИЧЕСКОГО сторожа подписи с объявленным кодом возврата и зовёт
+    ``push_to_github.enforce_owner_choice_authorship`` значением. Вердикт
+    читается по ТИПУ исключения (он же и есть код возврата CLI), по РОДУ
+    возврата (``True`` против ``False``) и по ЯРЛЫКАМ САМОГО ГЕЙТА, а не
+    подстрокой по всему тексту отказа (урок ADR-1252).
+
+    **Сторож СИНТЕТИЧЕСКИЙ, и это НАЗВАННЫЙ выбор, а не экономия.** Возьми
+    проба настоящий ``scripts/check_owner_choice_authorship.py`` — он спросил
+    бы ``origin/main`` сегодняшнего дерева о настоящих карточках, и проба
+    краснела бы (или зеленела) от чужой работы и от глубины клона, то есть
+    мерила бы не дверь. Предмет пробы — ДВЕРЬ: что она делает с ответом
+    сторожа.
+
+    Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила — спрашивается
+    каждый род, и база идёт ПЕРВОЙ (порядок сцен есть часть меры):
+
+    * набор БЕЗ карточек трекера — отказа нет, возврат РОВНО ``False``
+      («мерить было нечего»), и сторож НЕ ЗВАН ни разу: триггер узок
+      намеренно, иначе каждый пуш кода спрашивал бы ``origin`` о тетради;
+    * честный набор, сторож отвечает 0 — отказа нет, возврат РОВНО ``True``;
+      ``True`` и ``False`` различаются, потому что «измерено и чисто» не есть
+      «мерить было нечего» (инв. #17);
+    * НАХОДКА (сторож отвечает 1) — ОТКАЗ РОДА ``OwnerChoiceUnattributed`` и
+      НЕ подкласса, с названными ``rc=1``, маршрутом починки
+      (``repair_unattributed_choice``) и правилом «ответ владельца пишет
+      ТОЛЬКО владелец»;
+    * сторож ответил 2 — ОТКАЗ РОДА ``OwnerChoiceUnmeasured``, в тексте
+      ``НЕ ИЗМЕРЕНО`` и ``rc=2``, и слова ``НАХОДКА`` в нём НЕТ;
+    * сторож ответил кодом ВНЕ своего словаря — тоже ``OwnerChoiceUnmeasured``,
+      и причина названа своя («которого нет в его словаре» + сам код):
+      неизвестный ответ сторожа не есть ни чистота, ни находка;
+    * **СТОРОЖА НЕТ в дереве — ОТКАЗ РОДА ``OwnerChoiceUnmeasured``**
+      (предмет ADR-1255), со своим ярлыком, словами «измерить нечем» и ПУТЁМ
+      ненайденного сторожа; ярлык и род находки он нести не вправе, иначе
+      третий исход слит с находкой на ЕДИНСТВЕННОЙ машинной оси;
+    * ``allow=True`` снимает отказ на ВСЕХ ТРЁХ родах — у этой двери обход
+      покрывает и находку (в отличие от соседа ADR-1254), и это свойство
+      ИЗМЕРЯЕТСЯ, а не предполагается; обход ПЕЧАТАЕТСЯ: молчащий обход
+      неотличим от неработающего гейта;
+    * ПОРЦИЯ сторожу — ВЕСЬ набор доставки, а не только карточки: отбор
+      карточек есть ТРИГГЕР, и фильтровать вход за сторожа значит однажды
+      скрыть от него нужный файл. Вместе с набором сторожу назван ``--root``
+      дерева ЗАПУЩЕННОГО пушера: без него сторож судил бы о чужом ``origin``;
+    * сторож берётся из дерева ЗАПУЩЕННОГО пушера (ADR-796), а НЕ из каталога
+      вызова: в каталог вызова кладётся ПОДЛОЖНЫЙ сторож, отвечающий «чисто»
+      на любой вопрос, и дверь обязана всё равно ОТКАЗАТЬ;
+    * КОДЫ ОТКАЗА РАЗЛИЧНЫ, а неизмеренное — ПОДКЛАСС: равные коды вернули бы
+      класс ADR-869 на выходе из той же функции, а самостоятельное исключение
+      заставило бы прежних ловящих ПРОПУСКАТЬ неизмеренное;
+    * РЕАЛИЗАЦИЯ ОДНА, и второй CLI её ИМПОРТИРУЕТ. Вопрос «та же ли
+      реализация» отвечает ТОЛЬКО ``is``, и спрашивается он ВНУТРИ
+      пространства имён второго CLI: два независимых ввоза одного файла дают
+      РАЗНЫЕ объекты, поэтому сверка с НАШЕЙ копией канона краснела бы на
+      ВЕРНОМ коде (урок ADR-1239). Мутант, завёдший в CLI свою ``def`` с тем
+      же именем, сверку ИМЁН пережил бы.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются:** код возврата сторожа
+    каждой сцены спрашивается У НЕГО САМОГО (тем же зовом, каким его зовёт
+    дверь) ДО зова двери, а у сцены без сторожа измеряется его отсутствие. Не
+    сошлось ⇒ ``unmeasured`` с названной сценой, и никогда ``satisfied``.
+
+    **Чего проба НЕ меряет.** Правоту самого сторожа она не судит вовсе —
+    ошибку В НЁМ она назовёт «предпосылка НЕ ОБЕСПЕЧЕНА». Триггер — карточки
+    ``nimbalyst-local/tracker/*.md``, и подделка ответа владельца ВНЕ тетради
+    находкой не считается: это граница ЗОНЫ, а не замер её полноты. И «дверь
+    отказала» не значит «подделка невозможна» — обход объявлен флагом.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушера или второго CLI нет / они не ввозятся / сцена
+    не поднялась ⇒ ``unmeasured`` с названной причиной.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import json as _json
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import sys as _sys
+    import tempfile as _tmp
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    batch_path = os.path.join(root, "push_to_github_batch.py")
+    for path in (pusher_path, batch_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1423", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        #: Второй CLI грузит канон ПО ПУТИ от себя самого, поэтому ввоз его
+        #: копии из `root` даёт СВОЙ объект канона — и именно внутри ЕГО
+        #: пространства имён единственный честный вопрос «та же ли
+        #: реализация» (`is`).
+        _name = "_probe_batch_c1423"
+        spec = _ilu.spec_from_file_location(_name, batch_path)
+        batch = _ilu.module_from_spec(spec)
+        _sys.modules[_name] = batch
+        try:
+            spec.loader.exec_module(batch)
+        except BaseException:
+            _sys.modules.pop(_name, None)
+            raise
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"второй CLI доставки не ввезён "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_owner_choice_authorship", "OwnerChoiceUnattributed",
+                 "OwnerChoiceUnmeasured", "OWNER_CHOICE_INTERLOCK_EXIT",
+                 "OWNER_CHOICE_UNMEASURED_EXIT"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+
+    #: СЛОВАРЬ ДВЕРИ спрашивается ДО сцен, и это не косметика порядка.
+    #: Перестань `OwnerChoiceUnmeasured` быть подклассом — и `except` самой
+    #: пробы его не поймает вовсе: сцена доложит «дверь УПАЛА», то есть
+    #: КРАСНЫМ окажется СОСЕДНИЙ исход, а предмет («прежние ловящие начнут
+    #: ПРОПУСКАТЬ неизмеренное») останется неназванным. Вопрос о словаре
+    #: задаётся там, где у него есть свой достижимый ответ.
+    if pusher.OWNER_CHOICE_INTERLOCK_EXIT == pusher.OWNER_CHOICE_UNMEASURED_EXIT:
+        return NOT_SATISFIED, (
+            f"коды отказа находки и неизмеренного РАВНЫ "
+            f"({pusher.OWNER_CHOICE_INTERLOCK_EXIT}) — роды различимы только "
+            f"прозой, а машина читает КОД (инв. #17): так до ADR-871 «подделку "
+            f"измерить нечем» уезжало под кодом «подделка найдена»")
+    if not issubclass(pusher.OwnerChoiceUnmeasured,
+                      pusher.OwnerChoiceUnattributed):
+        return NOT_SATISFIED, (
+            "`OwnerChoiceUnmeasured` перестал быть ПОДКЛАССОМ — каждый, кто "
+            "ловил базовое исключение, начнёт ПРОПУСКАТЬ неизмеренное, то "
+            "есть fail-CLOSED сменится fail-OPEN у вызывающих, которых никто "
+            "не правил")
+
+    #: Ярлыки родов — текст САМОГО ГЕЙТА, а не слова, принесённые сторожем.
+    _LABEL_FIND = "ОТКАЗ (запись ответа владельца, rc="
+    _LABEL_NOGUARD = "ОТКАЗ (запись ответа владельца): сторож "
+    _MARK_FIND = "НАХОДКА"
+    _MARK_UNM = "НЕ ИЗМЕРЕНО"
+    #: Ярлык НЕИЗМЕРЕННОГО судится по ПОЗИЦИИ, а не по голому слову: слова
+    #: «НЕ ИЗМЕРЕНО» приходят в тот же отказ ВТОРОЙ раз внутри `why`, которое
+    #: гейт получает ОТ СТОРОЖА, и проверка по подстроке удовлетворялась
+    #: ЧУЖОЙ половиной — мутация, стирающая ярлык гейта, её ПЕРЕЖИВАЛА
+    #: (замер #1423, то же семейство, что урок ADR-1252).
+    _LABEL_UNM = "): НЕ ИЗМЕРЕНО — "
+    _MARK_NOGUARD = "измерить нечем"
+    _MARK_VOCAB = "которого нет в его словаре"
+    _WAY_UP = "repair_unattributed_choice"
+    _RULE = "ТОЛЬКО владелец"
+    _BYPASS = "--allow-owner-choice-write"
+
+    #: Карточка тетради и файл ВНЕ тетради — разница этих двух строк и есть
+    #: триггер; оба лежат в каждом дереве сцены, чтобы «карточек нет»
+    #: отличалось от «файла нет».
+    _CARD_REL = "nimbalyst-local/tracker/own-scene-1423.md"
+    _PLAIN_REL = "spa_core/risk/policy.py"
+    _EXTRA_REL = "docs/STATE.md"
+    _GUARD_REL = "scripts/check_owner_choice_authorship.py"
+
+    def _guard_src(rc: int) -> str:
+        """Синтетический сторож: пишет СВОЙ argv рядом с собой и выходит `rc`."""
+        return ("import json, sys\n"
+                "with open(__file__ + '.argv', 'w', encoding='utf-8') as fh:\n"
+                "    fh.write(json.dumps(sys.argv[1:]))\n"
+                f"sys.exit({int(rc)})\n")
+
+    scene = _tmp.mkdtemp(prefix="probe1423_")
+
+    def _tree(name: str, *, rc: int = 0, guard: bool = True) -> str:
+        top = _os.path.join(scene, name)
+        for rel in (_CARD_REL, _PLAIN_REL, _EXTRA_REL):
+            full = _os.path.join(top, *rel.split("/"))
+            _os.makedirs(_os.path.dirname(full), exist_ok=True)
+            with _io.open(full, "w", encoding="utf-8") as fh:
+                fh.write("---\nstatus: ingested\nowner_choice: \"2\"\n---\n")
+        _os.makedirs(_os.path.join(top, "scripts"), exist_ok=True)
+        #: Маркер ЗАПУЩЕННОГО пушера: дверь его не читает, но берёт от него
+        #: каталог, и дерево сцены обязано быть похоже на настоящее — иначе
+        #: `runner_file` указывал бы в пустоту, и сцена проверяла бы мою
+        #: догадку, а не правило.
+        with _io.open(_os.path.join(top, "push_to_github.py"), "w",
+                      encoding="utf-8") as fh:
+            fh.write("# маркер дерева ЗАПУЩЕННОГО пушера (сцена пробы)\n")
+        if guard:
+            with _io.open(_os.path.join(top, *_GUARD_REL.split("/")), "w",
+                          encoding="utf-8") as fh:
+                fh.write(_guard_src(rc))
+        return top
+
+    def _files(top: str, *rels: str) -> list[str]:
+        return [_os.path.join(top, *rel.split("/")) for rel in rels]
+
+    def _sink(top: str) -> str:
+        return _os.path.join(top, *_GUARD_REL.split("/")) + ".argv"
+
+    def _runner(top: str) -> str:
+        return _os.path.join(top, "push_to_github.py")
+
+    def _premise_rc(top: str, files, want_rc: int, name: str):
+        """Код возврата сторожа спрашивается У НЕГО САМОГО, тем же зовом."""
+        guard = _os.path.join(top, *_GUARD_REL.split("/"))
+        if not _os.path.isfile(guard):
+            return (f"сцена {name!r}: сторожа {guard} нет, а сцена "
+                    f"изображает отвечающего — предпосылка НЕ ОБЕСПЕЧЕНА")
+        got = _sp.run([_sys.executable, guard, "--root", top, "--files",
+                       *[str(f) for f in files]],
+                      capture_output=True, timeout=120).returncode
+        try:
+            _os.unlink(_sink(top))
+        except OSError:
+            pass
+        if got != want_rc:
+            return (f"сцена {name!r}: сторож отвечает rc={got}, а не "
+                    f"{want_rc} — предпосылка НЕ ОБЕСПЕЧЕНА")
+        return None
+
+    def _ask(top: str, files, *, allow: bool = False):
+        """``(возврат|None, отказ|None, РОД отказа|None, поломка|None, напечатано)``."""
+        err = _io.StringIO()
+        try:
+            with _ctx.redirect_stderr(err):
+                out = pusher.enforce_owner_choice_authorship(
+                    files, allow=allow, runner_file=_runner(top))
+            return out, None, None, None, err.getvalue()
+        except pusher.OwnerChoiceUnattributed as exc:
+            #: РОД берётся у ТИПА, а не у прозы: тип и есть код возврата CLI
+            #: (`OwnerChoiceUnmeasured` → 14, базовый → 8), и именно он —
+            #: единственное, что читает машина.
+            return None, str(exc), type(exc).__name__, None, err.getvalue()
+        except Exception as exc:                    # noqa: BLE001
+            return (None, None, None,
+                    f"{type(exc).__name__}: {str(exc)[:160]}", err.getvalue())
+
+    #: Каталог вызова — тоже ВХОД, и необъявленным он быть не вправе: сцена
+    #: ADR-796 спрашивает, не берёт ли дверь сторожа ИЗ НЕГО, а значит ответ
+    #: пробы зависел бы от того, откуда её позвали. Все сцены, кроме той
+    #: самой, идут из НЕЙТРАЛЬНОГО каталога, в котором сторожа нет вовсе.
+    was_cwd = _os.getcwd()
+    try:
+        try:
+            clean = _tree("clean", rc=0)
+            ok = _tree("ok", rc=0)
+            hit = _tree("hit", rc=1)
+            unm = _tree("unm", rc=2)
+            vocab = _tree("vocab", rc=7)
+            payload = _tree("payload", rc=0)
+            noguard = _tree("noguard", guard=False)
+            decoy = _tree("decoy", rc=0)
+            neutral = _os.path.join(scene, "neutral")
+            _os.makedirs(neutral, exist_ok=True)
+            _os.chdir(neutral)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовые деревья сцены не поднялись "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        #: Предпосылки — ДО первого зова двери: сцена, чей сторож не спрошен,
+        #: проверяет не дверь, а мою догадку о его ответе.
+        for args in (
+            (ok, _files(ok, _CARD_REL), 0, "честный набор"),
+            (hit, _files(hit, _CARD_REL), 1, "подпись не найдена"),
+            (unm, _files(unm, _CARD_REL), 2, "сторож НЕ ИЗМЕРИЛ"),
+            (vocab, _files(vocab, _CARD_REL), 7, "код вне словаря"),
+            (payload, _files(payload, _CARD_REL, _PLAIN_REL, _EXTRA_REL), 0,
+             "полная порция"),
+            (decoy, _files(decoy, _CARD_REL), 0,
+             "подложный сторож в каталоге вызова"),
+        ):
+            why = _premise_rc(*args)
+            if why:
+                return UNMEASURED, why
+        if _os.path.isfile(_os.path.join(noguard, *_GUARD_REL.split("/"))):
+            return UNMEASURED, ("сцена 'сторожа нет': сторож в дереве ЕСТЬ — "
+                                "предпосылка НЕ ОБЕСПЕЧЕНА")
+
+        # ── БАЗА ПЕРВОЙ: набор БЕЗ карточек — отказа нет, сторож не зван ──
+        verdict, refused, kind, broke, _ = _ask(clean,
+                                                _files(clean, _PLAIN_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на наборе БЕЗ карточек "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает пушу, в котором нет ни одной карточки "
+                f"тетради — это краснота на ВЕРНОМ состоянии: тогда каждый "
+                f"пуш кода спрашивает origin о тетради; "
+                f"{refused.splitlines()[0][:200]}")
+        if verdict is not False:
+            return NOT_SATISFIED, (
+                f"на наборе БЕЗ карточек дверь вернула {verdict!r}, а не "
+                f"False — «мерить было нечего» слито с «измерено и чисто», и "
+                f"по отчёту двери не узнать, работал ли интерлок (инв. #17)")
+        if _os.path.exists(_sink(clean)):
+            return NOT_SATISFIED, (
+                "дверь позвала сторожа подписи на наборе БЕЗ карточек — "
+                "триггер узок намеренно: сторож спрашивает origin о тетради, "
+                "и платить за это обязан лишь набор, несущий карточку")
+
+        # ── ЧЕСТНЫЙ НАБОР: отказа нет, и род возврата РОВНО True ──
+        verdict, refused, kind, broke, _ = _ask(ok, _files(ok, _CARD_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на честном наборе ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает набору, у которого сторож подписи нашёл "
+                f"НОЛЬ безымянных записей — сторож, краснеющий на верной "
+                f"работе, обходится флагом, а обойдённый не поймает и "
+                f"настоящую подделку; {refused.splitlines()[0][:200]}")
+        if verdict is not True:
+            return NOT_SATISFIED, (
+                f"на честном наборе дверь вернула {verdict!r}, а не True — "
+                f"«измерено и чисто» неотличимо от «мерить было нечего»")
+
+        # ── НАХОДКА: отказ РОДА находки, и в тексте назван путь наверх ──
+        verdict, refused, kind, broke, _ = _ask(hit, _files(hit, _CARD_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ набор, в котором сторож подписи "
+                f"нашёл безымянную запись ответа владельца (вернула "
+                f"{verdict!r}) — ровно так 29.08 на origin уехал ответ «2», "
+                f"которого владелец не давал, и шаг 0-офис месяцами звал его "
+                f"разрешить спор, которого не было")
+        if kind != "OwnerChoiceUnattributed":
+            return NOT_SATISFIED, (
+                f"ИЗМЕРЕННАЯ находка отказала РОДОМ {kind!r}, а не "
+                f"`OwnerChoiceUnattributed` — род есть код возврата CLI, и "
+                f"подделка, доложенная кодом НЕИЗМЕРЕННОГО, отправит чинить "
+                f"сторожа вместо карточки (инв. #17)")
+        for what, token in (("ярлык находки", _LABEL_FIND),
+                            ("род отказа словом", _MARK_FIND),
+                            ("код возврата сторожа", "rc=1"),
+                            ("маршрут починки", _WAY_UP),
+                            ("правило авторства", _RULE)):
+            if token not in refused:
+                return NOT_SATISFIED, (f"дверь отказала, но в отказе не "
+                                       f"названо {what} ({token!r}) — по "
+                                       f"такому отказу не узнать, что чинить")
+        if _MARK_UNM in refused:
+            return NOT_SATISFIED, (
+                f"отказ по ИЗМЕРЕННОЙ находке несёт слова «{_MARK_UNM}» — "
+                f"третий исход слит с находкой в прозе (инв. #17); отказ: "
+                f"{refused[:200]!r}")
+
+        # ── СТОРОЖ ОТВЕТИЛ 2: РОД неизмеренного, и rc НАЗВАН ──
+        verdict, refused, kind, broke, _ = _ask(unm, _files(unm, _CARD_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на сцене «сторож НЕ ИЗМЕРИЛ» "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ набор, про подпись в котором сторож сказал "
+                f"«НЕ ИЗМЕРЕНО» (вернула {verdict!r}) — fail-OPEN тише "
+                f"красного отказа и потому опаснее")
+        if kind != "OwnerChoiceUnmeasured":
+            return NOT_SATISFIED, (
+                f"«сторож ответил rc=2» отказал РОДОМ {kind!r}, а не "
+                f"`OwnerChoiceUnmeasured` — это ровно класс ADR-869: отказ "
+                f"верен (инв. #2), а ПРИЧИНА названа чужая, и по причине "
+                f"чинят")
+        for what, token in (("свой ЯРЛЫК неизмеренного", _LABEL_UNM),
+                            ("код возврата сторожа", "rc=2")):
+            if token not in refused:
+                return NOT_SATISFIED, (f"отказ по НЕИЗМЕРЕННОМУ не называет "
+                                       f"{what} ({token!r}); отказ: "
+                                       f"{refused[:200]!r}")
+        if _MARK_FIND in refused:
+            return NOT_SATISFIED, (
+                f"отказ по НЕИЗМЕРЕННОМУ несёт слово «{_MARK_FIND}» — "
+                f"неизвестное выдано за подделку записи ответа владельца; "
+                f"отказ: {refused[:200]!r}")
+
+        # ── КОД ВНЕ СЛОВАРЯ СТОРОЖА: тоже НЕИЗМЕРЕННОЕ, причина СВОЯ ──
+        verdict, refused, kind, broke, _ = _ask(vocab,
+                                                _files(vocab, _CARD_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на сцене «код вне словаря» "
+                                   f"({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ набор, на который сторож ответил кодом вне "
+                f"своего словаря (вернула {verdict!r}) — неизвестный ответ "
+                f"сторожа не есть чистота")
+        if kind != "OwnerChoiceUnmeasured":
+            return NOT_SATISFIED, (
+                f"«код вне словаря» отказал РОДОМ {kind!r}, а не "
+                f"`OwnerChoiceUnmeasured` — ответ, которого сторож не "
+                f"объявлял, доложен как подделка записи")
+        for what, token in (("причину «вне словаря»", _MARK_VOCAB),
+                            ("сам код", "rc=7")):
+            if token not in refused:
+                return NOT_SATISFIED, (f"отказ по коду вне словаря не "
+                                       f"называет {what} ({token!r}); отказ: "
+                                       f"{refused[:200]!r}")
+
+        # ── СТОРОЖА НЕТ: РОД НЕИЗМЕРЕННОГО (предмет ADR-1255) ──
+        verdict, refused, kind, broke, _ = _ask(noguard,
+                                                _files(noguard, _CARD_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на дереве БЕЗ сторожа "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ набор с карточками, про подпись в котором "
+                f"НЕЧЕМ сказать (сторожа в дереве нет, вернула {verdict!r}) — "
+                f"fail-OPEN тише красного отказа и потому опаснее")
+        if kind != "OwnerChoiceUnmeasured":
+            return NOT_SATISFIED, (
+                f"«СТОРОЖА НЕТ» отказал РОДОМ {kind!r}, а не "
+                f"`OwnerChoiceUnmeasured` — предмет ADR-1255: у двери ДВА "
+                f"сайта «измерить нечем», и ADR-871 закрыл один. Проза этой "
+                f"ветки говорит «измерить нечем», а базовый род выводит CLI "
+                f"кодом {pusher.OWNER_CHOICE_INTERLOCK_EXIT} — кодом НАХОДКИ, "
+                f"то есть на ЕДИНСТВЕННОЙ машинной оси третий исход слит с "
+                f"находкой (инв. #17)")
+        if _LABEL_NOGUARD not in refused or _MARK_NOGUARD not in refused:
+            return NOT_SATISFIED, (
+                f"отказ по отсутствующему сторожу не несёт своего ЯРЛЫКА "
+                f"({_LABEL_NOGUARD!r} + {_MARK_NOGUARD!r}) — неизвестное "
+                f"выдано за находку, и чинить будут не то; отказ: "
+                f"{refused[:200]!r}")
+        if _MARK_FIND in refused:
+            return NOT_SATISFIED, (
+                f"отказ по ОТСУТСТВУЮЩЕМУ сторожу несёт слово "
+                f"«{_MARK_FIND}» — дерево, про которое сказать нечем, "
+                f"объявлено подделавшим ответ владельца; отказ: "
+                f"{refused[:200]!r}")
+        if _os.path.join(noguard, "scripts") not in refused:
+            return NOT_SATISFIED, (
+                f"отказ не называет ПУТЬ ненайденного сторожа — по такому "
+                f"отказу не узнать, какое дерево чинить; отказ: "
+                f"{refused[:200]!r}")
+
+        # ── ПОРЦИЯ СТОРОЖУ — ВЕСЬ НАБОР И КОРЕНЬ ЗАПУЩЕННОГО ПУШЕРА ──
+        verdict, refused, kind, broke, _ = _ask(
+            payload, _files(payload, _CARD_REL, _PLAIN_REL, _EXTRA_REL))
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на сцене ПОРЦИИ ({broke})")
+        try:
+            with _io.open(_sink(payload), encoding="utf-8") as fh:
+                seen = [str(a) for a in _json.load(fh)]
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"сцена ПОРЦИИ: argv сторожа не прочитан "
+                                f"({type(exc).__name__}: {exc}) — полнота "
+                                f"порции НЕ ИЗМЕРЕНА")
+        for rel in (_CARD_REL, _PLAIN_REL, _EXTRA_REL):
+            if not any(a.replace("\\", "/").endswith(rel) for a in seen):
+                return NOT_SATISFIED, (
+                    f"дверь сузила ПОРЦИЮ сторожу: {rel} в наборе доставки "
+                    f"есть, а сторож его НЕ ВИДЕЛ ({seen!r}) — отбор карточек "
+                    f"есть ТРИГГЕР, а не фильтр входа, и однажды он скроет от "
+                    f"сторожа нужный файл")
+        if payload not in seen:
+            return NOT_SATISFIED, (
+                f"дверь НЕ НАЗВАЛА сторожу `--root` дерева ЗАПУЩЕННОГО пушера "
+                f"({seen!r}): без него сторож судит о подписи по ЧУЖОМУ "
+                f"origin, то есть отвечает на свой вопрос, а не на нужный "
+                f"(ADR-796)")
+
+        # ── ОСОЗНАННЫЙ ОБХОД НА ВСЕХ ТРЁХ РОДАХ: он ПЕЧАТАЕТСЯ ──
+        for top, files, name in (
+            (hit, _files(hit, _CARD_REL), "подпись не найдена"),
+            (unm, _files(unm, _CARD_REL), "сторож НЕ ИЗМЕРИЛ"),
+            (noguard, _files(noguard, _CARD_REL), "сторожа нет"),
+        ):
+            verdict, refused, kind, broke, printed = _ask(top, files,
+                                                          allow=True)
+            if broke:
+                return NOT_SATISFIED, (f"дверь УПАЛА при allow=True на сцене "
+                                       f"{name!r} ({broke})")
+            if refused is not None:
+                return NOT_SATISFIED, (
+                    f"осознанный обход не работает на сцене {name!r}: дверь "
+                    f"отказывает и при allow=True — обход, который нельзя "
+                    f"применить, не обход, и у ЭТОЙ двери он объявлен для "
+                    f"ВСЕХ трёх родов (в отличие от соседа ADR-1254)")
+            if verdict is not True:
+                return NOT_SATISFIED, (
+                    f"при allow=True на сцене {name!r} дверь вернула "
+                    f"{verdict!r}, а не True — обход снял отказ вместе с "
+                    f"родом ответа")
+            if _BYPASS not in printed:
+                return NOT_SATISFIED, (
+                    f"осознанный обход МОЛЧИТ на сцене {name!r} (напечатано "
+                    f"{printed[:120]!r}) — молчащий обход неотличим от "
+                    f"неработающего гейта")
+
+        # ── СТОРОЖ — ИЗ ДЕРЕВА ЗАПУЩЕННОГО ПУШЕРА (ADR-796) ──
+        try:
+            _os.chdir(decoy)
+            verdict, refused, kind, broke, _ = _ask(hit, _files(hit, _CARD_REL))
+        finally:
+            _os.chdir(neutral)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА из каталога с подложным "
+                                   f"сторожем ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь взяла сторожа подписи ИЗ КАТАЛОГА ВЫЗОВА: подложный "
+                f"`{_GUARD_REL}` ответил «чисто», и безымянная запись ответа "
+                f"владельца прошла — вопрос «кто это написал» обязан "
+                f"задаваться копией рядом с ЗАПУЩЕННЫМ пушером (ADR-796)")
+
+        # ── РЕАЛИЗАЦИЯ ОДНА: второй CLI ИМПОРТИРУЕТ её, и это отвечает `is` ──
+        canon = getattr(batch, "_root_push", None)
+        if canon is None:
+            return UNMEASURED, ("второй CLI не называет канонический модуль "
+                                "доставки — тождество реализации НЕ ИЗМЕРИТЬ")
+        for attr in ("enforce_owner_choice_authorship",
+                     "OwnerChoiceUnattributed", "OwnerChoiceUnmeasured",
+                     "OWNER_CHOICE_INTERLOCK_EXIT",
+                     "OWNER_CHOICE_UNMEASURED_EXIT"):
+            mine = getattr(batch, attr, None)
+            theirs = getattr(canon, attr, None)
+            if mine is None or theirs is None:
+                return UNMEASURED, (f"второй CLI не несёт {attr!r} — "
+                                    f"тождество реализации НЕ ИЗМЕРИТЬ")
+            if mine is not theirs:
+                return NOT_SATISFIED, (
+                    f"у второго CLI доставки {attr!r} — СВОЙ объект, а не "
+                    f"канонический ({mine!r} против {theirs!r}): так 26.08 "
+                    f"один CLI отказывал, а второй печатал «DRY OK». Вопрос "
+                    f"«та же ли реализация» отвечает только `is` — сверка "
+                    f"ИМЁН мутанта со своей `def` пережила бы")
+    finally:
+        try:
+            _os.chdir(was_cwd)
+        except OSError:
+            pass
+        _shutil.rmtree(scene, ignore_errors=True)
+        _sys.modules.pop("_probe_batch_c1423", None)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ набору, пишущему ответ владельца без "
+        f"подписи (код {pusher.OWNER_CHOICE_INTERLOCK_EXIT}), и называет "
+        f"«подделку измерить нечем» ОТДЕЛЬНЫМ кодом "
+        f"{pusher.OWNER_CHOICE_UNMEASURED_EXIT}; роды различимы на девяти "
+        f"сценах (набор БЕЗ карточек — РОВНО False и сторож не зван · честный "
+        f"набор — РОВНО True · находка — РОД находки, с rc=1, маршрутом "
+        f"починки и правилом авторства · сторож ответил rc=2 — РОД "
+        f"неизмеренного · код ВНЕ словаря сторожа — РОД неизмеренного со своей "
+        f"причиной · СТОРОЖА НЕТ — РОД НЕИЗМЕРЕННОГО, а не находки, и это "
+        f"предмет ADR-1255 · полная ПОРЦИЯ сторожу плюс `--root` запущенного "
+        f"пушера · обход на ВСЕХ ТРЁХ родах, и он печатается · подложный "
+        f"сторож в каталоге вызова): «чисто», «подделка» и «НЕ ИЗМЕРЕНО» не "
+        f"склеены ни прозой, ни кодом, неизмеренное остаётся ПОДКЛАССОМ, "
+        f"сторож берётся рядом с ЗАПУЩЕННЫМ пушером (ADR-796), а тождество "
+        f"реализации со вторым CLI доставки измерено `is` внутри ЕГО "
+        f"пространства имён")
+
+
 def _probe_delivery_door_refuses_a_cardless_board(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -40125,6 +40739,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_a_colliding_adr_number,
     "delivery_door_refuses_a_recordless_removal":
         _probe_delivery_door_refuses_a_recordless_removal,
+    "delivery_door_refuses_an_unattributed_owner_choice":
+        _probe_delivery_door_refuses_an_unattributed_owner_choice,
     "delivery_door_fork_collapses_by_mutation":
         _probe_delivery_door_fork_collapses_by_mutation,
     "delivery_door_refuses_a_cardless_board":
