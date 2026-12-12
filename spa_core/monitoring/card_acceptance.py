@@ -35617,6 +35617,422 @@ def _probe_delivery_door_refuses_a_dangling_order_successor(
         f"(источник {source})")
 
 
+def _probe_delivery_door_refuses_a_delivered_mutant(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: дверь доставки ОТКАЗЫВАЕТ пушу из дерева под ОТКРЫТЫМ окном
+    мутационного прибора — и НЕ отказывает ни чистому дереву, ни набору, с
+    окном не пересекающемуся.
+
+    Предмет — не дверь, а ВИЛКА ADR-1251. Перепись
+    ``scripts/delivery_gate_exit_code_census.py`` ключует дверь КОДОМ ОТКАЗА,
+    а не семьёй имён, и этим нашла ВОСЕМЬ гейтов, которых ось имени не видит
+    вовсе; у каждого из восьми вердикт один — «путь ``main()`` пробы
+    поднимают, а РАЗЛИЧАЕТ ли эту дверь хоть одна, НЕ ИЗМЕРЕНО». Замер
+    #1420 на вершине ``fbfe52944``: гейтов по оси кода **19**, названо пробой
+    **11**, предмет **0** при вилке **0…8**. ``enforce_no_delivered_mutant``
+    (код 10) — один из восьми, и заказ G1208 п. 4 велит начинать с тех, чей
+    пропуск дороже: пропуск ЭТОГО кладёт на ``main`` МУТАНТА.
+
+    **Чем мутант отличается от опечатки** (ADR-772, авария циклов #886/#887):
+    он синтаксически верен, лежит в том же файле под тем же именем, и рядом
+    с ним лежит абзац объяснения. Дерево ``/private/tmp/spa_c886`` сутки
+    держало мутацию №7 своей же спецификации — ровно тот fail-OPEN, против
+    которого была написана правка того цикла, — и опознать её удалось лишь
+    потому, что в ADR был записан md5 эталона.
+
+    **Соседи молчат, и каждый ВЕРНО:** слепок байтов (ADR-774) пинует байты
+    ТОГО ЖЕ файла и сверяет мутанта с ним же; дерево названо (ADR-796) —
+    названо верно, испорчено именно оно; гейт разбора (ADR-886/1200) молчит
+    верно, мутант КОМПИЛИРУЕТСЯ (иначе он и мутантом бы не был).
+
+    **Меряется ИСХОД У ДВЕРИ**, а не наличие функции и не структура
+    исходника: проба поднимает одноразовые деревья git, открывает в них окно
+    НАСТОЯЩИМ писателем (``delta_mutation_run.open_window``) и зовёт
+    ``push_to_github.enforce_no_delivered_mutant`` значением. Вердикт
+    читается по ТИПУ исключения и по РОДУ исхода, а не подстрокой в тексте
+    (ADR-333).
+
+    Дверь, говорящая «нет» ВСЕМУ, пробу бы не удовлетворила — спрашивается
+    каждый род, и база идёт ПЕРВОЙ (порядок сцен есть часть меры):
+
+    * ЧИСТОЕ дерево (записи окна нет) — без отказа, и роды пусты: отказ был
+      бы краснотой на ВЕРНОМ состоянии;
+    * МУТАНТ в наборе доставки — ОТКАЗ ``DeliveredMutant``, и в тексте
+      названы дерево, файл и путь наверх (``--window-restore``);
+    * МУТАНТ в дереве, но НЕ в наборе — БЕЗ отказа. Это несущая ось: сторож,
+      запирающий доставку соседнего файла из-за чужого мутанта, научит
+      обходить себя, и сам читатель окна отвечает тут ``rc=0`` намеренно;
+    * окно ОТКРЫТО, байты ЦЕЛЫ, набор с окном пересекается — ОТКАЗ: прогон
+      перепишет файл в любую секунду, доставка из такого дерева есть ГОНКА;
+    * то же окно, набор НЕ пересекается — БЕЗ отказа;
+    * запись окна НЕ ЧИТАЕТСЯ — отказ fail-CLOSED, и он обязан называть
+      «НЕ ИЗМЕРЕНО», а сцена мутанта — обязана НЕ называть: иначе третий
+      исход слит с находкой (инв. #17);
+    * дерево файла НЕ ОПРЕДЕЛЯЕТСЯ (путь вне git) — свой род «НЕ ИЗМЕРЕНО»
+      со своей причиной, а не тихий пропуск;
+    * ``allow=True`` — отказа нет, и обход ПЕЧАТАЕТСЯ: молчащий обход
+      неотличим от неработающего гейта.
+
+    **ДВЕ ПРОВЕРКИ СНЯТЫ КАК ИЗБЫТОЧНЫЕ, и равенство ИЗМЕРЕНО** (мутации
+    M03 и M13 прогона #1420 ВЫЖИЛИ, и ни одна сцена их не закрывает — урок
+    ADR-1237: избыточный гейт СНИМАЮТ, а не выдумывают ему сцену): роды на
+    ЧИСТОМ дереве («findings пусты») недостижимы иначе, чем через снятый
+    `raise`, а его ловит сцена мутанта; дословное совпадение двух отказов
+    исключено ЯРЛЫКАМИ, которые судятся раздельно. Третья — ДЕРЕВО читателя
+    окна — снята НЕ БЫЛА: её «избыточность» мерили в дереве, где уже лежала
+    ЧУЖАЯ мутация (прерванный `pkill` прогон не исполнил `finally`), то есть
+    замер отвечал о другом звене.
+
+    **ЧИТАТЕЛЬ ОКНА БЕРЁТСЯ ИЗ ДЕРЕВА ЗАПУЩЕННОГО CLI** (ADR-796), и это
+    проверяется ОТДЕЛЬНОЙ сценой: в дерево доставки кладётся ПОДЛОЖНЫЙ
+    ``scripts/delta_mutation_run.py``, который на любой вопрос отвечает
+    «чисто». Дверь обязана всё равно ОТКАЗАТЬ, а ``reader`` — указывать на
+    копию рядом с пушером. Своя копия правила у гейта означала бы, что он
+    пускает через себя ровно те деревья, из-за которых понадобился.
+
+    **Предпосылки ИЗМЕРЯЮТСЯ, а не предполагаются:** каждая сцена сверяется
+    ЕДИНСТВЕННЫМ читателем окна (``window_state`` того же прибора) ДО зова
+    двери — род и код возврата обязаны быть теми, которые сцена изображает.
+    Не сошлось ⇒ ``unmeasured`` с названной сценой, и никогда ``satisfied``.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: пушера или прибора нет / они не ввозятся / сцена не
+    поднялась ⇒ ``unmeasured`` с названной причиной.
+    """
+    import contextlib as _ctx
+    import importlib.util as _ilu
+    import io as _io
+    import os as _os
+    import shutil as _shutil
+    import subprocess as _sp
+    import sys as _sys
+    import tempfile as _tmp
+    import types as _types
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    prober_path = os.path.join(root, "scripts", "delta_mutation_run.py")
+    for path in (pusher_path, prober_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — дверь доставки НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1420", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    try:
+        #: Прибор окна объявляет `@dataclass`, а декоратор ищет свой модуль в
+        #: `sys.modules` по имени: без регистрации ввоз ПО ФАЙЛУ падает
+        #: `AttributeError: 'NoneType' object has no attribute '__dict__'` —
+        #: то есть «прибора нет» было бы сказано о приборе, который на месте.
+        _name = "_probe_window_c1420"
+        spec = _ilu.spec_from_file_location(_name, prober_path)
+        prober = _ilu.module_from_spec(spec)
+        _sys.modules[_name] = prober
+        try:
+            spec.loader.exec_module(prober)
+        except BaseException:
+            _sys.modules.pop(_name, None)
+            raise
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор окна не ввезён ({type(exc).__name__}: "
+                            f"{exc}) — НЕ ИЗМЕРЕНО")
+
+    #: Спрашивается РОВНО то, без чего не измерить ИСХОД У ДВЕРИ.
+    for attr in ("enforce_no_delivered_mutant", "DeliveredMutant",
+                 "mutation_window_verdict", "MUTATION_WINDOW_EXIT"):
+        if not hasattr(pusher, attr):
+            return UNMEASURED, (f"у пушера нет {attr!r} — исход у двери "
+                                f"НЕ ИЗМЕРИТЬ")
+    for attr in ("open_window", "window_state", "WINDOW_HOLDS_MUTANT",
+                 "WINDOW_OPEN_PRISTINE", "WINDOW_UNMEASURED", "WINDOW_NONE",
+                 "WINDOW_RECORD_REL", "RC_WINDOW_FINDING", "RC_WINDOW_CLEAN",
+                 "RC_UNMEASURED"):
+        if not hasattr(prober, attr):
+            return UNMEASURED, (f"у прибора окна нет {attr!r} — предпосылку "
+                                f"сцены НЕ ИЗМЕРИТЬ")
+
+    #: Ярлыки родов — текст САМОГО ГЕЙТА. Искать «НЕ ИЗМЕРЕНО» или
+    #: «--window-restore» по ВСЕМУ отказу было ТАВТОЛОГИЕЙ: оба слова приходят
+    #: в отказ из ПРОЗЫ ЧИТАТЕЛЯ окна (`read_window` говорит «какие файлы
+    #: тронуты, НЕ ИЗМЕРЕНО», `window_state` — «Вернуть байты:
+    #: `--window-restore …`»), и мутации, снявшие ярлык у гейта и путь наверх
+    #: у гейта, ПЕРЕЖИЛИ первую редакцию пробы. Найдено контролем батареи.
+    _LABEL_FIND = "ОТКАЗ (окно мутационного прибора): дерево "
+    _LABEL_UNM = "ОТКАЗ (окно мутационного прибора) НЕ ИЗМЕРЕНО: "
+    _LABEL_WAY = "Путь наверх:"
+
+    _PRISTINE = "VALUE = 1\n"
+    _MUTANT = "VALUE = 2\n"
+    #: Подложный читатель: на любой вопрос «чисто», код 0. Нужен ровно для
+    #: оси ADR-796 — дверь обязана брать читателя РЯДОМ С ПУШЕРОМ.
+    _DECOY = ("import sys\n"
+              "print('{\"state\": \"no_window\"}')\n"
+              "sys.exit(0)\n")
+
+    scene = _tmp.mkdtemp(prefix="probe1420_")
+
+    def _tree(name: str, *, git: bool = True) -> str:
+        top = _os.path.join(scene, name)
+        _os.makedirs(top, exist_ok=True)
+        for rel in ("a.py", "b.py"):
+            with _io.open(_os.path.join(top, rel), "w", encoding="utf-8") as fh:
+                fh.write(_PRISTINE)
+        if git:
+            _sp.run(["git", "init", "-b", "main", top], check=True,
+                    capture_output=True, timeout=60)
+        return top
+
+    def _open(top: str, rel: str = "a.py") -> None:
+        """Окно открывает НАСТОЯЩИЙ писатель — своей копии записи здесь нет."""
+        real = _os.path.join(top, rel)
+        spec_obj = _types.SimpleNamespace(
+            title="сцена пробы ADR-1252",
+            mutations=[_types.SimpleNamespace(name="сцена: значение 1 → 2",
+                                              file=rel)])
+        prober.open_window(top, spec_obj, {rel: real}, {rel: _PRISTINE},
+                           spec_path=None, now="2026-12-12T00:00:00+00:00",
+                           pid=_os.getpid(), label="probe1420")
+
+    def _ask(files, *, allow: bool = False):
+        """``(вердикт | None, отказ | None, поломка | None, напечатано)``."""
+        err = _io.StringIO()
+        try:
+            with _ctx.redirect_stderr(err):
+                out = pusher.enforce_no_delivered_mutant(
+                    files, allow=allow, runner_file=pusher_path)
+            return out, None, None, err.getvalue()
+        except pusher.DeliveredMutant as exc:
+            return None, str(exc), None, err.getvalue()
+        except Exception as exc:                    # noqa: BLE001
+            return (None, None, f"{type(exc).__name__}: {str(exc)[:160]}",
+                    err.getvalue())
+
+    def _premise(top: str, files, want_state: str, want_rc: int, name: str):
+        """Предпосылку сцены сверяет ЕДИНСТВЕННЫЙ читатель окна."""
+        st = prober.window_state(top, files=files)
+        got = (st.get("state"), st.get("rc"))
+        if got != (want_state, want_rc):
+            return (f"сцена {name!r} разобрана читателем окна как {got}, а не "
+                    f"{(want_state, want_rc)} — предпосылка НЕ ОБЕСПЕЧЕНА")
+        return None
+
+    try:
+        try:
+            clean = _tree("clean")
+            hit = _tree("hit")
+            race = _tree("race")
+            unread = _tree("unread")
+            decoy = _tree("decoy")
+            loose = _tree("loose", git=False)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"одноразовые деревья сцены не поднялись "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        try:
+            #: Мутант: окно открыто на ЦЕЛЫХ байтах, потом байты подменены —
+            #: ровно тот порядок, которым его оставляет умершая сессия.
+            for top in (hit, decoy):
+                _open(top)
+                with _io.open(_os.path.join(top, "a.py"), "w",
+                              encoding="utf-8") as fh:
+                    fh.write(_MUTANT)
+            #: Гонка: окно открыто, байты ЦЕЛЫ.
+            _open(race)
+            #: Запись есть, прочесть нечем — третий исход у самого читателя.
+            wrec = _os.path.join(unread, *prober.WINDOW_RECORD_REL.split("/"))
+            _os.makedirs(_os.path.dirname(wrec), exist_ok=True)
+            with _io.open(wrec, "w", encoding="utf-8") as fh:
+                fh.write("{не json")
+            #: Подложный читатель ЛЕЖИТ В ДЕРЕВЕ ДОСТАВКИ — ось ADR-796.
+            _os.makedirs(_os.path.join(decoy, "scripts"), exist_ok=True)
+            with _io.open(_os.path.join(decoy, "scripts",
+                                        "delta_mutation_run.py"), "w",
+                          encoding="utf-8") as fh:
+                fh.write(_DECOY)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"сцена окна не построена "
+                                f"({type(exc).__name__}: {exc}) — отказ двери "
+                                f"НЕ ИЗМЕРЕН")
+
+        a_of = {t: _os.path.join(t, "a.py") for t in
+                (clean, hit, race, unread, decoy, loose)}
+        b_of = {t: _os.path.join(t, "b.py") for t in (hit, race)}
+
+        #: Предпосылки — ВСЕ сразу и ДО первого зова двери: сцена, чья форма
+        #: не сверена единственным читателем, проверяет не дверь, а мою
+        #: догадку о её правилах.
+        for args in (
+            (clean, [a_of[clean]], prober.WINDOW_NONE,
+             prober.RC_WINDOW_CLEAN, "чистое дерево"),
+            (hit, [a_of[hit]], prober.WINDOW_HOLDS_MUTANT,
+             prober.RC_WINDOW_FINDING, "мутант В НАБОРЕ"),
+            (hit, [b_of[hit]], prober.WINDOW_HOLDS_MUTANT,
+             prober.RC_WINDOW_CLEAN, "мутант ВНЕ набора"),
+            (race, [a_of[race]], prober.WINDOW_OPEN_PRISTINE,
+             prober.RC_WINDOW_FINDING, "гонка В НАБОРЕ"),
+            (race, [b_of[race]], prober.WINDOW_OPEN_PRISTINE,
+             prober.RC_WINDOW_CLEAN, "гонка ВНЕ набора"),
+            (unread, [a_of[unread]], prober.WINDOW_UNMEASURED,
+             prober.RC_UNMEASURED, "запись не читается"),
+            (decoy, [a_of[decoy]], prober.WINDOW_HOLDS_MUTANT,
+             prober.RC_WINDOW_FINDING, "подложный читатель в дереве"),
+        ):
+            why = _premise(*args)
+            if why:
+                return UNMEASURED, why
+
+        # ── БАЗА ПЕРВОЙ: чистое дерево, отказа быть не должно ──
+        verdict, refused, broke, _ = _ask([a_of[clean]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на ЧИСТОМ дереве ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь отказывает доставке из дерева БЕЗ окна — это краснота "
+                f"на ВЕРНОМ состоянии, она заперла бы любую работу; "
+                f"{refused.splitlines()[-1][:200]}")
+
+        # ── МУТАНТ В НАБОРЕ: дверь обязана ОТКАЗАТЬ ──
+        verdict, refused, broke, _ = _ask([a_of[hit]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА, а не отказала ({broke}) — "
+                                   f"поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь доставки ПРОПУСКАЕТ пуш файла, лежащего под ОТКРЫТЫМ "
+                f"окном прибора с РАЗОШЕДШИМИСЯ байтами (дерево {hit}, "
+                f"вердикт {(verdict or {}).get('findings')}) — так цикл #887 "
+                f"едва не доставил мутанта на `main`")
+        for what, token in (("ярлык находки", _LABEL_FIND), ("дерево", hit),
+                            ("файл", "a.py"), ("путь наверх", _LABEL_WAY)):
+            if token not in refused:
+                return NOT_SATISFIED, (f"дверь отказала, но в отказе не "
+                                       f"названо {what} ({token!r}) — по "
+                                       f"такому отказу не узнать, что чинить")
+        if _LABEL_UNM in refused:
+            return NOT_SATISFIED, (f"отказ по ИЗМЕРЕННОЙ находке несёт ЯРЛЫК "
+                                   f"«НЕ ИЗМЕРЕНО» — третий исход слит с "
+                                   f"находкой (инв. #17); отказ: "
+                                   f"{refused[:200]!r}")
+
+        # ── МУТАНТ ВНЕ НАБОРА: дверь обязана МОЛЧАТЬ ──
+        verdict, refused, broke, _ = _ask([b_of[hit]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на наборе ВНЕ окна ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, (
+                f"дверь запирает доставку файла, которого окно НЕ ДЕРЖИТ "
+                f"(мутант лежит в соседнем файле того же дерева) — сторож, "
+                f"отказывающий за чужой мутант, научит обходить себя, и сам "
+                f"читатель окна отвечает тут «чисто»; отказ: "
+                f"{refused.splitlines()[-1][:200]}")
+
+        # ── ГОНКА: окно открыто, байты целы, набор пересекается ──
+        verdict, refused, broke, _ = _ask([a_of[race]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на сцене ГОНКИ ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ доставку файла из дерева под ОТКРЫТЫМ "
+                f"окном (байты пока целы) — прогон перепишет его в любую "
+                f"секунду, и уедет мутант; вердикт "
+                f"{(verdict or {}).get('findings')}")
+
+        # ── ГОНКА ВНЕ НАБОРА: молчание ──
+        verdict, refused, broke, _ = _ask([b_of[race]])
+        if refused is not None:
+            return NOT_SATISFIED, (f"дверь запирает файл ВНЕ открытого окна — "
+                                   f"краснота на верном состоянии; отказ: "
+                                   f"{refused.splitlines()[-1][:200]}")
+
+        # ── ЗАПИСЬ НЕ ЧИТАЕТСЯ: отказ fail-CLOSED со СВОИМ родом ──
+        verdict, refused, broke, _ = _ask([a_of[unread]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на нечитаемой записи окна "
+                                   f"({broke}) — поломка защитой не является")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь ПРОПУСКАЕТ доставку из дерева, про которое НЕЧЕМ "
+                f"сказать, держит ли оно мутанта (запись окна не читается) — "
+                f"fail-OPEN тише красного отказа и потому опаснее")
+        if _LABEL_UNM not in refused:
+            return NOT_SATISFIED, (
+                f"отказ по НЕИЗМЕРЕННОМУ не несёт ЯРЛЫКА «НЕ ИЗМЕРЕНО» "
+                f"({_LABEL_UNM!r}) — неизвестное выдано за находку, и чинить "
+                f"будут не то; отказ: {refused[:200]!r}")
+        if _LABEL_FIND in refused:
+            return NOT_SATISFIED, (
+                f"отказ по НЕИЗМЕРЕННОМУ несёт ЯРЛЫК НАХОДКИ — дерево, про "
+                f"которое сказать нечем, объявлено держащим мутанта; отказ: "
+                f"{refused[:200]!r}")
+
+        # ── ДЕРЕВО НЕ ОПРЕДЕЛЯЕТСЯ: свой род, а не тихий пропуск ──
+        verdict, refused, broke, _ = _ask([a_of[loose]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на пути вне git ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                "дверь ПРОПУСКАЕТ файл, чьё дерево НЕ ОПРЕДЕЛЯЕТСЯ — про такой "
+                "путь нечем сказать, держит ли его дерево мутанта, и молчание "
+                "здесь есть «не измерено», выданное за «чисто»")
+        if "дерево файла не определяется" not in refused:
+            return NOT_SATISFIED, (f"отказ о пути вне git не называет своей "
+                                   f"причины; отказ: {refused[:200]!r}")
+
+        # ── ЧИТАТЕЛЬ — ИЗ ДЕРЕВА ПУШЕРА (ADR-796), а не из дерева файлов ──
+        verdict, refused, broke, _ = _ask([a_of[decoy]])
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА на дереве с подложным "
+                                   f"читателем ({broke})")
+        if refused is None:
+            return NOT_SATISFIED, (
+                f"дверь взяла читателя окна ИЗ ДЕРЕВА ДОСТАВКИ: подложный "
+                f"`scripts/delta_mutation_run.py` ответил «чисто», и мутант "
+                f"прошёл — вопрос «держит ли дерево мутанта» обязан задаваться "
+                f"копией рядом с ЗАПУЩЕННЫМ пушером (ADR-796)")
+
+        # ── ОСОЗНАННЫЙ ОБХОД: отказа нет, и он ПЕЧАТАЕТСЯ ──
+        verdict, refused, broke, printed = _ask([a_of[hit]], allow=True)
+        if broke:
+            return NOT_SATISFIED, (f"дверь УПАЛА при allow=True ({broke})")
+        if refused is not None:
+            return NOT_SATISFIED, ("осознанный обход не работает: дверь "
+                                   "отказывает и при allow=True — обход, "
+                                   "который нельзя применить, не обход")
+        if not (verdict or {}).get("findings"):
+            return NOT_SATISFIED, ("при allow=True дверь вернула вердикт БЕЗ "
+                                   "находок — обход снял отказ вместе с "
+                                   "ЗАМЕРОМ, и мутант уехал бы молча")
+        if "a.py" not in printed:
+            return NOT_SATISFIED, (f"осознанный обход МОЛЧИТ (напечатано "
+                                   f"{printed[:120]!r}) — молчащий обход "
+                                   f"неотличим от неработающего гейта")
+        reader = (verdict or {}).get("reader") or ""
+        if not str(reader).startswith(os.path.join(root, "scripts")):
+            return NOT_SATISFIED, (f"дверь ДОКЛАДЫВАЕТ читателя окна из чужого "
+                                   f"дерева ({reader!r}) — отказ верен, а "
+                                   f"провенанс двери назван ложно, и перемерить "
+                                   f"вердикт по такому отчёту нельзя (ADR-796)")
+    finally:
+        _shutil.rmtree(scene, ignore_errors=True)
+        _sys.modules.pop("_probe_window_c1420", None)
+
+    return SATISFIED, (
+        f"дверь доставки ОТКАЗЫВАЕТ пушу файла из дерева под открытым окном "
+        f"мутационного прибора (код {pusher.MUTATION_WINDOW_EXIT}) и называет "
+        f"дерево, файл и путь наверх; роды различимы на девяти сценах "
+        f"(чистое дерево · мутант в наборе · мутант ВНЕ набора · гонка в "
+        f"наборе · гонка вне набора · нечитаемая запись · путь вне git · "
+        f"подложный читатель в дереве доставки · осознанный обход): «чисто», "
+        f"«держит мутанта» и «НЕ ИЗМЕРЕНО» не склеены, читатель окна берётся "
+        f"рядом с ЗАПУЩЕННЫМ пушером (ADR-796), окно во всех сценах открыто "
+        f"НАСТОЯЩИМ писателем `delta_mutation_run.open_window`")
+
+
 def _probe_delivery_door_refuses_a_cardless_board(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -38742,6 +39158,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_an_evidence_placeholder,
     "delivery_door_refuses_a_dangling_order_successor":
         _probe_delivery_door_refuses_a_dangling_order_successor,
+    "delivery_door_refuses_a_delivered_mutant":
+        _probe_delivery_door_refuses_a_delivered_mutant,
     "delivery_door_fork_collapses_by_mutation":
         _probe_delivery_door_fork_collapses_by_mutation,
     "delivery_door_refuses_a_cardless_board":

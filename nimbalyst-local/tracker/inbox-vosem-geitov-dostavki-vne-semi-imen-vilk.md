@@ -70,3 +70,14 @@ twin_key: "sha256:dfd1d4fc1555a2cbcfa70b8c2234980757d98ccc691428834580834e96a4a6
 знаменателю, а не по знаменателю семьи имён. До тех пор число 19 остаётся
 НИЖНЕЙ границей: у `batch_push` под одним именем живут два разных сторожа,
 и перепись их не разделяет (названо в ADR-1251, § «Чего это НЕ закрывает»).
+
+## Ход работы (дописывает каждый цикл, который снял ОДИН гейт)
+
+- **2026-12-12, цикл #1420 (ADR-1252): `enforce_no_delivered_mutant` (код 10) ВЫШЕЛ из
+  предмета.** Проба `delivery_door_refuses_a_delivered_mutant` в `PROBES`; перепись своим
+  зовом на `fbfe52944`: «НАЗВАН пробой» **11 → 12**, третий исход **8 → 7**, ВИЛКА
+  **0…8 → 0…7**. Ни байта в `push_to_github.py` и ни байта в
+  `scripts/delta_mutation_run.py` не тронуто. Осталось СЕМЬ: `enforce_adr_numbers` (7),
+  `enforce_owner_choice_authorship` (8, 14), `enforce_change_evidence` (9),
+  `publication_gate_verdict` (3, 13), `batch_push` (4, 6, 11, 12), `push_file` (11, 12),
+  внешний `check_owner_gate.py` (3).
