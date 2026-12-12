@@ -379,6 +379,7 @@
 | ADR-1248 | ADR-1248 — Дверь имени в переписи аналитики выходит из предмета вилки ADR-1245/1246: предмет мутационного прибора 3 → 2, названо пробой 9 → 10 (батарея 25 проверок, 18 мутаций, каждая мерена ДВАЖДЫ) | Accepted | [ADR-1248](ADR-1248-probe-for-the-census-names-delivery-door.md) |
 | ADR-1249 | ADR-1249 — Дверь личности претензии о CI выходит из предмета вилки ADR-1245/1246: предмет прибора 2 → 1, названо пробой 10 → 11 (батарея 36 проверок, 29 мутаций, каждая мерена ДВАЖДЫ) | Accepted | [ADR-1249](ADR-1249-probe-for-the-ci-claim-identity-delivery-door.md) |
 | ADR-1250 | Проба приёмки ТРИНАДЦАТОЙ двери доставки (`enforce_delivery_ref_provenance`, ADR-1112): предмет вилки ADR-1245/1246 схлопнут в НОЛЬ | Accepted | [ADR-1250](ADR-1250-acceptance-probe-for-the-ref-provenance-delivery-door.md) |
+| ADR-1251 | Ось КОДА ОТКАЗА: гейтов доставки не меньше 19, а семья имён ADR-1245 видит 13 — вилка класса 0…8 вместо 0…1; `publication_gate_verdict` и внешний `check_owner_gate.py` не выражаются ИМЕНЕМ вовсе | Accepted | [ADR-1251](ADR-1251-the-exit-code-axis-of-delivery-gates.md) |
 
 ## Соглашения
 
