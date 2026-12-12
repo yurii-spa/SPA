@@ -437,6 +437,180 @@ class RegistryDoorIsImportedNotCopied(unittest.TestCase):
                          "жить второй копией в литерале")
 
 
+# ───────── УПОМИНАНИЕ имени — не покрытие (ADR-1257) ─────────────────────────
+
+OUTSIDE_GUARD_SRC = '''
+"""Одноразовый пушер с ВНЕШНИМ гейтом: отказ приходит кодом подпроцесса."""
+import os
+import subprocess
+import sys
+
+OUTSIDE_GUARD_EXIT = 34
+
+
+def main(argv=None):
+    _guard = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "scripts", "outside_guard.py")
+    _rc = subprocess.run([sys.executable, _guard, "--files"]).returncode
+    if _rc != 0:
+        sys.exit(OUTSIDE_GUARD_EXIT)
+    sys.exit(0)
+'''
+
+#: Проба, которая ТОЛЬКО УПОМИНАЕТ имя внешнего гейта строкой — дословная форма
+#: настоящей находки 2026-12-12: имя лежит в МУТАЦИОННОЙ СПЕЦИФИКАЦИИ прибора
+#: покрытия, а не в замере поведения гейта.
+MENTIONING_REGISTRY_SRC = '''
+"""Одноразовый реестр: одна проба поднимает CLI, вторая лишь УПОМИНАЕТ гейт."""
+
+
+def probe_raises_the_cli(workspace=None):
+    import subprocess
+    subprocess.run(["python3", "push_to_github.py", "--dry-run"])
+    return {"satisfied": True}
+
+
+def probe_only_mentions_the_outside_guard(workspace=None):
+    spec = {"outside_guard.py": ("scripts/outside_guard.py",
+                                 "if report:", "if True:")}
+    return {"satisfied": True, "spec": sorted(spec)}
+
+
+PROBES = {
+    "cli_is_raised": probe_raises_the_cli,
+    "guard_is_only_mentioned": probe_only_mentions_the_outside_guard,
+}
+'''
+
+
+def _scene_external_gate(tmp: Path, *, mention: bool) -> Path:
+    """Дерево с ВНЕШНИМ гейтом и реестром, который его УПОМИНАЕТ (или нет)."""
+    (tmp / "push_to_github.py").write_text(OUTSIDE_GUARD_SRC, encoding="utf-8")
+    reg = tmp / "spa_core" / "monitoring"
+    reg.mkdir(parents=True, exist_ok=True)
+    src = MENTIONING_REGISTRY_SRC
+    if not mention:
+        # Обратная половина: ТОТ ЖЕ реестр без единого упоминания имени гейта.
+        src = src.replace('"outside_guard.py": ("scripts/outside_guard.py",',
+                          '"nothing_at_all": ("scripts/nothing_at_all.py",')
+    (reg / "card_acceptance.py").write_text(src, encoding="utf-8")
+    return tmp
+
+
+class AMentionIsNotCoverage(unittest.TestCase):
+    """Положительный контроль настоящей находки 2026-12-12 (ADR-1257).
+
+    Перепись ПОВЫШАЛА ТРЕТИЙ РОД улики («имя УПОМЯНУТО литералом») до
+    `НАЗВАН пробой` — но ТОЛЬКО у ВНЕШНЕГО гейта. Собственная докстрина
+    детектора (`_cli_literals`) объявляет свою грубость безопасной ровно
+    потому, что «лишнее совпадение уводит дверь в НЕ ИЗМЕРЕНО»; у внешнего
+    гейта это повышение разворачивало ошибку в сторону «ЧИСТО».
+
+    Цена на живых байтах: внешний owner-gate сайта — предмет №2 границы
+    ADR-285 — читался покрытым, потому что цикл #1425 взял его в МУТАЦИОННУЮ
+    СПЕЦИФИКАЦИЮ прибора покрытия. Прибор обелил свой же предмет.
+    """
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix="adr1257_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _res(self, *, mention: bool):
+        _scene_external_gate(self.tmp, mention=mention)
+        return _census(self.tmp, ["push_to_github.py"])
+
+    def _row(self, res):
+        return next(r for r in res["gates"] if r["gate"] == "outside_guard.py")
+
+    def test_a_literal_mention_is_its_own_kind_and_not_coverage(self):
+        res = self._res(mention=True)
+        row = self._row(res)
+        self.assertEqual(cen.LITERAL_ONLY, row["verdict"],
+                         "упоминание имени зачтено за покрытие: грубый детектор "
+                         "ТРЕТЬЕГО РОДА снова ошибается в сторону «ЧИСТО»")
+        self.assertEqual([], row["probes"],
+                         "у рода «лишь упомянуто» не может быть НАЗЫВАЮЩЕЙ пробы")
+        self.assertEqual(["guard_is_only_mentioned"], row["mentions"],
+                         "упомянувшая проба обязана быть НАЗВАНА — иначе читатель "
+                         "не узнает, откуда взялась улика")
+        self.assertIn("outside_guard.py", res["named_by_literal_only"])
+
+    def test_the_mentioned_gate_stays_in_the_fork_for_the_mutation_prober(self):
+        """Вилка отдаётся прибору ОДНИМ перечнем: своя копия разошлась бы."""
+        res = self._res(mention=True)
+        self.assertIn("outside_guard.py", res["cli_wide"],
+                      "дверь выпала из вилки: мутационному прибору (ADR-1246) "
+                      "её больше не предъявят, и предмет станет невидим")
+        self.assertEqual([], res["subject"],
+                         "вилка — не находка: путь CLI проба поднимает")
+
+    def test_without_the_mention_the_same_gate_is_cli_wide(self):
+        """ОБРАТНАЯ половина: роды РАЗЛИЧИМЫ, а не слиты в один.
+
+        Слей их — и починка «улику перестали считать покрытием» читалась бы
+        как нерешённая, а находка утонула бы среди обычных вилочных дверей.
+        """
+        res = self._res(mention=False)
+        row = self._row(res)
+        self.assertEqual(cen.CLI_WIDE, row["verdict"])
+        self.assertEqual([], row["mentions"])
+        self.assertEqual([], res["named_by_literal_only"])
+        self.assertIn("outside_guard.py", res["cli_wide"])
+
+    def test_a_mention_alone_does_not_collapse_the_subject(self):
+        """Нет поднимающей пробы ⇒ ПРЕДМЕТ, и упоминание его не снимает.
+
+        Вилку схлопывает мутация по пути `main()`; нечего поднимать — нечего и
+        мерить, поэтому упоминание имени обязано остаться бессильным.
+        """
+        _scene_external_gate(self.tmp, mention=True)
+        reg = self.tmp / "spa_core" / "monitoring" / "card_acceptance.py"
+        reg.write_text(reg.read_text(encoding="utf-8").replace(
+            '"push_to_github.py", "--dry-run"', '"true"'), encoding="utf-8")
+        res = _census(self.tmp, ["push_to_github.py"])
+        self.assertIn("outside_guard.py", res["subject"])
+        self.assertEqual([], res["named_by_literal_only"])
+
+    def test_the_report_names_the_source_of_the_evidence(self):
+        """Читатель обязан увидеть РОД и ИСТОЧНИК улики, а не галочку.
+
+        Вердикт, не доехавший до печати, — тот же молчащий сторож: 12.12 строка
+        отчёта несла `✅ … ← проба …`, и именно её читал цикл.
+        """
+        res = self._res(mention=True)
+        text = cen.render(res)
+        line = next(ln for ln in text.splitlines()
+                    if "outside_guard.py" in ln and "код" in ln)
+        self.assertNotIn("✅", line,
+                         "внешний гейт напечатан покрытым — читатель снова "
+                         "прочтёт галочку вместо вилки")
+        self.assertIn("guard_is_only_mentioned", line,
+                      "упомянувшая проба не НАЗВАНА в отчёте: улика без "
+                      "источника неотличима от замера поведения")
+        self.assertIn("УПОМЯНУТО", line)
+
+    def test_the_same_evidence_on_an_internal_door_was_never_coverage(self):
+        """Асимметрия, из которой родился дефект, ИЗМЕРЕНА и снята.
+
+        У ВНУТРЕННЕЙ двери литеральное упоминание её имени никогда не давало
+        `НАЗВАН` — оно давало вилку. Теперь у внешнего гейта тот же род улики
+        даёт тот же род вердикта.
+        """
+        _scene_plain(self.tmp)
+        reg = self.tmp / "spa_core" / "monitoring" / "card_acceptance.py"
+        src = reg.read_text(encoding="utf-8").replace(
+            'return {"satisfied": True, "why": enforce_delivery_thing.__name__}',
+            'return {"satisfied": True, "why": "enforce_outside_the_family"}')
+        reg.write_text(src, encoding="utf-8")
+        res = _census(self.tmp, ["push_to_github.py"])
+        row = next(r for r in res["gates"]
+                   if r["gate"] == "enforce_outside_the_family")
+        self.assertEqual(cen.CLI_WIDE, row["verdict"])
+        self.assertIn("enforce_outside_the_family", res["cli_wide"])
+
+
 # ─────────────────── живое дерево: находка воспроизводится ───────────────────
 
 class LiveTreeReproducesTheFinding(unittest.TestCase):
@@ -466,6 +640,31 @@ class LiveTreeReproducesTheFinding(unittest.TestCase):
         row = next(r for r in self.res["gates"]
                    if r["gate"] == "check_owner_gate.py")
         self.assertEqual("external", row["kind"])
+
+    def test_the_live_external_gate_is_not_counted_as_covered(self):
+        """Находка 2026-12-12 ДОСЛОВНО: внешний owner-gate НЕ покрыт.
+
+        12.12 эта строка читалась `✅ НАЗВАН пробой
+        delivery_door_fork_collapses_by_mutation` — приёмкой мутационного
+        прибора ADR-1246, которая лишь УПОМИНАЕТ `scripts/check_owner_gate.py`
+        в своей МУТАЦИОННОЙ СПЕЦИФИКАЦИИ. Тот же прогон прибора докладывал, что
+        эта проба НЕ ЧИТАЕТ мерного дерева ВОВСЕ, а #1425 мутацией намерил дверь
+        ПРЕДМЕТОМ. Если ось снова скажет `НАЗВАН` — перемерить мутацией, а не
+        править тест (инв. #16).
+        """
+        row = next(r for r in self.res["gates"]
+                   if r["gate"] == "check_owner_gate.py")
+        self.assertNotEqual(cen.NAMED, row["verdict"],
+                            "внешний гейт объявлен ПОКРЫТЫМ: по этой оси сильной "
+                            "улики покрытия у него быть не может — её схлопывает "
+                            "только мутация (ADR-1246/1257)")
+        self.assertEqual(cen.LITERAL_ONLY, row["verdict"])
+        self.assertTrue(row["mentions"],
+                        "род «лишь упомянуто» без НАЗВАННОЙ упомянувшей пробы — "
+                        "улика без источника")
+        self.assertIn("check_owner_gate.py", self.res["cli_wide"],
+                      "дверь выпала из вилки — мутационный прибор её не увидит")
+        self.assertIn("check_owner_gate.py", self.res["named_by_literal_only"])
 
     def test_the_live_surface_has_no_unmeasured_site(self):
         """На живых байтах третий исход ПУСТ — и это ЗАМЕР, а не предположение."""

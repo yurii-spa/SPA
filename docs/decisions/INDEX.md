@@ -385,6 +385,7 @@
 | ADR-1254 | Проба приёмки интерлока записи изменения (код 9): вилка ADR-1251 сужена 0…6 → 0…5 | Accepted | [ADR-1254](ADR-1254-acceptance-probe-for-the-change-evidence-interlock.md) |
 | ADR-1255 | Проба приёмки интерлока подписи ответа владельца (коды 8/14): вилка ADR-1251 сужена 0…5 → 0…4, и у двери НАЙДЕН ВТОРОЙ сайт «измерить нечем» | Accepted | [ADR-1255](ADR-1255-acceptance-probe-for-the-owner-choice-interlock-and-its-second-unmeasured-site.md) |
 | ADR-1256 | Ось мутационного прибора дверей доставки есть ВХОД: семья ИМЁН и КОД ОТКАЗА | Accepted | [ADR-1256](ADR-1256-delivery-door-mutation-probe-gets-the-refusal-code-axis.md) |
+| ADR-1257 | УПОМИНАНИЕ имени гейта пробой не есть его ПОКРЫТИЕ: грубый детектор третьего рода у ВНЕШНЕГО гейта ошибался в сторону «чисто» | Accepted | [ADR-1257](ADR-1257-literal-mention-is-not-coverage.md) |
 
 ## Соглашения
 

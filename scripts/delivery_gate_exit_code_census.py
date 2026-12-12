@@ -82,6 +82,14 @@ NON_GATE_REASONS = {
 
 NAMED = "named"
 CLI_WIDE = "cli_wide"
+#: Имя гейта лишь УПОМЯНУТО пробой строкой-литералом. Это ТРЕТИЙ РОД улики
+#: (`delivery_door_probe_census._cli_literals`), и его собственная докстрина
+#: объявляет грубость безопасной ровно потому, что «лишнее совпадение уводит
+#: дверь в НЕ ИЗМЕРЕНО». У ВНЕШНЕГО гейта эта же улика до ADR-1257 поднималась
+#: до `NAMED`, то есть грубость начинала ошибаться в сторону «ЧИСТО» —
+#: противоположную той, для которой она объявлена безопасной. Род отдельный,
+#: в покрытие НЕ идёт, в вилку идёт (её схлопывает мутация, ADR-1246).
+LITERAL_ONLY = "literal_only"
 UNPROBED = "unprobed"
 UNMEASURED = "unmeasured"
 
@@ -541,13 +549,24 @@ def census(repo_root: Path, cli_names: Sequence[str], registry_rel: str,
         reach_ext = probe_reach(registry, set(ext_gates), hops, list(ext_gates))
 
     probes_of: dict[str, list[str]] = {}
+    #: Отдельная книга для ТРЕТЬЕГО РОДА улики: имя гейта УПОМЯНУТО литералом.
+    #: Слить её с `probes_of` (как было до ADR-1257) значит повысить грубый
+    #: детектор до покрытия — и у ВНЕШНЕГО гейта это ошибается в сторону
+    #: «ЧИСТО». Замер 2026-12-12: `delivery_door_fork_collapses_by_mutation`
+    #: (приёмка мутационного прибора ADR-1246) упоминает
+    #: `scripts/check_owner_gate.py` в своей МУТАЦИОННОЙ СПЕЦИФИКАЦИИ, и этого
+    #: хватало, чтобы внешний owner-gate — предмет №2 границы ADR-285 — читался
+    #: `✅ НАЗВАН пробой`. Тот же прогон прибора при этом докладывал, что эта
+    #: проба НЕ ЧИТАЕТ мерного дерева ВООБЩЕ, а #1425 мутацией намерил дверь
+    #: ПРЕДМЕТОМ: прибор обелял свой же предмет тем, что взял его в спецификацию.
+    mentions_of: dict[str, list[str]] = {}
     for probe, fn in registry.get("probes", {}).items():
         for gate in reach["effective"].get(fn, {}):
             probes_of.setdefault(gate, []).append(probe)
         for gate in reach_ext["effective"].get(fn, {}):
             probes_of.setdefault(gate, []).append(probe)
         for gate in reach_ext.get("runs", {}).get(fn, ()):
-            probes_of.setdefault(gate, []).append(probe)
+            mentions_of.setdefault(gate, []).append(probe)
 
     cli_raisers: list[str] = []
     for probe, fn in registry.get("probes", {}).items():
@@ -558,14 +577,19 @@ def census(repo_root: Path, cli_names: Sequence[str], registry_rel: str,
     for key in sorted(gates, key=lambda k: (k[0], k[1] or "")):
         slot = gates[key]
         named = sorted(set(probes_of.get(slot["gate"], ())))
+        mentions = sorted(set(mentions_of.get(slot["gate"], ())))
         if named:
             verdict = NAMED
-        elif cli_raisers:
-            verdict = CLI_WIDE
-        else:
+        elif not cli_raisers:
+            # Вилку схлопывать нечем: путь `main()` не поднимает ни одна проба,
+            # и УПОМИНАНИЕ имени этого не меняет — предмет остаётся предметом.
             verdict = UNPROBED
+        elif mentions:
+            verdict = LITERAL_ONLY
+        else:
+            verdict = CLI_WIDE
         rows.append({**slot, "verdict": verdict, "probes": named,
-                     "codes": sorted(slot["codes"])})
+                     "mentions": mentions, "codes": sorted(slot["codes"])})
 
     # ─── ось ИМЕНИ: что увидела бы перепись ADR-1245 на этих же байтах ────────
     name_axis = door_surface(cli_paths, tuple(name_prefixes))
@@ -575,7 +599,15 @@ def census(repo_root: Path, cli_names: Sequence[str], registry_rel: str,
     blind_ext = sorted(g["gate"] for g in rows if g["kind"] == "external")
 
     subject = [r for r in rows if r["verdict"] == UNPROBED]
-    cli_wide = [r for r in rows if r["verdict"] == CLI_WIDE]
+    literal_only = [r for r in rows if r["verdict"] == LITERAL_ONLY]
+    #: ВИЛКА — объединение двух РОДОВ: «путь поднимают, дверь не названа» и
+    #: «имя лишь упомянуто литералом». Оба отвечают на вопрос «РАЗЛИЧАЕТ ли её
+    #: проба» одинаково — НЕ ИЗМЕРЕНО, — и схлопывает их одна и та же мутация
+    #: (ADR-1246), поэтому прибору отдаётся ОДИН перечень: своя копия вилки
+    #: разошлась бы с переписью при первой же правке. Роды при этом остаются
+    #: РАЗЛИЧИМЫ — и в строках (`verdict`), и отдельным ключом ниже: слей их, и
+    #: починка «улику перестали считать покрытием» читалась бы как нерешённая.
+    cli_wide = [r for r in rows if r["verdict"] == CLI_WIDE] + literal_only
 
     return {
         "repo_root": str(repo_root),
@@ -593,6 +625,7 @@ def census(repo_root: Path, cli_names: Sequence[str], registry_rel: str,
         "blind_external": blind_ext,
         "subject": [r["gate"] for r in subject],
         "cli_wide": [r["gate"] for r in cli_wide],
+        "named_by_literal_only": [r["gate"] for r in literal_only],
         # Пробы, поднимающие путь `main()` целиком. Считались и прежде, но
         # наружу НЕ ВЫХОДИЛИ, и мутационному прибору (ADR-1246) приходилось бы
         # считать их СВОЕЙ копией — разойдись копия с переписью, прибор мерил бы
@@ -641,8 +674,11 @@ def render(result: dict) -> str:
     out.append(f"  ГЕЙТОВ по оси кода отказа: {len(rows)} · "
                f"ось ИМЕНИ ({', '.join(result['name_prefixes'])}) видит "
                f"{len(result['name_axis_doors'])}")
+    lit = result.get("named_by_literal_only") or []
     out.append(f"  НАЗВАН пробой {len([r for r in rows if r['verdict'] == NAMED])} · "
-               f"НЕ ИЗМЕРЕНО (только путь CLI) {len(result['cli_wide'])} · "
+               f"НЕ ИЗМЕРЕНО (только путь CLI) "
+               f"{len(result['cli_wide']) - len(lit)} · "
+               f"НЕ ИЗМЕРЕНО (имя лишь УПОМЯНУТО литералом) {len(lit)} · "
                f"ПРЕДМЕТ {len(result['subject'])}")
 
     for r in rows:
@@ -656,6 +692,13 @@ def render(result: dict) -> str:
         if r["verdict"] == NAMED:
             out.append(f"  ✅ код {codes} ← {label} ← проба "
                        f"`{'`, `'.join(r['probes'])}`")
+        elif r["verdict"] == LITERAL_ONLY:
+            out.append(f"  ❔ НЕ ИЗМЕРЕНО код {codes} ← {label}: имя гейта лишь "
+                       f"УПОМЯНУТО литералом в пробе "
+                       f"`{'`, `'.join(r['mentions'])}` — это ТРЕТИЙ РОД улики, и у "
+                       f"внутренней двери тот же род даёт вилку, а не покрытие "
+                       f"(ADR-1257); РАЗЛИЧАЕТ ли проба этот гейт, отвечает только "
+                       f"мутация (ADR-1246), и перепись её НЕ ДЕЛАЕТ")
         elif r["verdict"] == CLI_WIDE:
             out.append(f"  ❔ НЕ ИЗМЕРЕНО код {codes} ← {label}: ни одна проба её НЕ "
                        f"НАЗЫВАЕТ, но путь `main()` пробы поднимают — РАЗЛИЧАЮТ ли "
@@ -693,6 +736,15 @@ def render(result: dict) -> str:
     multi = [r for r in rows if len(r.get("excs", ())) > 1]
     out.append(f"  граница ОХВАТА: хопов {result['hops']} — делегирование глубже "
                f"прибору НЕ ВИДНО, и нулём это не считается")
+    if result["blind_external"]:
+        # Сказано ВСЛУХ, потому что иначе читатель ждёт от внешнего гейта `✅`,
+        # которого эта ось выдать не может: сильная улика покрытия — ИМЯ ФУНКЦИИ
+        # гейта в теле пробы, а у внешнего скрипта функции в пушере нет вовсе.
+        out.append(f"  граница ОСИ: внешний гейт ({', '.join(result['blind_external'])}) "
+                   f"по этой оси НЕ МОЖЕТ получить `НАЗВАН` ни при какой пробе — "
+                   f"сильная улика покрытия есть ИМЯ ФУНКЦИИ в теле пробы, а своей "
+                   f"функции в пушере у него нет; его вилку схлопывает ТОЛЬКО "
+                   f"мутация (ADR-1246/1257), и это не замер его покрытия")
     out.append(f"  ЧИСЛО ГЕЙТОВ — НИЖНЯЯ граница: отказ приходит ИСКЛЮЧЕНИЕМ, и "
                f"разрешение одного хопа называет ЗВАТОГО, а не сторожа внутри него; "
                f"гейтов с НЕСКОЛЬКИМИ исключениями {len(multi)}"
