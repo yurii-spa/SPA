@@ -40213,7 +40213,18 @@ def _probe_delivery_door_fork_collapses_by_mutation(
     * ВСЕ пробы слепы ⇒ отказ `unmeasured`, а НЕ «предмет равен числу дверей»;
     * дверь БЕЗ написанной мутации ⇒ остаётся в вилке СВЕРХУ: «мутации нет» и
       «мутация ничего не изменила» — разные утверждения;
-    * вилка переписи ПУСТА ⇒ отказ: схлопывать нечего, и это не «чисто».
+    * вилка переписи ПУСТА ⇒ отказ: схлопывать нечего, и это не «чисто»;
+    * **ОСЬ, по которой перепись ключует дверь, есть ВХОД прибора, и он её
+      ДОКЛАДЫВАЕТ (ADR-1256).** До этой правки прибор знал одну ось — семью
+      ИМЁН (ADR-1245) — и молчал о ней, поэтому «дверь не оказалась предметом»
+      было неотличимо от «дверь прибору не попадалась ВОВСЕ»: ось имени не
+      видит ВОСЕМЬ гейтов из девятнадцати, включая ворота публикации (предмет
+      №2 границы ADR-285) и внешний owner-gate. Спрашивается: ось доложена ·
+      перепись спрошена ИМЕННО этой оси · дверь, живущая ВНЕ пушера,
+      мутирована в СВОЁМ файле и этот файл ЗАПИНОВАН · ось НЕИЗВЕСТНАЯ даёт
+      ОТКАЗ, а не молчаливый возврат к оси имени · перепись, не назвавшая
+      поднимающих проб, тоже даёт ОТКАЗ (считать их своей копией прибор не
+      вправе — два числа об одном классе разошлись бы молча).
 
     **База снимается ПЕРВОЙ, и это проверяется порядком зовов:** у пробы,
     красной на чистых байтах, мутация не меняет ничего, и её молчание читалось
@@ -40291,9 +40302,32 @@ def _probe_delivery_door_fork_collapses_by_mutation(
         def close_window(repo_root):
             return True
     ''')
-    door = "enforce_delivery_board_row"
+    #: Заглушка переписи ОСИ КОДА (ADR-1251): она отдаёт и вилку, и перечень
+    #: поднимающих проб (`cli_raisers`). Без второго прибор ОБЯЗАН отказать —
+    #: считать поднимающих своей копией значило бы развести два числа об одном
+    #: классе (сцена 9 ниже).
+    stub_code_census = _tw.dedent('''
+        DEFAULT_CLIS = ("push_to_github.py",)
+        DEFAULT_REGISTRY = "spa_core/monitoring/card_acceptance.py"
+        DEFAULT_NON_GATE_CODES = (0, 1, 2)
+        FORK = __FORK__
+        RUNNERS = __RUNNERS__
 
-    def _scene(tmp, tag, fork, runners, verdicts):
+        def census(repo_root, cli_names, registry_rel, non_gate_codes, hops,
+                   name_prefixes=()):
+            out = {"cli_wide": list(FORK)}
+            if RUNNERS is not None:
+                out["cli_raisers"] = list(RUNNERS)
+            return out
+    ''')
+    door = "enforce_delivery_board_row"
+    #: Дверь, живущая ВНЕ пушера (внешний owner-gate): её мутация трогает СВОЙ
+    #: файл, и сцена обязана это измерить, иначе «файл — часть спецификации»
+    #: осталось бы утверждением прозы.
+    ext_door = "check_owner_gate.py"
+
+    def _scene(tmp, tag, fork, runners, verdicts, *, axis="name",
+               drop_spec_files=False):
         tool_root = _Path(tmp) / f"tool{tag}"
         victim = _Path(tmp) / f"victim{tag}"
         (tool_root / "scripts").mkdir(parents=True)
@@ -40301,8 +40335,23 @@ def _probe_delivery_door_fork_collapses_by_mutation(
         (victim / "push_to_github.py").write_text(stub_cli)
         (tool_root / "scripts" / "delivery_door_probe_census.py").write_text(
             stub_census.replace("__FORK__", repr(list(fork)))
-                       .replace("__RUNNERS__", repr(list(runners))))
+                       .replace("__RUNNERS__",
+                                repr([] if runners is None else list(runners))))
+        (tool_root / "scripts" / "delivery_gate_exit_code_census.py").write_text(
+            stub_code_census
+            .replace("__FORK__", repr(list(fork)))
+            .replace("__RUNNERS__",
+                     "None" if runners is None else repr(list(runners))))
         (tool_root / "scripts" / "delta_mutation_run.py").write_text(stub_window)
+        #: Файлы спецификаций, не являющиеся пушером, кладутся в сцену со
+        #: своими якорями: иначе «файла нет» подменило бы предмет сцены.
+        for name in fork:
+            spec = tool.MUTATIONS.get(name)
+            if not spec or spec[0] == tool.CLI_REL or drop_spec_files:
+                continue
+            path = victim / spec[0]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# сцена пробы\n" + spec[1])
         calls = []
 
         def _phase():
@@ -40311,8 +40360,11 @@ def _probe_delivery_door_fork_collapses_by_mutation(
                 _ast.parse(text)
             except SyntaxError:
                 return "canary"
-            for name, (_old, new) in tool.MUTATIONS.items():
-                if new in text:
+            for name, (rel, _old, new) in tool.MUTATIONS.items():
+                target = victim / rel
+                if not target.is_file():
+                    continue
+                if new in target.read_text():
                     return name
             return "base"
 
@@ -40332,17 +40384,31 @@ def _probe_delivery_door_fork_collapses_by_mutation(
     # Предпосылки сцены ИЗМЕРЯЮТСЯ, а не предполагаются: якорь мутации двери и
     # якорь канарейки обязаны стоять в заглушке ровно по одному разу. Не
     # сошлось ⇒ `unmeasured` с названной предпосылкой, и никогда `satisfied`.
-    if stub_cli.count(tool.MUTATIONS.get(door, ("\x00", ""))[0]) != 1:
+    if stub_cli.count(tool.MUTATIONS.get(door, ("", "\x00", ""))[1]) != 1:
         return UNMEASURED, (f"якорь мутации двери {door} в сцене не уникален — "
                             f"предпосылка НЕ ОБЕСПЕЧЕНА")
     if stub_cli.count(tool.CANARY[0]) != 1:
         return UNMEASURED, ("якорь КАНАРЕЙКИ в сцене не уникален — "
                             "прозрачность дерева измерить нечем, предпосылка "
                             "НЕ ОБЕСПЕЧЕНА")
-    if tool.MUTATIONS[door][1] in stub_cli:
+    if tool.MUTATIONS[door][2] in stub_cli:
         return UNMEASURED, ("заглушка сцены УЖЕ несёт мутированную форму — "
                             "чистое дерево читалось бы как мутант, и база "
                             "снималась бы «после»")
+    #: Предпосылки сцены ОСИ КОДА — тем же порядком: дверь вне пушера обязана
+    #: быть объявлена спецификацией И жить в ДРУГОМ файле, иначе сцена 7
+    #: измеряла бы не то, что обещает.
+    ext_spec = tool.MUTATIONS.get(ext_door)
+    if not ext_spec:
+        return UNMEASURED, (f"дверь {ext_door} не объявлена в MUTATIONS — "
+                            f"мутацию файла ВНЕ пушера измерить нечем")
+    if ext_spec[0] == tool.CLI_REL:
+        return UNMEASURED, (f"спецификация {ext_door} называет файлом сам "
+                            f"пушер — сцена «файл есть часть спецификации» "
+                            f"НЕ ОБЕСПЕЧЕНА")
+    if tool.AXIS_CODE not in tool.AXES or tool.AXIS_NAME not in tool.AXES:
+        return UNMEASURED, ("прибор не объявляет обеих осей — ось как ВХОД "
+                            "измерить нечем")
 
     with _tmp.TemporaryDirectory() as tmp:
         # (1) никто не заметил поломку ⇒ ПРЕДМЕТ, вилка сходится в точку
@@ -40430,6 +40496,95 @@ def _probe_delivery_door_fork_collapses_by_mutation(
             return NOT_SATISFIED, ("пустая вилка выдана за измеренный ноль — "
                                    "схлопывать было нечего")
 
+        # (7) ОСЬ КОДА ОТКАЗА: вилка читается из переписи ADR-1251, а дверь,
+        #     живущая ВНЕ пушера, мутируется в СВОЁМ файле
+        tr, vic, _ = _scene(tmp, "g", [ext_door], ["p1", "p2"],
+                            {("p2", ext_door): NOT_SATISFIED}, axis="code")
+        try:
+            code_run = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                    say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена ОСИ КОДА не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if code_run.get("axis") != tool.AXIS_CODE:
+            return NOT_SATISFIED, (
+                f"прибор доложил ось {code_run.get('axis')!r} вместо "
+                f"{tool.AXIS_CODE!r} — ось, доставшаяся умолчанию молча, "
+                f"превращает «дверь не в предмете» в «дверь измерена»")
+        if code_run.get("census") != tool.AXES[tool.AXIS_CODE]["census"]:
+            return NOT_SATISFIED, (
+                f"на оси КОДА прибор спросил перепись "
+                f"{code_run.get('census')!r}, а не "
+                f"{tool.AXES[tool.AXIS_CODE]['census']!r} — вилка и дверь "
+                f"разъехались бы молча")
+        if code_run.get("distinguished", {}).get(ext_door) != ["p2"]:
+            return NOT_SATISFIED, (
+                f"дверь ВНЕ пушера не мутирована своим файлом: различили "
+                f"{code_run.get('distinguished')}, предмет "
+                f"{code_run.get('subject')}, не применено "
+                f"{code_run.get('anchor_errors')}, файла нет "
+                f"{code_run.get('missing_file')} — «файл есть часть "
+                f"спецификации» осталось бы прозой")
+        if ext_spec[0] not in (code_run.get("pinned_sha256") or {}):
+            return NOT_SATISFIED, (
+                f"файл двери вне пушера ({ext_spec[0]}) НЕ ЗАПИНОВАН "
+                f"({sorted((code_run.get('pinned_sha256') or {}))}) — «байты "
+                f"вернулись» было бы утверждением о соседе, а не о нём")
+
+        # (8) ось НЕИЗВЕСТНА ⇒ ОТКАЗ, а не молчаливый возврат к оси имени
+        tr, vic, _ = _scene(tmp, "h", [door], ["p1"], {})
+        try:
+            tool.measure(vic, tr, axis="ось-которой-нет",
+                         say=lambda *a, **k: None)
+        except tool.NotMeasured:
+            pass
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «ось неизвестна» дала чужой исход: "
+                                f"{type(exc).__name__}: {exc}")
+        else:
+            return NOT_SATISFIED, (
+                "прибор выдал вердикт по НЕИЗВЕСТНОЙ оси — значит подставил "
+                "свою вместо спрошенной и ответил на СВОЙ вопрос")
+
+        # (9) перепись оси КОДА не отдала поднимающих проб ⇒ ОТКАЗ: считать их
+        #     своей копией прибор не вправе
+        tr, vic, _ = _scene(tmp, "i", [ext_door], None, {}, axis="code")
+        try:
+            tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                         say=lambda *a, **k: None)
+        except tool.NotMeasured:
+            pass
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «перепись молчит о поднимающих» дала "
+                                f"чужой исход: {type(exc).__name__}: {exc}")
+        else:
+            return NOT_SATISFIED, (
+                "перепись не назвала поднимающих проб, а прибор всё равно "
+                "выдал вердикт — значит сосчитал их СВОЕЙ копией, и два числа "
+                "об одном классе разойдутся молча")
+
+        # (10) ФАЙЛА спецификации нет в дереве ⇒ СВОЙ третий исход, и дверь
+        #      остаётся в вилке СВЕРХУ, а не падает в предмет
+        tr, vic, _ = _scene(tmp, "j", [ext_door], ["p1"], {}, axis="code",
+                            drop_spec_files=True)
+        try:
+            gone = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «файла спецификации нет» не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if gone.get("missing_file", {}).get(ext_door) != ext_spec[0]:
+            return NOT_SATISFIED, (
+                f"файла спецификации в дереве нет, а прибор не назвал этого "
+                f"своим исходом ({gone.get('missing_file')}) — «мутировать "
+                f"нечего» слито с «не различает»")
+        if gone.get("subject") or gone.get("subject_high") != 1:
+            return NOT_SATISFIED, (
+                f"дверь, чей файл в дерево не попал, схлопнута в предмет: "
+                f"предмет {gone.get('subject')}, вилка "
+                f"{gone.get('subject_low')}…{gone.get('subject_high')} — "
+                f"ненаблюдаемое выдано за находку (инв. #17)")
+
     return SATISFIED, (
         "вилка ADR-1245 схлопывается ЗАМЕРОМ: дверь, чью поломку в fail-OPEN не "
         "заметила ни одна ВИДЯЩАЯ проба, названа предметом и вилка сходится в "
@@ -40437,7 +40592,12 @@ def _probe_delivery_door_fork_collapses_by_mutation(
         "голос пробы, СЛЕПОЙ к мутируемому дереву (канарейка — неразбираемый "
         "CLI), не зачтён, а слепота ВСЕХ даёт ОТКАЗ, а не число предмета; "
         "дверь без написанной мутации остаётся в вилке сверху, пустая вилка "
-        "даёт отказ; база снимается ПЕРВОЙ (проверено порядком зовов)")
+        "даёт отказ; база снимается ПЕРВОЙ (проверено порядком зовов). "
+        "ОСЬ — ВХОД и она ДОЛОЖЕНА (ADR-1256): на оси КОДА ОТКАЗА вилка "
+        "читается переписью ADR-1251, дверь, живущая ВНЕ пушера, мутируется в "
+        "СВОЁМ файле и этот файл ЗАПИНОВАН; неизвестная ось даёт ОТКАЗ, а не "
+        "молчаливый возврат к оси имени; перепись, не назвавшая поднимающих "
+        "проб, тоже даёт ОТКАЗ — считать их своей копией прибор не вправе")
 
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "reaper_path_history_asks_a_capable_clone":

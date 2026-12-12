@@ -87,21 +87,52 @@ STUB_CENSUS = textwrap.dedent('''
         }
 ''')
 
+#: Заглушка окна пишет наблюдение НА ДИСК, а не в свои глобальные списки.
+#: Прежняя редакция читалась через `sys.modules["delta_mutation_run"]`, то есть
+#: через ТОЖДЕСТВО модуля, которое прибор оставлял на весь процесс — и соседняя
+#: батарея получала ЧУЖУЮ заглушку (класс «СОСЕД ПО ПРОЦЕССУ»). Диск от порядка
+#: файлов в прогоне не зависит, и наблюдение от этого только СИЛЬНЕЕ.
 STUB_WINDOW = textwrap.dedent('''
+    import json, os
+
+    _SINK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "window_calls.json")
     OPENED = []
     CLOSED = []
 
+
+    def _flush():
+        with open(_SINK, "w", encoding="utf-8") as fh:
+            json.dump({"opened": OPENED, "closed": CLOSED}, fh)
+
+
+    def _read():
+        try:
+            with open(_SINK, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {"opened": [], "closed": []}
+
+
     def open_window(repo_root, spec, targets, originals, *, label=None, tool=None):
+        state = _read()
+        OPENED[:] = state["opened"]
+        CLOSED[:] = state["closed"]
         OPENED.append({"repo_root": repo_root, "tool": tool,
                        "title": spec.title,
                        "mutations": [m.name for m in spec.mutations],
                        "targets": dict(targets),
                        "originals_are_text": all(isinstance(v, str)
                                                  for v in originals.values())})
+        _flush()
         return OPENED[-1]
 
     def close_window(repo_root):
+        state = _read()
+        OPENED[:] = state["opened"]
+        CLOSED[:] = state["closed"]
         CLOSED.append(repo_root)
+        _flush()
         return True
 ''')
 
@@ -153,7 +184,11 @@ class Scene:
             ast.parse(src)
         except SyntaxError:
             return "canary"
-        for door, (old, new) in self.mod.MUTATIONS.items():
+        for door, (rel, _old, new) in self.mod.MUTATIONS.items():
+            if rel != self.mod.CLI_REL:
+                # Дверь, живущая ВНЕ пушера: её мутация этой сцене не
+                # видна по построению — сцена кладёт только пушер.
+                continue
             if new in src:
                 return door
         return "base"
@@ -353,11 +388,14 @@ class MutationProbeWiring(unittest.TestCase):
         sc = Scene(self.tmp, fork=["enforce_delivery_board_row"],
                    runners=["p1"], verdicts={})
         sc.measure()
-        win = sc.mod._load(sc.tool_root / "scripts" / "delta_mutation_run.py")
-        # заглушка перезагружается — состояние читаем из того же модуля,
-        # который звал прибор
-        dm = sys.modules.get("delta_mutation_run")
-        opened = (dm.OPENED if dm and getattr(dm, "OPENED", None) else win.OPENED)
+        # Наблюдение берётся С ДИСКА: тождество модуля заглушки на это не
+        # влияет, поэтому ответ не зависит от того, какая батарея шла первой.
+        import json as _json
+        sink = sc.tool_root / "scripts" / "window_calls.json"
+        self.assertTrue(sink.is_file(),
+                        "заглушка окна не оставила наблюдения — НЕ ИЗМЕРЕНО, "
+                        "а не «окно не объявлено»")
+        opened = _json.loads(sink.read_text(encoding="utf-8"))["opened"]
         self.assertTrue(opened, "окно не объявлено НИ ОДНИМ зовом")
         self.assertEqual(opened[-1]["tool"],
                          "scripts/delivery_door_mutation_probe.py")

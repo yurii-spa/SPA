@@ -593,6 +593,12 @@ def census(repo_root: Path, cli_names: Sequence[str], registry_rel: str,
         "blind_external": blind_ext,
         "subject": [r["gate"] for r in subject],
         "cli_wide": [r["gate"] for r in cli_wide],
+        # Пробы, поднимающие путь `main()` целиком. Считались и прежде, но
+        # наружу НЕ ВЫХОДИЛИ, и мутационному прибору (ADR-1246) приходилось бы
+        # считать их СВОЕЙ копией — разойдись копия с переписью, прибор мерил бы
+        # дверь голосами проб, которых перепись не числит поднимающими, и два
+        # числа об одном классе расходились бы молча (ADR-1256).
+        "cli_raisers": sorted(set(cli_raisers)),
         "unmeasured": unmeasured,
         "unmeasured_sites": [s for s in sites if s["role"] == UNMEASURED],
     }
