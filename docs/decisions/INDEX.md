@@ -393,6 +393,7 @@
 | ADR-1262 | Население класса «мера читает ВЕРШИНУ origin и НЕ ДОБИРАЕТ ОБЪЕКТ» за пределами реестра проб ИЗМЕРЕНО: предмет 0, вилка 0…6 | Accepted | [ADR-1262](ADR-1262-the-population-of-the-origin-tip-object-class-outside-the-probe-registry-is-measured.md) |
 | ADR-1263 | Дверь доставки, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ ИСКЛЮЧЕНИЮ и измерена ТОЛЬКО когда различены ВСЕ | Accepted | [ADR-1263](ADR-1263-per-exception-mutation-collapses-the-delivery-gate-fork.md) |
 | ADR-1264 | Проба, РАЗЛИЧАЮЩАЯ оба кода отказа `push_file`, и печать прибора, падавшая в миг первого успеха | Accepted | [ADR-1264](ADR-1264-a-probe-that-discriminates-both-refusal-codes-of-push-file.md) |
+| ADR-1265 | Проба, РАЗЛИЧАЮЩАЯ код 12 `batch_push`: отказ судится ПО НАБОРУ, и негодный член отменяет его целиком | Accepted | [ADR-1265](ADR-1265-batch-push-ambiguous-tree-code-discriminated.md) |
 
 ## Соглашения
 
