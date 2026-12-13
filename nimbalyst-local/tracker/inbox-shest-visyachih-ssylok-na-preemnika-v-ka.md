@@ -2,12 +2,13 @@
 trackerStatus:
   type: inbox
 title: Шесть висячих ссылок на преемника в карточке приказа
-status: in-progress
+status: done
 created: 2026-12-11
 twin_key: "sha256:7aeccbda169fbf21dcba519918a35fe69c498c476970a3a711970810baaf2acf"
 acceptance_probe: order_successor_chain_is_whole_at_origin
 status_trail:
   - "2026-12-13T05:27:36.986506+00:00 new -> in-progress · queue.set_status · cycle-37569"
+  - "2026-12-13T07:29:31.796859+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1430/evidence:объявленная проба order_successor_chain_is_whole_at_origin на ДОСТАВЛЕННОЙ вершине 23fe41357 (спрошена у СЕРВЕРА) = satisfied: заголовков 115, притязаний 56, все адресаты в тетради есть, обе половины  · cycle-83946"
 ---
 
 ## Что найдено

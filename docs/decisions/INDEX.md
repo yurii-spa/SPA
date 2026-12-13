@@ -389,6 +389,7 @@
 | ADR-1258 | Внешний owner-gate сайта получает пробу приёмки, а «граница ОСИ» переписи покрытия начинает ИСПОЛНЯТЬСЯ: имя ФАЙЛА сильной уликой не бывает | Accepted | [ADR-1258](ADR-1258-external-owner-gate-door-gets-an-acceptance-probe.md) |
 | ADR-1259 | Интерлок внешнего owner-gate сайта: ОДИН читатель вместо двух дословных копий, и третий исход у него СВОЙ | Accepted | [ADR-1259](ADR-1259-owner-gate-interlock-one-reader.md) |
 | ADR-1260 | Долг ADR-1243 погашен ЗАМЕРОМ АДРЕСА, и у СОСТОЯНИЯ тетради появилась своя проба | Accepted | [ADR-1260](ADR-1260-the-dangling-successor-debt-is-paid-and-the-outcome-has-a-probe.md) |
+| ADR-1261 | Проба, читающая ВЕРШИНУ origin, не может подтвердить СВОЮ ЖЕ доставку: клон не получает своего коммита | Accepted | [ADR-1261](ADR-1261-an-origin-tip-probe-cannot-confirm-its-own-delivery.md) |
 
 ## Соглашения
 
