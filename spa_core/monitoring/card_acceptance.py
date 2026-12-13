@@ -35617,6 +35617,188 @@ def _probe_delivery_door_refuses_a_dangling_order_successor(
         f"(источник {source})")
 
 
+def _probe_origin_tip_object_class_population_named(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: население класса «мера читает ВЕРШИНУ origin и НЕ ДОБИРАЕТ
+    ОБЪЕКТ» ЗА ПРЕДЕЛАМИ этого реестра ИЗМЕРЕНО, и предмет не вырос.
+
+    Предмет — ОСТАТОК **ADR-1261**, названный вслух самим решением: «население
+    класса … ЗА ПРЕДЕЛАМИ ``card_acceptance.PROBES`` НЕ ИЗМЕРЕНО — нулём это
+    не считается». Внутри реестра замер есть (3 пробы из 241), снаружи его не
+    было, и прибора у класса не существовало вовсе.
+
+    **Меряется ИСХОД У ЧИТАТЕЛЯ, а не наличие модуля.** Вопрос один: есть ли в
+    дереве мера, которая спросила вершину у сервера, повезла полученный sha в
+    чтение ОБЪЕКТА (`archive`, `cat-file blob`, `show`, `rev-list`, `ls-tree`,
+    `merge-base`, `diff-tree`) и при этом не имеет НИ пробы существования
+    (`cat-file -e` на ТОМ ЖЕ значении), НИ шага добора (`fetch`). Отвечает
+    ЕДИНСТВЕННАЯ дверь ``scripts/origin_tip_object_door_census.census``,
+    ввезённая из дерева (ADR-796); вердикт читается по РОДУ (ведро
+    ``buckets['subject']`` и ``known_lost``), а НЕ подстрокой напечатанного
+    текста (ADR-333).
+
+    **Ось — AST-ЗОВ, а не подстрока, и это несущая половина.** Литеральное
+    УПОМИНАНИЕ подкоманды не есть её зов (ADR-1257): словари подкоманд живут и
+    в ``scripts/python_git_ref_provenance.py``, и в самом приборе — мерка
+    подстрокой покраснела бы НА СЕБЕ.
+
+    **ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ ВНУТРИ ПРОБЫ, и обе его половины; база ПЕРВОЙ**
+    (порядок сцен есть часть меры). После базового замера на живом дереве
+    прибор зовётся на ОДНОРАЗОВОМ дереве:
+
+    * дерево с известными мерами И синтетической мерой класса обязано дать
+      РОВНО ОДИН предмет — не дало ⇒ ``unmeasured`` («мерка предмета не
+      различает»), и НИКОГДА ``satisfied``;
+    * то же дерево БЕЗ синтетической меры обязано дать НОЛЬ — дало больше ⇒
+      ``unmeasured`` («мерка числит находкой верный код»).
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): предмет пуст либо не вырос против
+    объявления (``satisfied``) · предмет ВЫРОС и имена названы
+    (``not_satisfied``) · прибор или объявление не ввезены / положительный
+    контроль класса потерян / контрольные сцены не подтвердили мерку / корень
+    не прочитан ⇒ ``unmeasured`` с названной причиной.
+    """
+    import importlib.util as _ilu
+    import json as _json
+    import tempfile as _tf
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    prober_path = os.path.join(root, "scripts",
+                               "origin_tip_object_door_census.py")
+    baseline_path = os.path.join(root, "scripts",
+                                 "origin_tip_object_door_baseline.json")
+    for path in (prober_path, baseline_path):
+        if not os.path.exists(path):
+            return UNMEASURED, (f"{path} не найден — население класса "
+                                f"НЕ ИЗМЕРЕНО")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_otodc_c1431", prober_path)
+        prober = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(prober)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор не ввезён ({type(exc).__name__}: {exc}) "
+                            f"— население класса НЕ ИЗМЕРЕНО")
+    for door in ("census", "classify_source", "OBJECT_SUBCOMMANDS"):
+        if not hasattr(prober, door):
+            return UNMEASURED, (f"у прибора нет '{door}' — спрашивать класс "
+                                f"нечем, и это НЕ ноль")
+    try:
+        declared = _json.loads(_Path(baseline_path).read_text(
+            encoding="utf-8"))["subject"]
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"объявление не прочитано "
+                            f"({type(exc).__name__}: {exc}) — рост предмета "
+                            f"НЕ ИЗМЕРИТЬ (fail-CLOSED)")
+
+    # ── СЦЕНА-БАЗА: живое дерево. Она ПЕРВАЯ намеренно — мутация в контроле
+    # иначе давала бы «убита НЕ ТЕМ» при верном вердикте базы.
+    try:
+        live = prober.census(_Path(root))
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"перепись отказала ({type(exc).__name__}: "
+                            f"{exc}) — население класса НЕ ИЗМЕРЕНО")
+    if live.get("known_lost"):
+        lost = ", ".join(f"{p}: ждали {w}, вышло {g}"
+                         for p, (w, g) in sorted(live["known_lost"].items()))
+        return UNMEASURED, (f"ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ КЛАССА ПОТЕРЯН ({lost}) — "
+                            f"при такой мерке число предмета населением "
+                            f"класса НЕ является")
+    grown = sorted(v["path"] for v in live["buckets"]["subject"]
+                   if v["path"] not in declared)
+
+    # ── КОНТРОЛЬ, обе половины, на ОДНОРАЗОВОМ дереве и ТЕМ ЖЕ прибором.
+    known = getattr(prober, "KNOWN_KINDS", {})
+    guard_src = ('import subprocess\n'
+                 'def tip(root):\n'
+                 '    r = subprocess.run(["git", "-C", root, "ls-remote",\n'
+                 '                        "origin", "refs/heads/main"],\n'
+                 '                       capture_output=True, text=True)\n'
+                 '    sha = r.stdout.split()[0]\n'
+                 '    subprocess.run(["git", "-C", root, "cat-file", "-e", sha])\n'
+                 '    return subprocess.run(["git", "archive", sha])\n')
+    door_src = ('from push_to_github import origin_tip_sha\n'
+                'def tip(root):\n'
+                '    return origin_tip_sha(root, "main")[0]\n')
+    member_src = ('import subprocess\n'
+                  'def tip(root):\n'
+                  '    r = subprocess.run(["git", "-C", root, "ls-remote",\n'
+                  '                        "origin", "refs/heads/main"],\n'
+                  '                       capture_output=True, text=True)\n'
+                  '    sha = r.stdout.split()[0]\n'
+                  '    return subprocess.run(["git", "archive", sha])\n')
+    # Третий файл сцены — ВЕРНАЯ мера РОДА `loose` (вершина и чтение объекта
+    # разъехались по функциям). Без него ОБРАТНАЯ половина контроля ничего бы
+    # не добавляла к положительному контролю класса: ведро `clean` содержало
+    # бы ТОЛЬКО известных членов, и единственный способ получить там находку —
+    # испортить известного члена, что ловит `known_lost` ВЫШЕ. Избыточный
+    # гейт — это гейт, чья мутация выживает; поэтому сцена РАЗЛИЧАЮЩАЯ.
+    loose_src = ('import subprocess\n'
+                 'def tip(root):\n'
+                 '    r = subprocess.run(["git", "-C", root, "ls-remote",\n'
+                 '                        "origin", "refs/heads/main"],\n'
+                 '                       capture_output=True, text=True)\n'
+                 '    return r.stdout.split()[0]\n'
+                 '\n'
+                 'def body(root, other):\n'
+                 '    return subprocess.run(["git", "-C", root, "cat-file",\n'
+                 '                           "blob", other])\n')
+    try:
+        with _tf.TemporaryDirectory(prefix="otodc_control_") as tmp:
+            scene = _Path(tmp)
+            for rel, want in known.items():
+                target = scene / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(guard_src if want == "guarded" else door_src,
+                                  encoding="utf-8")
+            (scene / "control_loose.py").write_text(loose_src,
+                                                     encoding="utf-8")
+            clean = prober.census(scene)
+            (scene / "synthetic_member.py").write_text(member_src,
+                                                       encoding="utf-8")
+            dirty = prober.census(scene)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"контрольные сцены не построены "
+                            f"({type(exc).__name__}: {exc}) — мерка НЕ "
+                            f"ПОДТВЕРЖДЕНА, и «зелено» тут значило бы только "
+                            f"это")
+    if clean.get("known_lost") or dirty.get("known_lost"):
+        return UNMEASURED, ("контрольная сцена потеряла известного члена — "
+                            "мерка НЕ ПОДТВЕРЖДЕНА")
+    clean_hits = [v["path"] for v in clean["buckets"]["subject"]]
+    dirty_hits = [v["path"] for v in dirty["buckets"]["subject"]]
+    if clean_hits:
+        return UNMEASURED, (f"ОБРАТНАЯ половина контроля провалена: на верном "
+                            f"коде мерка назвала предмет {clean_hits} — она "
+                            f"числит находкой исправную меру")
+    if dirty_hits != ["synthetic_member.py"]:
+        return UNMEASURED, (f"ПРЯМАЯ половина контроля провалена: внесённую "
+                            f"меру класса мерка назвала как {dirty_hits} "
+                            f"вместо ['synthetic_member.py'] — предмета она "
+                            f"не различает, и «предмет пуст» тут ничего не "
+                            f"значит")
+
+    fork = f"{live['fork_low']}…{live['fork_high']}"
+    if grown:
+        return NOT_SATISFIED, (
+            f"ПРИШЛО в класс: {', '.join(grown)}. Объявление "
+            f"scripts/origin_tip_object_door_baseline.json несёт "
+            f"{len(declared)}; дописывать туда путь ЗАПРЕЩЕНО (инв. #16) — "
+            f"мера обязана получить пробу существования объекта либо шаг "
+            f"добора (ADR-1261 п. 1). Вилка населения {fork}")
+    return SATISFIED, (
+        f"класс ИЗМЕРЕН и предмет не вырос: предмет {live['fork_low']} при "
+        f"объявленных {len(declared)}, вилка населения {fork} "
+        f"(область {len(live['buckets']['candidate'])} · файл "
+        f"{len(live['buckets']['loose'])} · НЕ ИЗМЕРЕНО "
+        f"{len(live['unmeasured'])}); прочитано `*.py` "
+        f"{live['python_files_read']}; дверью `origin_tip_sha` "
+        f"{len(live['buckets']['door'])} · с защитой на вершине "
+        f"{len(live['buckets']['guarded'])}; контроль подтверждён ОБЕИМИ "
+        f"половинами на одноразовом дереве")
+
+
 def _probe_order_successor_chain_is_whole_at_origin(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -41962,6 +42144,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_a_dangling_order_successor,
     "order_successor_chain_is_whole_at_origin":
         _probe_order_successor_chain_is_whole_at_origin,
+    "origin_tip_object_class_population_named":
+        _probe_origin_tip_object_class_population_named,
     "delivery_door_refuses_a_delivered_mutant":
         _probe_delivery_door_refuses_a_delivered_mutant,
     "delivery_door_refuses_a_colliding_adr_number":

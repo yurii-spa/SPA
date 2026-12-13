@@ -1,0 +1,33 @@
+{
+  "_": "ОБЪЯВЛЕНИЕ класса «мера читает ВЕРШИНУ origin и НЕ ДОБИРАЕТ ОБЪЕКТ» — остаток ADR-1261, прибор scripts/origin_tip_object_door_census.py (ADR-1262).",
+  "_axis": "subject — ось ПОТОК: ответ `ls-remote` прослежен до argv чтения объекта, и ни пробы `cat-file -e` на ТОМ ЖЕ значении, ни шага `fetch` в файле нет.",
+  "_ratchet": "База может ТОЛЬКО УМЕНЬШАТЬСЯ (инв. #16, тот же порядок, что у frozen_date_baseline.json). Дописывать путь, чтобы погасить падение, ЗАПРЕЩЕНО — чинить МЕРУ.",
+  "measured_at": "2026-12-13",
+  "measured_tip": "71026808ef21ea9acf345481a7276ded7e4c7b7b",
+  "python_files_read": 6004,
+  "subject": [],
+  "_population_named": {
+    "_": "НЕ предмет, но и НЕ ноль: роды названы поимённо, чтобы «вилка 0…6» имела содержание. Эти строки сторожем НЕ гейтятся.",
+    "door": [
+      "spa_core/monitoring/card_acceptance.py",
+      "spa_core/tests/test_delivery_ref_provenance_gate.py"
+    ],
+    "guarded": [
+      "push_to_github.py"
+    ],
+    "candidate": [],
+    "loose": [
+      "scripts/cartographer/snapshot.py",
+      "spa_core/studio_os/memory/continuity.py",
+      "spa_core/studio_os/memory/role_pack.py",
+      "spa_core/studio_os/repo_status.py",
+      "spa_core/tests/test_delivery_evidence_placeholder.py",
+      "spa_core/tests/test_reap_stale_worktrees.py"
+    ]
+  },
+  "_borders": [
+    "ОДИН ХОП: мера, добывшая вершину через ОБЩЕГО помощника, числится вне поверхности.",
+    "Охват `*.py`: оболочка судится своим сторожем scripts/shell_git_ref_provenance.py, население там НЕ ИЗМЕРЕНО.",
+    "argv из переменной невидим — такой зов печатается как `opaque`, нулём не считается."
+  ]
+}
