@@ -30,6 +30,39 @@
 гейт ``scripts/check_owner_gate.py`` своей функции в пушере не имеет вовсе, и
 пинуется-возвращается КАЖДЫЙ файл, который может быть тронут на этой оси.
 
+ПО ОДНОМУ ИСКЛЮЧЕНИЮ НА ЗОВ (ADR-1263)
+--------------------------------------
+Дверь, чей отказ рождается НЕ в ней самой, а в её ЗОВАХ, прежде получала исход
+``no_spec`` с НАЗВАННОЙ причиной: «отказ приходит несколькими исключениями из
+нескольких зовов; одна мутация измерила бы один путь из четырёх». Причина была
+верна, а следствие — вечная вилка: ``batch_push`` (коды 4, 6, 11, 12) и
+``push_file`` (коды 11, 12) держали верх вилки ADR-1251 **и ни один прогон не
+мог её схлопнуть**, потому что мерки у двери не было ВОВСЕ.
+
+Мерка есть, и она поэкземплярная: дверь целиком заворачивается в обёртку,
+ПРОГЛАТЫВАЮЩУЮ **ровно одно** объявленное исключение и отвечающую «чисто». Это
+и есть fail-OPEN на ОДИН код отказа, а не на все: соседние коды той же двери
+продолжают отказывать, и «проба заметила» становится утверждением о КОНКРЕТНОМ
+коде. Дверь-уровневая мутация ответила бы «дверь измерена», стоило одной пробе
+заметить ЛЮБОЕ из четырёх исключений, — а три остальных исхода не мерил бы
+никто.
+
+Из этого следуют три правила, и каждое — против своей ошибки:
+
+* **Перечень исключений берётся ИЗ ПЕРЕПИСИ** (``gates[*]["excs"]``), а не из
+  своей копии: ключ меры обязан быть свойством ПРЕДМЕТА. Перепиши его здесь — и
+  прибор объявил бы дверь измеренной, перемерив лишь те пути, что сам себе
+  выписал.
+* **Дверь измерена ТОЛЬКО когда различены ВСЕ её исключения** (конъюнкция).
+  Хоть одно не различено ⇒ дверь ПРЕДМЕТ, и это исключение НАЗВАНО. Хоть одно
+  НЕ ИЗМЕРЕНО (якорь не уникален · имя исключения в модуле не связано ·
+  перепись не назвала ни одного) ⇒ дверь остаётся в вилке СВЕРХУ.
+* **Имя исключения ПРОВЕРЯЕТСЯ на связанность в мутируемом модуле.**
+  ``except <Имя>``, которого в модуле нет, превращает отказ в ``NameError`` —
+  то есть мутация ломала бы дверь СОВСЕМ ИНАЧЕ, чем обещала, а вердикт «проба
+  заметила» был бы ответом о `NameError`, не о проглоченном коде. Это ТРЕТИЙ
+  исход (``unresolved_exception``), а не «не различает».
+
 Как мерится
 -----------
 1. **БАЗА ПЕРВОЙ.** Без неё «покраснела от мутации» неотличимо от «красна и
@@ -150,23 +183,45 @@ MUTATIONS: dict[str, tuple[str, str, str]] = {
     ),
 }
 
-#: Двери, у которых мутация НАМЕРЕННО не написана, и ПРИЧИНА названа: отказ
-#: приходит НЕСКОЛЬКИМИ исключениями, рождёнными не в самой двери, а в её
-#: зовах, и сломать одно из них значило бы измерить ОДИН путь, а числить
-#: измеренной ВСЮ дверь. Такая дверь остаётся в вилке СВЕРХУ (`no_spec`) —
-#: с причиной, а не молча.
-NO_SPEC_REASONS: dict[str, str] = {
-    "push_file": (
-        "дверь отказывает кодами 11 и 12, и оба исключения рождаются в её "
-        "ЗОВАХ (`resolve_delivery_path`, `read_delivery_bytes`), у каждого из "
-        "которых своя строка переписи: мутация одного пути числилась бы "
-        "измерением всей двери"
-    ),
-    "batch_push": (
-        "дверь отказывает кодами 4, 6, 11, 12 — четыре разных исключения из "
-        "четырёх разных зовов; одна мутация измерила бы один путь из четырёх"
-    ),
+#: Дверь, чей отказ рождается НЕ в ней самой, а в её ЗОВАХ, мутируется ПО
+#: ОДНОМУ ИСКЛЮЧЕНИЮ (ADR-1263): дверь целиком заворачивается в обёртку,
+#: ПРОГЛАТЫВАЮЩУЮ ровно одно исключение и отвечающую «чисто». Перечень
+#: исключений здесь НЕ ПЕРЕЧИСЛЕН намеренно — его называет ПЕРЕПИСЬ
+#: (`gates[*]["excs"]`), и своей копии у прибора нет ни одной: перепиши его
+#: здесь, и прибор мерил бы те пути, что сам себе выписал, а дверь числил
+#: измеренной.
+#:
+#: `anchor` — ПЕРВАЯ строка `def` двери, и она обязана быть уникальна в целом
+#: файле. Переименованная строка ВЫВОДИТСЯ из якоря (`"def _mut_orig_" +
+#: anchor[4:]`), второй копии подписи у сцены нет: разойдись копия с кодом —
+#: мутация «не применилась» молча.
+#:
+#: `clean` — чем дверь отвечает, проглотив исключение. Это НЕ косметика: ответ
+#: обязан быть похож на успех настолько, чтобы `main()` поехал дальше, иначе
+#: мерился бы не проглоченный код, а падение на `None`.
+PER_EXCEPTION: dict[str, dict[str, str]] = {
+    "push_file": {
+        "file": CLI_REL,
+        "anchor": "def push_file(pat: str, local_path: str, message: str, "
+                  "repo: str, dry_run: bool = False,",
+        "clean": '{"ok": True, "path": "МУТАЦИЯ", "action": "skip"}',
+    },
+    "batch_push": {
+        "file": CLI_REL,
+        "anchor": "def batch_push(pat: str, file_args: list, message: str, "
+                  "repo: str, branch: str,",
+        "clean": '{"ok": True, "count": 0, "commit": None, "skipped": 0, '
+                 '"files": [], "skipped_files": []}',
+    },
 }
+
+#: Двери, у которых мутация НАМЕРЕННО не написана, и ПРИЧИНА названа. Такая
+#: дверь остаётся в вилке СВЕРХУ (`no_spec`) — с причиной, а не молча. С
+#: ADR-1263 перечень ПУСТ: обе его прежние записи (`push_file`, `batch_push`)
+#: заменены ЗАМЕРОМ по одному исключению на зов, а не сняты. Словарь остаётся
+#: дверью для следующей двери такого рода: исход «мутации не написано» обязан
+#: приходить с причиной, а не выдумываться печатью.
+NO_SPEC_REASONS: dict[str, str] = {}
 
 #: Канарейка: ломает разбор CLI, не трогая ни одной двери по смыслу.
 CANARY = (
@@ -263,6 +318,51 @@ AXES: dict[str, dict] = {
 }
 
 
+def _module_level_bindings(source: str) -> set[str]:
+    """Имена, СВЯЗАННЫЕ на уровне модуля, — чтобы `except <Имя>` был разрешим.
+
+    `except <Имя>`, которого в модуле нет, поднимает `NameError` ВМЕСТО
+    проглатывания: мутация ломала бы дверь совсем иначе, чем обещала, а
+    вердикт «проба заметила» был бы ответом о `NameError`. Встроенные имена
+    считаются связанными — иначе мерка объявила бы `Exception` пропавшим.
+
+    Разобрать не вышло ⇒ поднимается :class:`NotMeasured`: пустое множество
+    означало бы «ни одного имени нет» и превратило бы каждое исключение в
+    `unresolved`, то есть «не измерено» выдало бы себя за ответ о модуле.
+    """
+    import builtins
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise NotMeasured(
+            f"мутируемый файл не разбирается, и связанность имени исключения "
+            f"НЕ ИЗМЕРЕНА: {exc}") from exc
+    names: set[str] = set(dir(builtins))
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                names.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names.add(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        elif isinstance(node, ast.Try):
+            # Классы, объявленные внутри `try: ... except ImportError:` —
+            # обычная форма мягкого ввоза; не заметить их значило бы назвать
+            # связанное имя `unresolved`.
+            for sub in list(node.body) + list(node.orelse) + list(node.finalbody):
+                if isinstance(sub, ast.ClassDef):
+                    names.add(sub.name)
+                elif isinstance(sub, (ast.Import, ast.ImportFrom)):
+                    for alias in sub.names:
+                        names.add(alias.asname or alias.name.split(".")[0])
+    return names
+
+
 def _fork_by_name_axis(census_mod, repo_root: Path) -> tuple[list[str], list[str]]:
     result = census_mod.census(
         repo_root, census_mod.DEFAULT_CLIS, census_mod.DEFAULT_REGISTRY,
@@ -293,6 +393,17 @@ def _fork_by_code_axis(census_mod, repo_root: Path) -> tuple[list[str], list[str
     )
     fork = list(result.get("cli_wide") or [])
     runners = list(result.get("cli_raisers") or [])
+    #: Перечень исключений двери — ИЗ ПЕРЕПИСИ, своей копии нет ни одной
+    #: (ADR-1263): ключ меры обязан быть свойством ПРЕДМЕТА.
+    excs: dict[str, list[str]] = {}
+    for row in result.get("gates") or []:
+        if not isinstance(row, dict):
+            continue
+        door = row.get("gate")
+        if door in fork:
+            excs[door] = list(row.get("excs") or [])
+    _CODE_AXIS_EXCS.clear()
+    _CODE_AXIS_EXCS.update(excs)
     if fork and not runners:
         raise NotMeasured(
             "перепись ADR-1251 не отдала перечень поднимающих проб "
@@ -300,6 +411,12 @@ def _fork_by_code_axis(census_mod, repo_root: Path) -> tuple[list[str], list[str
             "иначе два числа об одном классе разойдутся молча")
     return fork, runners
 
+
+#: Перечень исключений, прочитанный ПОСЛЕДНИМ зовом читателя оси КОДА. Ось
+#: ИМЕНИ исключений не знает ВОВСЕ (она ключует дверь именем), и пустой
+#: перечень у неё есть ЗАМЕР её природы, а не умолчание: дверь с
+#: поэкземплярной спецификацией на оси имени получит `unmeasured` с причиной.
+_CODE_AXIS_EXCS: dict[str, list[str]] = {}
 
 _FORK_READERS = {AXIS_NAME: _fork_by_name_axis, AXIS_CODE: _fork_by_code_axis}
 
@@ -321,8 +438,10 @@ def doors_and_probes(tool_root: Path, repo_root: Path,
             f"какую перепись спрашивать, НЕИЗВЕСТНО (fail-CLOSED)")
     census_rel = AXES[axis]["census"]
     census_mod = _load(tool_root / census_rel)
+    _CODE_AXIS_EXCS.clear()
     fork, runners = _FORK_READERS[axis](census_mod, repo_root)
-    result = {"axis": axis, "census": census_rel}
+    result = {"axis": axis, "census": census_rel,
+              "excs_by_door": dict(_CODE_AXIS_EXCS)}
     if not fork:
         raise NotMeasured(
             f"перепись {census_rel} (ось {axis!r}) не назвала ни одной двери в "
@@ -364,6 +483,96 @@ def sweep(probes: list[str], tree: Path, timeout: int, label: str,
     return rows
 
 
+def per_exception_mutation(door: str, exc: str) -> tuple[str, str, str]:
+    """Байты мутации «дверь ПРОГЛАТЫВАЕТ ровно это исключение» (ADR-1263).
+
+    Возвращает ``(файл, якорь, замена)`` — ту же форму, что `MUTATIONS`, чтобы
+    применение, пин и возврат байтов шли ОДНОЙ дорогой.
+
+    Переименованная строка подписи ВЫВОДИТСЯ из якоря, второй копии подписи
+    здесь нет: разойдись копия с кодом — мутация «не применилась» молча, и
+    третий исход читался бы как «не различает».
+    """
+    spec = PER_EXCEPTION[door]
+    anchor = spec["anchor"]
+    prefix = f"def {door}("
+    if not anchor.startswith(prefix):
+        raise NotMeasured(
+            f"якорь двери {door} не начинается с {prefix!r} — вывести "
+            f"переименованную подпись нечем, и вердикт не выдаётся")
+    renamed = "def _mut_orig_" + anchor[len("def "):]
+    wrapper = (
+        f"def {door}(*_mut_args, **_mut_kwargs):"
+        f"  # МУТАЦИЯ ADR-1263: дверь ПРОГЛАТЫВАЕТ {exc}\n"
+        f"    try:\n"
+        f"        return _mut_orig_{door}(*_mut_args, **_mut_kwargs)\n"
+        f"    except {exc}:\n"
+        f"        return {spec['clean']}\n"
+        f"\n\n"
+    )
+    return spec["file"], anchor, wrapper + renamed
+
+
+def _measure_per_exception(door: str, excs, repo_root: Path,
+                           targets: dict[str, Path], restore, probes: list[str],
+                           timeout: int, say) -> dict[str, dict]:
+    """Мутировать дверь ПО ОДНОМУ объявленному исключению.
+
+    ``excs`` приходит ИЗ ПЕРЕПИСИ. ``None``/пустой перечень — НЕ «предмет
+    пуст»: это ось, которая исключений не знает вовсе (ось ИМЕНИ) либо
+    перепись, их не назвавшая, и исход у такой двери `unmeasured` с причиной.
+    """
+    rows: dict[str, dict] = {}
+    if not excs:
+        rows["<перечень исключений>"] = {
+            "state": "no_exceptions",
+            "why": "перепись не назвала у этой двери ни одного исключения — "
+                   "мутировать по одному нечего, и это НЕ «различает»",
+        }
+        say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}: перепись не назвала исключений")
+        return rows
+
+    rel, anchor, _ = per_exception_mutation(door, excs[0])
+    victim = targets[rel]
+    bound = _module_level_bindings(victim.read_text())
+
+    for exc in excs:
+        restore()
+        if exc not in bound:
+            rows[exc] = {
+                "state": "unresolved_exception",
+                "why": f"имя {exc} не связано на уровне модуля {rel} — "
+                       f"`except {exc}` поднял бы NameError ВМЕСТО "
+                       f"проглатывания, и вердикт был бы ответом о NameError",
+            }
+            say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}::{exc}: имя в модуле не связано")
+            continue
+        _, _, new = per_exception_mutation(door, exc)
+        text = victim.read_text()
+        if text.count(anchor) != 1:
+            rows[exc] = {
+                "state": "not_applied",
+                "why": f"якорь двери встречается в {rel} {text.count(anchor)} "
+                       f"раз(а) — это НЕ «не различает»",
+            }
+            say(f"\n  ❔ НЕ ПРИМЕНЕНА {door}::{exc}: якорь не уникален")
+            continue
+        victim.write_text(text.replace(anchor, new))
+        say(f"\n=== МУТАЦИЯ {door}::{exc} в {rel} (sha256 "
+            f"{_sha(victim.read_bytes())[:12]}) ===")
+        rows[exc] = {"state": "swept",
+                     "rows": sweep(probes, repo_root, timeout,
+                                   f"{door}::{exc}", say)}
+    #: Завершающего `restore()` здесь НЕТ, и это ЗАМЕР, а не недосмотр: мутация
+    #: «снять его» выжила в прогоне #1432 и оказалась ЭКВИВАЛЕНТНОЙ — байты
+    #: возвращает либо `restore()` в начале следующей итерации петли дверей,
+    #: либо завершающий `restore()` самой `measure()`, и равенство измерено на
+    #: ТРЁХ порядках вилки (дверь первой · последней · единственной). Избыточный
+    #: гейт СНИМАЮТ, когда равенство ИЗМЕРЕНО, а не оставляют «на всякий случай»:
+    #: иначе мутация любого из двух выживает, и мера перестаёт различать.
+    return rows
+
+
 def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
             axis: str = AXIS_NAME, say=print) -> dict:
     """Схлопнуть вилку. Поднимает :class:`NotMeasured`, а не угадывает."""
@@ -381,9 +590,9 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
     missing_file: dict[str, str] = {}
     for door in fork:
         spec = MUTATIONS.get(door)
-        if not spec:
+        rel = spec[0] if spec else (PER_EXCEPTION.get(door) or {}).get("file")
+        if not rel:
             continue
-        rel = spec[0]
         path = repo_root / rel
         if not path.is_file():
             missing_file[door] = rel
@@ -412,6 +621,9 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
         title = (f"вилка дверей доставки (ось {axis!r}): различает ли проба "
                  f"дверь")
         mutations = ([_Mut(n, MUTATIONS[n][0]) for n in sorted(MUTATIONS)]
+                     + [_Mut(f"{d}::<по одному исключению>",
+                             PER_EXCEPTION[d]["file"])
+                        for d in sorted(PER_EXCEPTION)]
                      + [_Mut("канарейка")])
 
     opened = False
@@ -471,7 +683,17 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
                 f"молчание всех о дверях согласием не является")
 
         mutants, no_spec, anchor_errors = {}, [], {}
+        per_exc: dict[str, dict[str, dict]] = {}
         for door in fork:
+            if door not in MUTATIONS and door in PER_EXCEPTION:
+                if door in missing_file:
+                    say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}: файла спецификации "
+                        f"{missing_file[door]} нет в дереве")
+                    continue
+                per_exc[door] = _measure_per_exception(
+                    door, (census_result.get("excs_by_door") or {}).get(door),
+                    repo_root, targets, restore, probes, timeout, say)
+                continue
             if door not in MUTATIONS:
                 no_spec.append(door)
                 why = NO_SPEC_REASONS.get(door, "мутации не написано")
@@ -511,8 +733,42 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
         else:
             subject.append(door)
 
+    # ── поэкземплярная дверь: КОНЪЮНКЦИЯ (ADR-1263) ───────────────────────
+    # Дверь измерена ТОЛЬКО когда различены ВСЕ её объявленные исключения.
+    # Хоть одно не различено ⇒ дверь ПРЕДМЕТ, и это исключение НАЗВАНО: иначе
+    # одна замеченная поломка из четырёх читалась бы как «дверь измерена», а
+    # три остальных исхода не мерил бы никто.
+    # Хоть одно НЕ ИЗМЕРЕНО (якорь · имя исключения · перепись молчит) ⇒
+    # дверь остаётся в вилке СВЕРХУ: «мерки нет» и «мерка ничего не нашла» —
+    # разные утверждения.
+    per_exc_subject: dict[str, list[str]] = {}
+    per_exc_unmeasured: dict[str, dict[str, str]] = {}
+    for door, rows in (per_exc or {}).items():
+        #: Вердикт поэкземплярной мутации выносится ЗДЕСЬ, а не в самой
+        #: мутации: сравнивать мутанта можно только с БАЗОЙ и только голосами
+        #: ВИДЯЩИХ проб, а то и другое известно после канарейки.
+        for e, r in rows.items():
+            if r.get("state") != "swept":
+                continue
+            changed = [n for n in seeing
+                       if r["rows"][n]["state"] != base[n]["state"]]
+            r["by"] = changed
+            r["state"] = "distinguished" if changed else "subject"
+        bad = [e for e, r in rows.items() if r.get("state") == "subject"]
+        unm = {e: r.get("why", "") for e, r in rows.items()
+               if r.get("state") not in ("subject", "distinguished")}
+        for e, r in rows.items():
+            if r.get("state") == "distinguished":
+                distinguished.setdefault(f"{door}::{e}", list(r.get("by") or []))
+        if bad:
+            per_exc_subject[door] = bad
+            subject.append(door)
+        elif unm:
+            per_exc_unmeasured[door] = unm
+
     lo = len(subject)
-    hi = lo + len(no_spec) + len(anchor_errors) + len(missing_file)
+    hi = (lo + len(no_spec) + len(anchor_errors) + len(missing_file)
+          + len(per_exc_unmeasured))
     return {
         "repo_root": str(repo_root), "tool_root": str(tool_root),
         "axis": axis, "census": census_result["census"],
@@ -525,6 +781,10 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
         "no_spec": no_spec, "no_spec_reasons":
             {d: NO_SPEC_REASONS.get(d, "мутации не написано") for d in no_spec},
         "anchor_errors": anchor_errors, "missing_file": missing_file,
+        "per_exception": per_exc,
+        "per_exception_subject": per_exc_subject,
+        "per_exception_unmeasured": per_exc_unmeasured,
+        "excs_by_door": dict(census_result.get("excs_by_door") or {}),
         "subject_low": lo, "subject_high": hi,
         # Вилка переписи ДО мутации — чтобы в отчёте было видно, что именно
         # схлопнули, а не только во что оно схлопнулось.
@@ -553,9 +813,34 @@ def render(res: dict) -> str:
             out.append(f"       {n}: база {res['base'][n]['state']} → "
                        f"мутант {res['mutants'][door][n]['state']}")
     for door in res["subject"]:
+        bad = (res.get("per_exception_subject") or {}).get(door)
+        if bad:
+            excs = (res.get("excs_by_door") or {}).get(door) or []
+            out.append(
+                f"  🚨 ПРЕДМЕТ {door}: дверь ПРОГЛОТИЛА исключение "
+                f"{', '.join(bad)} ({len(bad)} из {len(excs)} объявленных "
+                f"переписью), и ни одна из {len(res['sees_named_tree'])} "
+                f"видящих проб вердикта НЕ СМЕНИЛА — исход ЭТОГО кода не "
+                f"меряет никто")
+            continue
         out.append(f"  🚨 ПРЕДМЕТ {door}: дверь сломана в fail-OPEN, и ни одна "
                    f"из {len(res['sees_named_tree'])} видящих проб вердикта НЕ "
                    f"СМЕНИЛА — её исход не меряет никто")
+    for door, rows in sorted((res.get("per_exception") or {}).items()):
+        excs = (res.get("excs_by_door") or {}).get(door) or []
+        out.append(f"  — ПО ОДНОМУ ИСКЛЮЧЕНИЮ {door} (объявлено переписью "
+                   f"{len(excs)}): дверь измерена ТОЛЬКО при различении ВСЕХ")
+        for exc, row in rows.items():
+            if row.get("state") == "distinguished":
+                out.append(f"       ✅ {exc} ← {', '.join(row.get('by') or [])}")
+            elif row.get("state") == "subject":
+                out.append(f"       🚨 {exc}: не различает НИ ОДНА видящая проба")
+            else:
+                out.append(f"       ❔ {exc}: {row.get('why', row.get('state'))}")
+    for door, rows in sorted((res.get("per_exception_unmeasured") or {}).items()):
+        out.append(f"  ❔ НЕ ИЗМЕРЕНО {door}: предмета нет ни у одного "
+                   f"исключения, но {len(rows)} остал(ось/ись) неизмеренным(и) "
+                   f"— дверь держит ВЕРХ вилки, предметом не объявляется")
     for door in res["no_spec"]:
         why = (res.get("no_spec_reasons") or {}).get(door, "мутации не написано")
         out.append(f"  ❔ НЕ ИЗМЕРЕНО {door}: {why}")

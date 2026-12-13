@@ -70,6 +70,49 @@ STUB_CLI = textwrap.dedent('''
         return Path(trees[1][1]) / local
 ''')
 
+#: Двери оси КОДА ОТКАЗА (ADR-1251/1263): отказ рождается в их ЗОВАХ, поэтому
+#: мутация идёт ПО ОДНОМУ исключению. Первые строки `def` повторяют якоря
+#: прибора ПОБАЙТОВО — якорь берётся ИЗ прибора самой сценой (см.
+#: `_per_exception_anchor`), чтобы расхождение не прошло молча.
+STUB_CLI_PER_EXC = STUB_CLI + textwrap.dedent('''
+
+    class AmbiguousDeliveryTree(Exception):
+        pass
+
+
+    class DeliveryBytesDrifted(Exception):
+        pass
+
+
+    def push_file(pat: str, local_path: str, message: str, repo: str, dry_run: bool = False,
+                  branch: str = "main"):
+        raise AmbiguousDeliveryTree("дверь отказала")
+
+
+    def batch_push(pat: str, file_args: list, message: str, repo: str, branch: str,
+                   dry_run: bool = False):
+        raise DeliveryBytesDrifted("дверь отказала")
+''')
+
+STUB_CENSUS_CODE = textwrap.dedent('''
+    from pathlib import Path
+    DEFAULT_CLIS = ("push_to_github.py",)
+    DEFAULT_REGISTRY = "spa_core/monitoring/card_acceptance.py"
+    DEFAULT_NON_GATE_CODES = (0, 1, 2)
+    CLI_WIDE = "cli_wide"
+    FORK = __FORK__
+    RUNNERS = __RUNNERS__
+    EXCS = __EXCS__
+
+    def census(repo_root, cli_names, registry_rel, non_gate_codes, hops):
+        return {
+            "cli_wide": list(FORK),
+            "cli_raisers": list(RUNNERS),
+            "gates": [{"gate": d, "excs": list(EXCS.get(d, [])),
+                       "verdict": CLI_WIDE} for d in FORK],
+        }
+''')
+
 STUB_CENSUS = textwrap.dedent('''
     from pathlib import Path
     DEFAULT_DOOR_PREFIXES = ("enforce_delivery_", "pin_delivery_", "resolve_delivery_")
@@ -162,7 +205,8 @@ CANARY_ANCHOR_FOR_SCENE = _canary_anchor()
 class Scene:
     """Герметичная сцена: своё дерево-прибор, своё дерево-жертва, свои пробы."""
 
-    def __init__(self, tmp: Path, *, fork, runners, verdicts, cli=STUB_CLI):
+    def __init__(self, tmp: Path, *, fork, runners, verdicts, cli=STUB_CLI,
+                 axis="name", excs=None):
         self.tool_root = tmp / "tool"
         self.repo_root = tmp / "victim"
         (self.tool_root / "scripts").mkdir(parents=True)
@@ -171,8 +215,16 @@ class Scene:
         (self.tool_root / "scripts" / "delivery_door_probe_census.py").write_text(
             STUB_CENSUS.replace("__FORK__", repr(list(fork)))
                        .replace("__RUNNERS__", repr(list(runners))))
+        # Перепись оси КОДА кладётся ВСЕГДА: сцена оси имени её не спрашивает,
+        # а сцена оси кода без неё отвечала бы о ненайденном файле.
+        (self.tool_root / "scripts" / "delivery_gate_exit_code_census.py").write_text(
+            STUB_CENSUS_CODE.replace("__FORK__", repr(list(fork)))
+                            .replace("__RUNNERS__", repr(list(runners)))
+                            .replace("__EXCS__", repr(dict(excs or {}))))
         (self.tool_root / "scripts" / "delta_mutation_run.py").write_text(STUB_WINDOW)
         self.verdicts = verdicts          # (probe, phase) -> state
+        self.axis = axis
+        self.excs = dict(excs or {})
         self.calls = []
         self.mod = load_probe()
         self.mod.run_probe = self._run_probe
@@ -191,6 +243,18 @@ class Scene:
                 continue
             if new in src:
                 return door
+        # Поэкземплярная мутация (ADR-1263): байты берутся У ПРИБОРА, своей
+        # копии обёртки у сцены нет — разойдись копия, сцена молча не узнавала
+        # бы фазу и считала её базой, то есть мутация «ничего не изменила».
+        for door in self.mod.PER_EXCEPTION:
+            for exc in self.excs.get(door) or []:
+                try:
+                    _rel, _anchor, mutated = self.mod.per_exception_mutation(
+                        door, exc)
+                except self.mod.NotMeasured:
+                    continue
+                if mutated in src:
+                    return f"{door}::{exc}"
         return "base"
 
     def _run_probe(self, name, tree, timeout):
@@ -204,7 +268,7 @@ class Scene:
         return {"probe": name, "state": state, "why": f"сцена {phase}"}
 
     def measure(self):
-        return self.mod.measure(self.repo_root, self.tool_root,
+        return self.mod.measure(self.repo_root, self.tool_root, axis=self.axis,
                                 say=lambda *a, **k: None)
 
 
@@ -448,6 +512,279 @@ class MutationProbeWiring(unittest.TestCase):
                         "прибор не ЗОВЁТ перепись — значит, разбирает сам")
         self.assertNotIn("door_surface", calls,
                          "прибор разбирает двери сам — это вторая копия логики")
+
+
+class PerExceptionAxis(unittest.TestCase):
+    """ПО ОДНОМУ ИСКЛЮЧЕНИЮ НА ЗОВ (ADR-1263).
+
+    Предмет — дверь, чей отказ рождается в её ЗОВАХ (`batch_push` коды
+    4/6/11/12, `push_file` коды 11/12). До ADR-1263 такая дверь получала
+    `no_spec` с названной причиной и держала ВЕРХ вилки ADR-1251 вечно: мерки у
+    неё не было ВОВСЕ. Каждая проверка ниже — положительный контроль одной
+    ошибки такой мерки.
+    """
+
+    DOOR = "push_file"
+    E1 = "AmbiguousDeliveryTree"
+    E2 = "DeliveryBytesDrifted"
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+
+    def _scene(self, *, verdicts, excs=None, cli=None):
+        return Scene(self.tmp, fork=[self.DOOR], runners=["p1", "p2"],
+                     verdicts=verdicts, cli=cli or STUB_CLI_PER_EXC,
+                     axis="code", excs=excs if excs is not None
+                     else {self.DOOR: [self.E1, self.E2]})
+
+    # ─── конъюнкция: дверь измерена ТОЛЬКО когда различены ВСЕ ────────────
+
+    def test_every_declared_exception_distinguished_clears_the_door(self):
+        """Обратная половина: различены ВСЕ ⇒ дверь из вилки уходит."""
+        sc = self._scene(verdicts={
+            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied",
+            ("p2", f"{self.DOOR}::{self.E2}"): "not_satisfied"})
+        res = sc.measure()
+        self.assertEqual(res["subject"], [])
+        self.assertEqual(res["per_exception_subject"], {})
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 0))
+        self.assertEqual(
+            {e: r["state"] for e, r in res["per_exception"][self.DOOR].items()},
+            {self.E1: "distinguished", self.E2: "distinguished"})
+
+    def test_one_distinguished_exception_does_not_measure_the_whole_door(self):
+        """ПРЕДМЕТ ADR-1263 целиком: одна замеченная поломка из двух — НЕ «дверь измерена».
+
+        Дверь-уровневая мутация (одна на дверь) здесь ответила бы «различена»:
+        проба `p1` вердикт сменила. А исход ВТОРОГО кода не меряет никто, и
+        именно он назван.
+        """
+        sc = self._scene(verdicts={
+            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied"})
+        res = sc.measure()
+        self.assertEqual(res["subject"], [self.DOOR])
+        self.assertEqual(res["per_exception_subject"], {self.DOOR: [self.E2]})
+        self.assertEqual((res["subject_low"], res["subject_high"]), (1, 1))
+        self.assertEqual(res["per_exception"][self.DOOR][self.E1]["state"],
+                         "distinguished")
+        self.assertIn(f"{self.DOOR}::{self.E1}", res["distinguished"])
+
+    def test_no_exception_distinguished_names_every_one_of_them(self):
+        sc = self._scene(verdicts={})
+        res = sc.measure()
+        self.assertEqual(res["subject"], [self.DOOR])
+        self.assertEqual(res["per_exception_subject"],
+                         {self.DOOR: [self.E1, self.E2]})
+
+    # ─── третий исход не схлопывается ни в предмет, ни в «различено» ──────
+
+    def test_a_census_naming_zero_exceptions_is_unmeasured_not_a_subject(self):
+        """Перепись исключений не назвала ⇒ НЕ ИЗМЕРЕНО, верх вилки держится.
+
+        Схлопни это в предмет — и прибор объявлял бы находку там, где мерить
+        было нечем; схлопни в «различено» — и дверь уходила бы из вилки молча.
+        """
+        sc = self._scene(verdicts={}, excs={self.DOOR: []})
+        res = sc.measure()
+        self.assertEqual(res["subject"], [])
+        self.assertIn(self.DOOR, res["per_exception_unmeasured"])
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 1))
+        self.assertEqual(
+            res["per_exception"][self.DOOR]["<перечень исключений>"]["state"],
+            "no_exceptions")
+
+    def test_an_exception_name_not_bound_in_the_module_is_unmeasured(self):
+        """`except <Имя>`, которого в модуле нет, даёт NameError, а не проглатывание.
+
+        Замер (`.claude/rules/deployment.md`, урок цикла #1218): обработчик,
+        ловящий невведённое имя, превращает отказ в `NameError` — то есть
+        мутация ломала бы дверь СОВСЕМ ИНАЧЕ, чем обещала. Поэтому это ТРЕТИЙ
+        исход, а не «не различает».
+        """
+        sc = self._scene(verdicts={}, excs={self.DOOR: ["ТакогоИмениНет"]})
+        res = sc.measure()
+        row = res["per_exception"][self.DOOR]["ТакогоИмениНет"]
+        self.assertEqual(row["state"], "unresolved_exception")
+        self.assertIn("NameError", row["why"])
+        self.assertEqual(res["subject"], [])
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 1))
+
+    def test_a_non_unique_door_anchor_is_not_applied_and_not_a_subject(self):
+        """Якорь двери встречен дважды ⇒ НЕ ПРИМЕНЕНА, а не «не различает»."""
+        anchor = load_probe().PER_EXCEPTION[self.DOOR]["anchor"]
+        sys.modules.pop("ddmp_under_test", None)
+        cli = STUB_CLI_PER_EXC + "\n# " + anchor + "\n"
+        sc = self._scene(verdicts={}, cli=cli)
+        self.assertEqual(cli.count(anchor), 2)
+        res = sc.measure()
+        states = {e: r["state"]
+                  for e, r in res["per_exception"][self.DOOR].items()}
+        self.assertEqual(set(states.values()), {"not_applied"})
+        self.assertEqual(res["subject"], [])
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 1))
+
+    def test_a_blind_probe_does_not_vote_on_a_per_exception_mutation(self):
+        """Слепая проба различителем не становится и ЗДЕСЬ.
+
+        Канарейка меряет прозрачность дерева ОДИН раз на прогон, а голоса
+        считаются у КАЖДОЙ мутации. Считай голоса всех проб — и дверь уходила
+        бы из вилки по вердикту пробы, которая мутируемое дерево не читает.
+        """
+        sc = Scene(self.tmp, fork=[self.DOOR], runners=["p_blind", "p_sees"],
+                   verdicts={("p_blind", "*"): "satisfied",
+                             ("p_blind", "canary"): "satisfied",
+                             ("p_blind", f"{self.DOOR}::{self.E1}"): "not_satisfied",
+                             ("p_blind", f"{self.DOOR}::{self.E2}"): "not_satisfied"},
+                   cli=STUB_CLI_PER_EXC, axis="code",
+                   excs={self.DOOR: [self.E1, self.E2]})
+        res = sc.measure()
+        self.assertEqual(res["blind_to_named_tree"], ["p_blind"])
+        self.assertEqual(res["subject"], [self.DOOR])
+        self.assertEqual(res["per_exception_subject"],
+                         {self.DOOR: [self.E1, self.E2]})
+
+    # ─── ключ меры есть свойство ПРЕДМЕТА, а не копия прибора ────────────
+
+    def test_the_exception_list_is_honoured_as_the_census_names_it(self):
+        """Перечень исключений приходит ИЗ ПЕРЕПИСИ — и прибор мерит ИМЕННО его.
+
+        Сцена называет ОДНО исключение вместо двух; прибор обязан смерить одно
+        и не выдумать второе из своей копии.
+        """
+        sc = self._scene(verdicts={}, excs={self.DOOR: [self.E2]})
+        res = sc.measure()
+        self.assertEqual(list(res["per_exception"][self.DOOR]), [self.E2])
+        self.assertEqual(res["per_exception_subject"], {self.DOOR: [self.E2]})
+
+    def test_the_spec_carries_no_copy_of_the_exception_names(self):
+        """Своей копии перечня исключений в спецификации нет ни одной.
+
+        Мерится AST литерала `PER_EXCEPTION`: впиши имена исключений здесь — и
+        прибор объявил бы дверь измеренной, перемерив лишь те пути, что сам
+        себе выписал (ключ меры обязан быть свойством ПРЕДМЕТА).
+        """
+        import ast as _ast
+        tree = _ast.parse(PROBE_PATH.read_text())
+        node = next(n for n in tree.body
+                    if isinstance(n, (_ast.Assign, _ast.AnnAssign))
+                    and "PER_EXCEPTION" in _ast.unparse(
+                        n.targets[0] if isinstance(n, _ast.Assign) else n.target))
+        literal = _ast.unparse(node.value)
+        for forbidden in ("AmbiguousDeliveryTree", "DivergenceRefused",
+                          "DeliveryUnverified", "DeliveryBytesDrifted"):
+            self.assertNotIn(forbidden, literal,
+                             "перечень исключений перепечатан в спецификацию — "
+                             "это вторая копия ключа меры")
+
+    def test_builtin_names_count_as_bound(self):
+        """Встроенное имя связано. Первая редакция такой мерки у соседа назвала
+        `Exception` и `RuntimeError` пропавшими — дефект был У МЕРКИ."""
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        bound = mod._module_level_bindings("X = 1\n")
+        for name in ("Exception", "RuntimeError", "KeyError"):
+            self.assertIn(name, bound)
+        self.assertIn("X", bound)
+        self.assertNotIn("ТакогоИмениНет", bound)
+
+    def test_unparseable_bytes_refuse_instead_of_calling_every_name_unbound(self):
+        """Файл не разобрался ⇒ ОТКАЗ, а не «ни одно имя не связано».
+
+        Пустое множество превратило бы каждое исключение в `unresolved`, то
+        есть «не измерено» выдало бы себя за ответ о модуле.
+        """
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        with self.assertRaises(mod.NotMeasured) as caught:
+            mod._module_level_bindings("def (:\n")
+        self.assertIn("НЕ ИЗМЕРЕНА", str(caught.exception))
+
+    # ─── мутация ДЕЛАЕТ то, что обещает ──────────────────────────────────
+
+    def test_the_wrapper_swallows_only_the_named_exception(self):
+        """Байты мутации ИСПОЛНЯЮТСЯ: проглатывается РОВНО названное исключение.
+
+        Без этого «по одному исключению» было бы обещанием в докстринге:
+        обёртка, ловящая `Exception`, прошла бы все сцены на заглушках и
+        измеряла бы ВСЕ коды одной мутацией.
+        """
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        rel, anchor, mutated = mod.per_exception_mutation(self.DOOR, self.E1)
+        self.assertEqual(rel, mod.CLI_REL)
+        src = STUB_CLI_PER_EXC
+        self.assertEqual(src.count(anchor), 1)
+        ns: dict = {"Path": Path}
+        exec(compile(src.replace(anchor, mutated), "<мутант>", "exec"), ns)
+        # проглоченное исключение ⇒ дверь отвечает «чисто»
+        got = ns["push_file"]("pat", "f", "m", "repo")
+        self.assertEqual(got.get("ok"), True)
+        # СОСЕДНЕЕ исключение той же двери ⇒ дверь продолжает отказывать
+        _rel2, anchor2, mutated2 = mod.per_exception_mutation(self.DOOR, self.E2)
+        ns2: dict = {"Path": Path}
+        exec(compile(src.replace(anchor2, mutated2), "<мутант2>", "exec"), ns2)
+        with self.assertRaises(ns2["AmbiguousDeliveryTree"]):
+            ns2["push_file"]("pat", "f", "m", "repo")
+
+    def test_the_bytes_are_restored_after_a_per_exception_sweep(self):
+        sc = self._scene(verdicts={})
+        before = (sc.repo_root / "push_to_github.py").read_bytes()
+        sc.measure()
+        self.assertEqual((sc.repo_root / "push_to_github.py").read_bytes(),
+                         before)
+
+    # ─── контракт переписи оси КОДА (переименуй — покраснеет здесь) ───────
+
+    def test_the_real_code_census_still_offers_the_excs_contract(self):
+        """Перечень исключений читается ключом `excs` строки `gates`.
+
+        Переименуй его выше по течению — и прибор молча мерил бы дверь с
+        пустым перечнем, то есть докладывал бы «НЕ ИЗМЕРЕНО» о верной
+        проводке.
+        """
+        import ast as _ast
+        src_census = (REPO / "scripts" /
+                      "delivery_gate_exit_code_census.py").read_text()
+        tree = _ast.parse(src_census)
+        keys = {c.value for n in _ast.walk(tree)
+                if isinstance(n, _ast.Dict)
+                for c in n.keys
+                if isinstance(c, _ast.Constant) and isinstance(c.value, str)}
+        self.assertIn("excs", keys)
+        self.assertIn("gates", keys)
+        fn = next(n for n in _ast.walk(tree)
+                  if isinstance(n, _ast.FunctionDef) and n.name == "census")
+        args = [a.arg for a in fn.args.args]
+        # Прибор зовёт перепись ПЯТЬЮ позиционными: контракт — именно эти пять
+        # в этом порядке. Параметры СВЕРХ них допустимы, но обязаны иметь
+        # умолчание, иначе зов прибора упал бы `TypeError`, а он читался бы
+        # как «перепись не отдала вилку».
+        self.assertEqual(args[:5], ["repo_root", "cli_names", "registry_rel",
+                                    "non_gate_codes", "hops"])
+        self.assertGreaterEqual(len(fn.args.defaults), len(args) - 5,
+                                "у параметра сверх пяти нет умолчания — зов "
+                                "прибора упал бы TypeError")
+
+    def test_the_doors_of_the_spec_are_still_functions_of_the_real_cli(self):
+        """Дверь спецификации обязана СУЩЕСТВОВАТЬ в настоящем пушере.
+
+        Переименуй `batch_push` — и прибор отвечал бы «якорь не уникален: 0
+        раз», то есть НЕ ИЗМЕРЕНО вместо замера.
+        """
+        import ast as _ast
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        real = (REPO / mod.CLI_REL).read_text()
+        tree = _ast.parse(real)
+        funcs = {n.name for n in tree.body if isinstance(n, _ast.FunctionDef)}
+        for door, spec in mod.PER_EXCEPTION.items():
+            self.assertIn(door, funcs, f"двери {door} в пушере нет")
+            self.assertEqual(real.count(spec["anchor"]), 1,
+                             f"якорь двери {door} не уникален в пушере")
 
 
 class RealProbeRunner(unittest.TestCase):

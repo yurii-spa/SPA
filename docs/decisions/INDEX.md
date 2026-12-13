@@ -391,6 +391,7 @@
 | ADR-1260 | Долг ADR-1243 погашен ЗАМЕРОМ АДРЕСА, и у СОСТОЯНИЯ тетради появилась своя проба | Accepted | [ADR-1260](ADR-1260-the-dangling-successor-debt-is-paid-and-the-outcome-has-a-probe.md) |
 | ADR-1261 | Проба, читающая ВЕРШИНУ origin, не может подтвердить СВОЮ ЖЕ доставку: клон не получает своего коммита | Accepted | [ADR-1261](ADR-1261-an-origin-tip-probe-cannot-confirm-its-own-delivery.md) |
 | ADR-1262 | Население класса «мера читает ВЕРШИНУ origin и НЕ ДОБИРАЕТ ОБЪЕКТ» за пределами реестра проб ИЗМЕРЕНО: предмет 0, вилка 0…6 | Accepted | [ADR-1262](ADR-1262-the-population-of-the-origin-tip-object-class-outside-the-probe-registry-is-measured.md) |
+| ADR-1263 | Дверь доставки, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ ИСКЛЮЧЕНИЮ и измерена ТОЛЬКО когда различены ВСЕ | Accepted | [ADR-1263](ADR-1263-per-exception-mutation-collapses-the-delivery-gate-fork.md) |
 
 ## Соглашения
 

@@ -40976,6 +40976,411 @@ def _probe_delivery_door_fork_collapses_by_mutation(
         "молчаливый возврат к оси имени; перепись, не назвавшая поднимающих "
         "проб, тоже даёт ОТКАЗ — считать их своей копией прибор не вправе")
 
+# ── ПО ОДНОМУ ИСКЛЮЧЕНИЮ НА ЗОВ: дверь измерена ТОЛЬКО всеми (ADR-1263) ──────
+
+
+def _probe_delivery_door_fork_collapses_per_exception(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: дверь доставки, чей отказ рождается в её ЗОВАХ, мутируется ПО
+    ОДНОМУ объявленному исключению, и дверь числится измеренной ТОЛЬКО когда
+    различены ВСЕ (ADR-1263).
+
+    Предмет — остаток вилки ADR-1251. `batch_push` отказывает кодами 4, 6, 11,
+    12, `push_file` — 11 и 12, и оба исключения рождаются не в самой двери, а в
+    её зовах. До ADR-1263 такая дверь получала `no_spec` с НАЗВАННОЙ причиной и
+    держала ВЕРХ вилки **вечно**: мерки у неё не было ВОВСЕ, поэтому ни один
+    прогон вилку схлопнуть не мог.
+
+    **Меряется ИСХОД прибора `scripts/delivery_door_mutation_probe.py`** на
+    ГЕРМЕТИЧНЫХ сценах (своя перепись, своё окно, свои пробы), а не подстрока в
+    его тексте (ADR-333) и не наличие ключа в словаре.
+
+    Спрашивается каждый род, и у каждого — своя ошибка, против которой он
+    написан:
+
+    * различены ВСЕ исключения ⇒ дверь из вилки УХОДИТ (обратная половина; без
+      неё «предмет» был бы тавтологией);
+    * различено ОДНО из двух ⇒ дверь ПРЕДМЕТ, и НЕРАЗЛИЧЁННОЕ исключение
+      НАЗВАНО. **Это предмет ADR-1263 целиком:** дверь-уровневая мутация здесь
+      ответила бы «дверь измерена», а исход второго кода не мерил бы никто;
+    * перепись не назвала ни одного исключения ⇒ НЕ ИЗМЕРЕНО, верх вилки
+      держится: схлопни это в предмет — прибор объявил бы находку там, где
+      мерить было нечем; схлопни в «различено» — дверь уходила бы из вилки
+      молча;
+    * имя исключения НЕ СВЯЗАНО на уровне модуля ⇒ НЕ ИЗМЕРЕНО: `except <Имя>`,
+      которого в модуле нет, поднял бы `NameError` ВМЕСТО проглатывания, и
+      вердикт «проба заметила» был бы ответом о `NameError`;
+    * перечень исключений живёт в ПЕРЕПИСИ, а не в спецификации прибора
+      (мерится AST литерала): ключ меры обязан быть свойством ПРЕДМЕТА;
+    * байты мутации ИСПОЛНЯЮТСЯ, и проглатывается РОВНО названное исключение —
+      иначе «по одному» осталось бы обещанием докстринга, а обёртка, ловящая
+      `Exception`, прошла бы все сцены на заглушках.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ: прибор не ввезён / сцена не обеспечена ⇒ `unmeasured`
+    с названной причиной, и никогда `satisfied`.
+    """
+    import ast as _ast
+    import importlib.util as _ilu
+    import tempfile as _tmp
+    import textwrap as _tw
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    probe_path = os.path.join(root, "scripts", "delivery_door_mutation_probe.py")
+    if not os.path.exists(probe_path):
+        return UNMEASURED, f"{probe_path} не найден — прибор НЕ ИЗМЕРЕН"
+
+    spec = _ilu.spec_from_file_location("_probe_ddmp_c1432", str(probe_path))
+    if spec is None or spec.loader is None:
+        return UNMEASURED, "прибор не загружается — исход НЕ ИЗМЕРЕН"
+    tool = _ilu.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(tool)
+    except BaseException as exc:
+        return UNMEASURED, f"прибор не загружается: {type(exc).__name__}: {exc}"
+    for attr in ("measure", "PER_EXCEPTION", "per_exception_mutation",
+                 "_module_level_bindings", "AXIS_CODE"):
+        if not hasattr(tool, attr):
+            return UNMEASURED, (f"у прибора нет двери `{attr}` — исход "
+                                f"НЕ ИЗМЕРЕН, а не «не различает»")
+    if not tool.PER_EXCEPTION:
+        return UNMEASURED, ("спецификация поэкземплярной оси ПУСТА — мерить "
+                            "нечего, и это НЕ «предмет пуст»")
+
+    #: Дверь и её якорь берутся ИЗ ПРИБОРА: своей копии подписи у сцены нет,
+    #: иначе расхождение прошло бы молча (сцена строила бы файл без якоря, а
+    #: отказ читался бы как ответ о приборе).
+    door = sorted(tool.PER_EXCEPTION)[0]
+    anchor = tool.PER_EXCEPTION[door]["anchor"]
+    e1, e2 = "СвоеИсключениеОдин", "СвоеИсключениеДва"
+
+    stub_cli = (_tw.dedent('''
+        _BOARD_ROW_GATE = {"called": False}
+
+
+        class СвоеИсключениеОдин(Exception):
+            pass
+
+
+        class СвоеИсключениеДва(Exception):
+            pass
+
+
+        def enforce_delivery_board_row(file_args, allow=False):
+            _BOARD_ROW_GATE["called"] = True
+            return ["вердикт"]
+
+
+        def resolve_delivery_path(file_arg, *, project_root=None, runner_tree=None,
+                                  cwd=None):
+            trees = [("ПРОД-дерево", "/prod"), ("своё дерево", "/mine")]
+            local = file_arg
+            prod_path = trees[0][1] + "/" + local
+            if len(trees) == 1:
+                return prod_path
+            return trees[1][1] + "/" + local
+    ''') + "\n\n" + anchor + "\n              *_a, **_kw):\n"
+        "    raise СвоеИсключениеОдин(\"дверь отказала\")\n")
+
+    stub_code_census = _tw.dedent('''
+        DEFAULT_CLIS = ("push_to_github.py",)
+        DEFAULT_REGISTRY = "spa_core/monitoring/card_acceptance.py"
+        DEFAULT_NON_GATE_CODES = (0, 1, 2)
+        FORK = __FORK__
+        RUNNERS = __RUNNERS__
+        EXCS = __EXCS__
+
+        def census(repo_root, cli_names, registry_rel, non_gate_codes, hops,
+                   name_prefixes=()):
+            return {"cli_wide": list(FORK), "cli_raisers": list(RUNNERS),
+                    "gates": [{"gate": d, "excs": list(EXCS.get(d, []))}
+                              for d in FORK]}
+    ''')
+    stub_name_census = _tw.dedent('''
+        DEFAULT_DOOR_PREFIXES = ("enforce_delivery_",)
+        DEFAULT_CLIS = ("push_to_github.py",)
+        DEFAULT_REGISTRY = "spa_core/monitoring/card_acceptance.py"
+        CLI_WIDE = "cli_wide"
+
+        def census(repo_root, cli_names, registry_rel, prefixes, hops):
+            return {"cli_wide": [], "per_door": []}
+    ''')
+    stub_window = _tw.dedent('''
+        def open_window(repo_root, spec, targets, originals, *, label=None,
+                        tool=None):
+            return {"state": "open"}
+
+        def close_window(repo_root):
+            return True
+    ''')
+
+    # Предпосылки сцены ИЗМЕРЯЮТСЯ: якорь двери и якорь канарейки обязаны
+    # стоять в заглушке ровно по одному разу, а мутированной формы в чистой
+    # заглушке быть не должно — иначе база снималась бы «после».
+    if stub_cli.count(anchor) != 1:
+        return UNMEASURED, (f"якорь двери {door} в сцене не уникален "
+                            f"({stub_cli.count(anchor)}) — предпосылка "
+                            f"НЕ ОБЕСПЕЧЕНА")
+    if stub_cli.count(tool.CANARY[0]) != 1:
+        return UNMEASURED, ("якорь КАНАРЕЙКИ в сцене не уникален — "
+                            "прозрачность дерева измерить нечем")
+    try:
+        _rel, _a, mutated_form = tool.per_exception_mutation(door, e1)
+    except BaseException as exc:
+        return UNMEASURED, (f"байты поэкземплярной мутации не собраны: "
+                            f"{type(exc).__name__}: {exc}")
+    if mutated_form in stub_cli:
+        return UNMEASURED, ("заглушка сцены УЖЕ несёт мутированную форму — "
+                            "чистое дерево читалось бы как мутант")
+
+    def _scene(tmp, tag, excs, verdicts, runners=("p1", "p2")):
+        tool_root = _Path(tmp) / f"tool{tag}"
+        victim = _Path(tmp) / f"victim{tag}"
+        (tool_root / "scripts").mkdir(parents=True)
+        victim.mkdir(parents=True)
+        (victim / "push_to_github.py").write_text(stub_cli)
+        (tool_root / "scripts" / "delivery_door_probe_census.py").write_text(
+            stub_name_census)
+        (tool_root / "scripts" / "delivery_gate_exit_code_census.py").write_text(
+            stub_code_census.replace("__FORK__", repr([door]))
+                            .replace("__RUNNERS__", repr(list(runners)))
+                            .replace("__EXCS__", repr({door: list(excs)})))
+        (tool_root / "scripts" / "delta_mutation_run.py").write_text(stub_window)
+        calls = []
+
+        def _phase():
+            text = (victim / "push_to_github.py").read_text()
+            try:
+                _ast.parse(text)
+            except SyntaxError:
+                return "canary"
+            for exc in excs:
+                try:
+                    _r, _an, new = tool.per_exception_mutation(door, exc)
+                except BaseException:
+                    continue
+                if new in text:
+                    return f"{door}::{exc}"
+            return "base"
+
+        def _run(name, tree, timeout):
+            phase = _phase()
+            calls.append((name, phase))
+            state = verdicts.get((name, phase))
+            if state is None:
+                state = verdicts.get((name, "*"), SATISFIED)
+                if phase == "canary":
+                    state = "RAISED:SyntaxError"
+            return {"probe": name, "state": state, "why": phase}
+
+        tool.run_probe = _run
+        return tool_root, victim, calls
+
+    with _tmp.TemporaryDirectory() as tmp:
+        # (1) различены ВСЕ ⇒ дверь из вилки УХОДИТ (обратная половина)
+        tr, vic, calls = _scene(tmp, "a", [e1, e2],
+                                {("p1", f"{door}::{e1}"): NOT_SATISFIED,
+                                 ("p2", f"{door}::{e2}"): NOT_SATISFIED})
+        try:
+            allseen = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                   say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «различены ВСЕ» не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if allseen.get("subject") or allseen.get("per_exception_subject"):
+            return NOT_SATISFIED, (
+                f"различены ВСЕ исключения, а дверь всё равно предмет: "
+                f"{allseen.get('subject')} / "
+                f"{allseen.get('per_exception_subject')}")
+        if (allseen.get("subject_low"), allseen.get("subject_high")) != (0, 0):
+            return NOT_SATISFIED, (
+                f"вилка не схлопнулась при различённых ВСЕХ: "
+                f"{allseen.get('subject_low')}…{allseen.get('subject_high')}")
+        if [ph for _n, ph in calls][0] != "base":
+            return NOT_SATISFIED, ("база снята НЕ ПЕРВОЙ — у пробы, красной на "
+                                   "чистых байтах, мутация не меняет ничего")
+
+        # (2) ПРЕДМЕТ ADR-1263: различено ОДНО из двух ⇒ дверь ПРЕДМЕТ, и
+        #     неразличённое исключение НАЗВАНО
+        tr, vic, _ = _scene(tmp, "b", [e1, e2],
+                            {("p1", f"{door}::{e1}"): NOT_SATISFIED})
+        try:
+            half = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «различено одно из двух» не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        if half.get("subject") != [door]:
+            return NOT_SATISFIED, (
+                f"различено ОДНО исключение из двух, а дверь объявлена "
+                f"измеренной ({half.get('subject')}) — исход второго кода не "
+                f"меряет никто, и дверь-уровневая мутация этого не видит")
+        if half.get("per_exception_subject") != {door: [e2]}:
+            return NOT_SATISFIED, (
+                f"неразличённое исключение НЕ НАЗВАНО: "
+                f"{half.get('per_exception_subject')} — «дверь предмет» без "
+                f"имени кода не говорит, какой исход не меряет никто")
+        if (half.get("per_exception") or {}).get(door, {}).get(
+                e1, {}).get("state") != "distinguished":
+            return NOT_SATISFIED, (
+                f"РАЗЛИЧЁННОЕ исключение не названо различённым: "
+                f"{(half.get('per_exception') or {}).get(door)}")
+
+        # (3) перепись исключений не назвала ⇒ НЕ ИЗМЕРЕНО, верх вилки держится
+        tr, vic, _ = _scene(tmp, "c", [], {})
+        try:
+            silent = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                  say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «перепись молчит об исключениях» не "
+                                f"измерена: {type(exc).__name__}: {exc}")
+        if silent.get("subject"):
+            return NOT_SATISFIED, (
+                f"перепись не назвала исключений, а дверь схлопнута в предмет "
+                f"({silent.get('subject')}) — находка объявлена там, где "
+                f"мерить было нечем (инв. #17)")
+        if door not in (silent.get("per_exception_unmeasured") or {}):
+            return NOT_SATISFIED, (
+                f"«перечня исключений нет» не названо своим исходом: "
+                f"{silent.get('per_exception_unmeasured')} — дверь уходила бы "
+                f"из вилки молча")
+        if (silent.get("subject_low"), silent.get("subject_high")) != (0, 1):
+            return NOT_SATISFIED, (
+                f"верх вилки не удержан: {silent.get('subject_low')}…"
+                f"{silent.get('subject_high')}")
+
+        # (4) имя исключения НЕ СВЯЗАНО в модуле ⇒ НЕ ИЗМЕРЕНО, не предмет
+        tr, vic, _ = _scene(tmp, "d", ["ТакогоИмениВМодулеНет"], {})
+        try:
+            unbound = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                   say=lambda *a, **k: None)
+        except BaseException as exc:
+            return UNMEASURED, (f"сцена «имя не связано» не измерена: "
+                                f"{type(exc).__name__}: {exc}")
+        row = (unbound.get("per_exception") or {}).get(door, {}).get(
+            "ТакогоИмениВМодулеНет") or {}
+        if row.get("state") != "unresolved_exception":
+            return NOT_SATISFIED, (
+                f"имя исключения в модуле не связано, а исход назван "
+                f"{row.get('state')!r} — `except` поднял бы NameError ВМЕСТО "
+                f"проглатывания, и вердикт был бы ответом о NameError")
+        if unbound.get("subject") or unbound.get("subject_high") != 1:
+            return NOT_SATISFIED, (
+                f"несвязанное имя схлопнуто в предмет: "
+                f"{unbound.get('subject')}, вилка до "
+                f"{unbound.get('subject_high')}")
+
+    # (5) перечень исключений НЕ ПЕРЕПЕЧАТАН в спецификацию прибора (AST)
+    try:
+        tree = _ast.parse(_Path(probe_path).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as exc:
+        return UNMEASURED, f"прибор не разобран: {type(exc).__name__}: {exc}"
+    literal = None
+    for node in tree.body:
+        target = (node.targets[0] if isinstance(node, _ast.Assign)
+                  else getattr(node, "target", None))
+        if target is None:
+            continue
+        if isinstance(target, _ast.Name) and target.id == "PER_EXCEPTION":
+            literal = _ast.unparse(node.value)
+    if literal is None:
+        return UNMEASURED, ("литерала `PER_EXCEPTION` в приборе не найдено — "
+                            "вопрос о второй копии ключа НЕ ИЗМЕРЕН")
+    #: Имена берутся У ПЕРЕПИСИ живого дерева, а не перечисляются здесь: свой
+    #: список был бы ТРЕТЬЕЙ копией того же ключа.
+    census_path = os.path.join(root, "scripts",
+                               "delivery_gate_exit_code_census.py")
+    if not os.path.exists(census_path):
+        return UNMEASURED, f"{census_path} не найден — ключ меры НЕ ИЗМЕРЕН"
+    cspec = _ilu.spec_from_file_location("_probe_dgecc_c1432", str(census_path))
+    if cspec is None or cspec.loader is None:
+        return UNMEASURED, "перепись оси КОДА не загружается — НЕ ИЗМЕРЕНО"
+    cmod = _ilu.module_from_spec(cspec)
+    try:
+        cspec.loader.exec_module(cmod)
+        verdict = cmod.census(_Path(root), cmod.DEFAULT_CLIS,
+                              cmod.DEFAULT_REGISTRY,
+                              cmod.DEFAULT_NON_GATE_CODES, 1)
+    except BaseException as exc:
+        return UNMEASURED, (f"перепись оси КОДА не ответила: "
+                            f"{type(exc).__name__}: {exc}")
+    live_excs = {e for g in (verdict.get("gates") or [])
+                 if isinstance(g, dict) and g.get("gate") in tool.PER_EXCEPTION
+                 for e in (g.get("excs") or [])}
+    if not live_excs:
+        return UNMEASURED, ("перепись не назвала ни одного исключения у дверей "
+                            "поэкземплярной оси — вопрос о второй копии ключа "
+                            "НЕ ИЗМЕРЕН, и это не «копии нет»")
+    leaked = sorted(e for e in live_excs if e in literal)
+    if leaked:
+        return NOT_SATISFIED, (
+            f"перечень исключений ПЕРЕПЕЧАТАН в спецификацию прибора "
+            f"({', '.join(leaked)}) — это вторая копия ключа меры, и прибор "
+            f"объявил бы дверь измеренной, перемерив лишь свои пути")
+
+    # (6) байты мутации ИСПОЛНЯЮТСЯ: проглатывается РОВНО названное исключение
+    scene_src = (_tw.dedent('''
+        class ПерваяБеда(Exception):
+            pass
+
+
+        class ВтораяБеда(Exception):
+            pass
+    ''') + "\n\n" + anchor + "\n              *_a, **_kw):\n"
+        "    raise ПерваяБеда(\"дверь отказала\")\n")
+    try:
+        _r1, a1, m1 = tool.per_exception_mutation(door, "ПерваяБеда")
+        _r2, a2, m2 = tool.per_exception_mutation(door, "ВтораяБеда")
+    except BaseException as exc:
+        return UNMEASURED, (f"байты мутации не собраны: "
+                            f"{type(exc).__name__}: {exc}")
+    if scene_src.count(a1) != 1 or a1 != a2:
+        return UNMEASURED, ("якорь сцены исполнения не уникален либо разъехался "
+                            "между исключениями — предпосылка НЕ ОБЕСПЕЧЕНА")
+    ns1: dict = {}
+    ns2: dict = {}
+    try:
+        exec(compile(scene_src.replace(a1, m1), "<мутант-1>", "exec"), ns1)
+        exec(compile(scene_src.replace(a2, m2), "<мутант-2>", "exec"), ns2)
+    except BaseException as exc:
+        return UNMEASURED, (f"мутированные байты не исполняются: "
+                            f"{type(exc).__name__}: {exc}")
+    try:
+        got = ns1[door](*["арг"] * 8)
+    except BaseException as exc:
+        return NOT_SATISFIED, (
+            f"мутация объявила проглатывание ПерваяБеда, а дверь подняла "
+            f"{type(exc).__name__} — мутация ломает дверь не так, как обещает")
+    if not isinstance(got, dict) or got.get("ok") is not True:
+        return NOT_SATISFIED, (
+            f"проглотив исключение, дверь ответила {got!r}, а не «чисто» — "
+            f"`main()` упал бы на ответе, и мерился бы не проглоченный код")
+    try:
+        ns2[door](*["арг"] * 8)
+    except Exception as exc:                       # noqa: BLE001 — род ИЗМЕРЯЕМ
+        if type(exc).__name__ != "ПерваяБеда":
+            return NOT_SATISFIED, (
+                f"обёртка на ВтораяБеда проглотила/подменила чужое исключение: "
+                f"{type(exc).__name__}")
+    else:
+        return NOT_SATISFIED, (
+            "обёртка, объявленная для ВтораяБеда, проглотила ПерваяБеда — "
+            "значит ловит шире объявленного, и одна мутация мерила бы ВСЕ "
+            "коды двери сразу")
+
+    return SATISFIED, (
+        "дверь, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ "
+        "объявленному исключению и числится измеренной ТОЛЬКО когда различены "
+        "ВСЕ: различено одно из двух ⇒ дверь ПРЕДМЕТ и неразличённый код "
+        "НАЗВАН (дверь-уровневая мутация ответила бы «измерена»); перепись, не "
+        "назвавшая исключений, и имя, не связанное на уровне модуля, дают "
+        "НЕ ИЗМЕРЕНО с причиной и держат ВЕРХ вилки, а не схлопываются в "
+        "предмет; перечень исключений живёт в ПЕРЕПИСИ и в спецификацию "
+        "прибора не перепечатан (мерится AST против ЖИВОЙ переписи); байты "
+        "мутации ИСПОЛНЯЮТСЯ и проглатывают РОВНО названное исключение, а "
+        "соседнее той же двери продолжает отказывать")
+
+
 # ── ВНЕШНИЙ OWNER-GATE САЙТА: исход У ДВЕРИ, а не наличие файла (ADR-1258) ───
 #: Сообщение коммита сцены. Трейлера `Owner-Approved:` в нём нет НАМЕРЕННО:
 #: обход по карточке владельца — отдельное утверждение, и сцена, несущая его,
@@ -42156,6 +42561,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_an_unattributed_owner_choice,
     "delivery_door_fork_collapses_by_mutation":
         _probe_delivery_door_fork_collapses_by_mutation,
+    "delivery_door_fork_collapses_per_exception":
+        _probe_delivery_door_fork_collapses_per_exception,
     "delivery_door_refuses_a_cardless_board":
         _probe_delivery_door_refuses_a_cardless_board,
     "delivery_door_refuses_an_uncensused_module":
