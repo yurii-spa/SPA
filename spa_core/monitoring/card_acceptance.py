@@ -40982,8 +40982,16 @@ def _probe_delivery_door_fork_collapses_by_mutation(
 def _probe_delivery_door_fork_collapses_per_exception(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: дверь доставки, чей отказ рождается в её ЗОВАХ, мутируется ПО
-    ОДНОМУ объявленному исключению, и дверь числится измеренной ТОЛЬКО когда
-    различены ВСЕ (ADR-1263).
+    ОДНОМУ САЙТУ ОТКАЗА, и дверь числится измеренной ТОЛЬКО когда различены ВСЕ
+    (ADR-1263 + ADR-1266).
+
+    **Единица меры — САЙТ, а не имя исключения (ADR-1266).** Одно и то же
+    `DeliveryUnverified` рождается у `batch_push` в ДВУХ зовах
+    (`create_blob_from_bytes` и `update_ref`), и дверь-уровневая обёртка
+    проглатывала их РАЗОМ: пробе довольно заметить один, и второй исход не
+    мерил никто. Замер 13.12 на вершине `927e9d6a7`: у `batch_push` 7 сайтов на
+    4 объявленных исключения, у `push_file` — 3 на 2, то есть мерок было ШЕСТЬ
+    там, где исходов ДЕСЯТЬ.
 
     Предмет — остаток вилки ADR-1251. `batch_push` отказывает кодами 4, 6, 11,
     12, `push_file` — 11 и 12, и оба исключения рождаются не в самой двери, а в
@@ -41014,7 +41022,15 @@ def _probe_delivery_door_fork_collapses_per_exception(
       (мерится AST литерала): ключ меры обязан быть свойством ПРЕДМЕТА;
     * байты мутации ИСПОЛНЯЮТСЯ, и проглатывается РОВНО названное исключение —
       иначе «по одному» осталось бы обещанием докстринга, а обёртка, ловящая
-      `Exception`, прошла бы все сцены на заглушках.
+      `Exception`, прошла бы все сцены на заглушках;
+    * **различён ОДИН САЙТ из двух ⇒ исключение ПРЕДМЕТ, и неразличённый зов
+      НАЗВАН** — предмет ADR-1266 целиком: единица «имя исключения» здесь
+      ответила бы «различено»;
+    * перечень сайтов МЕРИТСЯ по AST мутируемого файла, а не выписывается в
+      спецификацию прибора;
+    * **согласие трассы и AST о строке сайта ИЗМЕРЕНО** до мутаций: разойдись
+      они — обёртка пере-поднимала бы КАЖДОЕ исключение, и прибор объявил бы
+      ПРЕДМЕТОМ дверь, которой не сломал (ошибка в сторону ЛОЖНОЙ НАХОДКИ).
 
     ТРИ ИСХОДА РАЗЛИЧИМЫ: прибор не ввезён / сцена не обеспечена ⇒ `unmeasured`
     с названной причиной, и никогда `satisfied`.
@@ -41038,7 +41054,10 @@ def _probe_delivery_door_fork_collapses_per_exception(
         spec.loader.exec_module(tool)
     except BaseException as exc:
         return UNMEASURED, f"прибор не загружается: {type(exc).__name__}: {exc}"
-    for attr in ("measure", "PER_EXCEPTION", "per_exception_mutation",
+    for attr in ("measure", "PER_EXCEPTION", "per_site_mutation",
+                 "apply_per_site", "raise_sites", "site_phase",
+                 "mutated_site_key", "aim_function",
+                 "assert_traceback_agrees_with_ast",
                  "_module_level_bindings", "AXIS_CODE"):
         if not hasattr(tool, attr):
             return UNMEASURED, (f"у прибора нет двери `{attr}` — исход "
@@ -41079,7 +41098,13 @@ def _probe_delivery_door_fork_collapses_per_exception(
             if len(trees) == 1:
                 return prod_path
             return trees[1][1] + "/" + local
-    ''') + "\n\n" + anchor + "\n              *_a, **_kw):\n"
+    ''') + "\n\n"
+        "def _сайт_соседа(which):\n"
+        "    if which == 2:\n"
+        "        raise СвоеИсключениеДва(\"соседний зов\")\n"
+        "    return 'ok'\n\n\n"
+        + anchor + "\n              *_a, **_kw):\n"
+        "    _сайт_соседа(1)\n"
         "    raise СвоеИсключениеОдин(\"дверь отказала\")\n")
 
     stub_code_census = _tw.dedent('''
@@ -41124,14 +41149,32 @@ def _probe_delivery_door_fork_collapses_per_exception(
     if stub_cli.count(tool.CANARY[0]) != 1:
         return UNMEASURED, ("якорь КАНАРЕЙКИ в сцене не уникален — "
                             "прозрачность дерева измерить нечем")
+    if tool.mutated_site_key(stub_cli) is not None:
+        return UNMEASURED, ("заглушка сцены УЖЕ несёт метку мутации — чистое "
+                            "дерево читалось бы как мутант")
+    #: Прицел ИЗМЕРЯЕТСЯ отдельным вопросом и ДО сцен: «прибор умеет наводиться»
+    #: и «прибор навёлся» — разные утверждения, и код отказа у них один.
     try:
-        _rel, _a, mutated_form = tool.per_exception_mutation(door, e1)
+        aim = tool.assert_traceback_agrees_with_ast()
     except BaseException as exc:
-        return UNMEASURED, (f"байты поэкземплярной мутации не собраны: "
+        return UNMEASURED, (f"согласие трассы и AST о строке сайта НЕ ИЗМЕРЕНО: "
                             f"{type(exc).__name__}: {exc}")
-    if mutated_form in stub_cli:
-        return UNMEASURED, ("заглушка сцены УЖЕ несёт мутированную форму — "
-                            "чистое дерево читалось бы как мутант")
+    if not aim or any(m["ast"] != m["traceback"] for m in aim.values()):
+        return UNMEASURED, f"канарейка прицела не доказала согласия: {aim}"
+
+    def _phases_of(exc_name):
+        """Ключи фаз САЙТОВ — ИЗ прибора; своей копии формы ключа у сцены нет."""
+        return [tool.site_phase(door, exc_name, s)
+                for s in tool.raise_sites(stub_cli, exc_name)]
+
+    try:
+        ph1, ph2 = _phases_of(e1), _phases_of(e2)
+    except BaseException as exc:
+        return UNMEASURED, (f"сайты отказа в заглушке НЕ ИЗМЕРЕНЫ: "
+                            f"{type(exc).__name__}: {exc}")
+    if len(ph1) != 1 or len(ph2) != 1:
+        return UNMEASURED, (f"предпосылка сцен: у каждого исключения заглушки "
+                            f"РОВНО один сайт, а их {len(ph1)} и {len(ph2)}")
 
     def _scene(tmp, tag, excs, verdicts, runners=("p1", "p2")):
         tool_root = _Path(tmp) / f"tool{tag}"
@@ -41154,13 +41197,9 @@ def _probe_delivery_door_fork_collapses_per_exception(
                 _ast.parse(text)
             except SyntaxError:
                 return "canary"
-            for exc in excs:
-                try:
-                    _r, _an, new = tool.per_exception_mutation(door, exc)
-                except BaseException:
-                    continue
-                if new in text:
-                    return f"{door}::{exc}"
+            key = tool.mutated_site_key(text)
+            if key:
+                return key
             return "base"
 
         def _run(name, tree, timeout):
@@ -41179,8 +41218,8 @@ def _probe_delivery_door_fork_collapses_per_exception(
     with _tmp.TemporaryDirectory() as tmp:
         # (1) различены ВСЕ ⇒ дверь из вилки УХОДИТ (обратная половина)
         tr, vic, calls = _scene(tmp, "a", [e1, e2],
-                                {("p1", f"{door}::{e1}"): NOT_SATISFIED,
-                                 ("p2", f"{door}::{e2}"): NOT_SATISFIED})
+                                {("p1", ph1[0]): NOT_SATISFIED,
+                                 ("p2", ph2[0]): NOT_SATISFIED})
         try:
             allseen = tool.measure(vic, tr, axis=tool.AXIS_CODE,
                                    say=lambda *a, **k: None)
@@ -41203,7 +41242,7 @@ def _probe_delivery_door_fork_collapses_per_exception(
         # (2) ПРЕДМЕТ ADR-1263: различено ОДНО из двух ⇒ дверь ПРЕДМЕТ, и
         #     неразличённое исключение НАЗВАНО
         tr, vic, _ = _scene(tmp, "b", [e1, e2],
-                            {("p1", f"{door}::{e1}"): NOT_SATISFIED})
+                            {("p1", ph1[0]): NOT_SATISFIED})
         try:
             half = tool.measure(vic, tr, axis=tool.AXIS_CODE,
                                 say=lambda *a, **k: None)
@@ -41270,6 +41309,47 @@ def _probe_delivery_door_fork_collapses_per_exception(
                 f"{unbound.get('subject')}, вилка до "
                 f"{unbound.get('subject_high')}")
 
+        # (4а) ПРЕДМЕТ ADR-1266: у ОДНОГО исключения ДВА сайта, различён
+        #      ОДИН ⇒ исключение ПРЕДМЕТ, и неразличённый ЗОВ назван.
+        two_site_cli = stub_cli.replace(
+            "    raise СвоеИсключениеОдин(\"дверь отказала\")\n",
+            "    _второй_сайт()\n"
+            "    raise СвоеИсключениеОдин(\"дверь отказала\")\n") + (
+            "\n\ndef _второй_сайт():\n"
+            "    raise СвоеИсключениеОдин(\"второй зов\")\n")
+        two_sites = [tool.site_phase(door, e1, s)
+                     for s in tool.raise_sites(two_site_cli, e1)]
+        if len(two_sites) != 2:
+            return UNMEASURED, (f"предпосылка сцены ADR-1266: сайтов у {e1} "
+                                f"должно быть ДВА, измерено {len(two_sites)}")
+        saved_cli = stub_cli
+        stub_cli = two_site_cli
+        try:
+            tr, vic, _ = _scene(tmp, "e", [e1],
+                                {("p1", two_sites[0]): NOT_SATISFIED})
+            half_site = tool.measure(vic, tr, axis=tool.AXIS_CODE,
+                                     say=lambda *a, **k: None)
+        except BaseException as exc:
+            stub_cli = saved_cli
+            return UNMEASURED, (f"сцена «два сайта одного исключения» не "
+                                f"измерена: {type(exc).__name__}: {exc}")
+        stub_cli = saved_cli
+        row_site = (half_site.get("per_exception") or {}).get(door, {}).get(e1) or {}
+        if row_site.get("state") != "subject":
+            return NOT_SATISFIED, (
+                f"различён ОДИН САЙТ из двух, а исключение объявлено "
+                f"{row_site.get('state')!r} — единица меры осталась ИМЕНЕМ "
+                f"исключения, и исход второго зова не меряет никто (ADR-1266)")
+        if row_site.get("subject_sites") != [two_sites[1].split("::", 1)[1]]:
+            return NOT_SATISFIED, (
+                f"неразличённый ЗОВ не назван: "
+                f"{row_site.get('subject_sites')} — «исключение предмет» без "
+                f"имени зова не говорит, какой исход не меряет никто")
+        if half_site.get("subject") != [door]:
+            return NOT_SATISFIED, (
+                f"дверь с неразличённым сайтом не объявлена предметом: "
+                f"{half_site.get('subject')}")
+
     # (5) перечень исключений НЕ ПЕРЕПЕЧАТАН в спецификацию прибора (AST)
     try:
         tree = _ast.parse(_Path(probe_path).read_text(encoding="utf-8"))
@@ -41328,20 +41408,28 @@ def _probe_delivery_door_fork_collapses_per_exception(
             pass
     ''') + "\n\n" + anchor + "\n              *_a, **_kw):\n"
         "    raise ПерваяБеда(\"дверь отказала\")\n")
-    try:
-        _r1, a1, m1 = tool.per_exception_mutation(door, "ПерваяБеда")
-        _r2, a2, m2 = tool.per_exception_mutation(door, "ВтораяБеда")
-    except BaseException as exc:
-        return UNMEASURED, (f"байты мутации не собраны: "
-                            f"{type(exc).__name__}: {exc}")
-    if scene_src.count(a1) != 1 or a1 != a2:
-        return UNMEASURED, ("якорь сцены исполнения не уникален либо разъехался "
-                            "между исключениями — предпосылка НЕ ОБЕСПЕЧЕНА")
+    scene_src += ("\n\ndef _вторая_беда():\n"
+                  "    raise ВтораяБеда(\"соседний зов\")\n")
+    mutated_texts = {}
+    with _tmp.TemporaryDirectory() as tmp2:
+        for tag, exc_name in (("1", "ПерваяБеда"), ("2", "ВтораяБеда")):
+            victim = _Path(tmp2) / f"scene{tag}.py"
+            victim.write_text(scene_src)
+            try:
+                sites = tool.raise_sites(scene_src, exc_name)
+                ok, why = tool.apply_per_site(victim, door, exc_name, sites[0])
+            except BaseException as exc:
+                return UNMEASURED, (f"байты мутации не собраны: "
+                                    f"{type(exc).__name__}: {exc}")
+            if not ok:
+                return UNMEASURED, (f"мутация сцены исполнения НЕ ПРИМЕНЕНА: "
+                                    f"{why} — предпосылка НЕ ОБЕСПЕЧЕНА")
+            mutated_texts[tag] = victim.read_text()
     ns1: dict = {}
     ns2: dict = {}
     try:
-        exec(compile(scene_src.replace(a1, m1), "<мутант-1>", "exec"), ns1)
-        exec(compile(scene_src.replace(a2, m2), "<мутант-2>", "exec"), ns2)
+        exec(compile(mutated_texts["1"], "<мутант-1>", "exec"), ns1)
+        exec(compile(mutated_texts["2"], "<мутант-2>", "exec"), ns2)
     except BaseException as exc:
         return UNMEASURED, (f"мутированные байты не исполняются: "
                             f"{type(exc).__name__}: {exc}")
@@ -41369,9 +41457,13 @@ def _probe_delivery_door_fork_collapses_per_exception(
             "коды двери сразу")
 
     return SATISFIED, (
-        "дверь, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ "
-        "объявленному исключению и числится измеренной ТОЛЬКО когда различены "
-        "ВСЕ: различено одно из двух ⇒ дверь ПРЕДМЕТ и неразличённый код "
+        "дверь, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ САЙТУ "
+        "ОТКАЗА (ADR-1266: единица меры — ЗОВ, а не имя исключения; перечень "
+        "сайтов мерится AST, прицел сверяется с кадром трассы, согласие трассы "
+        "и AST ИЗМЕРЕНО до сцен) и числится измеренной ТОЛЬКО когда различены "
+        "ВСЕ сайты ВСЕХ исключений: различён один сайт из двух ⇒ исключение "
+        "ПРЕДМЕТ и неразличённый ЗОВ НАЗВАН; "
+        "различено одно из двух ⇒ дверь ПРЕДМЕТ и неразличённый код "
         "НАЗВАН (дверь-уровневая мутация ответила бы «измерена»); перепись, не "
         "назвавшая исключений, и имя, не связанное на уровне модуля, дают "
         "НЕ ИЗМЕРЕНО с причиной и держат ВЕРХ вилки, а не схлопываются в "

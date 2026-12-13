@@ -202,6 +202,56 @@ def _canary_anchor() -> str:
 CANARY_ANCHOR_FOR_SCENE = _canary_anchor()
 
 
+#: Пушер-заглушка, у которого ОДНО исключение рождается в ДВУХ разных зовах —
+#: ровно форма `DeliveryUnverified` настоящего `batch_push`
+#: (`create_blob_from_bytes` и `update_ref`). Дверь определена ВЫШЕ своих
+#: сайтов, поэтому вставка обёртки СДВИГАЕТ строки сайтов: сцена заодно есть
+#: положительный контроль «номер строки спрошен у МУТИРОВАННОГО текста».
+STUB_CLI_TWO_SITES = STUB_CLI + textwrap.dedent('''
+    class AmbiguousDeliveryTree(Exception):
+        pass
+
+
+    class DeliveryBytesDrifted(Exception):
+        pass
+
+
+    def push_file(pat: str, local_path: str, message: str, repo: str, dry_run: bool = False,
+                  branch: str = "main"):
+        _first_gate(int(local_path))
+        _second_gate(int(local_path))
+        return {"ok": True, "path": "настоящий", "action": "push"}
+
+
+    def _first_gate(which):
+        if which == 1:
+            raise AmbiguousDeliveryTree("сайт ОДИН")
+        return "ok"
+
+
+    def _second_gate(which):
+        if which == 2:
+            raise AmbiguousDeliveryTree("сайт ДВА")
+        return "ok"
+
+
+    def batch_push(pat: str, file_args: list, message: str, repo: str, branch: str,
+                   dry_run: bool = False):
+        raise DeliveryBytesDrifted("дверь отказала")
+''')
+
+
+def site_phases(door: str, exc: str, cli_src: str) -> list:
+    """Ключи фаз САЙТОВ — ИЗ прибора, своей копии у сцены нет.
+
+    Перепечатай форму ключа здесь — и сцена ждала бы фазу, которой прибор не
+    пишет, а каждая мутация читалась бы базой.
+    """
+    mod = load_probe()
+    sys.modules.pop("ddmp_under_test", None)
+    return [mod.site_phase(door, exc, s) for s in mod.raise_sites(cli_src, exc)]
+
+
 class Scene:
     """Герметичная сцена: своё дерево-прибор, своё дерево-жертва, свои пробы."""
 
@@ -243,18 +293,15 @@ class Scene:
                 continue
             if new in src:
                 return door
-        # Поэкземплярная мутация (ADR-1263): байты берутся У ПРИБОРА, своей
-        # копии обёртки у сцены нет — разойдись копия, сцена молча не узнавала
-        # бы фазу и считала её базой, то есть мутация «ничего не изменила».
-        for door in self.mod.PER_EXCEPTION:
-            for exc in self.excs.get(door) or []:
-                try:
-                    _rel, _anchor, mutated = self.mod.per_exception_mutation(
-                        door, exc)
-                except self.mod.NotMeasured:
-                    continue
-                if mutated in src:
-                    return f"{door}::{exc}"
+        # Сайтовая мутация (ADR-1266): ключ фазы читает ЕДИНСТВЕННАЯ дверь
+        # прибора `mutated_site_key`. Своей копии разбора у сцены нет — сверка
+        # «мои байты обёртки лежат в файле» разошлась бы с прибором молча, и
+        # фаза читалась бы базой, то есть «мутация ничего не изменила». Номер
+        # строки сайта прибор подставляет ПОСЛЕ вставки, поэтому байты обёртки
+        # сцене вообще неизвестны до записи.
+        key = self.mod.mutated_site_key(src)
+        if key:
+            return key
         return "base"
 
     def _run_probe(self, name, tree, timeout):
@@ -541,13 +588,28 @@ class PerExceptionAxis(unittest.TestCase):
                      axis="code", excs=excs if excs is not None
                      else {self.DOOR: [self.E1, self.E2]})
 
+    def ph(self, exc, cli=None):
+        """Фаза САЙТА — ИЗ прибора (ADR-1266); у заглушки сайт на исключение один.
+
+        Единица меры — сайт, а не имя исключения, поэтому ключ фазы НАЗЫВАЕТ
+        зов. Перепечатай форму ключа в сцене — и каждая мутация читалась бы
+        базой; поэтому ключ берётся дверью прибора, а число сайтов ПРОВЕРЯЕТСЯ:
+        «у заглушки их один» есть предпосылка этих сцен, и молчаливо сломаться
+        она не имеет права.
+        """
+        phases = site_phases(self.DOOR, exc, cli or STUB_CLI_PER_EXC)
+        self.assertEqual(len(phases), 1,
+                         f"у {exc} в заглушке сайтов {len(phases)}, а сцена "
+                         f"написана на один")
+        return phases[0]
+
     # ─── конъюнкция: дверь измерена ТОЛЬКО когда различены ВСЕ ────────────
 
     def test_every_declared_exception_distinguished_clears_the_door(self):
         """Обратная половина: различены ВСЕ ⇒ дверь из вилки уходит."""
         sc = self._scene(verdicts={
-            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied",
-            ("p2", f"{self.DOOR}::{self.E2}"): "not_satisfied"})
+            ("p1", self.ph(self.E1)): "not_satisfied",
+            ("p2", self.ph(self.E2)): "not_satisfied"})
         res = sc.measure()
         self.assertEqual(res["subject"], [])
         self.assertEqual(res["per_exception_subject"], {})
@@ -568,8 +630,8 @@ class PerExceptionAxis(unittest.TestCase):
         видел, потому что ни один не звал `render()` на различённой двери.
         """
         sc = self._scene(verdicts={
-            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied",
-            ("p2", f"{self.DOOR}::{self.E2}"): "not_satisfied"})
+            ("p1", self.ph(self.E1)): "not_satisfied",
+            ("p2", self.ph(self.E2)): "not_satisfied"})
         res = sc.measure()
         text = sc.mod.render(res)                     # не имеет права падать
         self.assertIn(f"РАЗЛИЧАЮТ {self.DOOR}::{self.E1}", text)
@@ -599,7 +661,7 @@ class PerExceptionAxis(unittest.TestCase):
         именно он назван.
         """
         sc = self._scene(verdicts={
-            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied"})
+            ("p1", self.ph(self.E1)): "not_satisfied"})
         res = sc.measure()
         self.assertEqual(res["subject"], [self.DOOR])
         self.assertEqual(res["per_exception_subject"], {self.DOOR: [self.E2]})
@@ -656,9 +718,15 @@ class PerExceptionAxis(unittest.TestCase):
         sc = self._scene(verdicts={}, cli=cli)
         self.assertEqual(cli.count(anchor), 2)
         res = sc.measure()
-        states = {e: r["state"]
-                  for e, r in res["per_exception"][self.DOOR].items()}
-        self.assertEqual(set(states.values()), {"not_applied"})
+        rows = res["per_exception"][self.DOOR]
+        # Исход САЙТА — `not_applied`; исход ИСКЛЮЧЕНИЯ над ним —
+        # `site_unmeasured`: склей их, и «мутация не применилась» стало бы
+        # неотличимо от «сайтов у исключения нет».
+        self.assertEqual({r["state"] for r in rows.values()},
+                         {"site_unmeasured"})
+        site_states = {s["state"] for r in rows.values()
+                       for s in (r.get("sites") or {}).values()}
+        self.assertEqual(site_states, {"not_applied"})
         self.assertEqual(res["subject"], [])
         self.assertEqual((res["subject_low"], res["subject_high"]), (0, 1))
 
@@ -672,8 +740,8 @@ class PerExceptionAxis(unittest.TestCase):
         sc = Scene(self.tmp, fork=[self.DOOR], runners=["p_blind", "p_sees"],
                    verdicts={("p_blind", "*"): "satisfied",
                              ("p_blind", "canary"): "satisfied",
-                             ("p_blind", f"{self.DOOR}::{self.E1}"): "not_satisfied",
-                             ("p_blind", f"{self.DOOR}::{self.E2}"): "not_satisfied"},
+                             ("p_blind", self.ph(self.E1)): "not_satisfied",
+                             ("p_blind", self.ph(self.E2)): "not_satisfied"},
                    cli=STUB_CLI_PER_EXC, axis="code",
                    excs={self.DOOR: [self.E1, self.E2]})
         res = sc.measure()
@@ -740,6 +808,22 @@ class PerExceptionAxis(unittest.TestCase):
 
     # ─── мутация ДЕЛАЕТ то, что обещает ──────────────────────────────────
 
+    def _mutate_file(self, cli_src, exc, site_index=0):
+        """Применить НАСТОЯЩИЙ применитель к файлу и вернуть мутированный текст.
+
+        Своей копии вставки у сцены нет: номер строки сайта прибор спрашивает у
+        МУТИРОВАННОГО текста, и копия, посчитавшая его арифметикой, разошлась бы
+        с прибором молча.
+        """
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        victim = self.tmp / f"victim_{exc}_{site_index}.py"
+        victim.write_text(cli_src)
+        sites = mod.raise_sites(cli_src, exc)
+        ok, why = mod.apply_per_site(victim, self.DOOR, exc, sites[site_index])
+        self.assertTrue(ok, why)
+        return mod, victim.read_text(), why
+
     def test_the_wrapper_swallows_only_the_named_exception(self):
         """Байты мутации ИСПОЛНЯЮТСЯ: проглатывается РОВНО названное исключение.
 
@@ -747,21 +831,16 @@ class PerExceptionAxis(unittest.TestCase):
         обёртка, ловящая `Exception`, прошла бы все сцены на заглушках и
         измеряла бы ВСЕ коды одной мутацией.
         """
-        mod = load_probe()
-        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
-        rel, anchor, mutated = mod.per_exception_mutation(self.DOOR, self.E1)
-        self.assertEqual(rel, mod.CLI_REL)
-        src = STUB_CLI_PER_EXC
-        self.assertEqual(src.count(anchor), 1)
+        _mod, mutated, _why = self._mutate_file(STUB_CLI_PER_EXC, self.E1)
         ns: dict = {"Path": Path}
-        exec(compile(src.replace(anchor, mutated), "<мутант>", "exec"), ns)
+        exec(compile(mutated, "<мутант>", "exec"), ns)
         # проглоченное исключение ⇒ дверь отвечает «чисто»
         got = ns["push_file"]("pat", "f", "m", "repo")
         self.assertEqual(got.get("ok"), True)
         # СОСЕДНЕЕ исключение той же двери ⇒ дверь продолжает отказывать
-        _rel2, anchor2, mutated2 = mod.per_exception_mutation(self.DOOR, self.E2)
+        _m2, mutated2, _w2 = self._mutate_file(STUB_CLI_PER_EXC, self.E2)
         ns2: dict = {"Path": Path}
-        exec(compile(src.replace(anchor2, mutated2), "<мутант2>", "exec"), ns2)
+        exec(compile(mutated2, "<мутант2>", "exec"), ns2)
         with self.assertRaises(ns2["AmbiguousDeliveryTree"]):
             ns2["push_file"]("pat", "f", "m", "repo")
 
@@ -820,6 +899,369 @@ class PerExceptionAxis(unittest.TestCase):
             self.assertIn(door, funcs, f"двери {door} в пушере нет")
             self.assertEqual(real.count(spec["anchor"]), 1,
                              f"якорь двери {door} не уникален в пушере")
+
+
+class PerRaiseSiteUnit(unittest.TestCase):
+    """ЕДИНИЦА МЕРЫ — САЙТ ОТКАЗА, а не имя исключения (ADR-1266).
+
+    ВТОРОЙ вопрос ADR-1263. Одно и то же исключение рождается у двери в
+    НЕСКОЛЬКИХ зовах (`DeliveryUnverified` у `batch_push` — в
+    `create_blob_from_bytes` и в `update_ref`), а дверь-уровневая обёртка
+    проглатывала их РАЗОМ: пробе довольно заметить один, и второй исход не
+    мерил никто. Каждая проверка ниже — положительный контроль одной ошибки
+    этой мерки.
+    """
+
+    DOOR = "push_file"
+    EXC = "AmbiguousDeliveryTree"
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+
+    def _mod(self):
+        mod = load_probe()
+        self.addCleanup(lambda: sys.modules.pop("ddmp_under_test", None))
+        return mod
+
+    def _scene(self, *, verdicts, excs=None):
+        return Scene(self.tmp, fork=[self.DOOR], runners=["p1", "p2"],
+                     verdicts=verdicts, cli=STUB_CLI_TWO_SITES, axis="code",
+                     excs=excs if excs is not None else {self.DOOR: [self.EXC]})
+
+    def _phases(self):
+        ph = site_phases(self.DOOR, self.EXC, STUB_CLI_TWO_SITES)
+        self.assertEqual(len(ph), 2, "сцена написана на ДВА сайта одного "
+                                     "исключения — предпосылка не обеспечена")
+        return ph
+
+    # ─── сайтов два ⇒ и мерок два ────────────────────────────────────────
+
+    def test_one_distinguished_site_does_not_measure_the_exception(self):
+        """ПРЕДМЕТ ADR-1266 целиком: один зов из двух — НЕ «исключение измерено».
+
+        Единица «имя исключения» здесь ответила бы «различено»: проба `p1`
+        вердикт сменила. А исход ВТОРОГО зова не меряет никто, и именно он
+        назван — поимённо, с именем функции и строкой.
+        """
+        first, second = self._phases()
+        sc = self._scene(verdicts={("p1", first): "not_satisfied"})
+        res = sc.measure()
+        row = res["per_exception"][self.DOOR][self.EXC]
+        self.assertEqual(row["state"], "subject")
+        self.assertEqual(row["subject_sites"],
+                         [second.split("::", 1)[1]])
+        self.assertEqual(row["sites"][first.split("::", 1)[1]]["state"],
+                         "distinguished")
+        self.assertEqual(res["subject"], [self.DOOR])
+        self.assertEqual(res["per_exception_subject"], {self.DOOR: [self.EXC]})
+        self.assertEqual((res["subject_low"], res["subject_high"]), (1, 1))
+
+    def test_every_site_distinguished_clears_the_exception(self):
+        """ОБРАТНАЯ ПОЛОВИНА: различены ОБА зова ⇒ исключение из вилки уходит.
+
+        Без неё мерка «исключение ПРЕДМЕТ всегда» прошла бы сцену выше.
+        """
+        first, second = self._phases()
+        sc = self._scene(verdicts={("p1", first): "not_satisfied",
+                                   ("p2", second): "not_satisfied"})
+        res = sc.measure()
+        row = res["per_exception"][self.DOOR][self.EXC]
+        self.assertEqual(row["state"], "distinguished")
+        self.assertEqual(row["subject_sites"], [])
+        self.assertEqual(res["subject"], [])
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 0))
+
+    def test_the_report_names_the_site_not_only_the_exception(self):
+        """Отчёт НАЗЫВАЕТ зов: «исключение не различено» читателю не адресно."""
+        first, second = self._phases()
+        sc = self._scene(verdicts={("p1", first): "not_satisfied"})
+        res = sc.measure()
+        text = sc.mod.render(res)
+        self.assertIn("САЙТ " + second.split("::", 1)[1], text)
+        self.assertIn("_second_gate", text)
+        self.assertIn("сайтов отказа 2", text)
+
+    def test_the_site_count_is_measured_not_assumed(self):
+        """Число сайтов — ЗАМЕР по AST, и оно попадает в строку исключения."""
+        sc = self._scene(verdicts={})
+        res = sc.measure()
+        self.assertEqual(
+            res["per_exception"][self.DOOR][self.EXC]["site_count"], 2)
+
+    # ─── мутация ДЕЛАЕТ то, что обещает: прицел различает зовы ───────────
+
+    def _mutate(self, site_index):
+        mod = self._mod()
+        victim = self.tmp / f"victim_{site_index}.py"
+        victim.write_text(STUB_CLI_TWO_SITES)
+        sites = mod.raise_sites(STUB_CLI_TWO_SITES, self.EXC)
+        ok, why = mod.apply_per_site(victim, self.DOOR, self.EXC,
+                                     sites[site_index])
+        self.assertTrue(ok, why)
+        ns = {"Path": Path}
+        exec(compile(victim.read_text(), f"<мутант{site_index}>", "exec"), ns)
+        return mod, ns, why, victim.read_text()
+
+    def test_the_wrapper_swallows_its_own_site_and_re_raises_the_sibling(self):
+        """СЕРДЦЕ ADR-1266: проглочен РОВНО прицельный зов, соседний отказывает.
+
+        Обёртка, ловящая исключение БЕЗ сверки зова, прошла бы все сцены
+        бухгалтерии выше — и мерила бы два исхода одной мутацией, то есть
+        ровно то, против чего написана.
+        """
+        _mod, ns, _why, _text = self._mutate(0)
+        # прицельный зов (`_first_gate`) ⇒ дверь отвечает «чисто»
+        got = ns["push_file"]("pat", "1", "m", "repo")
+        self.assertEqual(got.get("path"), "МУТАЦИЯ")
+        # СОСЕДНИЙ зов того же исключения ⇒ дверь продолжает ОТКАЗЫВАТЬ
+        with self.assertRaises(ns["AmbiguousDeliveryTree"]) as caught:
+            ns["push_file"]("pat", "2", "m", "repo")
+        self.assertIn("сайт ДВА", str(caught.exception))
+
+    def test_the_mirror_site_is_aimed_at_by_its_own_mutation(self):
+        """Зеркальная половина: прицел на ВТОРОЙ зов меняет ответы местами."""
+        _mod, ns, _why, _text = self._mutate(1)
+        got = ns["push_file"]("pat", "2", "m", "repo")
+        self.assertEqual(got.get("path"), "МУТАЦИЯ")
+        with self.assertRaises(ns["AmbiguousDeliveryTree"]) as caught:
+            ns["push_file"]("pat", "1", "m", "repo")
+        self.assertIn("сайт ОДИН", str(caught.exception))
+
+    def test_the_site_line_is_asked_of_the_mutated_text_not_computed(self):
+        """Номер строки — у МУТИРОВАННОГО текста, а не исходного.
+
+        Обёртка встаёт ВЫШЕ сайтов и двигает их. Возьми номер из исходного
+        текста — и прицел не совпал бы ни с одним кадром: обёртка пере-поднимала
+        бы КАЖДОЕ исключение, а прибор объявил бы ПРЕДМЕТОМ дверь, которой не
+        сломал (ошибка в сторону ЛОЖНОЙ НАХОДКИ).
+        """
+        mod, _ns, why, text = self._mutate(0)
+        before = mod.raise_sites(STUB_CLI_TWO_SITES, self.EXC)[0]["line"]
+        after = mod.raise_sites(text, self.EXC)[0]["line"]
+        self.assertGreater(after, before,
+                           "вставка обёртки сайт не сдвинула — сцена не "
+                           "обеспечила свою предпосылку")
+        #: Спрашивается ЗАПЕЧЁННОЕ в прицел число, а не только причина отказа.
+        #: Первая редакция сверяла лишь `why` — и мутация «печь ИСХОДНЫЙ номер»
+        #: её ПЕРЕЖИЛА (прогон #1435, «убита НЕ ТЕМ»): причина честна, а
+        #: утверждала о другом числе, чем то, что попало в байты.
+        aimed = [ln for ln in text.splitlines() if "_mut_last.lineno" in ln]
+        self.assertEqual(len(aimed), 1, "строка прицела в мутанте не одна")
+        self.assertIn(f", {after})", aimed[0])
+        self.assertNotIn(f", {before})", aimed[0])
+        self.assertIn(f":{after}", why)
+        self.assertNotIn(str(mod.SITE_LINE_PLACEHOLDER), text)
+
+    def test_a_site_inside_the_door_itself_is_aimed_at_the_renamed_function(self):
+        """Сайт в ТЕЛЕ двери: обёртка её ПЕРЕИМЕНОВЫВАЕТ, и прицел это знает.
+
+        Замер этой батареи: `AmbiguousDeliveryTree` заглушки `STUB_CLI_PER_EXC`
+        рождается прямо в `push_file`, и первая редакция применителя отвечала
+        «в мутированном тексте сайта уже нет», то есть НЕ ИЗМЕРЕНО там, где
+        мерить было можно.
+        """
+        mod = self._mod()
+        site = mod.raise_sites(STUB_CLI_PER_EXC, self.EXC)[0]
+        self.assertEqual(site["func"], self.DOOR)
+        self.assertEqual(mod.aim_function(self.DOOR, site),
+                         f"_mut_orig_{self.DOOR}")
+        victim = self.tmp / "inside.py"
+        victim.write_text(STUB_CLI_PER_EXC)
+        ok, why = mod.apply_per_site(victim, self.DOOR, self.EXC, site)
+        self.assertTrue(ok, why)
+        ns = {"Path": Path}
+        exec(compile(victim.read_text(), "<мутант-внутри>", "exec"), ns)
+        self.assertEqual(ns["push_file"]("pat", "f", "m", "repo").get("ok"),
+                         True)
+
+    # ─── прицел ИЗМЕРЕН, а не предположен ────────────────────────────────
+
+    def test_the_aim_canary_agrees_on_both_raise_forms(self):
+        """Согласие трассы и AST ИЗМЕРЕНО на обеих формах `raise`."""
+        mod = self._mod()
+        aim = mod.assert_traceback_agrees_with_ast()
+        self.assertEqual(set(aim), {"_aim_single", "_aim_multi"})
+        for func, m in aim.items():
+            self.assertEqual(m["ast"], m["traceback"], func)
+            self.assertEqual(m["frame_name"], func)
+
+    def test_a_disagreeing_aim_refuses_instead_of_naming_a_subject(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ канарейки прицела: разошлись ⇒ НЕ ИЗМЕРЕНО.
+
+        Без этого контроля канарейка была бы украшением: проверка, никогда не
+        видевшая расхождения, не доказывает, что умеет его заметить.
+        """
+        mod = self._mod()
+        real = mod.raise_sites
+
+        def shifted(source, exc):
+            rows = real(source, exc)
+            for r in rows:
+                r["line"] = r["line"] + 1
+            return rows
+
+        mod.raise_sites = shifted
+        try:
+            with self.assertRaises(mod.NotMeasured) as caught:
+                mod.assert_traceback_agrees_with_ast()
+        finally:
+            mod.raise_sites = real
+        self.assertIn("НЕ СОГЛАСНЫ", str(caught.exception))
+
+    def test_the_aim_is_measured_before_any_mutation(self):
+        """Прицел спрашивается ДО мутаций и попадает в отчёт."""
+        sc = self._scene(verdicts={})
+        res = sc.measure()
+        self.assertEqual(set(res["aim_canary"]), {"_aim_single", "_aim_multi"})
+        self.assertIn("прицел ИЗМЕРЕН", sc.mod.render(res))
+
+    # ─── третьи исходы не схлопываются ───────────────────────────────────
+
+    def test_an_exception_never_raised_in_the_file_is_unmeasured(self):
+        """Имя связано, но `raise` его в файле НЕТ ⇒ НЕ ИЗМЕРЕНО, не предмет.
+
+        Отказ рождается вне этого файла — прицелиться не во что. Схлопни это в
+        предмет, и прибор объявлял бы находку о двери, которой не трогал.
+        """
+        sc = self._scene(verdicts={}, excs={self.DOOR: ["DeliveryBytesDrifted"]})
+        # имя в модуле СВЯЗАНО (класс объявлен), но ни одного `raise` его нет
+        sites = self._mod().raise_sites(STUB_CLI_TWO_SITES, "DeliveryBytesDrifted")
+        self.assertEqual(len(sites), 1, "предпосылка: в заглушке он рождается "
+                                       "РОВНО в batch_push")
+        res = sc.measure()
+        row = res["per_exception"][self.DOOR]["DeliveryBytesDrifted"]
+        # сайт есть, но он в СОСЕДНЕЙ двери — прицел наводится, а проба молчит
+        self.assertEqual(row["state"], "subject")
+
+    def test_an_exception_with_no_site_at_all_is_unmeasured_not_a_subject(self):
+        """Ни одного `raise` в файле ⇒ НЕ ИЗМЕРЕНО, а не «не различает».
+
+        Схлопни это в предмет — и прибор объявлял бы находку о двери, которую
+        не трогал; схлопни в «различено» — дверь уходила бы из вилки молча.
+        """
+        sc = self._scene(verdicts={}, excs={self.DOOR: ["ValueError"]})
+        res = sc.measure()
+        row = res["per_exception"][self.DOOR]["ValueError"]
+        self.assertEqual(row["state"], "no_raise_site")
+        self.assertIn("вне этого файла", row["why"])
+        self.assertEqual(res["subject"], [])
+        self.assertEqual((res["subject_low"], res["subject_high"]), (0, 1))
+
+    def test_unparseable_bytes_refuse_instead_of_reporting_zero_sites(self):
+        """Нечитаемые байты ⇒ отказ, а не измеренный ноль сайтов (инв. #17)."""
+        mod = self._mod()
+        with self.assertRaises(mod.NotMeasured) as caught:
+            mod.raise_sites("def ломается(:\n", self.EXC)
+        self.assertIn("НЕ ИЗМЕРЕНЫ", str(caught.exception))
+
+    # ─── перечень сайтов МЕРИТСЯ, а не выписан ───────────────────────────
+
+    def test_sites_are_ordered_and_numbered_inside_their_function(self):
+        """Два отказа в ОДНОЙ функции различимы порядковым номером.
+
+        Без `ordinal` после сдвига строк сайт было бы нечем опознать, и второй
+        отказ той же функции молча получал бы прицел первого.
+        """
+        mod = self._mod()
+        src_two = STUB_CLI.replace("\n", "\n") + (
+            "\n\nclass AmbiguousDeliveryTree(Exception):\n    pass\n\n\n"
+            "def двойной(which):\n"
+            "    if which == 1:\n"
+            '        raise AmbiguousDeliveryTree("раз")\n'
+            "    if which == 2:\n"
+            '        raise AmbiguousDeliveryTree("два")\n')
+        sites = mod.raise_sites(src_two, self.EXC)
+        self.assertEqual([(s["func"], s["ordinal"]) for s in sites],
+                         [("двойной", 0), ("двойной", 1)])
+        self.assertLess(sites[0]["line"], sites[1]["line"])
+
+    def test_a_nested_function_owns_its_own_raise(self):
+        """Вложенная функция — СВОЙ владелец сайта: трасса назовёт ЕЁ.
+
+        Обход в ширину с `setdefault` приписал бы телу вложенной имя внешней, и
+        сверка «имя кадра = имя функции» разошлась бы молча.
+        """
+        mod = self._mod()
+        nested = ("class AmbiguousDeliveryTree(Exception):\n    pass\n\n\n"
+                  "def внешняя():\n"
+                  "    def вложенная():\n"
+                  '        raise AmbiguousDeliveryTree("изнутри")\n'
+                  "    return вложенная\n")
+        sites = mod.raise_sites(nested, self.EXC)
+        self.assertEqual([s["func"] for s in sites], ["вложенная"])
+
+    def test_the_probe_carries_no_hand_written_site_list(self):
+        """Спецификация НЕ несёт ни имён зовов, ни номеров строк сайтов.
+
+        Выпиши их — и прибор мерил бы те зовы, что сам себе назначил, объявив
+        дверь измеренной: ровно тот дефект, ради которого перечень исключений
+        берётся у переписи (ADR-1263), только этажом ниже.
+        """
+        import ast as _ast
+        mod = self._mod()
+        tree = _ast.parse(Path(mod.__file__).read_text())
+        node = next(n for n in _ast.walk(tree)
+                    if isinstance(n, _ast.AnnAssign)
+                    and getattr(n.target, "id", None) == "PER_EXCEPTION")
+        keys = {c.value for d in _ast.walk(node)
+                if isinstance(d, _ast.Dict)
+                for c in d.keys
+                if isinstance(c, _ast.Constant)}
+        self.assertEqual(keys & {"sites", "site", "line", "func", "ordinal"},
+                         set(), "в спецификации появился перечень сайтов")
+
+    # ─── метку фазы читает ЕДИНСТВЕННАЯ дверь ────────────────────────────
+
+    def test_the_phase_marker_round_trips_through_a_single_reader(self):
+        """Что прибор ПИШЕТ меткой, то `mutated_site_key` и ОТДАЁТ.
+
+        Разойдись писатель с читателем — сцена не узнавала бы фазу и считала
+        её базой, то есть «мутация ничего не изменила»: молчание вместо замера.
+        """
+        mod = self._mod()
+        site = mod.raise_sites(STUB_CLI_TWO_SITES, self.EXC)[1]
+        victim = self.tmp / "marker.py"
+        victim.write_text(STUB_CLI_TWO_SITES)
+        ok, why = mod.apply_per_site(victim, self.DOOR, self.EXC, site)
+        self.assertTrue(ok, why)
+        self.assertEqual(mod.mutated_site_key(victim.read_text()),
+                         mod.site_phase(self.DOOR, self.EXC, site))
+        self.assertIsNone(mod.mutated_site_key(STUB_CLI_TWO_SITES))
+
+    def test_the_bytes_are_restored_after_a_per_site_sweep(self):
+        sc = self._scene(verdicts={})
+        before = (sc.repo_root / "push_to_github.py").read_bytes()
+        sc.measure()
+        self.assertEqual((sc.repo_root / "push_to_github.py").read_bytes(),
+                         before)
+
+    # ─── контракт с настоящим пушером ────────────────────────────────────
+
+    def test_the_real_pusher_still_raises_each_declared_exception(self):
+        """У КАЖДОГО объявленного переписью исключения есть сайт в пушере.
+
+        Пропади он — прибор честно ответит `no_raise_site`, но дверь уйдёт в
+        ВЕРХ вилки молча, и «мерки нет» прочтётся как «мерить нечего».
+        """
+        mod = self._mod()
+        real = (REPO / mod.CLI_REL).read_text()
+        found = {e: mod.raise_sites(real, e)
+                 for e in ("AmbiguousDeliveryTree", "DivergenceRefused",
+                           "DeliveryUnverified", "DeliveryBytesDrifted")}
+        for exc, sites in found.items():
+            self.assertTrue(sites, f"в пушере нет ни одного `raise {exc}`")
+        # ЗАМЕР, ради которого написан ADR-1266: исходов БОЛЬШЕ, чем имён.
+        self.assertGreater(sum(len(s) for s in found.values()), len(found),
+                           "ни у одного исключения не стало второго зова — "
+                           "предмет ADR-1266 на этой вершине ПУСТ, и это надо "
+                           "перемерить, а не молчать")
+        self.assertEqual(len(found["DeliveryUnverified"]), 2,
+                         "сайтов `DeliveryUnverified` не два — замер ADR-1266 "
+                         "устарел")
 
 
 class RealProbeRunner(unittest.TestCase):

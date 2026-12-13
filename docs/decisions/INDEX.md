@@ -394,6 +394,7 @@
 | ADR-1263 | Дверь доставки, чей отказ рождается в её ЗОВАХ, мутируется ПО ОДНОМУ ИСКЛЮЧЕНИЮ и измерена ТОЛЬКО когда различены ВСЕ | Accepted | [ADR-1263](ADR-1263-per-exception-mutation-collapses-the-delivery-gate-fork.md) |
 | ADR-1264 | Проба, РАЗЛИЧАЮЩАЯ оба кода отказа `push_file`, и печать прибора, падавшая в миг первого успеха | Accepted | [ADR-1264](ADR-1264-a-probe-that-discriminates-both-refusal-codes-of-push-file.md) |
 | ADR-1265 | Проба, РАЗЛИЧАЮЩАЯ код 12 `batch_push`: отказ судится ПО НАБОРУ, и негодный член отменяет его целиком | Accepted | [ADR-1265](ADR-1265-batch-push-ambiguous-tree-code-discriminated.md) |
+| ADR-1266 | Единица меры двери доставки есть САЙТ ОТКАЗА, а не имя исключения: одно исключение из двух зовов мерилось ОДНОЙ мутацией | Accepted | [ADR-1266](ADR-1266-per-raise-site-delivery-door-mutation.md) |
 
 ## Соглашения
 

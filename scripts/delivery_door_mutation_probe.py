@@ -63,6 +63,42 @@
   заметила» был бы ответом о `NameError`, не о проглоченном коде. Это ТРЕТИЙ
   исход (``unresolved_exception``), а не «не различает».
 
+ПО ОДНОМУ САЙТУ ОТКАЗА (ADR-1266) — ВТОРОЙ вопрос ADR-1263
+----------------------------------------------------------
+Правило выше ключует мерку ИМЕНЕМ ИСКЛЮЧЕНИЯ, и имя единицей меры не является.
+Один и тот же ``DeliveryUnverified`` рождается у ``batch_push`` в ДВУХ разных
+зовах — ``create_blob_from_bytes`` (сверка blob) и ``update_ref`` (сверка
+ветки), — а дверь-уровневая обёртка проглатывает ОБА разом: пробе довольно
+заметить ОДИН, и второй исход не мерит никто. Замер 2026-12-13 на вершине
+``927e9d6a7``: у ``batch_push`` **7** сайтов на **4** объявленных исключения
+(`AmbiguousDeliveryTree` 2 · `DivergenceRefused` 2 · `DeliveryUnverified` 2 ·
+`DeliveryBytesDrifted` 1), у ``push_file`` — **3** на **2**. То есть мерок было
+шесть там, где исходов десять.
+
+Единица меры — САЙТ: пара «исключение × зов, в котором оно рождается».
+
+* **Перечень сайтов МЕРИТСЯ, а не выписывается** — :func:`raise_sites` разбирает
+  AST мутируемого файла. Своя копия списка означала бы ровно тот дефект, против
+  которого правило ADR-1263 брало перечень исключений у переписи.
+* **Проглатывание ПРИЦЕЛЬНОЕ.** Обёртка ловит исключение и сверяет ПОСЛЕДНИЙ
+  кадр трассы с названным сайтом (имя функции И номер строки); не тот сайт ⇒
+  ``raise`` — соседние зовы той же двери продолжают отказывать. Дверь измерена
+  ТОЛЬКО когда различены ВСЕ сайты ВСЕХ её исключений (конъюнкция, как у
+  ADR-1263, но на уровень ниже).
+* **Номер строки сайта СПРАШИВАЕТСЯ У МУТИРОВАННОГО ТЕКСТА.** Обёртка
+  вставляется ВЫШЕ по файлу и сдвигает строки ниже себя; номер, посчитанный
+  арифметикой, был бы утверждением о файле, которого ещё нет. Поэтому: вставить
+  с заполнителем → спросить AST мутированного текста → подставить → ПЕРЕМЕРИТЬ
+  после записи. Не сошлось ⇒ ``not_applied`` (третий исход), а не «не
+  различает».
+* **КАНАРЕЙКА СОГЛАСИЯ ТРАССЫ И AST — до мутаций и fail-CLOSED.** Весь прицел
+  стои́т на равенстве «``lineno`` последнего кадра трассы» = «``lineno`` узла
+  ``ast.Raise``». Разойдись они — обёртка пере-поднимала бы КАЖДОЕ исключение,
+  ни одна проба вердикта не сменила бы, и прибор объявил бы ПРЕДМЕТОМ дверь,
+  которой он не сломал. Ошибка в сторону ЛОЖНОЙ НАХОДКИ дороже пустоты, поэтому
+  согласие ИЗМЕРЯЕТСЯ на двух формах сразу (однострочный ``raise`` и ``raise`` с
+  переносом внутри скобок), и расхождение даёт :class:`NotMeasured`.
+
 Как мерится
 -----------
 1. **БАЗА ПЕРВОЙ.** Без неё «покраснела от мутации» неотличимо от «красна и
@@ -483,11 +519,188 @@ def sweep(probes: list[str], tree: Path, timeout: int, label: str,
     return rows
 
 
-def per_exception_mutation(door: str, exc: str) -> tuple[str, str, str]:
-    """Байты мутации «дверь ПРОГЛАТЫВАЕТ ровно это исключение» (ADR-1263).
+#: Метка мутации, по которой ЧИТАТЕЛЬ (сцена батареи, глаз, grep) узнаёт, какой
+#: САЙТ сейчас сломан. Дверь ОДНА — :func:`mutated_site_key`; своей копии разбора
+#: у читателя нет, иначе сцена строила бы ключ, которого прибор не писал, и фаза
+#: молча читалась бы базой («мутация ничего не изменила»).
+SITE_MARK = "# МУТАЦИЯ ADR-1266 САЙТ "
 
-    Возвращает ``(файл, якорь, замена)`` — ту же форму, что `MUTATIONS`, чтобы
-    применение, пин и возврат байтов шли ОДНОЙ дорогой.
+#: Заполнитель номера строки: подставляется ПОСЛЕ вставки обёртки, когда номер
+#: сайта спрошен у мутированного текста. Обязан быть уникален и стоять ВНУТРИ
+#: одной строки — подстановка не имеет права менять число строк, иначе спрошенный
+#: номер перестал бы быть верным в тот же миг.
+SITE_LINE_PLACEHOLDER = "__MUT_SITE_LINE__"
+
+
+def site_phase(door: str, exc: str, site: dict) -> str:
+    """Ключ САЙТА — свойство предмета: дверь · исключение · зов · строка."""
+    return f"{door}::{exc}@{site['func']}:{site['line']}"
+
+
+def aim_function(door: str, site: dict) -> str:
+    """Как зов САЙТА зовётся В МУТИРОВАННОМ тексте.
+
+    Обёртка ПЕРЕИМЕНОВЫВАЕТ дверь в ``_mut_orig_<дверь>``, поэтому сайт,
+    лежащий в ТЕЛЕ САМОЙ ДВЕРИ, после вставки живёт в функции с другим именем —
+    и трасса назовёт именно его. Прицел по исходному имени не нашёл бы сайта
+    вовсе (замер батареи: `AmbiguousDeliveryTree` заглушки рождается прямо в
+    `push_file`, и первая редакция отвечала «в мутированном тексте сайта уже
+    нет», то есть НЕ ИЗМЕРЕНО там, где мерить было можно). Сайт во вложенной
+    функции имени не меняет — переименовывается РОВНО дверь.
+    """
+    return f"_mut_orig_{door}" if site["func"] == door else str(site["func"])
+
+
+def site_key(exc: str, site: dict) -> str:
+    """Ключ сайта внутри строки исключения (без имени двери)."""
+    return f"{exc}@{site['func']}:{site['line']}"
+
+
+def mutated_site_key(source: str) -> str | None:
+    """Какой САЙТ сломан в этих байтах — ЕДИНСТВЕННАЯ дверь чтения метки.
+
+    ``None`` — метки нет; это НЕ «сайт неизвестен», а «мутации сайта здесь нет».
+    """
+    for line in source.splitlines():
+        idx = line.find(SITE_MARK)
+        if idx != -1:
+            return line[idx + len(SITE_MARK):].strip()
+    return None
+
+
+def _enclosing_functions(tree: ast.AST) -> dict:
+    """Узел → имя БЛИЖАЙШЕЙ объемлющей функции (``<module>`` вне функций).
+
+    Рекурсия, а не ``ast.walk``: обход в ширину отдаёт внешнюю функцию РАНЬШЕ
+    вложенной, и ``setdefault`` приписал бы телу вложенной имя внешней — трасса
+    же называет ВЛОЖЕННУЮ, и сверка «имя кадра = имя функции» разошлась бы
+    молча.
+    """
+    owner: dict = {}
+
+    def walk(node, cur):
+        for child in ast.iter_child_nodes(node):
+            name = (child.name
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    else cur)
+            owner[child] = name
+            walk(child, name)
+
+    walk(tree, "<module>")
+    return owner
+
+
+def raise_sites(source: str, exc: str) -> list[dict]:
+    """Сайты, в которых рождается ``exc``, — ЗАМЕРОМ по AST, а не списком.
+
+    Возвращает список ``{"func", "line", "end_line", "ordinal"}``, отсортированный
+    по строке; ``ordinal`` — порядковый номер сайта ВНУТРИ своей функции (две
+    формы одного отказа в одной функции иначе были бы неразличимы после сдвига
+    строк).
+
+    Разобрать не вышло ⇒ :class:`NotMeasured`: пустой список означал бы «сайтов
+    нет» и превратил бы нечитаемые байты в измеренный ноль (инв. #17).
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc_parse:
+        raise NotMeasured(
+            f"мутируемый файл не разбирается ({exc_parse}) — сайты отказа НЕ "
+            f"ИЗМЕРЕНЫ, и пустой перечень за ноль не выдаётся") from exc_parse
+    owner = _enclosing_functions(tree)
+    found: list[dict] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Raise) or node.exc is None:
+            continue
+        raised = node.exc
+        name = None
+        if isinstance(raised, ast.Call) and isinstance(raised.func, ast.Name):
+            name = raised.func.id
+        elif isinstance(raised, ast.Name):
+            name = raised.id
+        if name != exc:
+            continue
+        found.append({"func": owner.get(node, "<module>"), "line": node.lineno,
+                      "end_line": node.end_lineno or node.lineno})
+    found.sort(key=lambda s: s["line"])
+    seen: dict = {}
+    for s in found:
+        k = seen.get(s["func"], 0)
+        s["ordinal"] = k
+        seen[s["func"]] = k + 1
+    return found
+
+
+def _site_line_in(source: str, exc: str, func: str, ordinal: int) -> int | None:
+    """Где сайт лежит В ЭТИХ байтах. ``None`` — сайта в них нет."""
+    for s in raise_sites(source, exc):
+        if s["func"] == func and s["ordinal"] == ordinal:
+            return int(s["line"])
+    return None
+
+
+#: Канарейка ПРИЦЕЛА: равен ли ``lineno`` последнего кадра трассы номеру строки
+#: узла ``ast.Raise``. Две формы, потому что рискует именно вторая: у
+#: многострочного ``raise`` «строка оператора» и «строка, на которой стои́т
+#: вызов» — разные кандидаты, и выбор делает интерпретатор, а не я.
+_AIM_CANARY_SRC = "\n".join([
+    "def _aim_single():",
+    '    raise ValueError("однострочный отказ")',
+    "",
+    "",
+    "def _aim_multi():",
+    "    raise ValueError(",
+    '        "отказ с переносом внутри скобок")',
+    "",
+])
+
+
+def assert_traceback_agrees_with_ast() -> dict:
+    """Измерить согласие трассы и AST. Не сошлось ⇒ :class:`NotMeasured`.
+
+    Возвращает замер (на какой строке AST, на какой — трасса) — чтобы «согласие
+    ИЗМЕРЕНО» было видно в отчёте, а не подразумевалось.
+    """
+    import traceback as _tb
+
+    sites = {s["func"]: s for s in raise_sites(_AIM_CANARY_SRC, "ValueError")}
+    if set(sites) != {"_aim_single", "_aim_multi"}:
+        raise NotMeasured(
+            f"канарейка прицела разобралась не в те сайты ({sorted(sites)}) — "
+            f"согласие трассы и AST НЕ ИЗМЕРЕНО")
+    ns: dict = {}
+    exec(compile(_AIM_CANARY_SRC, "<канарейка-прицела>", "exec"), ns)  # noqa: S102
+    measured = {}
+    for func, site in sites.items():
+        try:
+            ns[func]()
+        except ValueError as exc_raised:
+            frames = _tb.extract_tb(exc_raised.__traceback__)
+            measured[func] = {"ast": site["line"], "traceback": frames[-1].lineno,
+                              "frame_name": frames[-1].name}
+        else:  # pragma: no cover - канарейка обязана поднять
+            raise NotMeasured(
+                f"канарейка прицела {func} не подняла исключение — прицел НЕ "
+                f"ИЗМЕРЕН")
+    bad = [f"{f}: AST {m['ast']} против трассы {m['traceback']}"
+           for f, m in measured.items() if m["ast"] != m["traceback"]]
+    bad += [f"{f}: кадр назвался {m['frame_name']!r}, а не {f!r}"
+            for f, m in measured.items() if m["frame_name"] != f]
+    if bad:
+        raise NotMeasured(
+            "трасса и AST о строке сайта НЕ СОГЛАСНЫ (" + "; ".join(bad) +
+            ") — прицельное проглатывание пере-поднимало бы КАЖДОЕ исключение, "
+            "и прибор назвал бы ПРЕДМЕТОМ дверь, которой не сломал")
+    return measured
+
+
+def per_site_mutation(door: str, exc: str, site: dict) -> tuple[str, str, str]:
+    """Байты мутации «ЭТОТ САЙТ не отказывает» (ADR-1266).
+
+    Возвращает ``(файл, якорь, замена-с-заполнителем)`` — ту же форму, что
+    `MUTATIONS`, чтобы применение, пин и возврат байтов шли ОДНОЙ дорогой.
+    Номер строки в замене — ЗАПОЛНИТЕЛЬ: настоящий номер известен только после
+    вставки (см. :func:`apply_per_site`).
 
     Переименованная строка подписи ВЫВОДИТСЯ из якоря, второй копии подписи
     здесь нет: разойдись копия с кодом — мутация «не применилась» молча, и
@@ -503,24 +716,73 @@ def per_exception_mutation(door: str, exc: str) -> tuple[str, str, str]:
     renamed = "def _mut_orig_" + anchor[len("def "):]
     wrapper = (
         f"def {door}(*_mut_args, **_mut_kwargs):"
-        f"  # МУТАЦИЯ ADR-1263: дверь ПРОГЛАТЫВАЕТ {exc}\n"
+        f"  {SITE_MARK}{site_phase(door, exc, site)}\n"
+        f"    import traceback as _mut_tb\n"
         f"    try:\n"
         f"        return _mut_orig_{door}(*_mut_args, **_mut_kwargs)\n"
-        f"    except {exc}:\n"
+        f"    except {exc} as _mut_exc:\n"
+        f"        _mut_frames = _mut_tb.extract_tb(_mut_exc.__traceback__)\n"
+        f"        if not _mut_frames:\n"
+        f"            raise\n"
+        f"        _mut_last = _mut_frames[-1]\n"
+        f"        if (_mut_last.name, _mut_last.lineno) != "
+        f"({aim_function(door, site)!r}, {SITE_LINE_PLACEHOLDER}):\n"
+        f"            raise\n"
         f"        return {spec['clean']}\n"
         f"\n\n"
     )
     return spec["file"], anchor, wrapper + renamed
 
 
+def apply_per_site(victim: Path, door: str, exc: str,
+                   site: dict) -> tuple[bool, str]:
+    """Применить мутацию сайта. ``(False, причина)`` — ТРЕТИЙ исход, не предмет.
+
+    Номер строки сайта СПРАШИВАЕТСЯ у мутированного текста и ПЕРЕМЕРЯЕТСЯ после
+    записи: обёртка встаёт выше по файлу и двигает строки ниже себя, а номер,
+    выведенный арифметикой, был бы утверждением о файле, которого ещё нет.
+    """
+    rel, anchor, staged_body = per_site_mutation(door, exc, site)
+    text = victim.read_text()
+    if text.count(anchor) != 1:
+        return False, (f"якорь двери встречается в {rel} {text.count(anchor)} "
+                       f"раз(а) — это НЕ «не различает»")
+    staged = text.replace(anchor, staged_body)
+    if staged.count(SITE_LINE_PLACEHOLDER) != 1:
+        return False, (f"заполнитель строки встречается "
+                       f"{staged.count(SITE_LINE_PLACEHOLDER)} раз(а) — "
+                       f"подставлять нечего, и это НЕ «не различает»")
+    aim = aim_function(door, site)
+    moved = _site_line_in(staged, exc, aim, site["ordinal"])
+    if moved is None:
+        return False, (f"в мутированном тексте сайта {aim}#"
+                       f"{site['ordinal']} уже нет — прицел навести не на что")
+    #: Подстановка номера идёт ВНУТРИ одной строки (заполнитель уникален и
+    #: переносов не несёт), поэтому `final` отличается от `staged` ровно в
+    #: пределах строки и нумерацию сдвинуть НЕ МОЖЕТ. Перемер сайта ПОСЛЕ
+    #: записи был здесь и оказался ИЗБЫТОЧНЫМ ГЕЙТОМ: мутация «снять его»
+    #: пережила прогон #1435 при 59 зелёных, и равенство ИЗМЕРЕНО — закрыть
+    #: его сценой нечем, потому что недостижимо само различие. Избыточный гейт
+    #: СНИМАЮТ, а не держат «на всякий случай»: иначе мутация любого из двух
+    #: выживает, и мера перестаёт различать.
+    final = staged.replace(SITE_LINE_PLACEHOLDER, str(moved))
+    victim.write_text(final)
+    return True, f"прицел на {aim}:{moved}"
+
+
 def _measure_per_exception(door: str, excs, repo_root: Path,
                            targets: dict[str, Path], restore, probes: list[str],
                            timeout: int, say) -> dict[str, dict]:
-    """Мутировать дверь ПО ОДНОМУ объявленному исключению.
+    """Мутировать дверь ПО ОДНОМУ САЙТУ ОТКАЗА (ADR-1266).
 
     ``excs`` приходит ИЗ ПЕРЕПИСИ. ``None``/пустой перечень — НЕ «предмет
     пуст»: это ось, которая исключений не знает вовсе (ось ИМЕНИ) либо
     перепись, их не назвавшая, и исход у такой двери `unmeasured` с причиной.
+
+    Строка исключения несёт ``sites`` — по строке на САЙТ. Вердикт самого
+    исключения выносится ПОЗЖЕ, в :func:`measure`, конъюнкцией по сайтам:
+    сравнивать мутанта можно только с БАЗОЙ и только голосами ВИДЯЩИХ проб, а
+    то и другое известно после канарейки.
     """
     rows: dict[str, dict] = {}
     if not excs:
@@ -532,7 +794,7 @@ def _measure_per_exception(door: str, excs, repo_root: Path,
         say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}: перепись не назвала исключений")
         return rows
 
-    rel, anchor, _ = per_exception_mutation(door, excs[0])
+    rel = PER_EXCEPTION[door]["file"]
     victim = targets[rel]
     bound = _module_level_bindings(victim.read_text())
 
@@ -547,22 +809,35 @@ def _measure_per_exception(door: str, excs, repo_root: Path,
             }
             say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}::{exc}: имя в модуле не связано")
             continue
-        _, _, new = per_exception_mutation(door, exc)
-        text = victim.read_text()
-        if text.count(anchor) != 1:
+        sites = raise_sites(victim.read_text(), exc)
+        if not sites:
             rows[exc] = {
-                "state": "not_applied",
-                "why": f"якорь двери встречается в {rel} {text.count(anchor)} "
-                       f"раз(а) — это НЕ «не различает»",
+                "state": "no_raise_site",
+                "why": f"в {rel} нет НИ ОДНОГО `raise {exc}` — отказ рождается "
+                       f"вне этого файла, и прицелиться не во что; это НЕ «не "
+                       f"различает»",
             }
-            say(f"\n  ❔ НЕ ПРИМЕНЕНА {door}::{exc}: якорь не уникален")
+            say(f"\n  ❔ НЕ ИЗМЕРЕНО {door}::{exc}: сайтов отказа в файле нет")
             continue
-        victim.write_text(text.replace(anchor, new))
-        say(f"\n=== МУТАЦИЯ {door}::{exc} в {rel} (sha256 "
-            f"{_sha(victim.read_bytes())[:12]}) ===")
-        rows[exc] = {"state": "swept",
-                     "rows": sweep(probes, repo_root, timeout,
-                                   f"{door}::{exc}", say)}
+        site_rows: dict[str, dict] = {}
+        for site in sites:
+            restore()
+            key = site_key(exc, site)
+            ok, why = apply_per_site(victim, door, exc, site)
+            if not ok:
+                site_rows[key] = {"state": "not_applied", "why": why,
+                                  "site": dict(site)}
+                say(f"\n  ❔ НЕ ПРИМЕНЕНА {door}::{key}: {why}")
+                continue
+            say(f"\n=== МУТАЦИЯ {door}::{key} в {rel} ({why}, sha256 "
+                f"{_sha(victim.read_bytes())[:12]}) ===")
+            site_rows[key] = {
+                "state": "swept", "site": dict(site),
+                "rows": sweep(probes, repo_root, timeout,
+                              f"{door}::{key}", say),
+            }
+        rows[exc] = {"state": "swept_sites", "sites": site_rows,
+                     "site_count": len(sites)}
     #: Завершающего `restore()` здесь НЕТ, и это ЗАМЕР, а не недосмотр: мутация
     #: «снять его» выжила в прогоне #1432 и оказалась ЭКВИВАЛЕНТНОЙ — байты
     #: возвращает либо `restore()` в начале следующей итерации петли дверей,
@@ -684,6 +959,18 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
 
         mutants, no_spec, anchor_errors = {}, [], {}
         per_exc: dict[str, dict[str, dict]] = {}
+        #: ПРИЦЕЛ мерится ОДИН раз и ДО мутаций: вся сайтовая мутация (ADR-1266)
+        #: стои́т на равенстве «строка последнего кадра трассы» = «строка узла
+        #: `ast.Raise`». Разойдись они — обёртка пере-поднимала бы КАЖДОЕ
+        #: исключение, предметом объявилась бы дверь, которой прибор не сломал,
+        #: и ошибка пошла бы в сторону ЛОЖНОЙ НАХОДКИ. Спрашивается только
+        #: когда сайтовая мутация вообще будет: ось имени о прицеле не знает.
+        aim = None
+        if any(d in PER_EXCEPTION and d not in MUTATIONS for d in fork):
+            aim = assert_traceback_agrees_with_ast()
+            say(f"\n  прицел ИЗМЕРЕН (трасса ↔ AST): "
+                + " · ".join(f"{f}: {m['ast']}=={m['traceback']}"
+                             for f, m in sorted(aim.items())))
         for door in fork:
             if door not in MUTATIONS and door in PER_EXCEPTION:
                 if door in missing_file:
@@ -748,12 +1035,42 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
         #: мутации: сравнивать мутанта можно только с БАЗОЙ и только голосами
         #: ВИДЯЩИХ проб, а то и другое известно после канарейки.
         for e, r in rows.items():
-            if r.get("state") != "swept":
+            if r.get("state") != "swept_sites":
                 continue
-            changed = [n for n in seeing
-                       if r["rows"][n]["state"] != base[n]["state"]]
-            r["by"] = changed
-            r["state"] = "distinguished" if changed else "subject"
+            sites = r.get("sites") or {}
+            for key, sr in sites.items():
+                if sr.get("state") != "swept":
+                    continue
+                changed = [n for n in seeing
+                           if sr["rows"][n]["state"] != base[n]["state"]]
+                sr["by"] = changed
+                sr["state"] = "distinguished" if changed else "subject"
+            #: КОНЪЮНКЦИЯ ПО САЙТАМ (ADR-1266): исключение измерено только
+            #: тогда, когда различён КАЖДЫЙ зов, в котором оно рождается.
+            #: Хватало бы одного — и второй исход того же кода не мерил бы
+            #: никто, ровно как до ADR-1263 не мерились три кода из четырёх.
+            bad_sites = [k for k, sr in sites.items()
+                         if sr.get("state") == "subject"]
+            unm_sites = {k: str(sr.get("why", sr.get("state")))
+                         for k, sr in sites.items()
+                         if sr.get("state") not in ("subject", "distinguished")}
+            r["subject_sites"] = bad_sites
+            r["unmeasured_sites"] = unm_sites
+            r["by"] = sorted({n for sr in sites.values()
+                              for n in (sr.get("by") or [])})
+            if bad_sites:
+                r["state"] = "subject"
+                r["why"] = (f"сайтов отказа {len(sites)}, не различён(ы) "
+                            f"{', '.join(bad_sites)} — исход ЭТОГО зова не "
+                            f"меряет никто")
+            elif unm_sites:
+                r["state"] = "site_unmeasured"
+                r["why"] = (f"сайтов отказа {len(sites)}, НЕ ИЗМЕРЕНО "
+                            f"{len(unm_sites)}: "
+                            + "; ".join(f"{k} — {w}"
+                                        for k, w in sorted(unm_sites.items())))
+            else:
+                r["state"] = "distinguished"
         bad = [e for e, r in rows.items() if r.get("state") == "subject"]
         unm = {e: r.get("why", "") for e, r in rows.items()
                if r.get("state") not in ("subject", "distinguished")}
@@ -782,6 +1099,7 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
             {d: NO_SPEC_REASONS.get(d, "мутации не написано") for d in no_spec},
         "anchor_errors": anchor_errors, "missing_file": missing_file,
         "per_exception": per_exc,
+        "aim_canary": aim,
         "per_exception_subject": per_exc_subject,
         "per_exception_unmeasured": per_exc_unmeasured,
         "excs_by_door": dict(census_result.get("excs_by_door") or {}),
@@ -814,14 +1132,30 @@ def mutant_state(res: dict, door: str, probe: str) -> str:
         row = (rows.get(door) or {}).get(probe)
         if row:
             return str(row.get("state"))
-    base_door, sep, exc = door.partition("::")
+    base_door, sep, rest = door.partition("::")
     if sep:
+        exc = rest.split("@", 1)[0]
         per = ((res.get("per_exception") or {}).get(base_door) or {}).get(exc) or {}
-        row = (per.get("rows") or {}).get(probe)
-        if row:
-            return str(row.get("state"))
+        sites = per.get("sites") or {}
+        #: Ключ, назвавший САЙТ, разрешается точно; ключ, назвавший только
+        #: ИСКЛЮЧЕНИЕ, — агрегатом по сайтам. Отдать вердикт ПЕРВОГО сайта за
+        #: ответ об исключении значило бы выдать один зов из двух за оба: ровно
+        #: тот дефект, ради которого единицей меры стал сайт.
+        if "@" in rest:
+            row = ((sites.get(rest) or {}).get("rows") or {}).get(probe)
+            if row:
+                return str(row.get("state"))
+        else:
+            got = {k: ((sr.get("rows") or {}).get(probe) or {}).get("state")
+                   for k, sr in sites.items()}
+            got = {k: v for k, v in got.items() if v is not None}
+            if len(got) == 1:
+                return str(next(iter(got.values())))
+            if got:
+                return ("по САЙТАМ: "
+                        + " · ".join(f"{k}={v}" for k, v in sorted(got.items())))
     return (f"НЕ ИЗМЕРЕНО: вердикта пробы {probe} под мутацией {door} нет ни в "
-            f"книге дверей, ни в книге исключений")
+            f"книге дверей, ни в книге сайтов отказа")
 
 
 def render(res: dict) -> str:
@@ -839,6 +1173,11 @@ def render(res: dict) -> str:
            f"поднимающих проб: {len(res['probes'])}",
            f"  читают названное дерево: {len(res['sees_named_tree'])} "
            f"(канарейка) · слепы: {len(res['blind_to_named_tree'])}"]
+    aim = res.get("aim_canary")
+    if aim:
+        out.append("  прицел ИЗМЕРЕН (трасса ↔ AST): "
+                   + " · ".join(f"{f}: {m['ast']}=={m['traceback']}"
+                                for f, m in sorted(aim.items())))
     for door, by in sorted(res["distinguished"].items()):
         out.append(f"  ✅ РАЗЛИЧАЮТ {door} ← {', '.join(by)}")
         for n in by:
@@ -860,15 +1199,26 @@ def render(res: dict) -> str:
                    f"СМЕНИЛА — её исход не меряет никто")
     for door, rows in sorted((res.get("per_exception") or {}).items()):
         excs = (res.get("excs_by_door") or {}).get(door) or []
-        out.append(f"  — ПО ОДНОМУ ИСКЛЮЧЕНИЮ {door} (объявлено переписью "
-                   f"{len(excs)}): дверь измерена ТОЛЬКО при различении ВСЕХ")
+        n_sites = sum(len(r.get("sites") or {}) for r in rows.values())
+        out.append(f"  — ПО ОДНОМУ САЙТУ ОТКАЗА {door} (исключений объявлено "
+                   f"переписью {len(excs)}, сайтов ИЗМЕРЕНО {n_sites}): дверь "
+                   f"измерена ТОЛЬКО при различении ВСЕХ сайтов ВСЕХ исключений")
         for exc, row in rows.items():
+            sites = row.get("sites") or {}
             if row.get("state") == "distinguished":
-                out.append(f"       ✅ {exc} ← {', '.join(row.get('by') or [])}")
+                out.append(f"       ✅ {exc} (сайтов {len(sites)}, различены ВСЕ)"
+                           f" ← {', '.join(row.get('by') or [])}")
             elif row.get("state") == "subject":
-                out.append(f"       🚨 {exc}: не различает НИ ОДНА видящая проба")
+                out.append(f"       🚨 {exc}: {row.get('why', '')}")
             else:
                 out.append(f"       ❔ {exc}: {row.get('why', row.get('state'))}")
+            for key, sr in sorted(sites.items()):
+                mark = {"distinguished": "✅", "subject": "🚨"}.get(
+                    str(sr.get("state")), "❔")
+                tail = (", ".join(sr.get("by") or [])
+                        if sr.get("state") == "distinguished"
+                        else str(sr.get("why", sr.get("state"))))
+                out.append(f"          {mark} САЙТ {key} — {tail}")
     for door, rows in sorted((res.get("per_exception_unmeasured") or {}).items()):
         out.append(f"  ❔ НЕ ИЗМЕРЕНО {door}: предмета нет ни у одного "
                    f"исключения, но {len(rows)} остал(ось/ись) неизмеренным(и) "
