@@ -2,10 +2,13 @@
 trackerStatus:
   type: inbox
 title: Внешний owner-gate сайта не меряет НИ ОДНА проба — сломай его, и 19 проб промолчат
-status: new
+status: in-progress
 source: nimbalyst
 created: 2026-12-12
 twin_key: "sha256:b0fa812fc3e43b9f2c03ecc73c4a8429afe85ea5bfa88de0e9fe148ff28cdb02"
+acceptance_probe: delivery_door_refuses_an_autonomous_gated_site_push
+status_trail:
+  - "2026-12-13T00:07:04.268086+00:00 new -> in-progress · queue.set_status · cycle-71639"
 ---
 
 ## Что случилось и почему это важно

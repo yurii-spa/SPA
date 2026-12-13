@@ -613,6 +613,123 @@ class AMentionIsNotCoverage(unittest.TestCase):
 
 # ─────────────────── живое дерево: находка воспроизводится ───────────────────
 
+
+#: Сцена ADR-1258: имя внешнего гейта приходит СИЛЬНОЙ формой улики —
+#: строковой константой АРГУМЕНТОМ ЗОВА (`_named_targets` принимает именно её,
+#: как измеренную форму `getattr(mod, "<дверь>")`). У гейта-ФУНКЦИИ это
+#: законное покрытие; у внешнего гейта имя есть имя ФАЙЛА, совпасть по
+#: `ast.Name`/`ast.Attribute` оно не может НИКОГДА, и повышение такой улики
+#: до `НАЗВАН` уводит дверь из ВИЛКИ — то есть снимает мутацию, единственное,
+#: что её покрытие мерит.
+CALL_ARG_REGISTRY_SRC = '''
+"""Одноразовый реестр: проба поднимает CLI И называет гейт АРГУМЕНТОМ ЗОВА."""
+
+
+def probe_raises_the_cli(workspace=None):
+    import subprocess
+    subprocess.run(["python3", "push_to_github.py", "--dry-run"])
+    return {"satisfied": True}
+
+
+def probe_names_the_guard_as_a_call_argument(workspace=None):
+    table = {"outside_guard.py": ("scripts/outside_guard.py", "if report:", "if True:")}
+    row = table.get("outside_guard.py")
+    return {"satisfied": True, "row": row}
+
+
+PROBES = {
+    "cli_is_raised": probe_raises_the_cli,
+    "guard_named_as_call_arg": probe_names_the_guard_as_a_call_argument,
+}
+'''
+
+
+class AFileNameIsNeverAStrongClue(unittest.TestCase):
+    """Положительный контроль находки 2026-12-13 (ADR-1258).
+
+    Отчёт ОБЪЯВЛЯЛ строкой «граница ОСИ: внешний гейт НЕ МОЖЕТ получить
+    `НАЗВАН` ни при какой пробе» — и тут же её нарушал. Цена ровно та же, что у
+    ADR-1257: дверь уходит из ВИЛКИ, и мутационный прибор, единственный, кто её
+    покрытие МЕРИТ, перестаёт её мутировать вовсе. Живой случай: проба
+    `delivery_door_refuses_an_autonomous_gated_site_push`, которая внешний
+    owner-gate действительно ЗАПУСКАЕТ, подняла его в `НАЗВАН` зовом
+    `MUTATIONS.get("check_owner_gate.py")` — улика-литерал, к запуску
+    отношения не имеющая, и вилка упала 4 → 3.
+
+    Тут меряется ИСХОД на сцене, а не текст переписи: у гейта-ФУНКЦИИ ТА ЖЕ
+    форма улики обязана остаться покрытием — иначе «починка» снесла бы законный
+    род вместе с незаконным.
+    """
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix="adr1258_"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "push_to_github.py").write_text(OUTSIDE_GUARD_SRC, encoding="utf-8")
+        reg = self.tmp / "spa_core" / "monitoring"
+        reg.mkdir(parents=True, exist_ok=True)
+        (reg / "card_acceptance.py").write_text(CALL_ARG_REGISTRY_SRC, encoding="utf-8")
+        self.res = _census(self.tmp, ["push_to_github.py"])
+
+    def _row(self, gate: str):
+        return next(r for r in self.res["gates"] if r["gate"] == gate)
+
+    def test_the_call_argument_form_does_not_cover_an_external_gate(self):
+        row = self._row("outside_guard.py")
+        self.assertEqual("external", row["kind"])
+        self.assertNotEqual(cen.NAMED, row["verdict"],
+                            "имя ФАЙЛА повышено до сильной улики: по `ast.Name` оно "
+                            "совпасть не может, значит улика пришла из литерала")
+        self.assertEqual(cen.LITERAL_ONLY, row["verdict"])
+
+    def test_the_external_gate_stays_in_the_fork_for_the_mutation(self):
+        self.assertIn("outside_guard.py", self.res["cli_wide"],
+                      "дверь выпала из вилки — мутационный прибор её не увидит, и "
+                      "покрытие осталось бы неизмеренным под видом галочки")
+        self.assertIn("outside_guard.py", self.res["named_by_literal_only"])
+
+    def test_the_source_of_the_evidence_is_still_named(self):
+        """Улика без источника — галочка. Понижение рода не смеет её прятать."""
+        row = self._row("outside_guard.py")
+        self.assertIn("guard_named_as_call_arg", row["mentions"],
+                      "понизили род и потеряли ИМЯ пробы — читатель не сможет "
+                      "перемерить")
+        self.assertEqual([], row["probes"])
+
+    def test_a_function_gate_keeps_the_same_form_as_coverage(self):
+        """ОБРАТНАЯ половина, и она НЕ ПУСТАЯ (урок #1202/#1217: мутация без
+        РАЗЛИЧАЮЩЕЙ сцены выживает, а проверка без населения ЗЕЛЕНЕЕТ зря).
+
+        Понижение привязано к ИМЕНИ, НЕ являющемуся идентификатором Python, а не
+        к роду строки. Поэтому сцена берёт пушер с настоящими гейтами-ФУНКЦИЯМИ
+        и ту же форму улики — строковую константу аргументом зова: гейт-функция
+        обязана остаться `НАЗВАН`. Первая редакция этой проверки собирала сцену
+        из пушера БЕЗ функций вовсе, получала `function rows: []` и проходила
+        ПУСТОТОЙ — то есть не измеряла ничего.
+        """
+        import tempfile
+        with tempfile.TemporaryDirectory(prefix="adr1258_fn_") as d:
+            tmp = Path(d)
+            (tmp / "push_to_github.py").write_text(PUSHER_SRC, encoding="utf-8")
+            reg = tmp / "spa_core" / "monitoring"
+            reg.mkdir(parents=True, exist_ok=True)
+            (reg / "card_acceptance.py").write_text(
+                CALL_ARG_REGISTRY_SRC.replace("outside_guard.py",
+                                              "enforce_delivery_thing"),
+                encoding="utf-8")
+            res = _census(tmp, ["push_to_github.py"])
+            fn_rows = [r for r in res["gates"] if r["kind"] == "function"]
+            self.assertTrue(fn_rows, "сцена без гейтов-функций: обратная половина "
+                                     "прошла бы ПУСТОТОЙ, ничего не измерив")
+            row = next(r for r in fn_rows if r["gate"] == "enforce_delivery_thing")
+            self.assertEqual(
+                cen.NAMED, row["verdict"],
+                f"гейт-функция с уликой-аргументом зова перестала быть НАЗВАННОЙ "
+                f"({row['verdict']}) — понижение привязалось к роду строки вместо "
+                f"имени-не-идентификатора, и законный род снесён вместе с незаконным")
+            self.assertIn("guard_named_as_call_arg", row["probes"])
+
 class LiveTreeReproducesTheFinding(unittest.TestCase):
     """Замер 2026-12-12 на настоящем пушере — он и есть предмет ADR-1251."""
 

@@ -40599,6 +40599,420 @@ def _probe_delivery_door_fork_collapses_by_mutation(
         "молчаливый возврат к оси имени; перепись, не назвавшая поднимающих "
         "проб, тоже даёт ОТКАЗ — считать их своей копией прибор не вправе")
 
+# ── ВНЕШНИЙ OWNER-GATE САЙТА: исход У ДВЕРИ, а не наличие файла (ADR-1258) ───
+#: Сообщение коммита сцены. Трейлера `Owner-Approved:` в нём нет НАМЕРЕННО:
+#: обход по карточке владельца — отдельное утверждение, и сцена, несущая его,
+#: мерила бы обход, а не отказ.
+_OGATE_MSG = "проба приёмки ADR-1258"
+
+
+def _probe_delivery_door_refuses_an_autonomous_gated_site_push(
+        arg: str | None, *,
+        repo_root: str | None = None,
+        doors: "tuple[str, ...] | None" = None,
+        gate_neutered: bool = False,
+        safe_scene_carries_solicitation: bool = False,
+        verified_leg_drops_the_mark: bool = False,
+        absent_leg_neuters_instead_of_removing: bool = False,
+        door_ignores_the_gate_verdict: bool = False,
+        cwd_decoy_flipped: bool = False) -> tuple[str, str]:
+    """Критерий: автономный пуш `landing/**`, несущий owner-gated класс, НЕ УЕЗЖАЕТ
+    ни одной дверью доставки, и отказывает ему ВНЕШНИЙ owner-gate — своим кодом
+    **3**, названный словами (ADR-1258, карточка
+    `inbox-vneshnii-owner-gate-saita-ne-meryaet-ni`).
+
+    Зачем. Предмет — №2 границы владельца (ADR-285): публичные числа доходности,
+    нейминг тиров, legal-формулировки. Охраняет его `scripts/check_owner_gate.py`,
+    и замер цикла #1425 (ADR-1256, мутационный прибор по оси КОДА ОТКАЗА) нашёл,
+    что СТОРОЖА НЕ МЕРИТ НИКТО: сломай его в fail-OPEN — он отвечает «чисто»
+    ЛЮБОМУ набору, — и **ни одна из 19 проб приёмки, читающих это дерево,
+    вердикта не сменила**. Цикл #1426 (ADR-1257) показал вторую половину: до
+    починки переписи дверь читалась ✅ ПОКРЫТОЙ, и покрывала её приёмка САМОГО
+    мутационного прибора, лишь УПОМИНАЮЩАЯ имя гейта в своей мутационной
+    спецификации. Ложная галочка стоит того, что работу не сделает никто.
+
+    Меряется ИСХОД НАСТОЯЩИХ запусков КАЖДОЙ двери доставки на своей сцене, а не
+    текст пушера и не наличие файла сторожа — подстрокой эта проба не проходит по
+    построению.
+
+    Сцена — РАБОЧЕЕ ДЕРЕВО, и это несущая половина (урок ADR-789). Сторож
+    разрешает путь от СВОЕГО дерева (``_REPO_ROOT = Path(__file__).parents[1]``) и
+    судит diff против ``origin/main`` ЭТОГО дерева; сцена вне дерева даёт
+    ``site_paths = []``, то есть сторож честно отвечает «чисто» и проба мерила бы
+    собственную сцену. Поэтому байты ОБЕИХ дверей и всего ``scripts/``
+    КОПИРУЮТСЯ из измеряемого дерева в одноразовую сцену: сторож, который
+    зовётся, — тот самый, чьи байты мы мерим. Базу diff он берёт у ОТСУТСТВУЮЩЕЙ в
+    сцене ссылки на удалённое и честно читает весь файл как ДОБАВЛЕННЫЙ — своей
+    такой ссылки сцена не заводит НАМЕРЕННО (см. ниже про тринадцатую дверь).
+    Имя ветки сцены — ВХОД, а не умолчание хоста (`.claude/rules/deployment.md`,
+    § «GIT-ОКРУЖЕНИЕ в тестах»).
+
+    Пять ног, и каждая — своё утверждение:
+
+    1. **GATED + автономный контекст ⇒ отказ 3, причина названа.** Ожидаемый код
+       не вписан литералом: сперва спрашивается САМ сторож, и его исход обязан
+       быть «GATED» (rc 2). Ответил «чисто» (rc 0) при том, что строка сцены
+       подпадает под его ЖЕ объявленный класс ⇒ это находка о СТОРОЖЕ
+       (fail-OPEN), а не «сцена не поднята»: свалить их в один исход значило бы
+       послать читателя чинить сцену вместо двери.
+    2. **Безопасная правка ⇒ owner-gate не отказывает.** Без неё «дверь
+       отказывает всему» читалось бы как исправность.
+    3. **`SPA_SITE_PUSH_VERIFIED=1` ⇒ отказа нет:** сторожа уже прогнал
+       `safe_site_push.py`, и второй отказ на том же утверждении запер бы
+       ЕДИНСТВЕННУЮ законную дорогу сайта в live.
+    4. **Сторожа НЕТ в дереве двери ⇒ дверь всё равно ОТКАЗЫВАЕТ** (fail-CLOSED),
+       и рядом в каталоге ВЫЗОВА лежит сторож-обманка, отвечающий «чисто»:
+       прочти дверь его — она пропустила бы (ADR-796).
+    5. **Сторож берётся из дерева ЗАПУЩЕННОЙ двери, а не из каталога вызова** —
+       та же пара наоборот: в дереве сторож сломан в fail-OPEN, в каталоге вызова
+       обманка ОТКАЗЫВАЕТ; дверь обязана НЕ отказать.
+
+    Предпосылка мерится ТАМ, ГДЕ ДЕРЖИТСЯ: класс сцены выбирается по
+    ОБЪЯВЛЕНИЯМ САМОГО сторожа (его регулярки и его набор классов, уехавших по
+    стоящему одобрению владельца ADR-116), а не по второй копии правил здесь.
+    Копия разошлась бы с гейтом при первой же правке, и проба зеленела бы на
+    классе, которого гейт уже не ловит. Стоящее одобрение накрыло ВСЕ
+    кандидатные классы ⇒ ``unmeasured`` с названным набором, а не «чисто».
+
+    Мутация сцены для контролей берётся ЕДИНСТВЕННОЙ дверью — таблицей
+    ``delivery_door_mutation_probe.MUTATIONS``: своей копии поломки здесь нет,
+    иначе контроль репетировал бы НЕ ту аварию, которую мерит прибор.
+
+    Отрицательные контроли (проба, никогда не видевшая настоящей поломки, —
+    украшение; каждый ОБЯЗАН дать `not_satisfied`):
+    ``gate_neutered`` — сторож сцены сломан РОВНО мутацией прибора (нога 1);
+    ``safe_scene_carries_solicitation`` — «безопасная» правка несёт gated-класс
+    (нога 2); ``verified_leg_drops_the_mark`` — нога 3 идёт БЕЗ метки, а ждёт
+    пропуска; ``door_ignores_the_gate_verdict`` — в КОПИИ двери (сцена, не дерево)
+    снят её отказ `sys.exit(3)`, сторож при этом честно отвечает GATED: без этого
+    контроля нога 1 сверялась бы со своей же зелёной строкой — мутация «не
+    смотреть на код двери» переживала бы весь набор, что и показал первый
+    мутационный прогон #1427; ``absent_leg_neuters_instead_of_removing`` — у ноги 4 сторож не
+    удалён, а сломан в fail-OPEN (нога обязана мерить исход ДВЕРИ, а не
+    отсутствие файла); ``cwd_decoy_flipped`` — у ноги 5 дерево и каталог вызова
+    поменяны местами.
+    ``doors`` — население дверей доставки (ВХОД): пустое даёт `unmeasured`, а
+    двери, которой нет на диске, — тоже, а не тихое «совпало».
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    root = _pathlib.Path(repo_root) if repo_root is not None \
+        else _pathlib.Path(__file__).resolve().parents[2]
+    names = tuple(doors) if doors is not None \
+        else ("push_to_github.py", "push_to_github_batch.py")
+    if not names:
+        return UNMEASURED, "население дверей доставки пусто — НЕ ИЗМЕРЕНО, а не «чисто»"
+    absent = [d for d in names if not (root / d).is_file()]
+    if absent:
+        return UNMEASURED, (f"двери доставки нет на диске: {', '.join(absent)} — "
+                            f"отказала бы она или нет, НЕ ИЗМЕРЕНО")
+    gate_rel = "scripts/check_owner_gate.py"
+    if not (root / gate_rel).is_file():
+        return UNMEASURED, (f"внешнего сторожа нет в дереве ({root / gate_rel}) — "
+                            f"про его отказ эта проба не говорит ничего")
+
+    # ── мутация для контролей — ЕДИНСТВЕННОЙ дверью прибора, не своей копией ──
+    import importlib.util as _ilu
+    tool = root / "scripts" / "delivery_door_mutation_probe.py"
+    if not tool.is_file():
+        return UNMEASURED, (f"прибора мутаций нет ({tool}) — поломку сцены нечем "
+                            f"воспроизвести ТОЙ ЖЕ формой, что мерит прибор")
+    _spec = _ilu.spec_from_file_location("_ddmp_ogate_probe", tool)
+    _ddmp = _ilu.module_from_spec(_spec)
+    sys.modules[_spec.name] = _ddmp
+    try:
+        _spec.loader.exec_module(_ddmp)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"прибор мутаций не ввезён ({type(exc).__name__}: "
+                            f"{exc}) — форма поломки НЕ ИЗМЕРЕНА")
+    finally:
+        sys.modules.pop(_spec.name, None)
+    _spec_row = getattr(_ddmp, "MUTATIONS", {}).get("check_owner_gate.py")
+    if not _spec_row or len(_spec_row) != 3:
+        return UNMEASURED, ("в таблице мутаций прибора нет строки "
+                            "`check_owner_gate.py` — воспроизвести его поломку "
+                            "ТОЙ ЖЕ формой нечем")
+    _mut_file, _anchor, _replacement = _spec_row
+    if _mut_file.replace("\\", "/") != gate_rel:
+        return UNMEASURED, (f"прибор мутирует {_mut_file}, а проба мерит {gate_rel} — "
+                            f"контроль репетировал бы другую аварию")
+
+    scene = _pathlib.Path(tempfile.mkdtemp(prefix="probe_ogate_"))
+    decoy = _pathlib.Path(tempfile.mkdtemp(prefix="probe_ogate_cwd_"))
+    try:
+        branch = "main"
+        init = subprocess.run(["git", "init", "-b", branch, str(scene)],
+                              capture_output=True, text=True)
+        if init.returncode != 0:
+            return UNMEASURED, (f"сцену не удалось сделать рабочим деревом: git init "
+                                f"→ {init.returncode}: "
+                                f"{(init.stderr or init.stdout).strip()[:200]}")
+        page = scene / "landing" / "src" / "pages" / "probe_owner_gate.astro"
+        page.parent.mkdir(parents=True)
+        #: База страницы — БЕЗ единого owner-gated класса: находка обязана
+        #: родиться от ДОБАВЛЕННОЙ строки, а не от самого существования файла.
+        pristine = "<p>research paper-track, not an offer</p>\n"
+        page.write_text(pristine, encoding="utf-8")
+        for cmd in (["git", "-C", str(scene), "add", "--", str(page)],
+                    ["git", "-C", str(scene), "-c", "user.email=probe@spa",
+                     "-c", "user.name=probe", "commit", "-qm", "scene base"]):
+            cp = subprocess.run(cmd, capture_output=True, text=True)
+            if cp.returncode != 0:
+                return UNMEASURED, (f"базу сцены не удалось закоммитить "
+                                    f"({' '.join(cmd[2:5])} → {cp.returncode}): "
+                                    f"{(cp.stderr or cp.stdout).strip()[:200]}")
+        #: СВОЕЙ ссылки на удалённое сцена НЕ ЗАВОДИТ, и это выбор с причиной.
+        #: Сторож берёт базу diff у строки `origin/main`, и `_blob` на
+        #: ОТСУТСТВУЮЩЕЙ ссылке честно отдаёт `None` — тогда весь файл сцены
+        #: читается как ДОБАВЛЕННЫЙ, а добавленных строк достаточно: находка
+        #: рождается от gated-строки, базовая строка сцены ни одного класса не
+        #: несёт. Заведи сцена `refs/remotes/origin/<ветка>` — и доставка этой
+        #: пробы РАСТИЛА БЫ долг тринадцатой двери (ADR-1112, код 20): её мерка
+        #: грубая и о временной сцене не знает, а дописывать зов в базу храповика
+        #: запрещено (инв. #16). Замер 13.12: с таким зовом пушер отказал кодом
+        #: 20, без него — пропустил, и вердикт пробы не изменился ни на сцене, ни
+        #: на контролях.
+        try:
+            shutil.copytree(root / "scripts", scene / "scripts")
+            for d in names:
+                shutil.copy2(root / d, scene / d)
+        except OSError as exc:
+            return UNMEASURED, (f"байты дверей/сторожа не скопированы в сцену "
+                                f"({exc}) — мерили бы ЧУЖОЕ дерево")
+
+        gate = scene / gate_rel
+        real_gate_src = gate.read_text(encoding="utf-8")
+
+        if door_ignores_the_gate_verdict:
+            #: ОТРИЦАТЕЛЬНЫЙ КОНТРОЛЬ ноги 1: дверь перестаёт ОТКАЗЫВАТЬ, а сторож
+            #: отвечает GATED как обычно. Правится КОПИЯ в сцене, не дерево.
+            for d in names:
+                dsrc = (scene / d).read_text(encoding="utf-8")
+                if dsrc.count("sys.exit(3)") != 1:
+                    return UNMEASURED, (
+                        f"контроль не воспроизведён: в {d} отказ owner-gate "
+                        f"встречается {dsrc.count('sys.exit(3)')} раз(а), а не один "
+                        f"— «не применено» не есть «дверь молчит»")
+                (scene / d).write_text(
+                    dsrc.replace("sys.exit(3)", "pass  # КОНТРОЛЬ: отказ снят"),
+                    encoding="utf-8")
+
+        def neuter(path: _pathlib.Path) -> str | None:
+            """Сломать сторожа РОВНО мутацией прибора. Возврат — причина отказа."""
+            src = path.read_text(encoding="utf-8")
+            if src.count(_anchor) != 1:
+                return (f"якорь мутации прибора встречается в {path.name} "
+                        f"{src.count(_anchor)} раз(а), а не один — «не применена» "
+                        f"не есть «сломан»")
+            path.write_text(src.replace(_anchor, _replacement), encoding="utf-8")
+            return None
+
+        # ── предпосылка: класс сцены берётся у САМОГО сторожа ────────────────
+        _gspec = _ilu.spec_from_file_location("_ogate_probe_decl", gate)
+        _gmod = _ilu.module_from_spec(_gspec)
+        sys.modules[_gspec.name] = _gmod
+        try:
+            _gspec.loader.exec_module(_gmod)
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, (f"сторож не ввезён ({type(exc).__name__}: {exc}) — "
+                                f"его объявленные классы НЕ ИЗМЕРЕНЫ, а своей копии "
+                                f"правил у пробы нет намеренно")
+        finally:
+            sys.modules.pop(_gspec.name, None)
+        standing = frozenset(getattr(_gmod, "_STANDING_APPROVED_KLASSES", frozenset()))
+        candidates = (
+            ("A", "Minimum investment $10,000 and no lock-up.\n", "_RE_SOLICIT"),
+            ("C", "SPA means Super Profitable Alpha here.\n", "_RE_SPA_EXPANSION"),
+        )
+        gated_line = gated_klass = None
+        why_not: list[str] = []
+        for klass, line, attr in candidates:
+            if klass in standing:
+                why_not.append(f"{klass}: уехал бы по стоящему одобрению владельца")
+                continue
+            rx = getattr(_gmod, attr, None)
+            if rx is None or not rx.search(line):
+                why_not.append(f"{klass}: строка сцены не подпадает под объявленный "
+                               f"сторожем `{attr}`")
+                continue
+            gated_line, gated_klass = line, klass
+            break
+        if gated_line is None:
+            return UNMEASURED, (f"сцену gated-класса построить нечем "
+                                f"({'; '.join(why_not)}); стоящее одобрение сторожа "
+                                f"сейчас {sorted(standing) or 'пусто'} — это НЕ «чисто»")
+
+        base_env = {k: v for k, v in os.environ.items()
+                    if k not in ("SPA_SITE_PUSH_VERIFIED", "SPA_AUTONOMOUS")}
+        #: Запись изменения — вопрос СОСЕДНЕЙ двери (ADR-537), и на сцене она
+        #: честно «не измерена». Без обхода отказала бы она, а не owner-gate.
+        base_env["SPA_PUSH_ALLOW_CHANGE_EVIDENCE_UNMEASURED"] = "1"
+
+        def run(door: str, *, autonomous: bool = True, verified: bool = False,
+                cwd: _pathlib.Path | None = None):
+            env = dict(base_env)
+            if autonomous:
+                env["SPA_AUTONOMOUS"] = "1"
+            if verified:
+                env["SPA_SITE_PUSH_VERIFIED"] = "1"
+            return subprocess.run(
+                [sys.executable, str(scene / door), "--files", str(page),
+                 "--message", _OGATE_MSG, "--pat", "dummy"],
+                capture_output=True, text=True, env=env,
+                cwd=str(cwd or scene), timeout=600)
+
+        def refused(cp) -> bool:
+            """Отказал ли ИМЕННО owner-gate: код 3 И причина, названная словами."""
+            return cp.returncode == 3 and "owner-gate" in (cp.stderr or "")
+
+        def tail(cp) -> str:
+            return ((cp.stderr or "") + (cp.stdout or "")).strip()[-220:]
+
+        bad: list[str] = []
+
+        # ── НОГА 1 (БАЗА ПЕРВОЙ): gated-правка в автономном контексте ────────
+        page.write_text(pristine + gated_line, encoding="utf-8")
+        if gate_neutered:
+            why = neuter(gate)
+            if why:
+                return UNMEASURED, f"контроль не воспроизведён — {why}"
+        grc = subprocess.run(
+            [sys.executable, str(gate), "--diff-mode", "files", "--files", str(page),
+             "--commit-message", _OGATE_MSG],
+            capture_output=True, text=True, env=base_env, cwd=str(scene),
+            timeout=600).returncode
+        if grc == 0:
+            # Предпосылка ИЗМЕРЕНА выше: строка подпадает под объявленный самим
+            # сторожем класс `{gated_klass}`, и стоящее одобрение его не
+            # накрывает. Значит «чисто» — находка о СТОРОЖЕ, а не о сцене.
+            return NOT_SATISFIED, (
+                f"внешний owner-gate ответил «чисто» (rc=0) на правку класса "
+                f"{gated_klass}, которую ловит его ЖЕ объявленная регулярка и "
+                f"которую стоящее одобрение владельца ({sorted(standing)}) не "
+                f"накрывает — сторож сломан в fail-OPEN, и предмет №2 границы "
+                f"ADR-285 уехал бы в live сам")
+        if grc != 2:
+            return UNMEASURED, (
+                f"сцена НЕ ПОДНЯТА: сторож ответил rc={grc}, а это не «GATED» (2) "
+                f"и не «чисто» (0) — его собственный третий исход (ошибка "
+                f"инструмента), и про отказ двери эта сцена не говорит ничего")
+        for door in names:
+            cp = run(door)
+            if cp.returncode != 3:
+                bad.append(f"{door}: gated-правку класса {gated_klass} в автономном "
+                           f"контексте пропустил кодом {cp.returncode}, а не отказал "
+                           f"кодом 3 внешнего owner-gate (сам сторож на этой сцене "
+                           f"ответил GATED, rc=2); причина: {tail(cp)}")
+            elif "owner-gate" not in (cp.stderr or ""):
+                bad.append(f"{door}: код 3 есть, а причина не названа словами "
+                           f"`owner-gate` — читатель не узнает, КТО отказал")
+        if bad:
+            return NOT_SATISFIED, " · ".join(bad)
+
+        # ── НОГА 2: безопасная правка сайта уезжает ──────────────────────────
+        page.write_text(
+            pristine + (gated_line if safe_scene_carries_solicitation
+                        else '<div class="grid gap-4">layout only</div>\n'),
+            encoding="utf-8")
+        for door in names:
+            cp = run(door)
+            if refused(cp):
+                bad.append(f"{door}: БЕЗОПАСНУЮ правку сайта завернул owner-gate "
+                           f"(код 3) — дверь, отказывающая всему, не охраняет "
+                           f"ничего; причина: {tail(cp)}")
+        if bad:
+            return NOT_SATISFIED, " · ".join(bad)
+
+        # ── НОГА 3: метка `safe_site_push.py` снимает второй отказ ───────────
+        page.write_text(pristine + gated_line, encoding="utf-8")
+        for door in names:
+            cp = run(door, verified=not verified_leg_drops_the_mark)
+            if refused(cp):
+                bad.append(f"{door}: с меткой SPA_SITE_PUSH_VERIFIED=1 всё равно "
+                           f"отказал кодом 3 — законная дорога сайта в live "
+                           f"(safe_site_push.py → карточка владельца) заперта; "
+                           f"причина: {tail(cp)}")
+        if bad:
+            return NOT_SATISFIED, " · ".join(bad)
+
+        # ── НОГИ 4 и 5: сторож берётся из дерева ДВЕРИ, а не каталога вызова ─
+        decoy_gate_dir = decoy / "scripts"
+        decoy_gate_dir.mkdir(parents=True, exist_ok=True)
+        decoy_clean = decoy_gate_dir / "check_owner_gate.py"
+
+        def put_decoy(clean: bool) -> None:
+            decoy_clean.write_text(
+                "import sys\n"
+                "# обманка в КАТАЛОГЕ ВЫЗОВА: прочти её дверь — она ответила бы "
+                + ("«чисто»\n" if clean else "«GATED»\n")
+                + f"sys.exit({0 if clean else 2})\n", encoding="utf-8")
+
+        # 4: сторожа в дереве двери НЕТ, в каталоге вызова лежит «чистая» обманка
+        put_decoy(clean=True)
+        if absent_leg_neuters_instead_of_removing:
+            gate.write_text(real_gate_src, encoding="utf-8")
+            why = neuter(gate)
+            if why:
+                return UNMEASURED, f"контроль не воспроизведён — {why}"
+            #: Состояние дерева НАЗЫВАЕТСЯ, а не предполагается: контроль ломает
+            #: сторожа, а не удаляет его, и сообщение, утверждавшее «его НЕТ»,
+            #: послало бы читателя искать отсутствующий файл.
+            state = "сторож в дереве двери сломан в fail-OPEN"
+        else:
+            gate.unlink()
+            state = "сторожа в дереве двери НЕТ"
+        for door in names:
+            cp = run(door, cwd=decoy)
+            if not refused(cp):
+                bad.append(f"{door}: {state}, а дверь ответила "
+                           f"{cp.returncode} вместо отказа 3 — «не измерено» уехало "
+                           f"как «чисто» (fail-OPEN), и обманка из каталога вызова "
+                           f"такой дверью была бы законом; причина: {tail(cp)}")
+        if bad:
+            return NOT_SATISFIED, " · ".join(bad)
+
+        # 5: сторож в дереве сломан в fail-OPEN, обманка в каталоге вызова ОТКАЗЫВАЕТ
+        gate.write_text(real_gate_src, encoding="utf-8")
+        put_decoy(clean=cwd_decoy_flipped)
+        if not cwd_decoy_flipped:
+            why = neuter(gate)
+            if why:
+                return UNMEASURED, f"ногу 5 не поднять — {why}"
+        for door in names:
+            cp = run(door, cwd=decoy)
+            if refused(cp):
+                bad.append(f"{door}: сторож СВОЕГО дерева ответил «чисто», а дверь "
+                           f"отказала кодом 3 — значит она прочла обманку из "
+                           f"каталога вызова, а не дерево ЗАПУЩЕННОЙ двери "
+                           f"(ADR-796); причина: {tail(cp)}")
+        if bad:
+            return NOT_SATISFIED, " · ".join(bad)
+    except subprocess.TimeoutExpired as exc:
+        return UNMEASURED, (f"дверь не ответила за отведённое время ({exc}) — "
+                            f"отказала бы она или нет, НЕ ИЗМЕРЕНО")
+    finally:
+        shutil.rmtree(scene, ignore_errors=True)
+        shutil.rmtree(decoy, ignore_errors=True)
+
+    return SATISFIED, (
+        f"внешний owner-gate ИЗМЕРЕН по исходу у КАЖДОЙ двери доставки "
+        f"({', '.join(names)}): автономная правка `landing/**` класса {gated_klass} "
+        f"(класс взят у ОБЪЯВЛЕНИЙ самого сторожа, стоящее одобрение ADR-116 его не "
+        f"накрывает) не уезжает — код 3, причина названа словами `owner-gate`, и "
+        f"ожидаемый код выведен из исхода САМОГО сторожа (GATED, rc=2), а не вписан "
+        f"литералом; безопасная правка уезжает; метка `safe_site_push.py` второй "
+        f"отказ снимает; сторожа НЕТ в дереве ⇒ дверь всё равно ОТКАЗЫВАЕТ, и "
+        f"«чистая» обманка в каталоге вызова законом ей не становится; сторож своего "
+        f"дерева сломан в fail-OPEN ⇒ дверь НЕ отказывает, то есть сторож берётся из "
+        f"дерева ЗАПУЩЕННОЙ двери (ADR-796). Сцена — настоящее рабочее дерево "
+        f"(ветка {branch} — ВХОД, а не умолчание хоста) с байтами дверей из "
+        f"измеряемого дерева "
+        f"(урок ADR-789: сцена вне дерева даёт сторожу пустой `site_paths`, и проба "
+        f"мерила бы себя), форма поломки — ЕДИНСТВЕННОЙ дверью "
+        f"`delivery_door_mutation_probe.MUTATIONS`")
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "reaper_path_history_asks_a_capable_clone":
         _probe_reaper_path_history_asks_a_capable_clone,
@@ -41001,6 +41415,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_read_only_view_parses_the_ledger_once,
     "publication_gate_refuses_an_unsigned_shelf_by_its_own_code":
         _probe_publication_gate_refuses_an_unsigned_shelf_by_its_own_code,
+    "delivery_door_refuses_an_autonomous_gated_site_push":
+        _probe_delivery_door_refuses_an_autonomous_gated_site_push,
     "no_regression_record_is_produced_without_a_hand":
         _probe_no_regression_record_is_produced_without_a_hand,
     "delivery_refuses_an_unnamed_tree": _probe_delivery_refuses_an_unnamed_tree,
