@@ -35617,6 +35617,201 @@ def _probe_delivery_door_refuses_a_dangling_order_successor(
         f"(источник {source})")
 
 
+def _probe_order_successor_chain_is_whole_at_origin(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: в тетради приказа НА ORIGIN не осталось ни одной заглушки,
+    чья ссылка на преемника никуда не ведёт, и живой заказ в ней есть.
+
+    Предмет — ОСТАТОК ADR-1243, названный ВСЛУХ самим решением: семнадцатая
+    дверь доставки (код 24) остановила РОСТ класса, а состояние оставила как
+    было — **шесть** висячих пар на чистом ``origin/main`` (``G1143→G1144`` ·
+    ``G1122→G1124`` · ``G1118→G1120`` · ``G1115→G1116`` · ``G1113→G1114`` ·
+    ``G1111→G1112``). Мерка двери ДИФФЕРЕНЦИАЛЬНА намеренно (порог «обрывов
+    нет» запер бы чужую починку краснотой на ВЕРНОМ состоянии, урок ADR-1073),
+    поэтому долг не гасится ею НИКОГДА и нуждается в СВОЕЙ мере состояния.
+
+    **Меряется ИСХОД У ЧИТАТЕЛЯ, а не структура и не наличие функции.**
+    Вопрос один: цикл, пришедший за живыми пунктами снятого заказа, ДОЙДЁТ ли
+    по ссылке до текста. Отвечает ЕДИНСТВЕННАЯ дверь разбора —
+    ``scripts/order_successor_reference_census.verdict`` вместе с дверью
+    заголовков ADR-1220, которую прибор добывает САМ (ADR-796); вердикт
+    читается по РОДУ (списки ``dangling``/``orphaned``), а не подстрокой в
+    напечатанном тексте (ADR-333).
+
+    **ИСТОЧНИК БАЙТОВ — ВЕРШИНА ORIGIN, СПРОШЕННАЯ У СЕРВЕРА**
+    (``push_to_github.origin_tip_sha`` → ``git ls-remote``, дальше читается
+    НЕИЗМЕНЯЕМЫЙ sha; ссылку ПО ИМЕНИ проба не читает ни разу — тринадцатая
+    дверь доставки, ADR-1112, отказала бы этому самому пушу кодом 20).
+
+    **Отката на рабочее дерево НЕТ, и это ИЗМЕРЕННЫЙ выбор, а не строгость.**
+    Замер 13.12: прод-копия тетради отстаёт на сотни строк, и ТОТ ЖЕ читатель
+    на ней отвечает «✅ цепь ЦЕЛА» (заголовков 22, заглушек 9, притязаний 0) в
+    тот самый день, когда на origin лежат ШЕСТЬ обрывов. Откат «если вершины
+    нет — возьми дерево» дал бы ЛОЖНОЕ ЗЕЛЁНОЕ, а оно хуже отсутствия ответа:
+    вершина не прочитана ⇒ ``unmeasured`` с названной причиной (инв. #17).
+
+    **ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ ВНУТРИ ПРОБЫ, и обе его половины.** «Зелено» не
+    имеет права означать «мерка мертва», поэтому на ТЕХ ЖЕ байтах вершины
+    ставятся две сцены, и обе — ПОСЛЕ базы (порядок сцен есть часть меры):
+
+    * заглушка, называющая СВОБОДНЫЙ по замеру номер, обязана дать РОВНО одну
+      новую пару — не дала ⇒ ``unmeasured`` («читатель обрыва не различает»),
+      и никогда ``satisfied``;
+    * заглушка, называющая СУЩЕСТВУЮЩИЙ номер, обязана не дать НИ ОДНОЙ —
+      дала ⇒ ``unmeasured`` («читатель числит находкой верную работу»).
+
+    Номера сцен берутся СВОБОДНЫМИ ПО ЗАМЕРУ текста, а не литералом: занятый
+    номер превратил бы контроль в утверждение о чужой заглушке.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): цепь ЦЕЛА (``satisfied``) · обрыв либо
+    сиротство НАЗВАНЫ поимённо (``not_satisfied``) · пушер, прибор или дверь
+    заголовков не ввезены / вершина не спрошена / байтов тетради в вершине нет
+    (усечённый клон) / байты не декодируются / заголовков заказа нет вовсе /
+    контроль не подтвердил мерку ⇒ ``unmeasured`` с названной причиной.
+    """
+    import importlib.util as _ilu
+    import subprocess as _sp
+    from pathlib import Path as _Path
+
+    root = repo_root or REPO_ROOT
+    pusher_path = os.path.join(root, "push_to_github.py")
+    census_path = os.path.join(root, "scripts",
+                               "order_successor_reference_census.py")
+    for path in (pusher_path, census_path):
+        if not os.path.exists(path):
+            return UNMEASURED, f"{path} не найден — цепь преемников НЕ ИЗМЕРЕНА"
+    try:
+        spec = _ilu.spec_from_file_location("_probe_pusher_c1429", pusher_path)
+        pusher = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pusher)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"пушер не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"вершину origin НЕ СПРОСИТЬ")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_succ_c1429", census_path)
+        census = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(census)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор цепи преемников не ввезён "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if not hasattr(pusher, "origin_tip_sha"):
+        return UNMEASURED, ("у пушера нет 'origin_tip_sha' — вершину origin НЕ "
+                            "СПРОСИТЬ, а читать ссылку по имени здесь "
+                            "запрещено (ADR-1112)")
+    for attr in ("verdict", "_order_door", "stub_blocks", "NOTEBOOK_REL"):
+        if not hasattr(census, attr):
+            return UNMEASURED, (f"у прибора цепи нет {attr!r} — исход у "
+                                f"читателя НЕ ИЗМЕРИТЬ")
+
+    #: Дверь заголовков ADR-1220 добывает САМ прибор из своего каталога — проба
+    #: её не выдумывает и не подменяет (ADR-796).
+    door, door_why = census._order_door(
+        _Path(os.path.abspath(census.__file__)).parent)
+    if door is None:
+        return UNMEASURED, (f"дверь заголовков ADR-1220 не ввезена "
+                            f"({door_why}) — цепь преемников НЕ ИЗМЕРЕНА")
+
+    try:
+        tip, whence, tip_why = pusher.origin_tip_sha(root, "main")
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"вершина origin не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if not tip:
+        return UNMEASURED, (f"вершина origin НЕ ИЗМЕРЕНА ({tip_why}) — исход "
+                            f"у читателя НЕ ИЗМЕРЕН")
+    rel = census.NOTEBOOK_REL
+    try:
+        r = _sp.run(["git", "-C", root, "cat-file", "blob", f"{tip}:{rel}"],
+                    capture_output=True, timeout=120)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"история git не спрошена "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    if r.returncode != 0 or not r.stdout:
+        return UNMEASURED, (f"байтов {rel} в вершине {tip[:9]} дерева {root} "
+                            f"нет (усечённый клон или вершина ещё не "
+                            f"доставлена в этот клон) — цепь НЕ ИЗМЕРЕНА; "
+                            f"брать рабочее дерево ВЗАМЕН запрещено: его копия "
+                            f"отвечает «цепь цела» при шести обрывах на origin")
+    try:
+        text = r.stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return UNMEASURED, (f"байты {rel} в вершине {tip[:9]} не декодируются "
+                            f"как UTF-8 ({exc}) — цепь НЕ ИЗМЕРЕНА")
+    source = f"вершина {tip[:9]} ({whence}):{rel}"
+
+    def _pairs(v: dict) -> set:
+        return {(row["number"], miss) for row in v["dangling"]
+                for miss in row["missing"]}
+
+    # ── сцена 1: БАЗА, и она ПЕРВАЯ ──────────────────────────────────────
+    live = census.verdict(text, source=source, door=door)
+    if live.get("unmeasured"):
+        return UNMEASURED, (f"читатель цепи на {source} ответил НЕ ИЗМЕРЕНО "
+                            f"({live['unmeasured']})")
+    #: Ноги «заголовков заказа нет вовсе» здесь НЕТ, и это ИЗМЕРЕНО, а не
+    #: забыто: мутационный прогон #1429 показал её ЭКВИВАЛЕНТНОЙ ноге выше —
+    #: читатель цепи сам ставит `unmeasured` ровно в этом случае
+    #: (`headings == 0` ⟺ `unmeasured` у `verdict`), и второй рычаг на одно
+    #: утверждение означал бы, что мутация любого одного ВЫЖИВАЕТ. Избыточный
+    #: гейт СНИМАЮТ, а равенство записывают (ADR-1260).
+    pairs = _pairs(live)
+
+    # ── сцены 2 и 3: контроль мерки на ТЕХ ЖЕ байтах, ПОСЛЕ базы ──────────
+    present = {number for number, *_ in census.stub_blocks(text, door)}
+
+    def _free(seed: int) -> str:
+        k = seed
+        while f"G{k}" in present:
+            k += 1
+        return f"G{k}"
+
+    stub_no, ghost_no = _free(9100), _free(9400)
+    if stub_no == ghost_no or not present:
+        return UNMEASURED, (f"свободных номеров для контроля не нашлось "
+                            f"({stub_no}/{ghost_no}) — мерку на {source} НЕ "
+                            f"ПРОВЕРИТЬ, и зелёное без контроля не выдаётся")
+    real_no = sorted(present)[0]
+    broken = (text + "\n### Заказ " + stub_no + " — В АРХИВЕ (контроль пробы "
+              "ADR-1260)\n\nТело снято в архив. Живой заказ — " + ghost_no
+              + " ниже.\n")
+    whole = (text + "\n### Заказ " + stub_no + " — В АРХИВЕ (контроль пробы "
+             "ADR-1260)\n\nТело снято в архив. Живой заказ — " + real_no
+             + " выше.\n")
+    grew = _pairs(census.verdict(broken, source="контроль", door=door))
+    kept = _pairs(census.verdict(whole, source="контроль", door=door))
+    if grew != pairs | {(stub_no, ghost_no)}:
+        return UNMEASURED, (f"контроль мерки НЕ ПОДТВЕРЖДЁН: подсаженный обрыв "
+                            f"{stub_no}→{ghost_no} читателем не назван "
+                            f"(прибавка {sorted(grew - pairs)}) — «цепь цела» "
+                            f"на {source} означало бы молчание мерки, а не "
+                            f"исход")
+    if kept != pairs:
+        return UNMEASURED, (f"обратный контроль НЕ ПОДТВЕРЖДЁН: ссылка на "
+                            f"СУЩЕСТВУЮЩИЙ заказ {real_no} прочитана как обрыв "
+                            f"(прибавка {sorted(kept - pairs)}) — читатель "
+                            f"числит находкой верную работу")
+
+    # ── вердикт о состоянии ──────────────────────────────────────────────
+    if live.get("orphaned"):
+        return NOT_SATISFIED, (f"тетрадь {source} ОСИРОТЕЛА: заголовков заказа "
+                               f"{live['headings']}, живой формы НИ ОДНОГО — "
+                               f"следующему циклу нечего перемеривать")
+    if pairs:
+        named = " · ".join(f"{a}→{b}" for a, b in sorted(pairs))
+        return NOT_SATISFIED, (f"висячих ссылок на преемника: {len(pairs)} "
+                               f"({named}) при {live['headings']} заголовках "
+                               f"заказа в {source}; по такой ссылке цикл узнаёт, "
+                               f"что живые пункты перенесены, и не узнаёт КУДА")
+    return SATISFIED, (f"цепь ЦЕЛА на {source}: заголовков заказа "
+                       f"{live['headings']}, живой формы {live['live']}, "
+                       f"притязаний на преемника {len(live['resolved'])} и все "
+                       f"адресаты в тетради есть, без притязания "
+                       f"{len(live['no_claim'])} (названный род); контроль "
+                       f"мерки подтверждён обеими половинами "
+                       f"({stub_no}→{ghost_no} назван, {stub_no}→{real_no} нет)")
+
+
 def _probe_delivery_door_refuses_a_delivered_mutant(
     arg: str | None, *, repo_root: str | None = None,
 ) -> tuple[str, str]:
@@ -41765,6 +41960,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_refuses_an_evidence_placeholder,
     "delivery_door_refuses_a_dangling_order_successor":
         _probe_delivery_door_refuses_a_dangling_order_successor,
+    "order_successor_chain_is_whole_at_origin":
+        _probe_order_successor_chain_is_whole_at_origin,
     "delivery_door_refuses_a_delivered_mutant":
         _probe_delivery_door_refuses_a_delivered_mutant,
     "delivery_door_refuses_a_colliding_adr_number":
