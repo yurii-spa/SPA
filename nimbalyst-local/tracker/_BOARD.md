@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-13T01:05:04Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-13T03:55:35Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (275478b91) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (ce86ec44b) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1801** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1801 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1781 · НЕ ИЗМЕРЕНО 0.
 
-- **70.2% хроники** · 136894 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **70.6% хроники** · 138599 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -662,6 +662,7 @@
 - Храповик «отсутствие наблюдения» краснеет на СДВИГЕ строк и зовёт это новым местом класса  ·  `inbox-hrapovik-otsutstvie-nablyudeniya-krasnee.md` · 2026-08-24
 - Храповик зазора фикстур красен тремя тестами на чистом origin/main: население класса 12 площадок и операнд двери 136 против 128  ·  `inbox-hrapovik-zazora-fikstur-krasen-tremya-te.md` · 2026-11-01
 - Хвост ADR-564: пять дефектов фабрики исследований после повторного разбора  ·  `inbox-hvost-adr-564-pyat-defektov-fabriki-issl.md` · 2026-10-04
+- Интерлок owner-gate живёт двумя дословными копиями — свести в один читатель, как ADR-871 у соседних ворот  ·  `inbox-interlok-owner-gate-zhivet-dvumya-doslov.md` · 2026-12-13
 - Исход FAIL у ворот публикации не меряет ни одна проба — на сцене ADR-789 ворота отвечают «НЕ ИЗМЕРЕНО»  ·  `inbox-ishod-fail-u-vorot-publikatsii-ne-meryae.md` · 2026-10-30
 - Исполнить ответ владельца 10.11 (вариант 1): окно свежести 36 ч — и к снимку оркестратора, второму источнику доказательности (money-path, ADR-975)  ·  `inbox-ispolnit-otvet-vladeltsa-10-11-variant-1.md` · 2026-11-10
 - Исполнить ответ владельца 27.10: срок годности решения 10 мин и допуск свежести 60/15 с — в колонку TriggerParams и к её читателю  ·  `inbox-ispolnit-otvet-vladeltsa-27-10-srok-godn.md` · 2026-11-10
@@ -1225,7 +1226,6 @@
 - Храповик зашитых дат КРАСНЫЙ на origin/main: 7 файлов за пять дней, четыре — сегодняшние  ·  `inbox-hrapovik-zashityh-dat-krasnyi-na-origin.md` · 2026-09-10
 - Имена 41 упавшего теста на main не существуют нигде: reports/ не выгружается, а печать режет 61 до 20  ·  `inbox-imena-upavshih-testov-na-main-zhivut-tol.md` · 2026-09-28
 - Инъекция часов кончается на границе подпроцесса: претензия injected-clock подтверждается AST, а вторая половина сравнения живёт в другом процессе (поверхность 32 файла, класс НЕ ИЗМЕРЕН)  ·  `inbox-inektsiya-chasov-konchaetsya-na-granitse.md` · 2026-11-02
-- Интерлок owner-gate живёт двумя дословными копиями — свести в один читатель, как ADR-871 у соседних ворот  ·  `inbox-interlok-owner-gate-zhivet-dvumya-doslov.md` · 2026-12-13
 - Исчерпание лимитов Claude невидимо: цех молча стоит, владелец гадает «работает ли» — нужен явный сигнал «нет топлива»  ·  `inbox-ischerpanie-limitov-claude-nevidimo-tsehu.md` · 2026-08-22
 - Исполнить §29 приказа «Portfolio CIO»: аварийный выход капитала ВЫШЕ раннего выхода EmergencyBreakers — порядок Step 2b/2c/3 (money-path, ADR-973)  ·  `inbox-ispolnit-29-prikaza-portfolio-cio-avarii.md` · 2026-11-10
 - Исполнить Вариант 2 владельца: дописать 38 ставок и подключить их к hit_rate со СМЕШАННОЙ пробой  ·  `inbox-ispolnit-variant-2-vladeltsa-dopisat-38.md` · 2026-09-10

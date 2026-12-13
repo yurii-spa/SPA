@@ -751,37 +751,71 @@ class LiveTreeReproducesTheFinding(unittest.TestCase):
         blind = set(self.res["blind_to_name_axis"]) | set(self.res["blind_external"])
         self.assertIn("publication_gate_verdict", blind)
 
-    def test_the_external_subprocess_gate_is_its_own_kind(self):
-        """Сайтовый owner-gate — подпроцесс: функции в пушере нет ВОВСЕ."""
-        self.assertIn("check_owner_gate.py", self.res["blind_external"])
-        row = next(r for r in self.res["gates"]
-                   if r["gate"] == "check_owner_gate.py")
-        self.assertEqual("external", row["kind"])
+    def test_the_live_owner_gate_is_an_internal_reader_now(self):
+        """ПЕРЕМЕРЕНО 2026-12-13 (цикл #1428): внешнего гейта на оси кода больше НЕТ.
 
-    def test_the_live_external_gate_is_not_counted_as_covered(self):
-        """Находка 2026-12-12 ДОСЛОВНО: внешний owner-gate НЕ покрыт.
+        Прежняя редакция этих двух проверок утверждала о живом дереве, что
+        сайтовый owner-gate — ПОДПРОЦЕСС без функции в пушере вовсе, и что по
+        этой оси он `LITERAL_ONLY`. Оба утверждения были ВЕРНЫ до 13.12 и
+        перестали быть верны не потому, что ось ослабили, а потому, что
+        ИЗМЕНИЛСЯ ПРЕДМЕТ: интерлок жил ДВУМЯ ДОСЛОВНЫМИ КОПИЯМИ внутри `main()`
+        каждой двери и сведён в ОДНУ реализацию `owner_gate_verdict` (порядок
+        ADR-871 у соседних ворот публикации; карточка
+        `inbox-interlok-owner-gate-zhivet-dvumya-doslov`). Площадка отказа в
+        `main()` теперь зовёт функцию, и ось кода честно ключует её функцией.
 
-        12.12 эта строка читалась `✅ НАЗВАН пробой
-        delivery_door_fork_collapses_by_mutation` — приёмкой мутационного
-        прибора ADR-1246, которая лишь УПОМИНАЕТ `scripts/check_owner_gate.py`
-        в своей МУТАЦИОННОЙ СПЕЦИФИКАЦИИ. Тот же прогон прибора докладывал, что
-        эта проба НЕ ЧИТАЕТ мерного дерева ВОВСЕ, а #1425 мутацией намерил дверь
-        ПРЕДМЕТОМ. Если ось снова скажет `НАЗВАН` — перемерить мутацией, а не
-        править тест (инв. #16).
+        Инвариант #16 соблюдён: правка теста идёт ПОСЛЕ замера, а не вместо него.
+        Прежний докстринг велел «перемерить мутацией, а не править тест» — это и
+        сделано: мутация `MUTATIONS["owner_gate_verdict"]` (fail-OPEN) применена к
+        дереву, и ОБЕ пробы СМЕНИЛИ вердикт — `owner_gate_interlock_is_one_implementation`
+        `satisfied → unmeasured` (база не поднялась), а
+        `delivery_door_refuses_an_autonomous_gated_site_push` `satisfied →
+        not_satisfied` (дверь пропустила gated-правку). То есть дверь не ВЫПАЛА
+        ИЗ СЧЁТА, а стала ИЗМЕРЕННОЙ — именно та разница, о которой предупреждает
+        п. 3а заказа G1215: «предмет 0…2» сошёлся бы и от выпадения двери.
         """
+        gates = {r["gate"]: r for r in self.res["gates"]}
+        self.assertIn("owner_gate_verdict", gates,
+                      "читателя интерлока нет на оси кода — либо он снова живёт "
+                      "копиями строк внутри `main()`, либо площадка отказа ушла")
+        row = gates["owner_gate_verdict"]
+        self.assertEqual("function", row["kind"])
+        self.assertLessEqual({3, 25}, set(row["codes"]),
+                             "у читателя пропал код отказа либо код третьего "
+                             "исхода — «сторож ОТКАЗАЛ» и «сторож НЕ ОТВЕТИЛ» "
+                             "снова делили бы один код (дефект ADR-869/871)")
+        self.assertNotIn("check_owner_gate.py", gates,
+                         "внешняя площадка отказа вернулась — значит рядом с "
+                         "единственным читателем снова живёт СВОЙ зов сторожа")
+
+    def test_the_live_reader_is_named_and_the_claim_is_falsifiable(self):
+        """✅ у читателя обязано быть ПОДКРЕПЛЕНО мутацией, а не только уликой-именем.
+
+        Сильная улика покрытия по этой оси — имя функции в теле пробы, и у
+        функции-гейта строковая константа АРГУМЕНТОМ ЗОВА тоже считается
+        измеренной формой (ADR-1258). Сама по себе она отвечает на вопрос «проба
+        НАЗЫВАЕТ дверь», а НЕ «проба её РАЗЛИЧАЕТ» — на второй отвечает только
+        мутация. Поэтому тест требует ОБОИХ: и ✅ на оси, и строку в таблице
+        мутаций прибора ADR-1246, без которой претензию нечем опровергнуть.
+        """
+        import importlib.util as ilu
         row = next(r for r in self.res["gates"]
-                   if r["gate"] == "check_owner_gate.py")
-        self.assertNotEqual(cen.NAMED, row["verdict"],
-                            "внешний гейт объявлен ПОКРЫТЫМ: по этой оси сильной "
-                            "улики покрытия у него быть не может — её схлопывает "
-                            "только мутация (ADR-1246/1257)")
-        self.assertEqual(cen.LITERAL_ONLY, row["verdict"])
-        self.assertTrue(row["mentions"],
-                        "род «лишь упомянуто» без НАЗВАННОЙ упомянувшей пробы — "
-                        "улика без источника")
-        self.assertIn("check_owner_gate.py", self.res["cli_wide"],
-                      "дверь выпала из вилки — мутационный прибор её не увидит")
-        self.assertIn("check_owner_gate.py", self.res["named_by_literal_only"])
+                   if r["gate"] == "owner_gate_verdict")
+        self.assertEqual(cen.NAMED, row["verdict"])
+        self.assertIn("owner_gate_interlock_is_one_implementation", row["probes"],
+                      "✅ без НАЗВАННОЙ пробы — улика без источника")
+        tool = REPO_ROOT / "scripts" / "delivery_door_mutation_probe.py"
+        spec = ilu.spec_from_file_location("_ddmp_census_battery", tool)
+        mod = ilu.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.modules.pop(spec.name, None)
+        self.assertIn("owner_gate_verdict", mod.MUTATIONS,
+                      "дверь ✅, а мутации у неё нет — претензию покрытия нечем "
+                      "опровергнуть, и ложная галочка стоит того, что работу не "
+                      "сделает НИКТО (урок ADR-1257)")
 
     def test_the_live_surface_has_no_unmeasured_site(self):
         """На живых байтах третий исход ПУСТ — и это ЗАМЕР, а не предположение."""

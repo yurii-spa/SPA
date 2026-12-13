@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Интерлок owner-gate живёт двумя дословными копиями — свести в один читатель, как ADR-871 у соседних ворот
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-13
 twin_key: "sha256:a817be44309ec7e6d7e057e6ccbc6b3163fa2be7e8422cda2a6e99803b9e4a69"
+acceptance_probe: owner_gate_interlock_is_one_implementation
+status_trail:
+  - "2026-12-13T02:50:17.889172+00:00 new -> in-progress · queue.set_status · cycle-95105"
+  - "2026-12-13T03:05:27.477727+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1428 (orchestrator)/evidence:ADR-1259: интерлок сведён в ОДИН читатель push_to_github.owner_gate_verdict, batch-CLI его ИМПОРТИРУЕТ (is, не сверка имён), своего зова check_owner_gate.py у него нет ни одной строковой константой (A · cycle-95105"
 ---
 
 ## Что случилось и почему это важно

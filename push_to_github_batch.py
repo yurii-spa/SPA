@@ -29,7 +29,6 @@ Drop-in CLI совместим с push_to_github.py:
 import os
 import sys
 import argparse
-import subprocess
 import urllib.error
 from pathlib import Path
 
@@ -151,6 +150,17 @@ PUB_GATE_REFUSED = _root_push.PUB_GATE_REFUSED
 PUB_GATE_UNMEASURED = _root_push.PUB_GATE_UNMEASURED
 PUBLICATION_GATE_EXIT = _root_push.PUBLICATION_GATE_EXIT
 PUBLICATION_GATE_UNMEASURED_EXIT = _root_push.PUBLICATION_GATE_UNMEASURED_EXIT
+
+# ВНЕШНИЙ owner-gate сайта (ADR-OWN-2026-07) — та же ОДНА реализация читателя, и по
+# той же причине, что у ворот публикации строкой выше: предмет у них ОБЩИЙ (№2 границы
+# ADR-285), а под ЭТИМ CLI стоит `safe_site_push.py`, то есть правка сайта уезжает
+# через эту дверь. Своей копии ветки здесь больше нет: две дословные копии однажды
+# разводят, и 26.08 это уже случилось у интерлока номеров ADR (второй `ADR-145`).
+owner_gate_verdict = _root_push.owner_gate_verdict
+OWNER_GATE_CLEAN = _root_push.OWNER_GATE_CLEAN
+OWNER_GATE_REFUSED = _root_push.OWNER_GATE_REFUSED
+OWNER_GATE_UNMEASURED = _root_push.OWNER_GATE_UNMEASURED
+OWNER_GATE_UNMEASURED_EXIT = _root_push.OWNER_GATE_UNMEASURED_EXIT
 
 # Интерлок записи изменения (ADR-537) — та же ОДНА реализация: под этим CLI стоит safe_site_push.py.
 enforce_change_evidence = _root_push.enforce_change_evidence
@@ -704,18 +714,22 @@ def main():
                   f"ворота не ответили. Not pushing.", file=sys.stderr)
             sys.exit(PUBLICATION_GATE_UNMEASURED_EXIT)
 
-    if (not args.dry_run and os.environ.get("SPA_AUTONOMOUS") == "1"
-            and os.environ.get("SPA_SITE_PUSH_VERIFIED") != "1"):
-        _site = [f for f in all_files if "landing/" in str(f).replace("\\", "/")]
-        if _site:
-            _guard = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  "scripts", "check_owner_gate.py")
-            _rc = subprocess.run([sys.executable, _guard, "--diff-mode", "files",
-                                  "--files", *_site, "--commit-message", message]).returncode
-            if _rc != 0:
-                print(f"BLOCKED (owner-gate rc={_rc}): autonomous site push must go through "
-                      f"scripts/safe_site_push.py → owner card. Not pushing.", file=sys.stderr)
-                sys.exit(3)
+    # Своей КОПИИ этой ветки здесь больше нет (карточка
+    # `inbox-interlok-owner-gate-zhivet-dvumya-doslov`, тот же порядок, что ADR-871 у
+    # ворот публикации выше): читатель внешнего owner-gate ОДИН на оба CLI —
+    # `owner_gate_verdict`. Контекст (автономность, метка `safe_site_push.py`) и путь к
+    # сторожу живут ВНУТРИ читателя; CLI решает только КОД ВОЗВРАТА.
+    if not args.dry_run:
+        _og = owner_gate_verdict(all_files, message, runner_file=__file__)
+        if _og["kind"] == OWNER_GATE_REFUSED:
+            print(f"BLOCKED (owner-gate REFUSED, rc={_og['rc']}): {_og['detail']}. "
+                  f"Autonomous site push must go through scripts/safe_site_push.py → "
+                  f"owner card. Not pushing.", file=sys.stderr)
+            sys.exit(3)
+        if _og["kind"] == OWNER_GATE_UNMEASURED:
+            print(f"BLOCKED (owner-gate NOT MEASURED, rc={_og['rc']}): {_og['detail']}. "
+                  f"Not pushing.", file=sys.stderr)
+            sys.exit(OWNER_GATE_UNMEASURED_EXIT)
 
     if args.pat and args.pat.strip():
         pat = args.pat.strip()

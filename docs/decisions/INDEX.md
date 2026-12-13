@@ -387,6 +387,7 @@
 | ADR-1256 | Ось мутационного прибора дверей доставки есть ВХОД: семья ИМЁН и КОД ОТКАЗА | Accepted | [ADR-1256](ADR-1256-delivery-door-mutation-probe-gets-the-refusal-code-axis.md) |
 | ADR-1257 | УПОМИНАНИЕ имени гейта пробой не есть его ПОКРЫТИЕ: грубый детектор третьего рода у ВНЕШНЕГО гейта ошибался в сторону «чисто» | Accepted | [ADR-1257](ADR-1257-literal-mention-is-not-coverage.md) |
 | ADR-1258 | Внешний owner-gate сайта получает пробу приёмки, а «граница ОСИ» переписи покрытия начинает ИСПОЛНЯТЬСЯ: имя ФАЙЛА сильной уликой не бывает | Accepted | [ADR-1258](ADR-1258-external-owner-gate-door-gets-an-acceptance-probe.md) |
+| ADR-1259 | Интерлок внешнего owner-gate сайта: ОДИН читатель вместо двух дословных копий, и третий исход у него СВОЙ | Accepted | [ADR-1259](ADR-1259-owner-gate-interlock-one-reader.md) |
 
 ## Соглашения
 

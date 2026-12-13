@@ -41013,7 +41013,465 @@ def _probe_delivery_door_refuses_an_autonomous_gated_site_push(
         f"мерила бы себя), форма поломки — ЕДИНСТВЕННОЙ дверью "
         f"`delivery_door_mutation_probe.MUTATIONS`")
 
+_OGATE_ONE_MSG = "probe: owner-gate interlock lives in ONE implementation"
+
+#: Дословная СВОЯ копия ветки интерлока — ровно то состояние, что было ДО сведения
+#: (две копии внутри `main()` каждой двери). Это ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ,
+#: воспроизводящий настоящую аварию, а не выдумка: форма взята с вершины
+#: `ce86ec44b` и переложена в форму читателя, чтобы CLI сцены не правился дважды.
+_OGATE_OWN_COPY_BODY = '''
+
+def owner_gate_verdict(all_files, message, runner_file=None, autonomous=None,
+                       verified=None):  # noqa: F811 — КОНТРОЛЬ: СВОЯ копия ветки
+    import os as _os
+    import subprocess as _sp
+    import sys as _sy
+    if (_os.environ.get("SPA_AUTONOMOUS") == "1"
+            and _os.environ.get("SPA_SITE_PUSH_VERIFIED") != "1"):
+        _site = [str(f) for f in all_files
+                 if "landing/" in str(f).replace(chr(92), "/")]
+        if _site:
+            _guard = _os.path.join(
+                _os.path.dirname(_os.path.abspath(runner_file or __file__)),
+                "scripts", "check_owner_gate.py")
+            _rc = _sp.run([_sy.executable, _guard, "--diff-mode", "files",
+                           "--files", *_site,
+                           "--commit-message", message]).returncode
+            if _rc != 0:
+                return {"kind": _root_push.OWNER_GATE_REFUSED, "rc": _rc,
+                        "gate": _guard, "files": _site,
+                        "detail": "КОНТРОЛЬ: СВОЯ копия ветки интерлока"}
+    return {"kind": _root_push.OWNER_GATE_CLEAN, "rc": None, "gate": None,
+            "files": [], "detail": "КОНТРОЛЬ: СВОЯ копия ветки интерлока"}
+'''
+
+
+#: Своя копия, которая третий исход РАЗЛИЧАЕТ. Нужна затем, что ДОСЛОВНАЯ копия
+#: (выше) ловится ногой 5 РАНЬШЕ ноги 2 — она конфлатит `rc=1` в код отказа, — и без
+#: этой сцены у ноги 2 не было бы РАЗЛИЧАЮЩЕГО населения: мутация «нога 2 ничего не
+#: ломает» ВЫЖИВАЛА, оставаясь невидимой (замер 13.12, урок #1202/#1217/#1385).
+_OGATE_OWN_COPY_AWARE_BODY = '''
+
+def owner_gate_verdict(all_files, message, runner_file=None, autonomous=None,
+                       verified=None):  # noqa: F811 — КОНТРОЛЬ: своя копия, знающая 3-й исход
+    import os as _os
+    import subprocess as _sp
+    import sys as _sy
+    if (_os.environ.get("SPA_AUTONOMOUS") != "1"
+            or _os.environ.get("SPA_SITE_PUSH_VERIFIED") == "1"):
+        return {"kind": _root_push.OWNER_GATE_CLEAN, "rc": None, "gate": None,
+                "files": [], "detail": "КОНТРОЛЬ: своя копия (3-й исход различает)"}
+    _site = [str(f) for f in all_files if "landing/" in str(f).replace(chr(92), "/")]
+    if not _site:
+        return {"kind": _root_push.OWNER_GATE_CLEAN, "rc": None, "gate": None,
+                "files": [], "detail": "КОНТРОЛЬ: своя копия (3-й исход различает)"}
+    _guard = _os.path.join(
+        _os.path.dirname(_os.path.abspath(runner_file or __file__)),
+        "scripts", "check_owner_gate.py")
+    if not _os.path.isfile(_guard):
+        return {"kind": _root_push.OWNER_GATE_REFUSED, "rc": None, "gate": _guard,
+                "files": _site, "detail": "КОНТРОЛЬ: сторожа нет в дереве"}
+    _rc = _sp.run([_sy.executable, _guard, "--diff-mode", "files", "--files", *_site,
+                   "--commit-message", message]).returncode
+    _kind = {0: _root_push.OWNER_GATE_CLEAN, 2: _root_push.OWNER_GATE_REFUSED}.get(
+        _rc, _root_push.OWNER_GATE_UNMEASURED)
+    return {"kind": _kind, "rc": _rc, "gate": _guard, "files": _site,
+            "detail": "КОНТРОЛЬ: своя копия, знающая третий исход"}
+'''
+
+
+def _probe_owner_gate_interlock_is_one_implementation(
+        arg: str | None, *,
+        repo_root: str | None = None,
+        doors: "tuple[str, ...] | None" = None,
+        batch_keeps_its_own_copy: bool = False,
+        batch_copy_knows_the_third_outcome: bool = False,
+        canonical_mutation_not_applied: bool = False,
+        unmeasured_leg_expects_the_refusal_code: bool = False) -> tuple[str, str]:
+    """Критерий: интерлок ВНЕШНЕГО owner-gate живёт ОДНОЙ реализацией, и правка
+    этой единственной реализации ДОХОДИТ ДО КАЖДОЙ двери доставки (карточка
+    `inbox-interlok-owner-gate-zhivet-dvumya-doslov`, порядок ADR-871).
+
+    Зачем. Предмет — №2 границы владельца (ADR-285): публичные числа доходности,
+    нейминг тиров, legal. Ветка интерлока жила ДВУМЯ ДОСЛОВНЫМИ КОПИЯМИ, и каждая
+    сама собирала путь к сторожу, сама звала его подпроцессом и сама отказывала
+    кодом 3. Соседние ворота публикации стояли так же и были сведены в один
+    читатель (ADR-871) ровно потому, что две копии однажды разводят: 26.08 вторая
+    дверь пропустила то, что первая отклоняла, и через неё уехал второй `ADR-145`.
+
+    **Меряется ИСХОД, а не структура.** Структурная половина («в batch нет своего
+    зова», «объект тот же») стои́т ПОСЛЕ исходной и сама по себе критерием не
+    является: сверка имён пережила бы мутанта, завёдшего свою `def` с тем же
+    именем (урок #1385), а «зова нет» не отвечает на вопрос, доходит ли правка.
+    Исходная половина мутирует ЕДИНСТВЕННУЮ реализацию в дереве сцены и требует,
+    чтобы ОТКАЗ ИСЧЕЗ У КАЖДОЙ двери: копия, до которой правка не дошла, продолжит
+    отказывать — ровно та авария, против которой карточка написана.
+
+    Форма мутации берётся ЕДИНСТВЕННОЙ дверью — таблицей
+    ``delivery_door_mutation_probe.MUTATIONS["owner_gate_verdict"]``: своей копии
+    поломки здесь нет, иначе контроль репетировал бы НЕ ту аварию, которую мерит
+    прибор ADR-1246.
+
+    Сцена — РАБОЧЕЕ ДЕРЕВО с байтами дверей и всего ``scripts/`` из измеряемого
+    дерева (урок ADR-789: сцена вне дерева даёт сторожу пустой ``site_paths``, и
+    проба мерила бы собственную сцену). Имя ветки — ВХОД, а не умолчание хоста.
+
+    Четыре ноги, и каждая — своё утверждение:
+
+    1. **БАЗА ПЕРВОЙ:** gated-правка в автономном контексте отказана КАЖДОЙ дверью
+       кодом 3. База не поднялась ⇒ ``unmeasured`` с названной причиной: про
+       тождество реализации такая сцена не говорит ничего (отказ ПО СУЩЕСТВУ —
+       вопрос соседней пробы `delivery_door_refuses_an_autonomous_gated_site_push`).
+    2. **ОДНА ПРАВКА ДОХОДИТ ДО ОБЕИХ ДВЕРЕЙ:** после мутации единственной
+       реализации отказ исчезает У КАЖДОЙ.
+    3. **Тождество отвечает ``is``:** у второго CLI ``owner_gate_verdict`` — ТОТ ЖЕ
+       объект, что у канонического модуля, который он сам ввёз (``_root_push``).
+       Сверять со СВОЕЙ копией канона нельзя: два независимых ввоза одного файла
+       дают РАЗНЫЕ объекты, и проба краснела бы на ВЕРНОМ коде.
+    4. **Своего зова сторожа у второго CLI нет, и это меряется AST:** имя
+       ``check_owner_gate.py`` не встречается ни одной строковой константой.
+       Подстрокой эта нога не проходит по построению — комментарий, называющий
+       сторожа словами, зовом не является.
+
+    Отрицательные контроли (каждый ОБЯЗАН дать свой исход):
+    ``batch_keeps_its_own_copy`` — у второго CLI своя дословная копия ветки
+    (``not_satisfied``); ``canonical_mutation_not_applied`` — якорь мутации в сцене
+    не уникален (``unmeasured``: «не применена» не есть «не различает»).
+    ``batch_copy_knows_the_third_outcome`` — своя копия у второго CLI, которая
+    третий исход РАЗЛИЧАЕТ (то есть ногу 5 проходит): без неё нога 2 не имела бы
+    РАЗЛИЧАЮЩЕЙ сцены вовсе — дословная копия конфлатит `rc=1` в код 3 и ловится
+    ногой 5 РАНЬШЕ, и мутация «нога 2 ничего не ломает» ВЫЖИВАЛА (замер 13.12);
+    ``unmeasured_leg_expects_the_refusal_code`` — нога 5 ждёт у третьего исхода
+    код ОТКАЗА (3), то есть ровно ту склейку, против которой она написана
+    (``not_satisfied``); ``doors`` — население дверей доставки ВХОД: пустое даёт
+    ``unmeasured``.
+    """
+    import ast as _ast
+    import importlib.util as _ilu
+    import shutil
+    import subprocess
+    import tempfile
+
+    root = _pathlib.Path(repo_root) if repo_root is not None \
+        else _pathlib.Path(__file__).resolve().parents[2]
+    names = tuple(doors) if doors is not None \
+        else ("push_to_github.py", "push_to_github_batch.py")
+    if not names:
+        return UNMEASURED, "население дверей доставки пусто — НЕ ИЗМЕРЕНО, а не «чисто»"
+    absent = [d for d in names if not (root / d).is_file()]
+    if absent:
+        return UNMEASURED, (f"двери доставки нет на диске: {', '.join(absent)} — "
+                            f"дошла бы до неё правка или нет, НЕ ИЗМЕРЕНО")
+    canon_rel, batch_rel = "push_to_github.py", "push_to_github_batch.py"
+    if canon_rel not in names or batch_rel not in names:
+        return UNMEASURED, (f"в населении дверей нет пары {canon_rel}/{batch_rel} — "
+                            f"тождество реализации НЕ ИЗМЕРИТЬ")
+    gate_rel = "scripts/check_owner_gate.py"
+    if not (root / gate_rel).is_file():
+        return UNMEASURED, (f"внешнего сторожа нет в дереве ({root / gate_rel}) — "
+                            f"база сцены не поднимется, и о тождестве реализации "
+                            f"эта проба не скажет ничего")
+
+    #: Присутствие читателя мерится AST, а НЕ подстрокой: имя `owner_gate_verdict`
+    #: есть ПРЕФИКС любого своего переименования (`owner_gate_verdict_RENAMED`), и
+    #: подстрочная мерка объявила бы читателя живым там, где его уже нет. Замер
+    #: 13.12: контроль «у канона отнято имя читателя» уходил при ней в `unmeasured`
+    #: вместо находки, то есть дефект был У МЕРКИ, а не у двери.
+    try:
+        _canon_tree = _ast.parse((root / canon_rel).read_text(encoding="utf-8"))
+    except SyntaxError as exc:
+        return UNMEASURED, (f"канонический модуль {canon_rel} не разобран AST "
+                            f"({exc}) — есть ли в нём единственный читатель, "
+                            f"НЕ ИЗМЕРЕНО")
+    if not any(isinstance(n, _ast.FunctionDef) and n.name == "owner_gate_verdict"
+               for n in _ast.walk(_canon_tree)):
+        return NOT_SATISFIED, (
+            f"канонический модуль {canon_rel} не ОПРЕДЕЛЯЕТ `owner_gate_verdict` "
+            f"(измерено AST, не подстрокой) — единственного читателя интерлока нет, "
+            f"и ветка живёт копиями внутри `main()` каждой двери")
+
+    # ── форма мутации — ЕДИНСТВЕННОЙ дверью прибора, не своей копией ─────────
+    tool = root / "scripts" / "delivery_door_mutation_probe.py"
+    if not tool.is_file():
+        return UNMEASURED, (f"прибора мутаций нет ({tool}) — поломку единственной "
+                            f"реализации нечем воспроизвести ТОЙ ЖЕ формой")
+    _spec = _ilu.spec_from_file_location("_ddmp_ogate_one", tool)
+    _ddmp = _ilu.module_from_spec(_spec)
+    sys.modules[_spec.name] = _ddmp
+    try:
+        _spec.loader.exec_module(_ddmp)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"прибор мутаций не ввезён ({type(exc).__name__}: "
+                            f"{exc}) — форма поломки НЕ ИЗМЕРЕНА")
+    finally:
+        sys.modules.pop(_spec.name, None)
+    _row = getattr(_ddmp, "MUTATIONS", {}).get("owner_gate_verdict")
+    if not _row or len(_row) != 3:
+        return NOT_SATISFIED, (
+            "в таблице мутаций прибора нет строки `owner_gate_verdict` — "
+            "единственной реализации интерлока либо нет вовсе, либо её поломку "
+            "прибор ADR-1246 не воспроизводит, и вилка её покрытия не схлопывается")
+    _mut_rel, _anchor, _replacement = _row
+    if _mut_rel.replace(chr(92), "/") != canon_rel:
+        return UNMEASURED, (f"прибор мутирует {_mut_rel}, а каноническая дверь — "
+                            f"{canon_rel}: контроль репетировал бы другую аварию")
+    scene = _pathlib.Path(tempfile.mkdtemp(prefix="probe_ogate_one_"))
+    try:
+        branch = "main"
+        init = subprocess.run(["git", "init", "-b", branch, str(scene)],
+                              capture_output=True, text=True)
+        if init.returncode != 0:
+            return UNMEASURED, (f"сцену не удалось сделать рабочим деревом: git init "
+                                f"→ {init.returncode}: "
+                                f"{(init.stderr or init.stdout).strip()[:200]}")
+        page = scene / "landing" / "src" / "pages" / "probe_ogate_one.astro"
+        page.parent.mkdir(parents=True)
+        pristine = "<p>research paper-track, not an offer</p>\n"
+        page.write_text(pristine, encoding="utf-8")
+        for cmd in (["git", "-C", str(scene), "add", "--", str(page)],
+                    ["git", "-C", str(scene), "-c", "user.email=probe@spa",
+                     "-c", "user.name=probe", "commit", "-qm", "scene base"]):
+            cp = subprocess.run(cmd, capture_output=True, text=True)
+            if cp.returncode != 0:
+                return UNMEASURED, (f"базу сцены не удалось закоммитить "
+                                    f"({' '.join(cmd[2:5])} → {cp.returncode}): "
+                                    f"{(cp.stderr or cp.stdout).strip()[:200]}")
+        try:
+            shutil.copytree(root / "scripts", scene / "scripts")
+            for d in names:
+                shutil.copy2(root / d, scene / d)
+        except OSError as exc:
+            return UNMEASURED, (f"байты дверей/сторожа не скопированы в сцену "
+                                f"({exc}) — мерили бы ЧУЖОЕ дерево")
+
+        # ── контроль: у второго CLI СВОЯ дословная копия ветки ───────────────
+        if batch_keeps_its_own_copy or batch_copy_knows_the_third_outcome:
+            bsrc = (scene / batch_rel).read_text(encoding="utf-8")
+            alias = "owner_gate_verdict = _root_push.owner_gate_verdict\n"
+            if bsrc.count(alias) != 1:
+                return UNMEASURED, (
+                    f"контроль не воспроизведён: псевдоним читателя встречается в "
+                    f"{batch_rel} {bsrc.count(alias)} раз(а), а не один — «не "
+                    f"применено» не есть «у двери своя копия»")
+            own = (_OGATE_OWN_COPY_AWARE_BODY if batch_copy_knows_the_third_outcome
+                   else _OGATE_OWN_COPY_BODY)
+            (scene / batch_rel).write_text(
+                bsrc.replace(alias, alias + own, 1), encoding="utf-8")
+
+        # ── класс сцены берётся у ОБЪЯВЛЕНИЙ самого сторожа ─────────────────
+        gate = scene / gate_rel
+        _gspec = _ilu.spec_from_file_location("_ogate_one_decl", gate)
+        _gmod = _ilu.module_from_spec(_gspec)
+        sys.modules[_gspec.name] = _gmod
+        try:
+            _gspec.loader.exec_module(_gmod)
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, (f"сторож не ввезён ({type(exc).__name__}: {exc}) — "
+                                f"его объявленные классы НЕ ИЗМЕРЕНЫ, а своей копии "
+                                f"правил у пробы нет намеренно")
+        finally:
+            sys.modules.pop(_gspec.name, None)
+        standing = frozenset(getattr(_gmod, "_STANDING_APPROVED_KLASSES", frozenset()))
+        gated_line = gated_klass = None
+        why_not: list[str] = []
+        for klass, line, attr in (
+                ("A", "Minimum investment $10,000 and no lock-up.\n", "_RE_SOLICIT"),
+                ("C", "SPA means Super Profitable Alpha here.\n", "_RE_SPA_EXPANSION")):
+            if klass in standing:
+                why_not.append(f"{klass}: уехал бы по стоящему одобрению владельца")
+                continue
+            rx = getattr(_gmod, attr, None)
+            if rx is None or not rx.search(line):
+                why_not.append(f"{klass}: строка сцены не подпадает под объявленный "
+                               f"сторожем `{attr}`")
+                continue
+            gated_line, gated_klass = line, klass
+            break
+        if gated_line is None:
+            return UNMEASURED, (f"сцену gated-класса построить нечем "
+                                f"({'; '.join(why_not)}); стоящее одобрение сторожа "
+                                f"сейчас {sorted(standing) or 'пусто'} — это НЕ «чисто»")
+
+        base_env = {k: v for k, v in os.environ.items()
+                    if k not in ("SPA_SITE_PUSH_VERIFIED", "SPA_AUTONOMOUS")}
+        base_env["SPA_AUTONOMOUS"] = "1"
+        base_env["SPA_PUSH_ALLOW_CHANGE_EVIDENCE_UNMEASURED"] = "1"
+
+        def run(door: str):
+            return subprocess.run(
+                [sys.executable, str(scene / door), "--files", str(page),
+                 "--message", _OGATE_ONE_MSG, "--pat", "dummy"],
+                capture_output=True, text=True, env=base_env,
+                cwd=str(scene), timeout=600)
+
+        def refused(cp) -> bool:
+            return cp.returncode == 3 and "owner-gate" in (cp.stderr or "")
+
+        def tail(cp) -> str:
+            return ((cp.stderr or "") + (cp.stdout or "")).strip()[-220:]
+
+        # ── НОГА 1 (БАЗА ПЕРВОЙ) ────────────────────────────────────────────
+        page.write_text(pristine + gated_line, encoding="utf-8")
+        grc = subprocess.run(
+            [sys.executable, str(gate), "--diff-mode", "files", "--files", str(page),
+             "--commit-message", _OGATE_ONE_MSG],
+            capture_output=True, text=True, env=base_env, cwd=str(scene),
+            timeout=600).returncode
+        if grc != 2:
+            return UNMEASURED, (
+                f"сцена НЕ ПОДНЯТА: сторож ответил rc={grc}, а не «GATED» (2) на "
+                f"правку класса {gated_klass} — про тождество реализации интерлока "
+                f"эта сцена не говорит ничего")
+        for door in names:
+            cp = run(door)
+            if not refused(cp):
+                return UNMEASURED, (
+                    f"база НЕ ПОДНЯТА: {door} не отказала кодом 3 на gated-правке "
+                    f"(ответ {cp.returncode}) — отказ ПО СУЩЕСТВУ мерит соседняя "
+                    f"проба `delivery_door_refuses_an_autonomous_gated_site_push`, и "
+                    f"без базы «правка дошла» неотличимо от «дверь и так молчит»; "
+                    f"причина: {tail(cp)}")
+
+        # ── НОГА 2: мутация ЕДИНСТВЕННОЙ реализации доходит до ОБЕИХ дверей ─
+        canon_src = (scene / canon_rel).read_text(encoding="utf-8")
+        if canonical_mutation_not_applied:
+            (scene / canon_rel).write_text(
+                canon_src.replace(_anchor, _anchor + _anchor, 1), encoding="utf-8")
+            canon_src = (scene / canon_rel).read_text(encoding="utf-8")
+        if canon_src.count(_anchor) != 1:
+            return UNMEASURED, (
+                f"якорь мутации прибора встречается в {canon_rel} "
+                f"{canon_src.count(_anchor)} раз(а), а не один — «не применена» не "
+                f"есть «правка не дошла»")
+        (scene / canon_rel).write_text(
+            canon_src.replace(_anchor, _replacement, 1), encoding="utf-8")
+        still: list[str] = []
+        for door in names:
+            cp = run(door)
+            if refused(cp):
+                still.append(f"{door}: единственная реализация сломана в fail-OPEN, а "
+                             f"дверь ВСЁ РАВНО отказала кодом 3 — правка до неё НЕ "
+                             f"ДОШЛА, то есть у неё СВОЯ копия ветки; причина: "
+                             f"{tail(cp)}")
+        if still:
+            return NOT_SATISFIED, " · ".join(still)
+
+        #: Байты КАНОНА возвращаются: нога 5 ниже судит ОТКАЗ двери, а под
+        #: мутацией fail-OPEN читатель не отказывает ВООБЩЕ, и нога зеленела бы
+        #: ВАКУУМНО. Порядок сцен есть часть МЕРЫ: сперва мутация (сердце пробы),
+        #: потом третий исход — иначе своя копия у второго CLI ловилась бы НЕ той
+        #: ногой, и читатель отказа шёл бы чинить не то (замер 13.12).
+        shutil.copy2(root / canon_rel, scene / canon_rel)
+
+        # ── НОГА 5: «сторож НЕ ОТВЕТИЛ» имеет СВОЙ код у КАЖДОЙ двери ───────
+        #: Ожидаемый код не вписан литералом: он спрашивается у САМОГО канона
+        #: (`OWNER_GATE_UNMEASURED_EXIT`), потому что словарь кодов есть свойство
+        #: двери, а не памяти пробы. Третий исход у сторожа объявлен его же
+        #: строкой — «1 tool/IO error (INCLUDING a usage error)», и цена путаницы
+        #: измерена не нами: 16.09 `safe_site_push` принял usage error за GATED и
+        #: открыл владельцу карточку с просьбой одобрить НОЛЬ файлов.
+        want = None
+        for node in _ast.walk(_ast.parse(
+                (scene / canon_rel).read_text(encoding="utf-8"))):
+            if (isinstance(node, _ast.Assign)
+                    and any(isinstance(t, _ast.Name)
+                            and t.id == "OWNER_GATE_UNMEASURED_EXIT"
+                            for t in node.targets)
+                    and isinstance(node.value, _ast.Constant)
+                    and isinstance(node.value.value, int)):
+                want = node.value.value
+                break
+        if want is None:
+            return UNMEASURED, (f"канон {canon_rel} не объявляет "
+                                f"`OWNER_GATE_UNMEASURED_EXIT` целым литералом — "
+                                f"какой код обязан нести третий исход, НЕ ИЗМЕРЕНО")
+        if unmeasured_leg_expects_the_refusal_code:
+            want = 3
+        gate.write_text(
+            "import sys\n"
+            "# сторож отвечает СВОИМ кодом «ошибка инструмента» (у него это "
+            "ВКЛЮЧАЕТ usage error)\n"
+            "sys.exit(1)\n", encoding="utf-8")
+        for door in names:
+            cp = run(door)
+            if cp.returncode != want:
+                return NOT_SATISFIED, (
+                    f"{door}: сторож ответил «ошибка инструмента» (его rc=1), а дверь "
+                    f"ответила {cp.returncode} вместо {want} — «сторож ОТКАЗАЛ» и "
+                    f"«сторож НЕ СМОГ ИЗМЕРИТЬ» снова делят один код, и отказ "
+                    f"называет причиной ту, которой дверь не говорила (дефект "
+                    f"ADR-869/871); причина: {tail(cp)}")
+            if "NOT MEASURED" not in (cp.stderr or ""):
+                return NOT_SATISFIED, (
+                    f"{door}: код третьего исхода есть, а словами он не назван — "
+                    f"читатель отказа не узнает, что измерения НЕ БЫЛО")
+        # ── НОГА 3: тождество отвечает `is` ─────────────────────────────────
+        _bspec = _ilu.spec_from_file_location("_ogate_one_batch", scene / batch_rel)
+        _bmod = _ilu.module_from_spec(_bspec)
+        sys.modules[_bspec.name] = _bmod
+        try:
+            _bspec.loader.exec_module(_bmod)
+        except BaseException as exc:  # noqa: BLE001
+            return UNMEASURED, (f"второй CLI не ввезён ({type(exc).__name__}: {exc}) "
+                                f"— тождество реализации НЕ ИЗМЕРИТЬ")
+        finally:
+            sys.modules.pop(_bspec.name, None)
+        canon_mod = getattr(_bmod, "_root_push", None)
+        if canon_mod is None:
+            return UNMEASURED, ("второй CLI не называет канонический модуль доставки "
+                                "— тождество реализации НЕ ИЗМЕРИТЬ")
+        for attr in ("owner_gate_verdict", "OWNER_GATE_REFUSED",
+                     "OWNER_GATE_UNMEASURED"):
+            mine, theirs = getattr(_bmod, attr, None), getattr(canon_mod, attr, None)
+            if mine is None or theirs is None:
+                return UNMEASURED, (f"второй CLI не несёт {attr!r} — тождество "
+                                    f"реализации НЕ ИЗМЕРИТЬ")
+            if mine is not theirs:
+                return NOT_SATISFIED, (
+                    f"у второго CLI доставки {attr!r} — СВОЙ объект, а не "
+                    f"канонический ({mine!r} против {theirs!r}): вопрос «та же ли "
+                    f"реализация» отвечает только `is`, и сверка ИМЁН мутанта со "
+                    f"своей `def` пережила бы")
+
+        # ── НОГА 4: своего зова сторожа у второго CLI нет (AST) ─────────────
+        try:
+            tree = _ast.parse((scene / batch_rel).read_text(encoding="utf-8"))
+        except SyntaxError as exc:
+            return UNMEASURED, (f"второй CLI не разобран AST ({exc}) — свой зов "
+                                f"сторожа НЕ ИЗМЕРЕН, а подстрокой эта нога не "
+                                f"проходит по построению")
+        literals = [n.value for n in _ast.walk(tree)
+                    if isinstance(n, _ast.Constant) and isinstance(n.value, str)
+                    and "check_owner_gate" in n.value]
+        if literals:
+            return NOT_SATISFIED, (
+                f"второй CLI называет сторожа СВОЕЙ строковой константой "
+                f"({literals[:3]}) — то есть собирает путь и зовёт его сам, а не "
+                f"через единственного читателя; измерено AST, не подстрокой")
+
+    except subprocess.TimeoutExpired as exc:
+        return UNMEASURED, (f"дверь не ответила за отведённое время ({exc}) — "
+                            f"дошла бы до неё правка или нет, НЕ ИЗМЕРЕНО")
+    finally:
+        shutil.rmtree(scene, ignore_errors=True)
+
+    return SATISFIED, (
+        f"интерлок внешнего owner-gate живёт ОДНОЙ реализацией, и это измерено по "
+        f"ИСХОДУ: на сцене-рабочем-дереве (ветка {branch} — ВХОД) обе двери "
+        f"({', '.join(names)}) отказывают gated-правке класса {gated_klass} кодом 3, "
+        f"а после мутации ЕДИНСТВЕННОЙ реализации (форма — дверью "
+        f"`delivery_door_mutation_probe.MUTATIONS['owner_gate_verdict']`) отказ "
+        f"исчезает У КАЖДОЙ, то есть правка доходит до обеих; у второго CLI "
+        f"`owner_gate_verdict` — ТОТ ЖЕ объект, что у ввезённого им канона (`is`, не "
+        f"сверка имён), и своего зова `check_owner_gate.py` у него нет ни одной "
+        f"строковой константой (AST, не подстрока); и «сторож НЕ ОТВЕТИЛ» (его "
+        f"rc=1) несёт у КАЖДОЙ двери СВОЙ код {want}, названный словами, а не код "
+        f"отказа 3 — иначе владельца звали бы одобрять неизмеренное")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "owner_gate_interlock_is_one_implementation":
+        _probe_owner_gate_interlock_is_one_implementation,
     "reaper_path_history_asks_a_capable_clone":
         _probe_reaper_path_history_asks_a_capable_clone,
     "cause_of_unmeasured_reach_comes_from_the_door":

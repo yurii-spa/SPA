@@ -7258,6 +7258,15 @@ PUBLICATION_GATE_EXIT = 3
 PUBLICATION_GATE_UNMEASURED_EXIT = 13
 OWNER_CHOICE_UNMEASURED_EXIT = 14
 
+#: Третий исход ВНЕШНЕГО owner-gate сайта. Прежние две копии ветки сводили «сторож
+#: ОТКАЗАЛ» (его rc=2) и «сторож НЕ СМОГ ИЗМЕРИТЬ» (его rc=1, куда входит и usage
+#: error) в ОДИН код 3 с ОДНОЙ причиной — «нужна карточка владельцу». Это дословно
+#: дефект ADR-869/871 у соседней двери, и цена его измерена не нами: 16.09
+#: `safe_site_push` принял usage error за GATED и открыл владельцу карточку с
+#: просьбой одобрить НОЛЬ файлов. Отказ fail-CLOSED в обоих исходах, различима
+#: ПРИЧИНА (инв. #17).
+OWNER_GATE_UNMEASURED_EXIT = 25
+
 
 class DeliveredMutant(RuntimeError):
     """Уезжающий файл лежит под ОТКРЫТЫМ окном мутационного прибора.
@@ -7621,6 +7630,122 @@ def publication_gate_verdict(all_files, runner_file: Optional[str] = None) -> di
     out.update(kind=PUB_GATE_UNMEASURED, detail=(
         f"ворота ответили кодом {rc}, которого нет в их словаре "
         f"(PASS, FAIL, NOT_MEASURED = 0, 1, 2) — ни отказа, ни пропуска"))
+    return out
+
+
+#: Исходы ЧИТАТЕЛЯ ВНЕШНЕГО owner-gate сайта. Перечень ЗАКРЫТ, и третий исход
+#: ПЕРВОКЛАССНЫЙ по той же причине, что у ворот публикации выше: «сторож ОТКАЗАЛ»
+#: ждёт кнопки владельца, «сторож НЕ ОТВЕТИЛ» ждёт разбора, почему он не смог
+#: измерить, — и чинятся они разными действиями (инв. #17).
+OWNER_GATE_CLEAN = "clean"
+OWNER_GATE_REFUSED = "refused"
+OWNER_GATE_UNMEASURED = "unmeasured"
+
+#: Словарь кодов берётся У САМОГО сторожа, а не из памяти читателя:
+#: `scripts/check_owner_gate.py` объявляет его своей строкой — «Exit: 0 clean ·
+#: 2 owner-gated violation(s) · 1 tool/IO error (INCLUDING a usage error —
+#: argparse's default exit code 2 is the GATED code…)». Цена путаницы ИЗМЕРЕНА и
+#: не наша: 16.09 `safe_site_push` принял usage error за GATED, не нашёл находок в
+#: общем отчёте и открыл владельцу карточку с просьбой одобрить НОЛЬ файлов.
+OWNER_GATE_RC_CLEAN = 0
+OWNER_GATE_RC_TOOL_ERROR = 1
+OWNER_GATE_RC_GATED = 2
+
+
+def owner_gate_verdict(all_files, message, runner_file: Optional[str] = None,
+                       autonomous: Optional[bool] = None,
+                       verified: Optional[bool] = None) -> dict:
+    """Спросить у ВНЕШНЕГО owner-gate про файлы сайта в наборе (ADR-OWN-2026-07).
+
+    Возвращает ``{"kind": …, "rc": int|None, "gate": str|None, "files": list[str],
+    "detail": str}``. Ничего не печатает и ничего не решает — решает вызывающий CLI,
+    ровно как у соседних ворот публикации (:func:`publication_gate_verdict`).
+
+    **Читатель ОДИН, а дверей было две.** Эта ветка жила ДВУМЯ ДОСЛОВНЫМИ КОПИЯМИ —
+    в `push_to_github.py::main` и в `push_to_github_batch.py::main`, — и каждая сама
+    собирала путь к сторожу, сама звала его подпроцессом и сама отказывала кодом 3.
+    Соседние ворота публикации стояли там же двумя копиями и были сведены в один
+    читатель решением ADR-871 — ровно потому, что две копии однажды разводят: 26.08
+    вторая дверь пропустила то, что первая отклоняла (см. :func:`enforce_adr_numbers`).
+    Обоснование ADR-871 распространяется на owner-gate дословно, и предмет здесь тот
+    же, что у соседа, — №2 границы ADR-285 (публичные числа доходности, нейминг
+    тиров, legal-формулировки). Вопрос «та же ли реализация» отвечает ТОЛЬКО ``is``:
+    сверка имён пережила бы мутанта, завёдшего свою ``def`` с тем же именем.
+
+    **Сторож берётся из дерева ЗАПУЩЕННОЙ двери, и кандидат РОВНО ОДИН** (ADR-796).
+    Прежняя пара копий складывала путь от ``os.path.dirname(os.path.abspath(__file__))``,
+    и это верно: сторож разрешает пути от СВОЕГО дерева и судит diff против
+    ``origin/main`` ЭТОГО дерева. Добавить сюда второго кандидата (каталог вызова,
+    прод-дерево) значило бы открыть ровно ту дверь, которую нога 5 пробы
+    `delivery_door_refuses_an_autonomous_gated_site_push` мерит обратной половиной:
+    «чистая» обманка рядом с вызовом законом не становится.
+
+    **Сторожа нет в дереве ⇒ ОТКАЗ, а не «не измерено»**, и это НАЗВАННЫЙ выбор, а не
+    упущение. Поведение прежних копий тут совпадало с нужным СЛУЧАЙНО: отсутствующий
+    файл скрипта `python3` отвергает СВОИМ кодом 2, который у сторожа означает GATED,
+    — то есть «инструмента нет» приходило к читателю под видом вердикта. Исход тот же
+    (fail-CLOSED, код 3), причина теперь ИЗМЕРЕНА, а не совпала.
+
+    Контекст — ВХОД, а не только окружение: ``autonomous``/``verified`` по умолчанию
+    читаются из ``SPA_AUTONOMOUS``/``SPA_SITE_PUSH_VERIFIED``, но передаются и прямо —
+    иначе сцена пробы судила бы о своём окружении (`.claude/rules/deployment.md`,
+    приём №1 «время — вход, а не окружение»).
+    """
+    out: dict = {"kind": OWNER_GATE_CLEAN, "rc": None, "gate": None, "files": [],
+                 "detail": "интерлок owner-gate неприменим"}
+    if autonomous is None:
+        autonomous = os.environ.get("SPA_AUTONOMOUS") == "1"
+    if verified is None:
+        verified = os.environ.get("SPA_SITE_PUSH_VERIFIED") == "1"
+    if not autonomous:
+        out["detail"] = ("контекст НЕ автономный (SPA_AUTONOMOUS≠1): интерлок охраняет "
+                         "авто-шип, а не руку владельца или детерминированного "
+                         "custodian — им он не задаётся вовсе")
+        return out
+    if verified:
+        out["detail"] = ("набор уже прошёл сторожа через `scripts/safe_site_push.py` "
+                         "(SPA_SITE_PUSH_VERIFIED=1) — второй отказ на том же "
+                         "утверждении запер бы ЕДИНСТВЕННУЮ законную дорогу сайта в live")
+        return out
+    site = [str(f) for f in all_files if "landing/" in str(f).replace("\\", "/")]
+    if not site:
+        out["detail"] = "файлов `landing/**` в наборе нет — сторожа не о чем спрашивать"
+        return out
+    out["files"] = site
+
+    base = os.path.dirname(os.path.abspath(runner_file or __file__))
+    gate = os.path.join(base, "scripts", "check_owner_gate.py")
+    if not os.path.isfile(gate):
+        out.update(kind=OWNER_GATE_REFUSED, detail=(
+            f"сторожа НЕТ в дереве запущенной двери ({gate}) — про owner-gated класс "
+            f"в этих {len(site)} файл(ах) сайта не сказано НИЧЕГО, и автономный пуш "
+            f"предмета №2 границы ADR-285 на неизмеренном не уезжает (fail-CLOSED)"))
+        return out
+    out["gate"] = gate
+
+    rc = subprocess.run([sys.executable, gate, "--diff-mode", "files",
+                         "--files", *site, "--commit-message", message]).returncode
+    out["rc"] = rc
+    if rc == OWNER_GATE_RC_CLEAN:
+        out["detail"] = (f"сторож ответил CLEAN: owner-gated классов в {len(site)} "
+                         f"файл(ах) сайта нет — безопасная правка уезжает сама")
+        return out
+    if rc == OWNER_GATE_RC_GATED:
+        out.update(kind=OWNER_GATE_REFUSED, detail=(
+            f"сторож ОТКАЗАЛ (GATED, rc={rc}): набор несёт owner-gated класс — "
+            f"автономный пуш сайта идёт только через `scripts/safe_site_push.py` → "
+            f"карточка владельцу"))
+        return out
+    if rc == OWNER_GATE_RC_TOOL_ERROR:
+        out.update(kind=OWNER_GATE_UNMEASURED, detail=(
+            f"сторож ответил «ошибка инструмента» своим кодом (rc={rc}; у него это "
+            f"ВКЛЮЧАЕТ usage error): про owner-gated класс НЕ СКАЗАНО НИЧЕГО — звать "
+            f"владельца одобрять неизмеренное нельзя, сперва разобрать, почему сторож "
+            f"не смог измерить"))
+        return out
+    out.update(kind=OWNER_GATE_UNMEASURED, detail=(
+        f"сторож ответил кодом {rc}, которого нет в его словаре (CLEAN, TOOL_ERROR, "
+        f"GATED = 0, 1, 2) — ни отказа, ни пропуска"))
     return out
 
 
@@ -8137,18 +8262,22 @@ def main():
                   f"ворота не ответили. Not pushing.", file=sys.stderr)
             sys.exit(PUBLICATION_GATE_UNMEASURED_EXIT)
 
-    if (not args.dry_run and os.environ.get("SPA_AUTONOMOUS") == "1"
-            and os.environ.get("SPA_SITE_PUSH_VERIFIED") != "1"):
-        _site = [f for f in all_files if "landing/" in str(f).replace("\\", "/")]
-        if _site:
-            _guard = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                  "scripts", "check_owner_gate.py")
-            _rc = subprocess.run([sys.executable, _guard, "--diff-mode", "files",
-                                  "--files", *_site, "--commit-message", message]).returncode
-            if _rc != 0:
-                print(f"BLOCKED (owner-gate rc={_rc}): autonomous site push must go through "
-                      f"scripts/safe_site_push.py → owner card. Not pushing.", file=sys.stderr)
-                sys.exit(3)
+    # Своей КОПИИ этой ветки здесь больше нет (карточка
+    # `inbox-interlok-owner-gate-zhivet-dvumya-doslov`, тот же порядок, что ADR-871 у
+    # ворот публикации выше): читатель внешнего owner-gate ОДИН на оба CLI —
+    # `owner_gate_verdict`. Контекст (автономность, метка `safe_site_push.py`) и путь к
+    # сторожу живут ВНУТРИ читателя; CLI решает только КОД ВОЗВРАТА.
+    if not args.dry_run:
+        _og = owner_gate_verdict(all_files, message, runner_file=__file__)
+        if _og["kind"] == OWNER_GATE_REFUSED:
+            print(f"BLOCKED (owner-gate REFUSED, rc={_og['rc']}): {_og['detail']}. "
+                  f"Autonomous site push must go through scripts/safe_site_push.py → "
+                  f"owner card. Not pushing.", file=sys.stderr)
+            sys.exit(3)
+        if _og["kind"] == OWNER_GATE_UNMEASURED:
+            print(f"BLOCKED (owner-gate NOT MEASURED, rc={_og['rc']}): {_og['detail']}. "
+                  f"Not pushing.", file=sys.stderr)
+            sys.exit(OWNER_GATE_UNMEASURED_EXIT)
 
     # PAT
     if args.pat and args.pat.strip():
