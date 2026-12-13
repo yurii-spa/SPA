@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-13T12:49:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-13T15:43:52Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (40eea689b).
+> Сверено с `origin/main` (21b709540) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1802** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1802 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1782 · НЕ ИЗМЕРЕНО 0.
 
-- **71.1% хроники** · 140887 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **71.5% хроники** · 143119 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -953,6 +953,7 @@
 - Шаг 2 протокола заблокирован: очередь считает спором ответ, который владелец уже пересмотрел  ·  `inbox-shag-2-protokola-zablokirovan-ochered-sc.md` · 2026-08-31
 - Шаг офис-0 судит статусы карточек по прод-копии, а числа критериев — по дереву прогона  ·  `inbox-shag-ofis-0-sudit-statusy-kartochek-po-p.md` · 2026-11-23
 - Шесть ADR (090-095) живут на удалённой ветке, которой main не знает — номера заняты, а решения, возможно, не доставлены  ·  `inbox-shest-adr-090-095-zhivut-na-udalennoi-ve.md` · 2026-08-20
+- Шесть кодов отказа доставки (batch_push, push_file) не меряет ни одна проба — вилка схлопнута в 2…2, предмет назван  ·  `inbox-shest-kodov-otkaza-dostavki-batch-push-p.md` · 2026-12-13
 - Шесть тестов — это 15% стены всей приёмки, и стена уходит в ядро на создание потоков  ·  `inbox-shest-testov-eto-15-steny-vsei-priemki-i.md` · 2026-08-18
 - Шесть висячих ссылок на преемника в карточке приказа  ·  `inbox-shest-visyachih-ssylok-na-preemnika-v-ka.md` · 2026-12-11
 - Сирота храповика: перепись класса «наш хук трогает объект, который заменяет чужой» (ADR-1037) не звал никто со дня рождения  ·  `inbox-sirota-hrapovika-perepis-klassa-nash-huk.md` · 2026-12-07
@@ -1444,7 +1445,6 @@
 - Шаг 0a предлагает поднять МУТАНТА как недоставленную работу — читателя окна он не зовёт  ·  `inbox-shag-0a-predlagaet-podnyat-mutanta-kak-n.md` · 2026-10-17
 - Шесть дорогих файлов не объявили своих дверей — прибор множителя о них молчит по построению  ·  `inbox-shest-dorogih-failov-ne-obyavili-svoih-d.md` · 2026-11-18
 - Шесть карточек заперты пустым claimed_at — «измерено и пусто» неотличимо от «не измерено»  ·  `inbox-shest-kartochek-zaperty-pustym-claimed-a.md` · 2026-10-08
-- Шесть кодов отказа доставки (batch_push, push_file) не меряет ни одна проба — вилка схлопнута в 2…2, предмет назван  ·  `inbox-shest-kodov-otkaza-dostavki-batch-push-p.md` · 2026-12-13
 - Ширина вывода ps: девять дверей одного класса, вред доказан у одной  ·  `inbox-shirina-vyvoda-ps-devyat-dverei-odnogo-k.md` · 2026-11-16
 - Шторм повторов одного решения владельцу (200+ копий за ночь) — анти-шторм доставлен, корень (слепой предикат «отправлено») остаётся  ·  `inbox-shtorm-povtorov-odnogo-resheniya-vladeltsu.md` · 2026-08-20
 - Шторм решений ПРОДОЛЖАЕТСЯ после анти-шторма: карточки живут ТОЛЬКО в хост-дереве, заголовок дрейфует → дубли, владелец измотан  ·  `inbox-shtorm-prodolzhaetsya-kartochki-tolko-v-host-dereve.md` · 2026-08-20

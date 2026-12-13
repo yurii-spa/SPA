@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Шесть кодов отказа доставки (batch_push, push_file) не меряет ни одна проба — вилка схлопнута в 2…2, предмет назван
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-13
 twin_key: "sha256:986e433277ad7ea59db42c28331c59ddbb4a6b00942e1b6151ee5cbca59d59ab"
+acceptance_probe: push_file_refuses_both_of_its_delivery_codes
+status_trail:
+  - "2026-12-13T14:44:10.930469+00:00 new -> in-progress · queue.set_status · cycle-90947"
+  - "2026-12-13T14:44:23.655092+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1433 (ADR-1264)/evidence:проба push_file_refuses_both_of_its_delivery_codes = satisfied; delivery_door_mutation_probe --axis code на свежем worktree /private/tmp/c1433mut4: РАЗЛИЧАЮТ push_file::AmbiguousDeliveryTree и ::Deliv · cycle-90947"
 ---
 
 ## Что случилось и почему это важно

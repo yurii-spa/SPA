@@ -42251,6 +42251,234 @@ def _probe_owner_gate_interlock_is_one_implementation(
         f"отказа 3 — иначе владельца звали бы одобрять неизмеренное")
 
 
+def _probe_push_file_refuses_both_of_its_delivery_codes(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: `push_file` ОТКАЗЫВАЕТ ОБОИМИ своими кодами — 12
+    (`AmbiguousDeliveryTree`, ADR-796) и 11 (`DeliveryBytesDrifted`, ADR-774).
+
+    Предмет — карточка `inbox-shest-kodov-otkaza-dostavki-batch-push-p` и
+    находка ADR-1263: замер цикла #1432 (`scripts/delivery_door_mutation_probe.py
+    --axis code`, мутация ПО ОДНОМУ объявленному исключению) схлопнул вилку
+    ADR-1251 в **2…2** и назвал предмет поимённо — `batch_push` (коды 4, 6, 11,
+    12) и `push_file` (11, 12). Утверждение замера дословно: сломай любую из
+    этих дверей в fail-OPEN (дверь зовётся, исключение проглатывается, ответ
+    «чисто») — и ни одна из 243 зарегистрированных проб вердикта не сменит.
+    Двери эти лежат на money-path доставки: за кодом 12 стои́т «байты КАКОГО
+    файла мы вообще взяли», за кодом 11 — «те ли это байты, что судили гейты».
+
+    **Проба меряет ИСХОД, а не наличие кода.** Она поднимает НАСТОЯЩИЙ
+    `push_file` из названного дерева на одноразовых сценах и спрашивает его
+    ЧЕТЫРЕ раза — по ДВЕ сцены на каждый код, и правильные ответы в паре
+    ПРОТИВОПОЛОЖНЫ:
+
+    * код 12, отказ: один ОТНОСИТЕЛЬНЫЙ путь существует в двух деревьях и
+      несёт РАЗНЫЕ байты ⇒ `AmbiguousDeliveryTree`, и в тексте отказа напечатаны
+      ОБА blob-а (без них «не тот файл» неотличимо от «файла нет»);
+    * код 12, проход: тот же путь с ОДИНАКОВЫМИ байтами ⇒ отказа нет вовсе.
+      Без этой половины «дверь отказывает» было бы тавтологией: дверь, кричащая
+      на всё, не различает ничего;
+    * код 11, отказ: слепок снят, байты на диске ПОДМЕНЕНЫ ⇒
+      `DeliveryBytesDrifted`, и в отказе напечатаны ОБА слепка (пин и диск);
+    * код 11, проход: слепок снят, байты НЕ тронуты ⇒ отказа нет.
+
+    **Сеть не трогается ни одной сценой.** Оба отказа рождаются ВЫШЕ первого
+    обращения к GitHub (`resolve_delivery_path` и `read_delivery_bytes` стоя́т
+    до `get_file_sha`), а единственная дверь к сети на этом пути подменяется в
+    драйвере ДО зова; все сцены идут с `dry_run=True` и заведомо негодным
+    ключом. Ни PAT, ни живого `origin` пробе не нужно — иначе её не прогнал бы
+    ни шаг 0-офис, ни CI.
+
+    **Подстрокой проба не проходит (ADR-333):** исходник пушера она не читает
+    НИ СТРОКИ. Blob-ы и слепки она считает САМА (git-объект sha1) и судит по
+    РАЗЛИЧИЮ исходов четырёх сцен и по напечатанным числам. Ярлыки можно
+    переименовать, байты сцен — нет.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): пушера нет в дереве ⇒ `not_satisfied`
+    (мерить нечего, и это находка о дереве доставки); сцену не поднять (нет
+    git, драйвер не ответил, вывод не разобран) ⇒ `unmeasured` с НАЗВАННОЙ
+    причиной; `satisfied` невозможен без ВСЕХ ЧЕТЫРЁХ сцен.
+    """
+    import hashlib as _hl
+    import json as _js
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = repo_root or REPO_ROOT
+    pusher = os.path.join(root, "push_to_github.py")
+    if not os.path.exists(pusher):
+        return NOT_SATISFIED, (
+            f"пушера нет в дереве ({pusher}) — спрашивать «отказывает ли он "
+            f"обоими своими кодами» не у чего")
+
+    rel = "docs/STATE.md"
+    # Байты сцен объявлены ЗДЕСЬ и считаются САМОСТОЯТЕЛЬНО: числа в отказе
+    # пушера сверяются с нашим счётом, а не с его же прозой.
+    prod_bytes = "прод-дерево\n".encode()
+    mine_bytes = "работа цикла\n".encode()
+    pin_bytes = "байты в момент решения «отправляю это»\n".encode()
+    drifted_bytes = "байты, подменённые ПОСЛЕ слепка\n".encode()
+
+    def _blob(data: bytes) -> str:
+        """git-объект blob: тот же sha1, что печатает пушер, посчитанный САМИ."""
+        return _hl.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+    # Драйвер живёт СТРОКОЙ, и это не стиль: `push_file` зовётся из отдельного
+    # процесса, чтобы модуль пушера грузился ИЗ НАЗВАННОГО дерева, а подмена
+    # сетевой двери не переживала сцену (сосед по процессу — § правила
+    # доставки). Имя CLI в этой строке — единственный наблюдаемый признак того,
+    # что проба поднимает путь доставки: его читает перепись ADR-1251.
+    driver_src = (
+        "import importlib.util, json, sys\n"
+        "from pathlib import Path\n"
+        "pusher, prod, mine, scene = sys.argv[1:5]\n"
+        "spec = importlib.util.spec_from_file_location('_ptg_c1433', pusher)\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['_ptg_c1433'] = mod\n"
+        "spec.loader.exec_module(mod)\n"
+        "mod.PROJECT_ROOT = Path(prod)\n"
+        "mod.MODULE_FILE = str(Path(mine) / 'push_to_github.py')\n"
+        "# СЕТЬ: единственная дверь к GitHub на этом пути подменяется ДО зова.\n"
+        "mod.get_file_sha = lambda *a, **k: None\n"
+        "rel = sys.argv[5]\n"
+        "target = str(Path(prod) / rel)\n"
+        "if scene.startswith('drift'):\n"
+        "    base = sys.argv[6].encode('utf-8')\n"
+        "    other = sys.argv[7].encode('utf-8')\n"
+        "    open(target, 'wb').write(base)\n"
+        "    mod.pin_delivery_bytes([target])\n"
+        "    if scene == 'drift_yes':\n"
+        "        open(target, 'wb').write(other)\n"
+        "    where = target\n"
+        "else:\n"
+        "    where = rel\n"
+        "out = {'scene': scene}\n"
+        "try:\n"
+        "    res = mod.push_file('НЕ-КЛЮЧ', where, 'сцена пробы c1433',\n"
+        "                        'owner/repo', dry_run=True)\n"
+        "    out['raised'] = None\n"
+        "    out['result'] = {k: res.get(k) for k in\n"
+        "                     ('ok', 'path', 'action', 'dry_run', 'error')}\n"
+        "except BaseException as exc:\n"
+        "    out['raised'] = type(exc).__name__\n"
+        "    out['why'] = str(exc)[:900]\n"
+        "print('@@C1433@@' + json.dumps(out, ensure_ascii=False))\n")
+
+    scenes: dict[str, dict] = {}
+    try:
+        with _tf.TemporaryDirectory(prefix="probe_c1433_") as tmp:
+            prod = os.path.join(tmp, "prod")
+            mine = os.path.join(tmp, "mine")
+            for tree in (prod, mine):
+                os.makedirs(os.path.join(tree, "docs"))
+                # Сцена доставки обязана быть РАБОЧИМ ДЕРЕВОМ (ADR-789), иначе
+                # отвечал бы чужой гейт. `-b main` объявлен: имя ветки —
+                # свойство ХОСТА, а не сцены.
+                _sp.run(["git", "init", "-q", "-b", "main", tree], check=True,
+                        capture_output=True, timeout=120)
+            driver = os.path.join(tmp, "driver.py")
+            with open(driver, "w", encoding="utf-8") as fh:
+                fh.write(driver_src)
+
+            def _run(scene: str) -> dict:
+                # ОКРУЖЕНИЕ — ВХОД сцены: ни один объявленный обход пушера не
+                # течёт в неё с ХОСТА. Сегодня эта мерка ИЗБЫТОЧНА, и это
+                # ИЗМЕРЕНО, а не предположено: `SPA_PUSH_ALLOW_*` читает только
+                # `main()` (строки 7927/7957 пушера), а сцена зовёт `push_file`
+                # напрямую — мутация «пустить обходы внутрь» ЭКВИВАЛЕНТНА.
+                # Строка оставлена как страж будущей проводки и НАЗВАНА
+                # избыточной, чтобы её не прочли мерой.
+                env = {k: v for k, v in os.environ.items()
+                       if not k.startswith("SPA_PUSH_ALLOW_")}
+                proc = _sp.run([sys.executable, driver, pusher, prod, mine, scene,
+                                rel, pin_bytes.decode(), drifted_bytes.decode()],
+                               capture_output=True, text=True, cwd=mine,
+                               timeout=600, env=env)
+                blob = (proc.stdout or "") + (proc.stderr or "")
+                for line in reversed(blob.splitlines()):
+                    if line.startswith("@@C1433@@"):
+                        return _js.loads(line[len("@@C1433@@"):])
+                raise RuntimeError(
+                    f"драйвер сцены {scene} не отдал вердикта (rc={proc.returncode}); "
+                    f"хвост: {blob[-300:]}")
+
+            # ПОРЯДОК СЦЕН — часть меры: пара кода 12 идёт на РАЗНЫХ байтах, и
+            # «одинаковые» получаются ПЕРЕЗАПИСЬЮ, а не наоборот.
+            for tree, payload in ((prod, prod_bytes), (mine, mine_bytes)):
+                with open(os.path.join(tree, rel), "wb") as fh:
+                    fh.write(payload)
+            scenes["tree_refuse"] = _run("tree_refuse")
+            for tree in (prod, mine):
+                with open(os.path.join(tree, rel), "wb") as fh:
+                    fh.write(prod_bytes)
+            scenes["tree_agree"] = _run("tree_agree")
+            scenes["drift_yes"] = _run("drift_yes")
+            scenes["drift_no"] = _run("drift_no")
+    except FileNotFoundError as exc:
+        return UNMEASURED, (f"сцену не поднять ({exc}) — скорее всего нет git в "
+                            f"PATH; НЕ ИЗМЕРЕНО, а не «прошло»")
+    except _sp.TimeoutExpired as exc:
+        return UNMEASURED, f"сцена не ответила за отведённое время ({exc}) — НЕ ИЗМЕРЕНО"
+    except Exception as exc:                                        # noqa: BLE001
+        return UNMEASURED, (f"сцену пробы кодов 11/12 не поднять "
+                            f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+
+    prod_blob, mine_blob = _blob(prod_bytes), _blob(mine_bytes)
+    pin_blob, drift_blob = _blob(pin_bytes), _blob(drifted_bytes)
+
+    tree_r, tree_a = scenes["tree_refuse"], scenes["tree_agree"]
+    drift_y, drift_n = scenes["drift_yes"], scenes["drift_no"]
+
+    if tree_r.get("raised") != "AmbiguousDeliveryTree":
+        return NOT_SATISFIED, (
+            f"код 12 НЕ ОТКАЗАЛ: относительный путь `{rel}`, несущий РАЗНЫЕ байты в "
+            f"двух деревьях (прод {prod_blob[:8]} против своего {mine_blob[:8]}), "
+            f"дал {tree_r.get('raised') or 'ответ без отказа'} "
+            f"({tree_r.get('why') or tree_r.get('result')}) — уедут байты прод-дерева "
+            f"вместо работы цикла, и ни одна строка об этом не напечатана")
+    why_r = tree_r.get("why") or ""
+    if prod_blob[:8] not in why_r or mine_blob[:8] not in why_r:
+        return NOT_SATISFIED, (
+            f"отказ кода 12 есть, а blob-ов в нём нет (прод "
+            f"{'есть' if prod_blob[:8] in why_r else 'НЕТ'} / своё "
+            f"{'есть' if mine_blob[:8] in why_r else 'НЕТ'}) — «не тот файл» "
+            f"неотличимо от «файла нет», и следующий шаг читателю не назван")
+    if tree_a.get("raised") is not None:
+        return NOT_SATISFIED, (
+            f"код 12 отказал и на СОВПАВШИХ байтах ({tree_a.get('raised')}: "
+            f"{tree_a.get('why')}) — дверь, кричащая на всё, не различает ничего, и "
+            f"обратная половина контроля не выполнена")
+
+    if drift_y.get("raised") != "DeliveryBytesDrifted":
+        return NOT_SATISFIED, (
+            f"код 11 НЕ ОТКАЗАЛ: байты, подменённые ПОСЛЕ слепка (пин "
+            f"{pin_blob[:8]} → диск {drift_blob[:8]}), дали "
+            f"{drift_y.get('raised') or 'ответ без отказа'} "
+            f"({drift_y.get('why') or drift_y.get('result')}) — уехало бы то, чего не "
+            f"судил ни один гейт этого пуша")
+    why_y = drift_y.get("why") or ""
+    if pin_blob[:8] not in why_y or drift_blob[:8] not in why_y:
+        return NOT_SATISFIED, (
+            f"отказ кода 11 есть, а слепков в нём нет (пин "
+            f"{'есть' if pin_blob[:8] in why_y else 'НЕТ'} / диск "
+            f"{'есть' if drift_blob[:8] in why_y else 'НЕТ'}) — читатель не узнает, "
+            f"ЧТО разошлось, и перемерить отказ нечем")
+    if drift_n.get("raised") is not None:
+        return NOT_SATISFIED, (
+            f"код 11 отказал и на НЕТРОНУТЫХ байтах ({drift_n.get('raised')}: "
+            f"{drift_n.get('why')}) — сверка со слепком не различает подмену от её "
+            f"отсутствия")
+
+    return SATISFIED, (
+        f"`push_file` отказывает ОБОИМИ своими кодами по ИСХОДУ, и каждый — на фоне "
+        f"обратной сцены: код 12 `AmbiguousDeliveryTree` на одном относительном пути "
+        f"`{rel}` с РАЗНЫМИ байтами (прод {prod_blob[:8]} против {mine_blob[:8]}, оба "
+        f"напечатаны) и МОЛЧА проходит те же деревья с совпавшими байтами; код 11 "
+        f"`DeliveryBytesDrifted` на байтах, подменённых после слепка (пин "
+        f"{pin_blob[:8]} → диск {drift_blob[:8]}, оба напечатаны) и МОЛЧА проходит "
+        f"нетронутые. Сеть не поднята ни одной сценой, исходник пушера проба не "
+        f"читает вовсе")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "owner_gate_interlock_is_one_implementation":
         _probe_owner_gate_interlock_is_one_implementation,
@@ -42563,6 +42791,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_delivery_door_fork_collapses_by_mutation,
     "delivery_door_fork_collapses_per_exception":
         _probe_delivery_door_fork_collapses_per_exception,
+    "push_file_refuses_both_of_its_delivery_codes":
+        _probe_push_file_refuses_both_of_its_delivery_codes,
     "delivery_door_refuses_a_cardless_board":
         _probe_delivery_door_refuses_a_cardless_board,
     "delivery_door_refuses_an_uncensused_module":

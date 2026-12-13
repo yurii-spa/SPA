@@ -792,6 +792,38 @@ def measure(repo_root: Path, tool_root: Path, *, timeout: int = 1800,
     }
 
 
+def mutant_state(res: dict, door: str, probe: str) -> str:
+    """Вердикт пробы под мутацией двери — из ТОЙ книги, где он лежит.
+
+    Книг ДВЕ, и это не лишнее: дверь-уровневая мутация пишет в ``mutants``,
+    поэкземплярная (ADR-1263) — в ``per_exception[дверь][исключение]["rows"]``,
+    а в ``distinguished`` ключ у второй СОСТАВНОЙ (``дверь::исключение``).
+    Печать, искавшая СОСТАВНОЙ ключ в ``mutants``, падала ``KeyError`` — и
+    падала РОВНО в миг первого успеха поэкземплярной оси: пока ни одно
+    исключение не было различено, ``distinguished`` составных ключей не
+    содержал вовсе. Замер цикла #1433: первая различённая дверь
+    (``push_file``, оба кода) уронила отчёт, то есть мера, написанная вилку
+    СХЛОПЫВАТЬ, не умела напечатать схлопывание.
+
+    Состояния нет ни в одной книге ⇒ НАЗВАННЫЙ третий исход (инв. #17), а не
+    исключение и не пустая строка: читатель обязан отличить «вердикт такой» от
+    «вердикта не нашли».
+    """
+    rows = res.get("mutants") or {}
+    if door in rows:
+        row = (rows.get(door) or {}).get(probe)
+        if row:
+            return str(row.get("state"))
+    base_door, sep, exc = door.partition("::")
+    if sep:
+        per = ((res.get("per_exception") or {}).get(base_door) or {}).get(exc) or {}
+        row = (per.get("rows") or {}).get(probe)
+        if row:
+            return str(row.get("state"))
+    return (f"НЕ ИЗМЕРЕНО: вердикта пробы {probe} под мутацией {door} нет ни в "
+            f"книге дверей, ни в книге исключений")
+
+
 def render(res: dict) -> str:
     axis = res.get("axis", AXIS_NAME)
     out = ["ВИЛКА ДВЕРЕЙ ДОСТАВКИ, СХЛОПНУТАЯ МУТАЦИЕЙ — различает ли проба дверь",
@@ -811,7 +843,7 @@ def render(res: dict) -> str:
         out.append(f"  ✅ РАЗЛИЧАЮТ {door} ← {', '.join(by)}")
         for n in by:
             out.append(f"       {n}: база {res['base'][n]['state']} → "
-                       f"мутант {res['mutants'][door][n]['state']}")
+                       f"мутант {mutant_state(res, door, n)}")
     for door in res["subject"]:
         bad = (res.get("per_exception_subject") or {}).get(door)
         if bad:

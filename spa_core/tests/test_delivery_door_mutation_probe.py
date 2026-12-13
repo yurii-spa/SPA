@@ -556,6 +556,41 @@ class PerExceptionAxis(unittest.TestCase):
             {e: r["state"] for e, r in res["per_exception"][self.DOOR].items()},
             {self.E1: "distinguished", self.E2: "distinguished"})
 
+    def test_the_report_prints_a_distinguished_per_exception_door(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ на аварию цикла #1433.
+
+        `measure()` различение считал ВЕРНО, а `render()` падал `KeyError` —
+        и падал РОВНО в миг первого успеха поэкземплярной оси: ключ в
+        `distinguished` у неё СОСТАВНОЙ (`дверь::исключение`), а печать искала
+        его в книге ДВЕРЕЙ. Пока ни одно исключение различено не было,
+        составных ключей не возникало вовсе, поэтому мера, написанная вилку
+        СХЛОПЫВАТЬ, не умела напечатать схлопывание — и ни один тест этого не
+        видел, потому что ни один не звал `render()` на различённой двери.
+        """
+        sc = self._scene(verdicts={
+            ("p1", f"{self.DOOR}::{self.E1}"): "not_satisfied",
+            ("p2", f"{self.DOOR}::{self.E2}"): "not_satisfied"})
+        res = sc.measure()
+        text = sc.mod.render(res)                     # не имеет права падать
+        self.assertIn(f"РАЗЛИЧАЮТ {self.DOOR}::{self.E1}", text)
+        self.assertIn(f"РАЗЛИЧАЮТ {self.DOOR}::{self.E2}", text)
+        # Вердикт мутанта НАПЕЧАТАН, а не подменён прочерком: без него строка
+        # «различают» не перемеряется.
+        self.assertIn("база satisfied → мутант not_satisfied", text)
+
+    def test_a_verdict_absent_from_both_books_is_named_not_raised(self):
+        """Третий исход печати НАЗВАН (инв. #17), а не `KeyError`.
+
+        Состояния нет ни в книге дверей, ни в книге исключений — читатель
+        обязан отличить «вердикт такой» от «вердикта не нашли», и пустая
+        строка слилась бы с первым.
+        """
+        sc = self._scene(verdicts={})
+        res = sc.measure()
+        why = sc.mod.mutant_state(res, f"{self.DOOR}::{self.E1}", "НЕТ-ТАКОЙ-ПРОБЫ")
+        self.assertIn("НЕ ИЗМЕРЕНО", why)
+        self.assertIn("НЕТ-ТАКОЙ-ПРОБЫ", why)
+
     def test_one_distinguished_exception_does_not_measure_the_whole_door(self):
         """ПРЕДМЕТ ADR-1263 целиком: одна замеченная поломка из двух — НЕ «дверь измерена».
 
