@@ -30,6 +30,16 @@ Contents API — хост-дерево при этом не обновляетс
 **Fail-CLOSED.** Нет git / нет ref / нечитаем каталог ⇒ вердикт «НЕ ИЗМЕРЕНО» и код 2.
 Молчаливого «всё в порядке» здесь не будет.
 
+**ОСЬ ИСТОРИИ спрашивается клону, СПОСОБНОМУ ответить** (ADR-918 · ADR-1227 · цикл #1437).
+Классы `stale`/`diverged` и `deleted_on_origin`/`undelivered` делит ровно один вопрос —
+«лежит ли blob дерева в истории ref для этого пути», — и на УСЕЧЁННОМ графе `rev-list` с
+`log --raw` отвечают МЕНЬШЕ кодом возврата 0 и без предупреждения. Замер 14.12 на живом
+входе: в прод-клоне 2307 версий блобов против 5524 в полном зеркале, и **61 из 270**
+вердиктов `diverged` оказались ВЫДУМАНЫ усечением (настоящий класс — `stale`). Поэтому
+клон выбирается по ОБЪЯВЛЕННОМУ порядку (:func:`pick_history_repo`), выбор ПЕЧАТАЕТСЯ, а
+«способного клона нет» — ТРЕТИЙ исход (поле `history`, код возврата 2), а не тихое
+доверие любому графу.
+
 **`git fetch` НЕ вызывается** (как и в шаге 0a): сторож не ходит в сеть, он сверяется с той
 копией `origin/main`, что уже есть локально, и ВСЕГДА печатает её sha — чтобы «сверено с origin»
 нельзя было прочитать как «сверено с самой свежей версией origin». Закреплено тестом.
@@ -550,6 +560,14 @@ class Finding:
     memory_detail: str = ""
     memory_missing_tree: int = 0
     memory_missing_origin: int = 0
+    #: ОСЬ ИСТОРИИ пути — была ли она измерена у ЭТОЙ находки. Спрашивается у
+    #: классов, которые историей и делятся (`stale`/`diverged`,
+    #: `deleted_on_origin`/`undelivered`); у `hidden` второй копии в дереве нет
+    #: вовсе, и пустая строка здесь означает «этот класс об истории не
+    #: спрашивают», а не «спросили и не узнали»: второе — `HISTORY_UNMEASURED`
+    #: с названной причиной (инв. #17).
+    history: str = ""
+    history_detail: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -568,6 +586,8 @@ class Finding:
             "memory_detail": self.memory_detail,
             "memory_missing_tree": self.memory_missing_tree,
             "memory_missing_origin": self.memory_missing_origin,
+            "history": self.history,
+            "history_detail": self.history_detail,
         }
 
 
@@ -579,6 +599,17 @@ class Report:
     tree_count: int
     origin_count: int
     findings: list[Finding] = field(default_factory=list)
+    #: КОМУ задан вопрос об истории путей — выбор ОБЪЯВЛЕН порядком и ПЕЧАТАЕТСЯ
+    #: (ADR-918, § поправка #1031): «сверено с историей origin» не должно читаться
+    #: как «сверено с историей ЭТОГО клона», когда клон усечён.
+    #: Машинное значение исхода — `history_state`. `history_rejected` наполняется
+    #: ТОЛЬКО при успехе: канонская дверь отдаёт причины отвергнутых кандидатов
+    #: сообщением, и при отказе они живут в `history_detail` — своя копия обхода
+    #: кандидатов была бы вторым местом вопроса, из-за которого дверь и понадобилась.
+    history_repo: str = ""
+    history_state: str = ""
+    history_detail: str = ""
+    history_rejected: tuple[tuple[str, str], ...] = ()
 
     def of_kind(self, kind: str) -> list[Finding]:
         return [f for f in self.findings if f.kind == kind]
@@ -605,6 +636,10 @@ class Report:
         return {
             "ref": self.ref,
             "ref_sha": self.ref_sha,
+            "history_repo": self.history_repo,
+            "history_state": self.history_state,
+            "history_detail": self.history_detail,
+            "history_rejected": [{"repo": r, "reason": w} for r, w in self.history_rejected],
             "tracker_dir": self.tracker_dir,
             "tree_count": self.tree_count,
             "origin_count": self.origin_count,
@@ -814,6 +849,77 @@ class HistoryIndex:
         return cls(per_path)
 
 
+#: Исходы ОСИ ИСТОРИИ пути — три, и третий не сливается с соседним (инв. #17).
+#: `measured` — клон способен и спрошен · `unmeasured` — способного клона нет
+#: (усечён · git не ответил · шов не ввезён · коммита ref в клоне нет).
+HISTORY_MEASURED = "measured"
+HISTORY_UNMEASURED = "unmeasured"
+
+
+def pick_history_repo(root: Path, ref_sha: str) -> tuple[Path, tuple[tuple[str, str], ...]]:
+    """Клон, СПОСОБНЫЙ ответить об истории пути, из ОБЪЯВЛЕННОГО порядка.
+
+    **Почему вопрос обязан быть задан, и цена ИЗМЕРЕНА.** Классы этого сторожа
+    делит ровно один вопрос — «лежит ли blob дерева в истории ref для этого
+    пути»: `stale` («дерево строго ОТСТАЁТ, авторитетен ref») против `diverged`
+    («своя правка, судить нельзя, только ручная сверка»), и `deleted_on_origin`
+    против `undelivered`. На УСЕЧЁННОМ графе `git rev-list <ref> -- <путь>` и
+    `git log --raw` возвращают МЕНЬШЕ версий кодом возврата 0 и без единого
+    предупреждения: граница усечения беспарентна, истории за ней нет вовсе.
+
+    Замер 2026-12-14 (цикл #1437) на живом входе — прод-клон
+    `~/Documents/SPA_Claude` (`--is-shallow-repository` = `true`) против полного
+    зеркала `~/Documents/SPA_mirror`, ОДИН и тот же каталог карточек, одна и та
+    же вершина `efe8a9678`:
+
+    | ось | ответ |
+    |---|---|
+    | версий блобов в истории трекера | **2307** в прод-клоне против **5524** в зеркале (путей 1803/1804) |
+    | вердиктов `diverged` | **270** |
+    | из них ВЫДУМАНЫ усечением (в полном клоне blob в истории ЕСТЬ) | **61** (22,6 %) |
+    | вердиктов `stale` | докладывалось **6**, настоящих не меньше **67** |
+
+    Ошибка шла в ОПАСНУЮ сторону — не «пропустила», а РОДИЛА находку: 61
+    карточка объявлялась требующей РУЧНОЙ сверки, будучи доказуемо просто
+    отставшей копией. Это дословно класс ADR-918 («усечение не прячет дефект, а
+    РОЖДАЕТ его»), применённый к очереди владельца после ADR-1227, который закрыл
+    у неё ДРУГУЮ дверь (`origin_view.path_ever_on_ref`).
+
+    **Дверь ЕДИНСТВЕННАЯ** — `origin_view.pick_history_clone` (ADR-1227): она же
+    спрашивает способность швом ADR-918 и ОТДЕЛЬНО проверяет, что клон содержит
+    РОВНО тот коммит, на который смотрит ref (полное зеркало, не знающее этого
+    коммита, ответило бы так же уверенно и так же мимо — только о ДРУГОМ `main`).
+    Своей копии здесь нет намеренно: разойдись она с дверью — этот вопрос пускал
+    бы через себя ровно те клоны, из-за которых понадобился. Порядок кандидатов
+    тоже НЕ своя копия: зеркало берётся дверью окружения того же модуля.
+
+    **Выбор ПЕЧАТАЕТСЯ вызывающим** (`format_report`, `--json`): молча подставить
+    чужой клон хуже ошибки — читатель не узнает, о чьём `main` ему ответили
+    (§ поправка #1031 в `.claude/rules/deployment.md`).
+
+    Возвращает `(выбранный клон, отвергнутые с причинами)`; ни один не способен
+    либо шов не ввезён ⇒ :class:`Unmeasured`.
+    """
+    try:
+        from spa_core.owner_queue.origin_view import (  # noqa: PLC0415 — ленивый ввоз: «шва нет» это НЕ ИЗМЕРЕНО
+            Unmeasured as _OriginViewUnmeasured,
+            _history_mirror,
+            pick_history_clone,
+        )
+    except Exception as exc:  # noqa: BLE001 — недоступность двери НЕ есть «клон годен»
+        raise Unmeasured(
+            f"дверь выбора клона не ввезена ({exc}): способен ли хоть один объявленный "
+            f"клон ответить об истории путей трекера, НЕ ИЗМЕРЕНО") from exc
+    if not ref_sha:
+        raise Unmeasured(
+            "вершина ref не прочитана — спрашивать о её истории нечего; "
+            "«клон годен» из непрочитанной вершины НЕ следует")
+    try:
+        return pick_history_clone([root, _history_mirror()], ref_sha)
+    except _OriginViewUnmeasured as exc:
+        raise Unmeasured(str(exc)) from exc
+
+
 def repo_root_of(path: Path) -> Path:
     """Корень рабочего дерева, которому принадлежит путь. Не измерилось ⇒ Unmeasured."""
     rc, out = _git(path if path.is_dir() else path.parent, ["rev-parse", "--show-toplevel"])
@@ -972,15 +1078,34 @@ def analyze(tracker_dir: Path | None = None, ref: str = DEFAULT_REF) -> Report:
     rc, sha_out = _git(root, ["rev-parse", ref])
     ref_sha = sha_out.strip() if rc == 0 else ""
 
+    # ОСЬ ИСТОРИИ задаётся клону, СПОСОБНОМУ ответить, и выбор ПЕЧАТАЕТСЯ (ADR-918).
+    # Сторона «дерево» остаётся у `root` всегда: карточки лежат именно там. Сторона
+    # «история» — у первого полного клона объявленного порядка, и её недоступность
+    # есть ТРЕТИЙ исход, а не молчаливое доверие любому графу (инв. #17).
+    try:
+        hist_root, hist_rejected = pick_history_repo(root, ref_sha)
+        hist_state, hist_detail = HISTORY_MEASURED, ""
+    except Unmeasured as exc:
+        hist_root, hist_rejected = root, ()
+        hist_state, hist_detail = HISTORY_UNMEASURED, str(exc)
+
     origin = origin_snapshot(root, ref, tracker_rel)
     tree = tree_snapshot(tracker_dir)
     report = Report(ref=ref, ref_sha=ref_sha, tracker_dir=str(tracker_dir),
-                    tree_count=len(tree), origin_count=len(origin))
+                    tree_count=len(tree), origin_count=len(origin),
+                    history_repo=str(hist_root) if hist_state == HISTORY_MEASURED else "",
+                    history_state=hist_state, history_detail=hist_detail,
+                    history_rejected=hist_rejected)
 
     # Один обход истории каталога на всю сверку вместо `rev-list` на каждую карточку, и один
     # `cat-file --batch` на все тексты origin вместо `git show` на каждую находку. Вердикты от
     # этого не меняются — меняется число процессов git (замер #454: 1041 → единицы).
-    index = HistoryIndex.build(root, ref, tracker_rel)
+    # История спрашивается у НЕИЗМЕНЯЕМОГО sha, а НЕ по имени ссылки (ADR-1112 п. 4):
+    # выбранный клон — не обязательно тот, в котором живут карточки, и его
+    # `origin/main` может смотреть на ДРУГОЙ коммит. Спроси по имени — и ответ был бы
+    # о чужом `main`, причём так же уверенно. Имя `ref` остаётся только в прозе находок.
+    index = (HistoryIndex.build(hist_root, ref_sha, tracker_rel)
+             if hist_state == HISTORY_MEASURED else None)
     origin_texts = batch_blob_texts(root, origin.values())
 
     for card_id in sorted(set(tree) | set(origin)):
@@ -1000,17 +1125,31 @@ def analyze(tracker_dir: Path | None = None, ref: str = DEFAULT_REF) -> Report:
         tree_card = load_card_text(tree_text, path.name)
 
         if not in_origin:
-            history = historical_blobs(root, rel_path, ref, index)
+            if hist_state != HISTORY_MEASURED:
+                # «Удалена на ref» и «не доставлена» делит ровно история пути. Она НЕ
+                # измерена ⇒ класс остаётся консервативным, но претензия на измерение
+                # снимается: иначе «пусто за границей усечения» читалось бы как
+                # доказанное «пути на ref не было никогда».
+                report.findings.append(Finding(
+                    kind=KIND_UNDELIVERED, card_id=card_id,
+                    detail=(f"есть в дереве, на {ref} нет; УДАЛЯЛАСЬ ли она там когда-либо "
+                            f"— НЕ ИЗМЕРЕНО: {hist_detail}"),
+                    tree_status=tree_card.status, tracker_type=tree_card.tracker_type,
+                    history=HISTORY_UNMEASURED, history_detail=hist_detail))
+                continue
+            history = historical_blobs(hist_root, rel_path, ref_sha, index)
             if history:
                 report.findings.append(Finding(
                     kind=KIND_DELETED, card_id=card_id,
                     detail=f"в дереве есть, на {ref} УДАЛЕНА (путь в истории ref жил)",
-                    tree_status=tree_card.status, tracker_type=tree_card.tracker_type))
+                    tree_status=tree_card.status, tracker_type=tree_card.tracker_type,
+                    history=HISTORY_MEASURED))
             else:
                 report.findings.append(Finding(
                     kind=KIND_UNDELIVERED, card_id=card_id,
                     detail=f"есть в дереве, на {ref} нет — карточка не доставлена",
-                    tree_status=tree_card.status, tracker_type=tree_card.tracker_type))
+                    tree_status=tree_card.status, tracker_type=tree_card.tracker_type,
+                    history=HISTORY_MEASURED))
             continue
 
         if tree_sha == origin[card_id]:
@@ -1021,7 +1160,24 @@ def analyze(tracker_dir: Path | None = None, ref: str = DEFAULT_REF) -> Report:
         # копия дерева, и молчит о том, СКОЛЬКО записей цикла при этом не хватает
         # читателю прод-дерева. Второй из двух найденных 13.10 тетрадей — именно `stale`.
         mem = record_memory(tree_text, origin_texts.get(origin[card_id]), ref)
-        proven, why = _proven_behind(root, rel_path, ref, path, tree_sha, index)
+        if hist_state != HISTORY_MEASURED:
+            # `stale` и `diverged` делит РОВНО история пути, и она НЕ измерена. Класс
+            # остаётся консервативным (`diverged` зовёт на ручную сверку, а не объявляет
+            # ref авторитетным), но прежняя проза утверждала «содержимого дерева НЕТ в
+            # истории» — измерение, которого не было. Теперь исход НАЗВАН полем.
+            report.findings.append(Finding(
+                kind=KIND_DIVERGED, card_id=card_id,
+                detail=(f"копии различаются; ОТСТАЁТ ли копия дерева от {ref} — НЕ ИЗМЕРЕНО: "
+                        f"{hist_detail}. Судить нельзя, нужна ручная сверка"),
+                tree_status=tree_card.status, origin_status=origin_card.status,
+                tracker_type=origin_card.tracker_type,
+                memory=mem.verdict, memory_detail=mem.detail,
+                memory_missing_tree=mem.missing_tree,
+                memory_missing_origin=mem.missing_origin,
+                history=HISTORY_UNMEASURED, history_detail=hist_detail))
+            continue
+        proven, why = _proven_behind(hist_root, rel_path, ref_sha, path, tree_sha, index,
+                                     ref_label=ref)
         if proven:
             report.findings.append(Finding(
                 kind=KIND_STALE, card_id=card_id, detail=why,
@@ -1029,7 +1185,8 @@ def analyze(tracker_dir: Path | None = None, ref: str = DEFAULT_REF) -> Report:
                 tracker_type=origin_card.tracker_type,
                 memory=mem.verdict, memory_detail=mem.detail,
                 memory_missing_tree=mem.missing_tree,
-                memory_missing_origin=mem.missing_origin))
+                memory_missing_origin=mem.missing_origin,
+                history=HISTORY_MEASURED))
         else:
             # Тексты обеих копий уже в руках — порядок отметок меряется ЗДЕСЬ, без
             # второго прохода git. Цена сторожа однажды уже выключила сторожа (#454:
@@ -1046,12 +1203,14 @@ def analyze(tracker_dir: Path | None = None, ref: str = DEFAULT_REF) -> Report:
                 order_basis=got.basis, order_mark=got.mark, order_trail=got.trail,
                 memory=mem.verdict, memory_detail=mem.detail,
                 memory_missing_tree=mem.missing_tree,
-                memory_missing_origin=mem.missing_origin))
+                memory_missing_origin=mem.missing_origin,
+                history=HISTORY_MEASURED))
     return report
 
 
-def _proven_behind(root: Path, rel_path: str, ref: str, path: Path,
-                   tree_sha: str, index: "HistoryIndex | None" = None) -> tuple[bool, str]:
+def _proven_behind(hist_root: Path, rel_path: str, ref: str, path: Path,
+                   tree_sha: str, index: "HistoryIndex | None" = None,
+                   *, ref_label: str | None = None) -> tuple[bool, str]:
     """Доказано ли, что копия дерева — ПРЕЖНЯЯ версия этого же пути на ref.
 
     Две ступени, обе доказательные, ни одна не «похоже старее»:
@@ -1059,20 +1218,31 @@ def _proven_behind(root: Path, rel_path: str, ref: str, path: Path,
     2) он же найден ПОСЛЕ снятия сессионных полей захвата с обеих сторон.
 
     Не доказано — так и говорим (`diverged`), а не выбираем сторону молча.
+
+    `hist_root` — клон, чью ИСТОРИЮ спрашивают, и он НЕ обязан совпадать с деревом
+    карточек: выбирает его :func:`pick_history_repo`, потому что на усечённом графе
+    обе ступени возвращают меньше версий кодом 0 и без предупреждения (ADR-918).
+    Сторона «дерево» приходит отдельным параметром `path` и берётся с диска.
+
+    `ref` — то, ЧТО СПРАШИВАЮТ (в `analyze` это неизменяемый sha, ADR-1112 п. 4);
+    `ref_label` — то, ЧТО ПЕЧАТАЮТ читателю. Разделены намеренно: человеку нужно имя
+    `origin/main`, а графу нельзя задавать имя, которое у выбранного клона смотрит на
+    другой коммит. Не назван ⇒ печатается сам `ref`, и прежние вызывающие не меняются.
     """
-    if tree_sha in historical_blobs(root, rel_path, ref, index):
-        return True, (f"содержимое дерева найдено в истории {ref} для этого пути ⇒ дерево "
-                      f"строго ОТСТАЁТ, авторитетен {ref}")
-    texts, capped = historical_texts(root, rel_path, ref, index)
+    shown = ref_label or ref
+    if tree_sha in historical_blobs(hist_root, rel_path, ref, index):
+        return True, (f"содержимое дерева найдено в истории {shown} для этого пути ⇒ дерево "
+                      f"строго ОТСТАЁТ, авторитетен {shown}")
+    texts, capped = historical_texts(hist_root, rel_path, ref, index)
     tree_norm = strip_claim_keys(path.read_text(encoding="utf-8"))
     for text in texts:
         if strip_claim_keys(text) == tree_norm:
-            return True, (f"содержимое дерева совпало с версией из истории {ref} С ТОЧНОСТЬЮ ДО "
+            return True, (f"содержимое дерева совпало с версией из истории {shown} С ТОЧНОСТЬЮ ДО "
                           f"полей захвата ({', '.join(_CLAIM_KEYS)}) ⇒ дерево строго ОТСТАЁТ, "
                           f"а отличие — сессионная пометка, не содержание карточки")
     tail = (f"; просмотрены только {_HISTORY_PROBE_CAP} последних версий пути — потолок зонда, "
             f"глубже НЕ измерено") if capped else ""
-    return False, (f"содержимого дерева НЕТ в истории {ref} даже без полей захвата ⇒ у дерева "
+    return False, (f"содержимого дерева НЕТ в истории {shown} даже без полей захвата ⇒ у дерева "
                    f"своя правка; кто новее — не измерено, нужна ручная сверка{tail}")
 
 
@@ -1089,6 +1259,7 @@ def format_report(report: Report) -> str:
     head = (f"Сверка трекера с {report.ref} ({report.ref_sha[:9] or '?'}); "
             f"карточек в дереве: {report.tree_count}, на {report.ref}: {report.origin_count}; "
             f"каталог: {report.tracker_dir}")
+    head += "\n" + "\n".join(_history_axis_lines(report))
     if not report.findings:
         return head + "\n✅ расхождений нет."
     lines = [head]
@@ -1108,6 +1279,28 @@ def format_report(report: Report) -> str:
     lines.extend(_memory_section(report))
     lines.append("\nЭто находки, а не декорация: очередь этого дерева отвечает не на тот вопрос.")
     return "\n".join(lines)
+
+
+def _history_axis_lines(report: Report) -> list[str]:
+    """КОМУ задан вопрос об истории — печатается ВСЕГДА, в том числе при успехе.
+
+    Печатать только отказ значило бы, что в обычном прогоне читатель не узнаёт,
+    о чьём `main` ему ответили; а «сверено с историей origin» на усечённом клоне
+    читается как измеренное, будучи ответом о 42 % версий (замер #1437).
+    Отвергнутые кандидаты называются ПОИМЁННО с причиной — иначе подстановка
+    второго клона была бы молчаливой (§ поправка #1031).
+    """
+    out: list[str] = []
+    if report.history_state == HISTORY_MEASURED:
+        out.append(f"история путей спрошена у клона {report.history_repo} "
+                   f"(ВЫБОР НАПЕЧАТАН, не угадан; вершина {report.ref_sha[:9] or '?'})")
+    else:
+        out.append(f"❓ ОСЬ ИСТОРИИ НЕ ИЗМЕРЕНА — {report.history_detail or 'причина не названа'}")
+        out.append("   классы `stale`/`deleted_on_origin` этой сверкой НЕ выносятся: "
+                   "пусто за границей усечения неотличимо от «пути на ref не было»")
+    for repo, why in report.history_rejected:
+        out.append(f"   [отвергнут] {repo} — {why}")
+    return out
 
 
 def _memory_section(report: Report) -> list[str]:
@@ -1158,6 +1351,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
     else:
         print(format_report(report))
+    if report.history_state != HISTORY_MEASURED:
+        # Отчёт ПЕЧАТАЕТСЯ целиком (ни одна находка не теряется), но код возврата
+        # говорит «НЕ ИЗМЕРЕНО»: классы этого сторожа делит именно история, и читатель,
+        # принявший код 1 за «вот находки», прочёл бы выдуманные усечением классы.
+        return 2
     return 1 if report.findings else 0
 
 

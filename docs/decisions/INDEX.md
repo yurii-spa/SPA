@@ -395,6 +395,7 @@
 | ADR-1264 | Проба, РАЗЛИЧАЮЩАЯ оба кода отказа `push_file`, и печать прибора, падавшая в миг первого успеха | Accepted | [ADR-1264](ADR-1264-a-probe-that-discriminates-both-refusal-codes-of-push-file.md) |
 | ADR-1265 | Проба, РАЗЛИЧАЮЩАЯ код 12 `batch_push`: отказ судится ПО НАБОРУ, и негодный член отменяет его целиком | Accepted | [ADR-1265](ADR-1265-batch-push-ambiguous-tree-code-discriminated.md) |
 | ADR-1266 | Единица меры двери доставки есть САЙТ ОТКАЗА, а не имя исключения: одно исключение из двух зовов мерилось ОДНОЙ мутацией | Accepted | [ADR-1266](ADR-1266-per-raise-site-delivery-door-mutation.md) |
+| ADR-1267 | Ось ИСТОРИИ сторожа трекера задаётся клону, СПОСОБНОМУ ответить: 61 из 270 вердиктов `diverged` были ВЫДУМАНЫ усечённым клоном | Accepted | [ADR-1267](ADR-1267-tracker-drift-history-asks-a-capable-clone.md) |
 
 ## Соглашения
 

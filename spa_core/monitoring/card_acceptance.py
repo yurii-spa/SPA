@@ -42805,7 +42805,257 @@ def _probe_batch_push_refuses_an_ambiguous_delivery_tree(
         f"пушера проба не читает вовсе")
 
 
+def _probe_tracker_drift_history_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: сторож трекера судит `stale`/`diverged` историей СПОСОБНОГО клона.
+
+    Предмет — заказ G1223 п. 4, цикл #1437. Классы `scripts/check_tracker_drift.py` делит
+    РОВНО один вопрос: «лежит ли blob рабочего дерева в истории ref для этого пути».
+    `stale` значит «дерево строго ОТСТАЁТ, авторитетен ref», `diverged` — «своя правка,
+    судить нельзя, нужна ручная сверка»; те же два исхода у `deleted_on_origin` против
+    `undelivered`. Вопрос задавался клону, которому принадлежит КАТАЛОГ КАРТОЧЕК, а
+    прод-клон УСЕЧЁН, и `git rev-list <ref> -- <путь>` с `git log --raw` на усечённом
+    графе возвращают МЕНЬШЕ версий кодом возврата 0 и без предупреждения.
+
+    Замер 14.12 на живом входе (прод-клон против полного зеркала, ОДИН каталог карточек,
+    одна вершина `efe8a9678`): версий блобов **2307** против **5524** на тех же путях, и
+    **61 из 270** вердиктов `diverged` ВЫДУМАНЫ усечением. После правки `diverged`
+    270 → 209, `stale` 6 → 67, сменил класс ровно 61 и ни один другой. Ошибка шла в
+    сторону ЛОЖНОЙ НАХОДКИ: 61 карточка звала очередь ВЛАДЕЛЬЦА на ручную сверку, будучи
+    доказуемо отставшей копией.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни
+    слова «shallow»: она поднимает НАСТОЯЩИЙ git (upstream с глубокой историей карточки,
+    `clone --depth=1` рядом с полным клоном) и читает вердикты ЗНАЧЕНИЯМИ полей отчёта.
+    Подстрокой она не проходит (ADR-333).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * копия дерева, чья версия лежит ГЛУБОКО в истории и усечённому клону НЕ ВИДНА, при
+      способном зеркале ⇒ `stale`, и ВЫБОР клона НАПЕЧАТАН. Порви звено — и 61 карточка
+      снова зовёт на ручную сверку;
+    * тот же вход БЕЗ способного клона ⇒ `history_state` = `unmeasured` с ПРИЧИНОЙ, класс
+      остаётся консервативным, а претензия «содержимого НЕТ в истории» обязана исчезнуть.
+      Порви звено — и непроверенное утверждение вернётся вердиктом;
+    * **обратная половина:** ПОЛНЫЙ клон карточек даёт `stale` БЕЗ всякого зеркала.
+      Порви звено — и мера доказывала бы лишь «зеркало подставилось», то есть прошла бы и
+      у двери, которая способность своего клона игнорирует;
+    * удаление пути за границей усечения ⇒ `deleted_on_origin` при способном клоне и
+      ТРЕТИЙ исход без него, а не уверенное `undelivered`. Порви звено — и останется
+      «половина починки, оставившая второй сайт».
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение
+    прод-дерева есть его СВОЙСТВО (ADR-1031), и такой порог краснел бы на ВЕРНОМ
+    состоянии. Что зеркало существует на хосте — тоже: клон зеркала сцена поднимает сама
+    и называет дверью окружения, живого хоста проба не читает ни одним полем.
+
+    Третий исход у пробы СВОЙ: прибор не ввезён, `git` недоступен либо сцена не
+    поднялась ⇒ `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root
+            else _pathlib.Path(REPO_ROOT)).resolve()
+    script = root / "scripts" / "check_tracker_drift.py"
+    if not script.is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}: {script}"
+    # `scripts/` на `sys.path` — часть ВВОЗА, а не удобство: запущенный как скрипт прибор
+    # получает свой каталог нулевым элементом сам и ввозит соседей по имени, а
+    # `spec_from_file_location` этого не делает. Без строки ниже проба отвечала бы
+    # «прибор не ввезён» о СВОЕЙ сцене, а не о приборе.
+    _scripts_dir = str(root / "scripts")
+    _added = _scripts_dir not in sys.path
+    if _added:
+        sys.path.insert(0, _scripts_dir)
+    _mod_name = "_drift_history_clone_probe"
+    try:
+        spec = _ilu.spec_from_file_location(_mod_name, script)
+        drift = _ilu.module_from_spec(spec)        # type: ignore[arg-type]
+        # Модуль РЕГИСТРИРУЕТСЯ до исполнения: `@dataclass` разрешает аннотации через
+        # `sys.modules[cls.__module__].__dict__`, и незарегистрированный модуль роняет
+        # ввоз `AttributeError`-ом на первом же `frozen=True`. Без этой строки проба
+        # отвечала бы «прибор не ввезён» о СВОЕЙ сцене, а не о приборе.
+        sys.modules[_mod_name] = drift
+        spec.loader.exec_module(drift)             # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        sys.modules.pop(_mod_name, None)
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    finally:
+        if _added and _scripts_dir in sys.path:
+            sys.path.remove(_scripts_dir)
+    for door in ("analyze", "pick_history_repo", "HISTORY_MEASURED", "HISTORY_UNMEASURED"):
+        if not hasattr(drift, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить "
+                                f"нечем, и это НЕ «не выполнено»")
+    try:
+        from spa_core.owner_queue.origin_view import HISTORY_MIRROR_ENV
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"НЕ ИЗМЕРЕНО: дверь окружения зеркала не ввезена "
+                            f"({type(exc).__name__}: {exc}) — подменить хост нечем")
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход, а не
+    # ноль и не скип (дословный урок `pyflakes`). Код возврата рабочего прогона на этот
+    # вопрос не отвечает.
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть "
+                            "НАСТОЯЩИЙ git, и подменить его нечем")
+
+    rel = f"{drift.TRACKER_REL}/inbox-probe-card.md"
+    def card(status="new", body="тело"):
+        return ('---\ntrackerStatus:\n  type: inbox\ntitle: "карточка"\n'
+                f'status: {status}\n---\n\n{body}\n')
+    old_body, new_body = card(body="СТАРОЕ тело"), card(status="in-progress", body="НОВОЕ")
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True, text=True,
+                           env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    def run(tracker_clone, mirror):
+        """Отчёт сторожа при НАЗВАННОМ зеркале (или заведомо отсутствующем)."""
+        prev = os.environ.get(HISTORY_MIRROR_ENV)
+        os.environ[HISTORY_MIRROR_ENV] = str(mirror)
+        try:
+            return drift.analyze(_pathlib.Path(tracker_clone) / drift.TRACKER_REL,
+                                 drift.DEFAULT_REF)
+        finally:
+            if prev is None:
+                os.environ.pop(HISTORY_MIRROR_ENV, None)
+            else:
+                os.environ[HISTORY_MIRROR_ENV] = prev
+
+    with _tf.TemporaryDirectory(prefix="spa_drift_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up = box / "upstream"
+        (up / drift.TRACKER_REL).mkdir(parents=True)
+        steps = [git(box, "init", "-b", "main", str(up))]
+        (up / rel).write_text(old_body, encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-m", "первая версия")]
+        for i in range(6):          # глубина, которую усечённый клон не увидит
+            (up / f"filler{i}.txt").write_text(str(i), encoding="utf-8")
+            steps += [git(up, "add", "-A"), git(up, "commit", "-m", f"наполнитель {i}")]
+        (up / rel).write_text(new_body, encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-m", "новая версия")]
+        shallow, full, deep = box / "shallow", box / "full", box / "deep"
+        steps += [git(box, "clone", "-q", "--depth=1", "-b", "main", f"file://{up}",
+                      str(shallow)),
+                  git(box, "clone", "-q", "-b", "main", f"file://{up}", str(full)),
+                  git(box, "clone", "-q", "-b", "main", f"file://{up}", str(deep))]
+        bad = [x for x in steps if x.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        if git(shallow, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` не дал "
+                                "усечённого клона, мерить предмет нечем")
+        nowhere = box / "__no_such_mirror__"
+        try:
+            # копия дерева = ПРЕЖНЯЯ версия карточки, живая только в глубине истории
+            (shallow / rel).write_text(old_body, encoding="utf-8")
+            (deep / rel).write_text(old_body, encoding="utf-8")
+            seeing = run(shallow, full)
+            blind = run(shallow, nowhere)
+            own = run(deep, nowhere)          # обратная половина: СВОЙ полный клон
+            # ось удаления — та же дверь
+            rm = [git(up, "rm", "-q", rel), git(up, "commit", "-m", "карточка удалена")]
+            for i in range(6, 10):
+                (up / f"filler{i}.txt").write_text(str(i), encoding="utf-8")
+                rm += [git(up, "add", "-A"), git(up, "commit", "-m", f"ещё {i}")]
+            cut = box / "cut"
+            rm += [git(box, "clone", "-q", "--depth=1", "-b", "main", f"file://{up}",
+                       str(cut)),
+                   git(full, "fetch", "-q", "origin", "main:refs/remotes/origin/main",
+                       "--force")]
+            bad = [x for x in rm if x.returncode != 0]
+            if bad:
+                return UNMEASURED, (f"НЕ ИЗМЕРЕНО: вторая половина сцены не поднялась — "
+                                    f"git rc={bad[0].returncode} "
+                                    f"{bad[0].stderr.strip()[:140]!r}")
+            (cut / drift.TRACKER_REL).mkdir(parents=True, exist_ok=True)
+            (cut / rel).write_text(old_body, encoding="utf-8")
+            del_seeing = run(cut, full)
+            del_blind = run(cut, nowhere)
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+
+    def one(report):
+        got = [f for f in report.findings if f.card_id == "inbox-probe-card"]
+        return got[0] if len(got) == 1 else None
+
+    f_seeing, f_blind, f_own = one(seeing), one(blind), one(own)
+    if not (f_seeing and f_blind and f_own):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не дала ровно одной находки о карточке "
+                            "зонда — сверять нечего")
+
+    if f_seeing.kind != drift.KIND_STALE:
+        return NOT_SATISFIED, (
+            f"копия, чья версия лежит в глубине истории, при НАЗВАННОМ способном клоне "
+            f"получила {f_seeing.kind!r} вместо {drift.KIND_STALE!r}: {f_seeing.detail} — "
+            f"это ровно 61 карточка из 270, которых усечение звало на ручную сверку")
+    if _pathlib.Path(seeing.history_repo or ".").resolve() != full.resolve():
+        return NOT_SATISFIED, (
+            f"вердикт есть, а ВЫБОР клона не НАПЕЧАТАН: history_repo="
+            f"{seeing.history_repo!r} — молча подставить чужой граф хуже ошибки, читатель "
+            f"не узнает, о чьём `main` ему ответили")
+
+    if blind.history_state != drift.HISTORY_UNMEASURED:
+        return NOT_SATISFIED, (
+            f"без способного клона ось истории объявлена {blind.history_state!r} вместо "
+            f"{drift.HISTORY_UNMEASURED!r}: «пусто за границей усечения» снова неотличимо "
+            f"от измеренного «пути на ref не было» (инв. #17)")
+    if not blind.history_detail:
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+    if "НЕТ в истории" in f_blind.detail:
+        return NOT_SATISFIED, (
+            f"проза находки по-прежнему УТВЕРЖДАЕТ об истории, которой не мерила: "
+            f"{f_blind.detail!r}")
+
+    if f_own.kind != drift.KIND_STALE or own.history_state != drift.HISTORY_MEASURED:
+        return NOT_SATISFIED, (
+            f"ПОЛНЫЙ клон карточек без всякого зеркала дал {f_own.kind!r}/"
+            f"{own.history_state!r} вместо {drift.KIND_STALE!r}/измерено: мера "
+            f"доказывала бы лишь «зеркало подставилось», а не «вопрос задан способному»")
+    if own.history_repo and _pathlib.Path(own.history_repo).resolve() != deep.resolve():
+        return NOT_SATISFIED, (
+            f"свой ПОЛНЫЙ клон обязан быть выбран ПЕРВЫМ по объявленному порядку, а "
+            f"выбран {own.history_repo!r}")
+
+    d_seeing, d_blind = one(del_seeing), one(del_blind)
+    if not (d_seeing and d_blind):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: ось удаления не дала ровно одной находки — "
+                            "сверять нечего")
+    if d_seeing.kind != drift.KIND_DELETED:
+        return NOT_SATISFIED, (
+            f"удаление за границей усечения при НАЗВАННОМ клоне получило "
+            f"{d_seeing.kind!r} вместо {drift.KIND_DELETED!r}: {d_seeing.detail}")
+    if d_blind.history != drift.HISTORY_UNMEASURED:
+        return NOT_SATISFIED, (
+            f"вторая ось (`deleted_on_origin` против `undelivered`) осталась без третьего "
+            f"исхода: {d_blind.kind!r}/{d_blind.history!r} — половина починки, "
+            f"оставившая второй сайт")
+
+    return SATISFIED, (
+        f"ось истории сторожа трекера спрашивается у клона, СПОСОБНОГО ответить: копия из "
+        f"глубины истории, усечённому клону НЕ ВИДНАЯ, получила {drift.KIND_STALE!r} "
+        f"через НАЗВАННЫЙ клон (выбор напечатан), БЕЗ него — третий исход с причиной и "
+        f"без претензии на измерение; СВОЙ полный клон даёт тот же {drift.KIND_STALE!r} "
+        f"БЕЗ зеркала (обратная половина), а ось удаления различает "
+        f"{drift.KIND_DELETED!r} от третьего исхода отдельно; сцена — настоящий git, "
+        f"восемь версий истории, `clone --depth=1` против полного клона, живой хост не "
+        f"читается ни одним полем")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "tracker_drift_history_asks_a_capable_clone":
+        _probe_tracker_drift_history_asks_a_capable_clone,
     "owner_gate_interlock_is_one_implementation":
         _probe_owner_gate_interlock_is_one_implementation,
     "reaper_path_history_asks_a_capable_clone":
