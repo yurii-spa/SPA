@@ -43267,7 +43267,202 @@ def _probe_cockpit_release_feed_asks_a_capable_clone(
         f"хост не читается ни одним полем")
 
 
+def _probe_role_pack_ancestry_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: пакет роли судит «предок ли проверенный SHA» историей СПОСОБНОГО клона.
+
+    Предмет — заказ G1225 п. 4, цикл #1439 (ADR-1269). `role_pack.revision_facts` делит
+    «код после проверенного SHA» РОВНО одним вопросом `merge-base --is-ancestor <verified>
+    <HEAD>`, и вопрос задавался ``root``, чьё умолчание `role_pack.CODE_REPO` — ПРОД-клон,
+    а он УСЕЧЁН. Третий исход существовал ТОЛЬКО для «объекта нет» (`known=False`) и был
+    НЕДОСТИЖИМ: усечение режет ГРАФ, а объекты оставляет.
+
+    Замер 2026-12-14 на живом входе (та же вершина, та же дверь, два клона): у прод-HEAD
+    **24 922** настоящих предка по полному зеркалу, в прод-клоне от него достижимо **1 307**,
+    объектами присутствуют ВСЕ 24 922 ⇒ `merge-base --is-ancestor` отвечает кодом **1** о
+    **23 615** коммитах (94,8 %), которые предками ЯВЛЯЮТСЯ, и честное «не знаю» —
+    **0** раз. Вторая половина той же строки: `_git(...) is not None` отображал код **128**
+    («коммита нет», «ref не найден») в `False`, то есть печатал «не измерено» вердиктом
+    «не предок».
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни
+    слова «shallow»: она поднимает НАСТОЯЩИЙ git и читает поля `revision_facts` ЗНАЧЕНИЕМ.
+    Сцена воспроизводит ровно форму живого прод-клона — `clone --depth=1`, а затем
+    ПРИЦЕЛЬНЫЙ `fetch --depth=1 <sha>`: объект ПРИСУТСТВУЕТ, от вершины НЕДОСТИЖИМ, и
+    `merge-base` отвечает кодом **1** там, где полный клон отвечает **0**. Без этой формы
+    мутация «снять вопрос о способности» ВЫЖИЛА БЫ: клон, сделанный одним `--depth=1`,
+    объекта не имеет вовсе и честно даёт код 128 (дыра СЦЕНЫ, урок #1202/#1217/#1385/#1438).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * предок вершины, усечённому клону НЕДОСТИЖИМЫЙ, при способном втором клоне ⇒ `True`,
+      и ВЫБОР клона НАПЕЧАТАН полем `history_graph_asked`, а отвергнутый НАЗВАН с причиной.
+      Порви звено — и 23 615 вердиктов из 24 922 снова объявят проверенный код не вошедшим;
+    * тот же вход, где способного клона НЕТ НИ ОДНОГО ⇒ `None` с НАЗВАННОЙ причиной и без
+      имени графа. Порви звено — и уверенный `False` вернётся вердиктом;
+    * **обратная половина:** ПОЛНЫЙ ``root`` выбирается ПЕРВЫМ по объявленному порядку и
+      даёт `True` БЕЗ всякого второго клона. Порви звено — и мера доказывала бы лишь
+      «зеркало подставилось», то есть прошла бы у двери, которая берёт второй клон ВСЕГДА;
+    * **настоящий отрицательный:** коммит боковой ветки, предком вершины НЕ являющийся,
+      при способном клоне ⇒ `False`. Порви звено — и проба зеленела бы у двери, которая
+      отвечает `True` всегда.
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение
+    прод-дерева есть его СВОЙСТВО (ADR-918/1031), и такой порог краснел бы на ВЕРНОМ
+    состоянии. Живого хоста и живого зеркала проба не читает ни одним полем: оба клона она
+    поднимает сама, а объявленный порядок подаёт подменой ОБЪЯВЛЕНИЯ (`sources.DEFAULT_ROOTS`),
+    не двери выбора.
+
+    Третий исход у пробы СВОЙ: прибор не ввезён, `git` недоступен либо сцена не поднялась ⇒
+    `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)).resolve()
+    if not (root / "spa_core" / "studio_os" / "memory" / "role_pack.py").is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}"
+    try:
+        from spa_core.studio_os.memory import role_pack as _rp
+        from spa_core.studio_os.memory import sources as _srcmod
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("revision_facts", "_history_graph", "_history_candidates"):
+        if not hasattr(_rp, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить нечем, "
+                                f"и это НЕ «не выполнено»")
+    if not hasattr(_srcmod, "DEFAULT_ROOTS"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: объявления клонов `sources.DEFAULT_ROOTS` нет — "
+                            "подать объявленный порядок нечем")
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть "
+                            "НАСТОЯЩИЙ git, и подменить его нечем")
+
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    declared = _srcmod.DEFAULT_ROOTS.get("spa")
+    with _tf.TemporaryDirectory(prefix="spa_rolepack_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up = box / "upstream"
+        (up / "spa_core").mkdir(parents=True)
+        steps = [git(box, "init", "-q", "-b", "main", str(up))]
+        for i in range(8):
+            (up / "spa_core" / f"f{i}.py").write_text(str(i), encoding="utf-8")
+            steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", f"c{i}")]
+        deep = git(up, "rev-parse", "HEAD~6").stdout.strip()     # НАСТОЯЩИЙ предок вершины
+        tip = git(up, "rev-parse", "HEAD").stdout.strip()
+        steps += [git(up, "checkout", "-q", "-b", "side", deep)]
+        (up / "spa_core" / "side.py").write_text("side", encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", "side"),
+                  git(up, "rev-parse", "HEAD"), git(up, "checkout", "-q", "main")]
+        side = steps[-2].stdout.strip()                          # предком вершины НЕ является
+        cut, cut2, full = box / "cut", box / "cut2", box / "full"
+        for dst in (cut, cut2):
+            steps += [git(box, "clone", "-q", "--depth=1", "-b", "main", f"file://{up}", str(dst)),
+                      # ПРИЦЕЛЬНЫЙ доворот: объект есть, от вершины НЕДОСТИЖИМ
+                      git(dst, "fetch", "-q", "--depth=1", "origin", deep)]
+        steps += [git(box, "clone", "-q", "--no-single-branch", "-b", "main",
+                      f"file://{up}", str(full)),
+                  git(full, "fetch", "-q", "origin", "side:refs/remotes/origin/side")]
+        bad = [x for x in steps if x.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        if git(cut, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` не дал "
+                                "усечённого клона, мерить предмет нечем")
+        if git(full, "rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон сцены оказался усечён"
+        # ПРЕДПОСЫЛКА сцены мерится ТАМ, ГДЕ ДЕРЖИТСЯ: усечённый клон обязан ответить
+        # УВЕРЕННО и ЛОЖНО (код 1), иначе мутация «снять вопрос о способности» выживет.
+        rc_cut = git(cut, "merge-base", "--is-ancestor", deep, tip).returncode
+        if rc_cut != 1:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: усечённый клон не ответил «не предок» кодом 1, "
+                                f"а дал {rc_cut} — выдуманного вердикта в сцене нет (код 128 = "
+                                f"объекта в клоне нет вовсе, то есть честное «не знаю»)")
+        if git(full, "merge-base", "--is-ancestor", deep, tip).returncode != 0:
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон не признал предка — сцена неверна"
+        try:
+            _srcmod.DEFAULT_ROOTS["spa"] = full
+            seeing = _rp.revision_facts(cut, deep)
+            negative = _rp.revision_facts(cut, side)
+            _srcmod.DEFAULT_ROOTS["spa"] = box / "__no_such_clone__"
+            own = _rp.revision_facts(full, deep)
+            _srcmod.DEFAULT_ROOTS["spa"] = cut2
+            blind = _rp.revision_facts(cut, deep)
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+        finally:
+            if declared is None:
+                _srcmod.DEFAULT_ROOTS.pop("spa", None)
+            else:
+                _srcmod.DEFAULT_ROOTS["spa"] = declared
+
+    if seeing.get("verified_is_ancestor_of_head") is not True:
+        return NOT_SATISFIED, (
+            f"предок вершины, усечённому клону НЕДОСТИЖИМЫЙ, при способном клоне получил "
+            f"{seeing.get('verified_is_ancestor_of_head')!r} вместо True — это ровно 23 615 "
+            f"вердиктов из 24 922, которыми усечение объявляло проверенный код не вошедшим")
+    if (seeing.get("history_graph_asked") or "") != full.name:
+        return NOT_SATISFIED, (
+            f"вердикт есть, а ВЫБОР клона не НАПЕЧАТАН: history_graph_asked="
+            f"{seeing.get('history_graph_asked')!r} вместо {full.name!r} — молча подставить "
+            f"чужой граф хуже ошибки, читатель не узнает, о чьей истории ему ответили")
+    if cut.name not in (seeing.get("history_graph_note") or ""):
+        return NOT_SATISFIED, (
+            f"отвергнутый клон не НАЗВАН: history_graph_note="
+            f"{seeing.get('history_graph_note')!r} — «выбор напечатан» без причины отказа не "
+            f"отличает способный клон от молчаливой подстановки")
+
+    if blind.get("verified_is_ancestor_of_head") is not None:
+        return NOT_SATISFIED, (
+            f"БЕЗ способного клона ответ объявлен {blind.get('verified_is_ancestor_of_head')!r} "
+            f"вместо None: «не измерено» снова неотличимо от измеренного «не предок» (инв. #17)")
+    if blind.get("history_graph_asked") is not None:
+        return NOT_SATISFIED, (
+            f"способного клона нет, а history_graph_asked="
+            f"{blind.get('history_graph_asked')!r} — пакет называет граф, которого не спрашивал")
+    if not str(blind.get("verified_is_ancestor_unmeasured") or "").strip():
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+
+    if own.get("verified_is_ancestor_of_head") is not True or \
+            (own.get("history_graph_asked") or "") != full.name:
+        return NOT_SATISFIED, (
+            f"ПОЛНЫЙ root БЕЗ второго клона дал "
+            f"{own.get('verified_is_ancestor_of_head')!r}/{own.get('history_graph_asked')!r} "
+            f"вместо True/{full.name!r}: мера доказывала бы лишь «зеркало подставилось», а не "
+            f"«вопрос задан способному», и прошла бы у двери, берущей второй клон всегда")
+
+    if negative.get("verified_is_ancestor_of_head") is not False:
+        return NOT_SATISFIED, (
+            f"коммит боковой ветки, предком вершины НЕ являющийся, при способном клоне получил "
+            f"{negative.get('verified_is_ancestor_of_head')!r} вместо False: дверь перестала "
+            f"РАЗЛИЧАТЬ, и проба зеленела бы у той, что отвечает True всегда")
+
+    return SATISFIED, (
+        f"пакет роли спрашивает «предок ли проверенный SHA» у клона, СПОСОБНОГО ответить: "
+        f"предок вершины, усечённому клону недостижимый, получил True через НАЗВАННЫЙ клон "
+        f"{full.name!r} (отвергнутый {cut.name!r} назван с причиной), БЕЗ способного клона — "
+        f"None с причиной и без имени графа, свой ПОЛНЫЙ клон даёт тот же True БЕЗ второго "
+        f"(обратная половина), а коммит боковой ветки остаётся False (настоящий отрицательный); "
+        f"сцена — настоящий git, `clone --depth=1` плюс ПРИЦЕЛЬНЫЙ `fetch --depth=1 <sha>`, "
+        f"живой хост не читается ни одним полем")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "role_pack_ancestry_asks_a_capable_clone":
+        _probe_role_pack_ancestry_asks_a_capable_clone,
     "cockpit_release_feed_asks_a_capable_clone":
         _probe_cockpit_release_feed_asks_a_capable_clone,
     "tracker_drift_history_asks_a_capable_clone":

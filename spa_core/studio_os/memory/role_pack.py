@@ -37,6 +37,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from spa_core.studio_os.memory.continuity import HEX40, UNKNOWN, _git, _roadmap_items
+# ОДНА дверь отображения кода возврата `merge-base --is-ancestor` в ТРИ исхода
+# (0 ⇒ True · 1 ⇒ False · иное ⇒ None = НЕ ИЗМЕРЕНО). Своя копия была бы четвёртой.
+from spa_core.studio_os.provenance import _is_ancestor as _contained
 from spa_core.studio_os.memory.sources import sanitize
 
 PACK_VERSION = "role-pack/1"
@@ -145,8 +148,71 @@ def _verified_sha(handover: str) -> Optional[str]:
     return None
 
 
+#: Объявленный ПОРЯДОК клонов для вопроса ОБ ИСТОРИИ («содержится ли проверенный коммит
+#: в HEAD»). ПЕРВЫМ — описываемое дерево: его HEAD и есть предмет, и молча подставить
+#: вместо него чужой граф было бы хуже ошибки — читатель не узнал бы, о чьей истории ему
+#: ответили (§ поправка #1031 в `.claude/rules/deployment.md`). ВТОРЫМ — полное зеркало
+#: origin. Принадлежность коммита — свойство ГЛОБАЛЬНОЕ, поэтому ответить о ней вправе
+#: любой клон, СПОСОБНЫЙ её увидеть; выбор ПЕЧАТАЕТСЯ полем ``history_graph_asked``.
+def _history_candidates(root: Path) -> List[Path]:
+    cands = [root.resolve()]
+    try:
+        from spa_core.studio_os.memory.sources import DEFAULT_ROOTS
+        mirror = Path(DEFAULT_ROOTS["spa"]).resolve()
+    except Exception:  # noqa: BLE001 — «зеркало не объявлено» это НЕ ИЗМЕРЕНО, а не ошибка
+        return cands
+    if mirror not in cands:
+        cands.append(mirror)
+    return cands
+
+
+def _history_graph(root: Path, head: str) -> Tuple[Optional[Path], str]:
+    """Какой клон ВПРАВЕ отвечать «содержится ли проверенный коммит в HEAD» — и ПОЧЕМУ он.
+
+    **Цена незаданного вопроса ИЗМЕРЕНА** (цикл #1439, ADR-1269). ``root`` по умолчанию —
+    :data:`CODE_REPO`, то есть ПРОД-клон, а он УСЕЧЁН (`rev-parse --is-shallow-repository`
+    = `true`, 13 границ). Замер дифференциальный, на живом входе, одна вершина, та же
+    дверь, два клона: у прод-HEAD **24 922** настоящих предка по полному зеркалу, в
+    прод-клоне от него достижимо **1 307**, а объектами присутствуют ВСЕ 24 922 — поэтому
+    `merge-base --is-ancestor` отвечает кодом **1** («не предок») о **23 615** коммитах,
+    которые предками ЯВЛЯЮТСЯ, и честное «не знаю» не срабатывает НИ РАЗУ: усечение режет
+    ГРАФ, а объекты оставляет. Прежняя проверка `known` (есть ли объект) третьего исхода
+    поэтому не давала вовсе — он был НЕДОСТИЖИМ.
+
+    Способность спрашивается ОДИН раз и ЕДИНСТВЕННОЙ дверью
+    :func:`spa_core.owner_queue.origin_view.pick_history_clone` (шов ADR-1227 над ADR-918):
+    своя копия правила о способности графа означала бы, что пакет роли пускает через себя
+    ровно те вердикты, из-за которых дверь понадобилась. Дверь задаёт ДВА вопроса —
+    клон полный **и** он содержит ровно тот коммит, о чьей истории спрашивают.
+
+    Три исхода различимы (инв. #17): клон НАЗВАН · способного нет ⇒ ``None`` с причиной ·
+    двери нет в дереве ⇒ ``None`` с причиной. ``False`` ни в одном из них не выдаётся.
+    """
+    try:
+        from spa_core.owner_queue.origin_view import Unmeasured, pick_history_clone
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО
+        return None, (f"дверь способности клона не ввезена ({type(exc).__name__}: {exc}): "
+                      f"способен ли хоть один объявленный клон ответить об истории до "
+                      f"{head[:12]}, НЕ ИЗМЕРЕНО")
+    try:
+        graph, rejected = pick_history_clone(_history_candidates(root), head)
+    except Unmeasured as exc:
+        return None, str(exc)
+    except Exception as exc:  # noqa: BLE001 — любой отказ двери есть НЕ ИЗМЕРЕНО, не False
+        return None, (f"дверь способности клона не ответила "
+                      f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+    note = " · ".join(f"{Path(r).name} — {why}" for r, why in rejected)
+    return graph, (f"отвергнуты: {note}" if note
+                   else "первый клон объявленного порядка способен ответить")
+
+
 def revision_facts(root: Path, verified: Optional[str]) -> Dict[str, Any]:
-    """Measured, not quoted: what the tree holds and how it relates to the verified code."""
+    """Measured, not quoted: what the tree holds and how it relates to the verified code.
+
+    «Предок или нет» спрашивается у клона, СПОСОБНОГО ответить (:func:`_history_graph`), и
+    выбранный граф НАЗЫВАЕТСЯ. Вопрос о ФАЙЛАХ (`git diff <verified>..<head>`) — другой:
+    это диффи ДВУХ ДЕРЕВЬЕВ, истории он не требует, и задаётся он по-прежнему ``root``.
+    """
     branch = _git(root, "rev-parse", "--abbrev-ref", "HEAD")
     head = _git(root, "rev-parse", "HEAD")
     status = _git(root, "status", "--porcelain", "--untracked-files=all")
@@ -163,19 +229,42 @@ def revision_facts(root: Path, verified: Optional[str]) -> Dict[str, Any]:
         "verified_code_sha": verified or UNKNOWN,
     }
     if verified and head and HEX40.match(head):
+        graph, graph_why = _history_graph(root, head)
         known = _git(root, "cat-file", "-e", f"{verified}^{{commit}}") is not None
-        ancestor = _git(root, "merge-base", "--is-ancestor", verified, head) is not None
         changed = _git(root, "diff", "--name-only", f"{verified}..{head}") if known else None
         files = [f for f in (changed or "").splitlines() if f]
         code = [f for f in files if not f.startswith("docs/")]
+        if graph is None:
+            ancestor, why = None, graph_why
+        else:
+            # ОДНА дверь отображения кода возврата в три исхода (0 ⇒ True · 1 ⇒ False ·
+            # иное ⇒ None): своя копия завела бы четвёртую, а `_git(...) is not None`
+            # отображал код 128 («коммита нет», «ref не найден») в `False`, то есть
+            # печатал «не измерено» вердиктом «не предок».
+            # Отдельного `cat-file -e` о САМОМ `verified` здесь НЕТ, и это ИЗМЕРЕННАЯ
+            # избыточность, а не забывчивость (ADR-1237): при отсутствующем коммите
+            # `merge-base` отвечает кодом **128**, то есть ЭТОЙ ЖЕ дверью; гейт, которого
+            # не закрывает ни одна сцена, СНИМАЮТ, а не носят неубиваемым.
+            ancestor = _contained(verified, head, graph)
+            why = (None if ancestor is not None else
+                   f"граф {graph.name} не ответил о принадлежности {verified[:12]} — "
+                   f"коммита в нём нет либо git отказал (НЕ ИЗМЕРЕНО, не «не предок»)")
         facts.update({
-            "verified_is_ancestor_of_head": ancestor if known else None,
+            "history_graph_asked": (graph.name if graph is not None else None),
+            "history_graph_note": graph_why,
+            "verified_is_ancestor_of_head": ancestor,
+            "verified_is_ancestor_unmeasured": why,
             "changed_since_verified": files if changed is not None else UNKNOWN,
             "code_changed_since_verified": code if changed is not None else UNKNOWN,
             "head_code_is_verified": (None if changed is None else not code),
         })
     else:
-        facts.update({"verified_is_ancestor_of_head": None, "changed_since_verified": UNKNOWN,
+        facts.update({"history_graph_asked": None,
+                      "history_graph_note": "проверенный SHA или HEAD не названы — "
+                                            "вопроса об истории нет",
+                      "verified_is_ancestor_of_head": None,
+                      "verified_is_ancestor_unmeasured": "проверенный SHA или HEAD не названы",
+                      "changed_since_verified": UNKNOWN,
                       "code_changed_since_verified": UNKNOWN, "head_code_is_verified": None})
     return facts
 
@@ -262,6 +351,11 @@ def build(root: Path, handover_rel: str, roadmap_item: Optional[int], role: str 
     for k in ("head", "server_branch_head"):
         if rev[k] == UNKNOWN:
             unknown.append(f"revision {k}: not measured")
+    # Третий исход обязан быть ВИДЕН читателю пакета, а не только лежать полем: «предок
+    # или нет» НЕ ИЗМЕРЕНО — это не «не предок» и не «предок» (инв. #17).
+    if verified and rev.get("verified_is_ancestor_unmeasured"):
+        unknown.append(f"revision verified_is_ancestor_of_head: НЕ ИЗМЕРЕНО — "
+                       f"{rev['verified_is_ancestor_unmeasured']}")
 
     company = None
     # JSON нельзя чистить построчно (вырезанная строка ломает разбор) — чистится каждое ЗНАЧЕНИЕ.
@@ -315,7 +409,9 @@ def render(pack: Dict[str, Any]) -> str:
             f"{pack['owner_intent']['roadmap_text'][:1500]}", "",
             "## Revision (measured from git)", ""]
     for k in ("branch", "head", "server_branch_head", "head_equals_server", "verified_code_sha",
-              "verified_is_ancestor_of_head", "head_code_is_verified", "code_changed_since_verified",
+              "history_graph_asked", "history_graph_note",
+              "verified_is_ancestor_of_head", "verified_is_ancestor_unmeasured",
+              "head_code_is_verified", "code_changed_since_verified",
               "changed_since_verified", "dirty"):
         out.append(f"- {k}: {r.get(k)}")
     out += ["", "## Decisions cited", ""]
