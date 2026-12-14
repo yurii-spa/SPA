@@ -43460,7 +43460,227 @@ def _probe_role_pack_ancestry_asks_a_capable_clone(
         f"живой хост не читается ни одним полем")
 
 
+def _probe_repo_status_ahead_behind_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: read-model репозитория считает `ahead`/`behind` историей СПОСОБНОГО клона.
+
+    Предмет — заказ G1226 п. 4, цикл #1440 (ADR-1270). `repo_status.status()` отвечает
+    CANONICAL / CANDIDATE / PRODUCTION, «чтобы у постоянной ОС никогда не было
+    неоднозначного владения кодом», и делит состояние кандидата РОВНО двумя зовами
+    `rev-list --count origin/main..HEAD` и `HEAD..origin/main`. Оба задавались ``REPO`` —
+    клону, из которого запущен модуль, а на боевом Маке это ПРОД-клон, и он УСЕЧЁН.
+
+    Замер 2026-12-14 дифференциальный, на живом входе — **37** HEAD'ов настоящих рабочих
+    деревьев прод-клона, одна каноническая вершина, та же дверь, два клона: совпали
+    вердикты у **10**, ВЫДУМАНЫ у **27**, и у **15** выдуман сам ЯРЛЫК — истина `BEHIND`
+    (`ahead=0`, дерево есть чистый ПРЕДОК, продвигать нечего), ответ усечённого клона
+    `DIVERGED` с ненулевым `ahead`. Худшее: `ahead` **23 272** против истины **0**;
+    `behind` упирается в потолок усечения **50** против истины до **20 886**. Честное
+    «не знаю» — **0** раз из 37: `rev-list --count` на усечённом графе выходит кодом 0.
+    Вторая половина той же строки: `elif behind and not ahead` читал ``ahead=None`` («не
+    измерено») как измеренный НОЛЬ и печатал `BEHIND` вердиктом.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни
+    слова «shallow»: она поднимает НАСТОЯЩИЙ git и читает поля `status()` ЗНАЧЕНИЕМ. Сцена
+    воспроизводит ровно форму живого прод-клона — `clone --depth=1`, затем ПРИЦЕЛЬНЫЙ
+    `fetch --depth=1 <предок>` и `checkout --detach` на него: объект ПРИСУТСТВУЕТ, от
+    вершины НЕДОСТИЖИМ, и усечённый клон отвечает `ahead>0` там, где полный отвечает 0.
+    Без этой формы мутация «снять вопрос о способности» ВЫЖИЛА БЫ: клон, сделанный одним
+    `--depth=1`, объекта предка не имеет вовсе (урок #1202/#1217/#1385/#1438/#1439).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * чистый ПРЕДОК канона, усечённому клону недостижимый, при способном втором клоне ⇒
+      `BEHIND` с `ahead=0` и ИСТИННЫМ `behind`, а ВЫБОР клона НАПЕЧАТАН полем
+      `history_graph_asked`, отвергнутый НАЗВАН с причиной. Порви звено — и вернутся те
+      самые 15 ярлыков из 37, которыми усечение объявляло предка разошедшимся;
+    * тот же вход, где способного клона НЕТ НИ ОДНОГО ⇒ `UNKNOWN`, `ahead`/`behind`
+      ``None``, причина НАЗВАНА, имени графа нет. Порви звено — и уверенные выдуманные
+      числа вернутся вердиктом (инв. #17);
+    * **обратная половина:** ПОЛНЫЙ кандидат выбирается ПЕРВЫМ по объявленному порядку и
+      даёт тот же `BEHIND` БЕЗ всякого второго клона. Порви звено — и мера доказывала бы
+      лишь «зеркало подставилось», то есть прошла бы у двери, берущей второй клон ВСЕГДА;
+    * **настоящий отрицательный:** кандидат, у которого есть СВОЙ коммит вне канона, при
+      способном клоне ⇒ `DIVERGED` с `ahead>0`. Порви звено — и проба зеленела бы у двери,
+      отвечающей `BEHIND` всегда;
+    * **ноль по ТОЖДЕСТВУ:** кандидат на самом каноне ⇒ `IN_SYNC` с `ahead=behind=0` и без
+      зова графа. Это ЗАМЕР нуля (доказательство — равенство sha), а не подстановка.
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение
+    прод-дерева есть его СВОЙСТВО (ADR-918/1031), и такой порог краснел бы на ВЕРНОМ
+    состоянии. Живого хоста и живого зеркала проба не читает ни одним полем: все клоны она
+    поднимает сама и подаёт их ВХОДАМИ `status()`.
+
+    Третий исход у пробы СВОЙ: прибор не ввезён, `git` недоступен либо сцена не поднялась ⇒
+    `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)).resolve()
+    if not (root / "spa_core" / "studio_os" / "repo_status.py").is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}"
+    try:
+        from spa_core.studio_os import repo_status as _rs
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("status", "_history_graph", "_history_candidates"):
+        if not hasattr(_rs, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить нечем, "
+                                f"и это НЕ «не выполнено»")
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть "
+                            "НАСТОЯЩИЙ git, и подменить его нечем")
+
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    with _tf.TemporaryDirectory(prefix="spa_repostatus_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up = box / "upstream"
+        (up / "spa_core").mkdir(parents=True)
+        steps = [git(box, "init", "-q", "-b", "main", str(up))]
+        for i in range(8):
+            (up / "spa_core" / f"f{i}.py").write_text(str(i), encoding="utf-8")
+            steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", f"c{i}")]
+        deep = git(up, "rev-parse", "HEAD~6").stdout.strip()   # чистый ПРЕДОК вершины
+        tip = git(up, "rev-parse", "HEAD").stdout.strip()
+        behind_truth = git(up, "rev-list", "--count", f"{deep}..{tip}").stdout.strip()
+        steps += [git(up, "checkout", "-q", "-b", "side", deep)]
+        (up / "spa_core" / "side.py").write_text("side", encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", "side"),
+                  git(up, "rev-parse", "HEAD"), git(up, "checkout", "-q", "main")]
+        side = steps[-2].stdout.strip()                        # СВОЙ коммит вне канона
+        cut, cut2 = box / "cut", box / "cut2"
+        full, fullside, atcan = box / "full", box / "fullside", box / "atcan"
+        for dst in (cut, cut2):
+            steps += [git(box, "clone", "-q", "--depth=1", "-b", "main", f"file://{up}", str(dst)),
+                      # ПРИЦЕЛЬНЫЙ доворот: объект есть, от вершины НЕДОСТИЖИМ
+                      git(dst, "fetch", "-q", "--depth=1", "origin", deep),
+                      git(dst, "checkout", "-q", "--detach", deep)]
+        for dst in (full, fullside, atcan):
+            steps += [git(box, "clone", "-q", "--no-single-branch", "-b", "main",
+                          f"file://{up}", str(dst)),
+                      git(dst, "fetch", "-q", "origin", "side:refs/remotes/origin/side")]
+        steps += [git(full, "checkout", "-q", "--detach", deep),
+                  git(fullside, "checkout", "-q", "--detach", side),
+                  git(atcan, "checkout", "-q", "--detach", tip)]
+        bad = [x for x in steps if x.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        if git(cut, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` не дал "
+                                "усечённого клона, мерить предмет нечем")
+        if git(full, "rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон сцены оказался усечён"
+        # ПРЕДПОСЫЛКА сцены мерится ТАМ, ГДЕ ДЕРЖИТСЯ: усечённый клон обязан ответить
+        # УВЕРЕННО и ЛОЖНО (ahead > 0 у чистого предка), иначе мутация «снять вопрос о
+        # способности» выживет — на клоне, где объекта предка нет вовсе, выдумки нет.
+        cut_ahead = git(cut, "rev-list", "--count", f"{tip}..{deep}")
+        if cut_ahead.returncode != 0 or cut_ahead.stdout.strip() in ("", "0"):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: усечённый клон не выдумал ahead у чистого "
+                                f"предка (rc={cut_ahead.returncode}, ahead="
+                                f"{cut_ahead.stdout.strip()!r}) — выдуманного вердикта в "
+                                f"сцене нет, и предмет пробы в ней не воспроизведён")
+        if git(full, "rev-list", "--count", f"{tip}..{deep}").stdout.strip() != "0":
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон сцены не признал предка — сцена неверна"
+        try:
+            nodir = box / "__no_such_clone__"
+            seeing = _rs.status(repo=cut, mirror_repo=full, prod=nodir)
+            blind = _rs.status(repo=cut, mirror_repo=cut2, prod=nodir)
+            own = _rs.status(repo=full, mirror_repo=nodir, prod=nodir)
+            negative = _rs.status(repo=fullside, mirror_repo=nodir, prod=nodir)
+            identity = _rs.status(repo=atcan, mirror_repo=nodir, prod=nodir)
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+
+    s_c = seeing.get("candidate") or {}
+    if (s_c.get("state_vs_canonical"), s_c.get("ahead"), str(s_c.get("behind"))) != \
+            ("BEHIND", 0, behind_truth):
+        return NOT_SATISFIED, (
+            f"чистый ПРЕДОК канона, усечённому клону недостижимый, при способном клоне "
+            f"получил {s_c.get('state_vs_canonical')!r} ahead={s_c.get('ahead')!r} "
+            f"behind={s_c.get('behind')!r} вместо 'BEHIND' 0/{behind_truth} — это ровно те "
+            f"15 ярлыков из 37, которыми усечение объявляло предка разошедшимся, а `behind` "
+            f"упирался в потолок усечения")
+    if (s_c.get("history_graph_asked") or "") != full.name:
+        return NOT_SATISFIED, (
+            f"вердикт есть, а ВЫБОР клона не НАПЕЧАТАН: history_graph_asked="
+            f"{s_c.get('history_graph_asked')!r} вместо {full.name!r} — молча подставить "
+            f"чужой граф хуже ошибки, читатель не узнает, о чьей истории ему ответили")
+    if cut.name not in (s_c.get("history_graph_note") or ""):
+        return NOT_SATISFIED, (
+            f"отвергнутый клон не НАЗВАН: history_graph_note="
+            f"{s_c.get('history_graph_note')!r} — «выбор напечатан» без причины отказа не "
+            f"отличает способный клон от молчаливой подстановки")
+
+    b_c = blind.get("candidate") or {}
+    if b_c.get("state_vs_canonical") != "UNKNOWN" or b_c.get("ahead") is not None \
+            or b_c.get("behind") is not None:
+        return NOT_SATISFIED, (
+            f"БЕЗ способного клона ответ объявлен {b_c.get('state_vs_canonical')!r} "
+            f"{b_c.get('ahead')!r}/{b_c.get('behind')!r} вместо UNKNOWN None/None: выдуманные "
+            f"числа снова неотличимы от измеренных (инв. #17)")
+    if not str(b_c.get("state_reason") or "").strip():
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+    if b_c.get("history_graph_asked") is not None:
+        return NOT_SATISFIED, (
+            f"способного клона нет, а history_graph_asked={b_c.get('history_graph_asked')!r} "
+            f"— read-model называет граф, которого не спрашивал")
+
+    o_c = own.get("candidate") or {}
+    if (o_c.get("state_vs_canonical"), o_c.get("ahead"), str(o_c.get("behind")),
+            o_c.get("history_graph_asked")) != ("BEHIND", 0, behind_truth, full.name):
+        return NOT_SATISFIED, (
+            f"ПОЛНЫЙ кандидат БЕЗ второго клона дал {o_c.get('state_vs_canonical')!r} "
+            f"{o_c.get('ahead')!r}/{o_c.get('behind')!r} через "
+            f"{o_c.get('history_graph_asked')!r} вместо 'BEHIND' 0/{behind_truth} через "
+            f"{full.name!r}: мера доказывала бы лишь «зеркало подставилось», а не «вопрос "
+            f"задан способному», и прошла бы у двери, берущей второй клон всегда")
+
+    n_c = negative.get("candidate") or {}
+    if n_c.get("state_vs_canonical") != "DIVERGED" or not (n_c.get("ahead") or 0) > 0:
+        return NOT_SATISFIED, (
+            f"кандидат со СВОИМ коммитом вне канона при способном клоне получил "
+            f"{n_c.get('state_vs_canonical')!r} ahead={n_c.get('ahead')!r} вместо DIVERGED "
+            f"с ahead>0: дверь перестала РАЗЛИЧАТЬ, и проба зеленела бы у той, что отвечает "
+            f"BEHIND всегда")
+
+    i_c = identity.get("candidate") or {}
+    if (i_c.get("state_vs_canonical"), i_c.get("ahead"), i_c.get("behind"),
+            i_c.get("history_graph_asked")) != ("IN_SYNC", 0, 0, None):
+        return NOT_SATISFIED, (
+            f"кандидат НА САМОМ каноне получил {i_c.get('state_vs_canonical')!r} "
+            f"{i_c.get('ahead')!r}/{i_c.get('behind')!r} через "
+            f"{i_c.get('history_graph_asked')!r} вместо 'IN_SYNC' 0/0 без зова графа: ноль "
+            f"по ТОЖДЕСТВУ есть ЗАМЕР (доказательство — равенство sha), и подменять его "
+            f"вопросом к графу значит терять единственный ответ, не требующий истории")
+
+    return SATISFIED, (
+        f"read-model считает ahead/behind у клона, СПОСОБНОГО ответить: чистый предок канона, "
+        f"усечённому клону недостижимый, получил BEHIND 0/{behind_truth} через НАЗВАННЫЙ клон "
+        f"{full.name!r} (отвергнутый {cut.name!r} назван с причиной), БЕЗ способного клона — "
+        f"UNKNOWN с причиной, None/None и без имени графа, свой ПОЛНЫЙ клон даёт тот же "
+        f"BEHIND БЕЗ второго (обратная половина), кандидат со своим коммитом остаётся DIVERGED "
+        f"с ahead>0 (настоящий отрицательный), а кандидат на самом каноне — IN_SYNC 0/0 по "
+        f"тождеству без зова графа; сцена — настоящий git, `clone --depth=1` плюс ПРИЦЕЛЬНЫЙ "
+        f"`fetch --depth=1 <предок>`, живой хост не читается ни одним полем")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "repo_status_ahead_behind_asks_a_capable_clone":
+        _probe_repo_status_ahead_behind_asks_a_capable_clone,
     "role_pack_ancestry_asks_a_capable_clone":
         _probe_role_pack_ancestry_asks_a_capable_clone,
     "cockpit_release_feed_asks_a_capable_clone":

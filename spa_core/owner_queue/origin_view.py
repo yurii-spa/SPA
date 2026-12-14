@@ -743,7 +743,8 @@ def remote_branches(root: Path, *, namespace: str = BRANCH_NAMESPACE,
     return [b for b in (line.strip() for line in out.splitlines()) if b and b not in skip]
 
 
-def pick_history_clone(candidates: "list[Path]", base_sha: str) -> tuple[Path, tuple[tuple[str, str], ...]]:
+def pick_history_clone(candidates: "list[Path]", base_sha: str,
+                       also: "tuple[str, ...]" = ()) -> tuple[Path, tuple[tuple[str, str], ...]]:
     """Первый клон объявленного порядка, СПОСОБНЫЙ ответить об истории до `base_sha`.
 
     Возвращает (выбранный клон, отвергнутые с причинами). Выбор ОБЪЯВЛЕН порядком
@@ -763,6 +764,14 @@ def pick_history_clone(candidates: "list[Path]", base_sha: str) -> tuple[Path, t
     именно за это, и обход узаконил бы класс внутри меры. Существование объекта
     спрашивается КОДОМ ВОЗВРАТА `cat-file -e`, а не выводом: на успехе он МОЛЧИТ,
     и «пусто ⇒ объекта нет» было бы подменой «не измерено» вердиктом.
+
+    ``also`` — ОСТАЛЬНЫЕ концы того же вопроса, когда их больше одного (ADR-1270:
+    `ahead`/`behind` спрашивают про ДВА коммита сразу, и клон, знающий только один
+    из них, ответил бы так же уверенно и так же мимо). Второй вопрос задаётся им
+    ТЕМ ЖЕ `cat-file -e`, а не копией правила у вызывающего: разойдись копия со
+    швом — она пускала бы через себя ровно те клоны, из-за которых шов написан.
+    Умолчание — пустой набор, то есть прежние вызывающие не меняются ни одним
+    вопросом.
     """
     rejected: list[tuple[str, str]] = []
     try:
@@ -780,10 +789,15 @@ def pick_history_clone(candidates: "list[Path]", base_sha: str) -> tuple[Path, t
             rejected.append((str(repo),
                              verdict.get("reason") or str(verdict.get("state"))))
             continue
-        rc, _ = _git(Path(repo), ["cat-file", "-e", f"{base_sha}^{{commit}}"])
-        if rc != 0:
-            rejected.append((str(repo), f"клон полный, но коммита {base_sha[:12]} в нём НЕТ "
-                                        f"(код {rc}) — он ответил бы о ДРУГОМ main"))
+        missing = None
+        for sha in (base_sha, *also):
+            rc, _ = _git(Path(repo), ["cat-file", "-e", f"{sha}^{{commit}}"])
+            if rc != 0:
+                missing = (sha, rc)
+                break
+        if missing is not None:
+            rejected.append((str(repo), f"клон полный, но коммита {missing[0][:12]} в нём НЕТ "
+                                        f"(код {missing[1]}) — он ответил бы о ДРУГОМ main"))
             continue
         return Path(repo), tuple(rejected)
     raise Unmeasured(
