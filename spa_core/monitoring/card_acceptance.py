@@ -34379,6 +34379,197 @@ def _probe_step_0a_names_the_direction_of_difference(arg: str | None) -> tuple[s
         f"«{kind_unmeasured}» ({why_unmeasured[:60]}…); ключ `direction` есть у находки")
 
 
+def _probe_step_0a_drift_ownership_is_measured(arg: str | None) -> tuple[str, str]:
+    """Критерий: шаг 0a НЕ приписывает сессии дрейф, чьё авторство НЕ ИЗМЕРЕНО.
+
+    Карточка-заказчик — `inbox-shag-0a-pripisyvaet-mertvoi-sessii-dreif` (ADR-1273).
+    Находка шага 0a именует СЕССИЮ («сессия X не доставила») и читается как «подними её
+    первой». Утверждение об АВТОРСТВЕ байтов держится ровно на одном наблюдении — какое
+    рабочее дерево было У НЕЁ, и дерево называет САМА запись журнала. Когда дерева назвать
+    нечем (относительный путь, а каталога объявления больше нет), прибор до ADR-1273 уходил
+    в ту же ветку, что и «дерево названо, дрейф ИМЕННО в нём», и перечислял в находке ЧУЖИЕ
+    деревья.
+
+    **Цена ИЗМЕРЕНА, и ошибка шла в ОПАСНУЮ сторону.** 14.12 шаг 0a назвал пять путей
+    `cycle-34686` потерянной работой; все они уехали на `origin/main` коммитом `b02400e75`
+    («cycle #1436 (ADR-1266)», 9 файлов) — терять было нечего. Среди перечисленных деревьев
+    стояло `/private/tmp/c1435mt`, МУТАЦИОННОЕ дерево цикла #1435: к подъёму в `main`
+    предлагался МУТАНТ. Пятый ложный замер подряд.
+
+    **Мерка — ИСХОД живой двери, и у неё ШЕСТЬ звеньев:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у прибора есть дверь `drift_ownership` и ТРИ рода | третий исход назвать нечем |
+    | сцена «дерева НЕ назвать» ⇒ запись в `unmeasured`, а НЕ находка | «не измерено» снова читается как «работа потеряна» |
+    | у записи ключ `ownership_unmeasured` | машинный читатель ищет слова подстрокой (ADR-333) |
+    | ПРИЧИНА названа и она от ДВЕРИ | «не измерено» без причины есть молчание с номером |
+    | в записи НЕ НАЗВАНО ни одно чужое дерево | имя дерева в строке есть ПРИГЛАШЕНИЕ поднять его байты |
+    | код возврата НЕ обнулён | «не измерено» слилось бы с «чисто» |
+    | **обратная половина:** дерево НАЗВАНО и дрейф В НЁМ ⇒ находка ОСТАЁТСЯ | починка была бы глушением сторожа (инв. #16) |
+
+    Две несущие сцены отличаются РОВНО ОДНИМ полем записи — `cwd`: в первой каталог
+    объявления удалён, во второй он и есть дерево дрейфа. Всё остальное (путь, байты,
+    журнал, база) побайтово одно и то же, поэтому вердикт меняет именно ось
+    ПРИНАДЛЕЖНОСТИ, а не что-то рядом.
+
+    Третий исход СВОЙ: прибор не ввозится, настоящего git нет или сцена не собралась ⇒
+    `unmeasured`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path as _Path
+
+    if shutil.which("git") is None:
+        return UNMEASURED, "настоящего git нет в PATH — сцену принадлежности не собрать"
+
+    guard_path = _Path(REPO_ROOT) / "scripts" / "check_undelivered_work.py"
+    try:
+        spec = _ilu.spec_from_file_location("_step_0a_ownership_for_probe", guard_path)
+        guard = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(guard)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"шаг 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — ось НЕ ИЗМЕРЕНА")
+    for name in ("drift_ownership", "OWN_DRIFT", "FOREIGN_DRIFT", "OWNERSHIP_UNMEASURED"):
+        if not hasattr(guard, name):
+            return NOT_SATISFIED, (
+                f"у шага 0a нет двери принадлежности: отсутствует `{name}` — «дерева назвать "
+                "нечем» по-прежнему неотличимо от «дрейф ИМЕННО в дереве этой сессии»")
+    kinds = {guard.OWN_DRIFT, guard.FOREIGN_DRIFT, guard.OWNERSHIP_UNMEASURED}
+    if len(kinds) != 3:
+        return NOT_SATISFIED, (
+            f"рода принадлежности не РАЗЛИЧИМЫ: три имени дают {len(kinds)} значени(е/я) "
+            f"({sorted(kinds)}) — третий исход схлопнут в соседний (инв. #17)")
+
+    now = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
+    rel = "docs/f.md"
+    dead_cwd = "/private/tmp/c1444-derevo-kotorogo-net"
+    if _Path(dead_cwd).exists():                     # предпосылка сцены, а не предположение
+        return UNMEASURED, (f"каталог {dead_cwd} СУЩЕСТВУЕТ — сцена «дерева назвать нечем» "
+                            "не обеспечена, и судить о ней нечем")
+
+    def _git(cwd, *args):
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} → {p.returncode}: {p.stderr.strip()}")
+        return p.stdout.strip()
+
+    def _scene(cwd_field):
+        """Одноразовый репозиторий → (отчёт, корень-дерева) либо строка-причина.
+
+        Имя ветки объявлено (`git init -b main`): умолчание `init.defaultBranch` —
+        свойство ХОСТА (`.claude/rules/deployment.md` § GIT-ОКРУЖЕНИЕ).
+        Путь объявлен ОТНОСИТЕЛЬНЫМ в ОБЕИХ сценах — ровно так его объявил живой
+        `cycle-34686`; различие сцен держится на ОДНОМ поле `cwd`.
+        """
+        try:
+            tmp = tempfile.mkdtemp(prefix="c1444-ownership-")
+            root = _Path(tmp)
+            _git(root, "init", "-b", "main")
+            _git(root, "config", "user.email", "probe@example.invalid")
+            _git(root, "config", "user.name", "probe")
+            (root / "docs").mkdir()
+            (root / rel).write_text("L1\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "первая ревизия")
+            (root / rel).write_text("L1\nL2\n", encoding="utf-8")
+            _git(root, "add", "-A")
+            _git(root, "commit", "-m", "база")
+            # Байты, которых история этого пути НЕ ПОМНИТ, — то самое расхождение.
+            (root / rel).write_text("L1\nL2\nЧЬЯ-ТО СТРОКА\n", encoding="utf-8")
+            stamp = (now - timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            entry = {"ts": stamp, "session": "cycle-probe-scene", "summary": "сцена",
+                     "files": [rel], "session_pid": 4242, "session_pid_start": stamp}
+            if cwd_field is not None:
+                entry["cwd"] = str(cwd_field).replace("<ДЕРЕВО>", str(root))
+            report = guard.build_report(
+                entries=[entry], root=str(root), base_ref="main",
+                self_session="cycle-probe", ps=lambda pid: (1, ""), now=now,
+                memory_dir=str(root / "памяти-нет"))
+            return report, str(root)
+        except Exception as exc:  # noqa: BLE001 — сцена могла не собраться как угодно
+            return f"{type(exc).__name__}: {exc}"
+
+    unknown = _scene(dead_cwd)
+    if isinstance(unknown, str):
+        return UNMEASURED, f"сцена «дерева назвать нечем» не собралась: {unknown}"
+    named = _scene("<ДЕРЕВО>")
+    if isinstance(named, str):
+        return UNMEASURED, f"сцена «дерево НАЗВАНО» не собралась: {named}"
+    rep_unknown, tree_unknown = unknown
+    rep_named, tree_named = named
+
+    # ── обратная половина ПЕРВОЙ: починка, заглушившая сторожа, хуже дефекта (инв. #16)
+    own_rows = [f for f in rep_named["findings"] if f["path"] == rel]
+    if len(own_rows) != 1:
+        return NOT_SATISFIED, (
+            f"дерево сессии НАЗВАНО и дрейф ИМЕННО в нём, а находок по {rel} "
+            f"{len(own_rows)} вместо одной — настоящая потерянная работа перестала "
+            "называться, то есть починка заглушила сторожа")
+    if own_rows[0].get("foreign_only"):
+        return NOT_SATISFIED, (
+            "дрейф в дереве САМОЙ объявившей сессии назван «только в чужих деревьях» — "
+            "находка ушла в тихий раздел, то есть ось принадлежности ошиблась в "
+            "противоположную сторону")
+
+    # ── первичный исход сцены-предмета
+    rows = [f for f in rep_unknown["findings"] if f["path"] == rel]
+    if rows:
+        return NOT_SATISFIED, (
+            f"дерева объявившей сессии назвать нечем, а шаг 0a всё равно вынес НАХОДКУ по "
+            f"{rel} ({rows[0].get('state')}) — неизвестное выдано за вердикт (инв. #17), и "
+            "читается это как «подними её первой»")
+    marked = [u for u in rep_unknown["unmeasured"]
+              if u.get("path") == rel and u.get("ownership_unmeasured")]
+    if not marked:
+        plain = [u for u in rep_unknown["unmeasured"] if u.get("path") == rel]
+        return NOT_SATISFIED, (
+            f"по {rel} нет записи «НЕ ИЗМЕРЕНО» с ключом `ownership_unmeasured` "
+            f"(записей без ключа {len(plain)}) — род третьего исхода машинному читателю "
+            "назвать нечем, а искать его подстрокой запрещено (ADR-333)")
+    why = str(marked[0].get("reason") or "")
+
+    # ── ни одно чужое дерево НЕ НАЗВАНО: имя дерева в строке есть приглашение поднять байты
+    named_trees = [t for t in (rep_unknown.get("checkouts") or []) if str(t) in why]
+    if named_trees or tree_unknown in why:
+        return NOT_SATISFIED, (
+            f"в записи «НЕ ИЗМЕРЕНО» НАЗВАНЫ деревья ({named_trees or [tree_unknown]}) — "
+            "ровно это 14.12 пригласило к подъёму в main байты МУТАЦИОННОГО дерева")
+
+    # ── причина пришла ОТ ДВЕРИ, а не выдумана местом печати
+    kind_door, own_door, why_door = guard.drift_ownership(
+        rel, tree_unknown, [tree_unknown], announce_cwd=dead_cwd)
+    if kind_door != guard.OWNERSHIP_UNMEASURED or own_door is not None:
+        return NOT_SATISFIED, (
+            f"дверь на том же входе ответила «{kind_door}» (дерево {own_door!r}) вместо "
+            f"«{guard.OWNERSHIP_UNMEASURED}» — печать и дверь разошлись, и верить нечему")
+    if not why_door.strip():
+        return NOT_SATISFIED, (
+            "дверь назвала третий род и НЕ назвала ПРИЧИНУ — «не измерено» без причины есть "
+            "молчание с номером, а читателю нужно знать, ПОЧЕМУ дерева не назвать")
+    if why_door.strip() not in why:
+        return NOT_SATISFIED, (
+            "причина в отчёте НЕ ПРОИСХОДИТ от двери: дверь говорит "
+            f"«{why_door.strip()[:70]}», а напечатано «{why[:70]}» — две копии одного "
+            "утверждения разойдутся")
+
+    if int(rep_unknown["exit_code"]) == 0:
+        return NOT_SATISFIED, (
+            "третий исход ОБНУЛИЛ код возврата — «не измерено» слилось с «чисто», а дрейф "
+            "в деревьях никуда не делся")
+
+    return SATISFIED, (
+        f"ось принадлежности работает: дерева назвать нечем ⇒ «НЕ ИЗМЕРЕНО» с причиной от "
+        f"двери (код {rep_unknown['exit_code']}), находок по {rel} ноль, чужих деревьев в "
+        f"записи не названо; дерево НАЗВАНО и дрейф в нём ⇒ находка ОСТАЛАСЬ "
+        f"({own_rows[0].get('state')}, foreign_only={own_rows[0].get('foreign_only')}); "
+        f"рода различимы: {sorted(kinds)}")
+
+
 def _probe_unnamed_unit_coverage_is_an_input(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """ADR-1219: ОХВАТ прибора ADR-1217 стал ВХОДОМ, и корень БЕЗ питоновых
@@ -44087,6 +44278,10 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_cause_of_unmeasured_reach_comes_from_the_door,
     "step_0a_names_the_direction_of_difference":
         _probe_step_0a_names_the_direction_of_difference,
+    #: Мера карточки «шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев»
+    #: (ADR-1273): ось ПРИНАДЛЕЖНОСТИ дрейфа, третий исход отделён от находки.
+    "step_0a_drift_ownership_is_measured":
+        _probe_step_0a_drift_ownership_is_measured,
     "inbox_triage_names_what_origin_hides":
         _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":

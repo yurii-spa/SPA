@@ -1408,16 +1408,31 @@ class TestWhoseDivergenceIsIt:
         assert [f["path"] for f in rep["findings"]] == ["scripts/kept.py"]
         assert rep["exit_code"] == 1
 
-    def test_relative_declaration_keeps_the_strict_verdict(self, guard, repo, tmp_path):
-        """fail-CLOSED: путь объявлен относительным ⇒ своего дерева в записи нет ⇒ судить по
-        нему нечем ⇒ прежняя, более строгая находка. «Не измерено» не даёт послаблений."""
+    def test_relative_declaration_is_unmeasured_not_an_accusation(self, guard, repo, tmp_path):
+        """ПЕРЕСМОТРЕНО ADR-1273 (прежнее имя — `..._keeps_the_strict_verdict`).
+
+        **Обоснование правки теста (инв. #16 — не молча, а решением на протоколе).** Прежняя
+        редакция утверждала: своего дерева в записи нет ⇒ «прежняя, более строгая находка».
+        Строгость стояла не на том месте: находка ИМЕНУЕТ сессию («не доставила») и
+        перечисляет ЧУЖИЕ деревья, то есть делает утверждение об АВТОРСТВЕ без единого
+        наблюдения о нём. Замер 14.12: пять путей `cycle-34686` названы потерянной работой,
+        а все они уехали коммитом `b02400e75`; среди перечисленных деревьев стояло
+        МУТАЦИОННОЕ `/private/tmp/c1435mt` — к подъёму в `main` предлагался мутант.
+
+        **Покрытие НЕ сужено, и это проверяется здесь же:** запись остаётся ВИДИМОЙ, причина
+        НАЗВАНА, код возврата НЕ ОБНУЛЁН (1 → 2: «не измерено» громче, а не тише). Снято
+        ровно одно — приписывание авторства и имена чужих деревьев.
+        """
         _mine, theirs = self._two_trees(repo, tmp_path)
         (theirs / "scripts" / "kept.py").write_text("чужая правка\n", encoding="utf-8")
         rep = report(guard, repo, [entry("pid45250", ["scripts/kept.py"])])
-        assert [f.get("foreign_only") for f in rep["findings"]] in ([False], [None])
-        assert "своё дерево сессии не определено" in rep["findings"][0]["detail"]
-        assert "относительным" in rep["findings"][0]["detail"]
-        assert rep["exit_code"] == 1
+        assert rep["findings"] == []
+        rows = [u for u in rep["unmeasured"]
+                if u.get("path") == "scripts/kept.py" and u.get("ownership_unmeasured")]
+        assert len(rows) == 1, rep["unmeasured"]
+        assert "относительным" in rows[0]["reason"]
+        assert str(theirs) not in rows[0]["reason"]
+        assert rep["exit_code"] == 2
 
     def test_main_tree_declaration_is_judged_by_the_main_tree(self, guard, repo, tmp_path):
         """Объявление из ГЛАВНОГО дерева — тоже названное дерево, а не «неизвестно»."""
@@ -2200,15 +2215,25 @@ class TestRelativePathNamesItsTreeByAnnounceCwd:
         assert str(theirs) in rep["findings"][0]["detail"]
         assert "НЕ ДОСТАВЛЕНО" not in guard.render(rep)
 
-    def test_end_to_end_without_cwd_keeps_the_old_strict_verdict(self, guard, repo, tmp_path):
-        """ОБРАТНЫЙ КОНТРОЛЬ к предыдущему: та же запись БЕЗ `cwd` судится по-старому —
-        находка остаётся строгой, покрытие не сужено."""
+    def test_end_to_end_without_cwd_is_unmeasured(self, guard, repo, tmp_path):
+        """ОБРАТНЫЙ КОНТРОЛЬ к предыдущему, ПЕРЕСМОТРЕН ADR-1273 (прежнее имя —
+        `..._keeps_the_old_strict_verdict`).
+
+        Обоснование — то же, что у `test_relative_declaration_is_unmeasured_not_an_accusation`
+        выше (инв. #16). Смысл обратного контроля СОХРАНЁН и усилен: две записи отличаются
+        РОВНО полем `cwd`, и теперь они дают РАЗНЫЕ РОДА — названное дерево ⇒ находка о
+        чужих деревьях, неназванное ⇒ «НЕ ИЗМЕРЕНО». Прежде оба случая давали находку, и
+        третий род был НЕДОСТИЖИМ по построению.
+        """
         mine, theirs = self._two_trees(repo, tmp_path)
         (theirs / "scripts" / "kept.py").write_text("чужая правка\n", encoding="utf-8")
         rep = report(guard, repo, [entry("pid45275", ["scripts/kept.py"])])
-        assert [bool(f.get("foreign_only")) for f in rep["findings"]] == [False]
-        assert "своё дерево сессии не определено" in rep["findings"][0]["detail"]
-        assert rep["exit_code"] == 1
+        assert rep["findings"] == []
+        rows = [u for u in rep["unmeasured"]
+                if u.get("path") == "scripts/kept.py" and u.get("ownership_unmeasured")]
+        assert len(rows) == 1, rep["unmeasured"]
+        assert str(theirs) not in rows[0]["reason"]
+        assert rep["exit_code"] == 2
 
 
 # ── 16. объявленная строка — не путь (авария шага 0a цикла #1099) ──────────────

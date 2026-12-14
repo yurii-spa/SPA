@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев, когда её собственного дерева нет
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-14
 twin_key: "sha256:36e6fa703a2b0774c86a234cbbdbdec5a46a02658ea5f3336c7d83bf256e4d8b"
+acceptance_probe: step_0a_drift_ownership_is_measured
+status_trail:
+  - "2026-12-14T13:29:44.957491+00:00 new -> in-progress · queue.set_status · cycle-10901"
+  - "2026-12-14T13:29:59.324705+00:00 in-progress -> done · queue.set_status/closed_by:cycle-10901/evidence:ADR-1273: проба приёмки step_0a_drift_ownership_is_measured = satisfied (дерева назвать нечем ⇒ НЕ ИЗМЕРЕНО с причиной от двери, код 2, чужих деревьев не названо; дерево НАЗВАНО и дрейф в нём ⇒ находк · cycle-10901"
 ---
 
 ## Что случилось и почему это важно

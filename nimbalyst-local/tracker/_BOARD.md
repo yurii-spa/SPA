@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-14T11:27:28Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-14T14:49:22Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (5c3664e5a) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (3c1ec24a2) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1804** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1805** · ждёт владельца: **22** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -53,9 +53,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1804 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1784 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1805 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1785 · НЕ ИЗМЕРЕНО 0.
 
-- **72.3% хроники** · 147201 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **72.4% хроники** · 147896 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -471,7 +471,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1086)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1087)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -937,6 +937,7 @@
 - Неизмеримый ярлык сессии работал как утверждение: шаг 0a терял её файлы, шаг 0b запрещал подъём — а pid был написан в самом ярлыке  ·  `inbox-shag-0a-neizmerimyi-yarlyk-derzhit-kartochku.md` · 2026-08-21
 - Шаг 0a объявляет осиротевшую регистрацию НЕИЗМЕРИМОЙ — а измерить её можно за две минуты  ·  `inbox-shag-0a-obyavlyaet-osirotevshuyu-registr.md` · 2026-08-20
 - Шаг 0a повторяет одни и те же 6 находок каждый цикл: осадок из мёртвых /tmp-worktree'ов  ·  `inbox-shag-0a-povtoryaet-odni-i-te-zhe-6-nahod.md` · 2026-08-14
+- Шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев, когда её собственного дерева нет  ·  `inbox-shag-0a-pripisyvaet-mertvoi-sessii-dreif.md` · 2026-12-14
 - Шаг 0a приписывает сессии расхождение ЧУЖИХ рабочих деревьев: 12 находок из 49 ложны, и три самых объявляемых файла обречены на них навсегда  ·  `inbox-shag-0a-pripisyvaet-sessii-rashozhdenie.md` · 2026-08-15
 - Шаг 0a слеп к удалённым веткам: работа, уехавшая на ветку, невидима сверке «объявил → доставил»  ·  `inbox-shag-0a-slep-k-udalennym-vetkam-rabota-u.md` · 2026-08-20
 - Шаг 0a: свежее объявление МЁРТВОЙ сессии печатается как «работа может идти»  ·  `inbox-shag-0a-svezhee-obyavlenie-mertvoi-sessi.md` · 2026-08-14
@@ -1444,7 +1445,7 @@
 - Шаг 0a мерит дерево ЗАПУСКАТЕЛЯ, а не работника: недоставленную работу он назвал вердиктом «поднимать нечего»  ·  `inbox-shag-0a-merit-derevo-zapuskatelya-a-ne-r.md` · 2026-10-16
 - Шаг 0a МОЛЧИТ о дереве по живому якорю-хосту — так 28.08 была скрыта недоставленная работа  ·  `inbox-shag-0a-molchit-o-dereve-po-zhivomu-yako.md` · 2026-08-28
 - Шаг 0a предлагает поднять МУТАНТА как недоставленную работу — читателя окна он не зовёт  ·  `inbox-shag-0a-predlagaet-podnyat-mutanta-kak-n.md` · 2026-10-17
-- Шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев, когда её собственного дерева нет  ·  `inbox-shag-0a-pripisyvaet-mertvoi-sessii-dreif.md` · 2026-12-14
+- Шаг 0a теряет записи поздних сессий о пути, у которого уже есть находка ранней  ·  `inbox-shag-0a-teryaet-zapisi-pozdnih-sessii-o.md` · 2026-12-14
 - Шесть дорогих файлов не объявили своих дверей — прибор множителя о них молчит по построению  ·  `inbox-shest-dorogih-failov-ne-obyavili-svoih-d.md` · 2026-11-18
 - Шесть карточек заперты пустым claimed_at — «измерено и пусто» неотличимо от «не измерено»  ·  `inbox-shest-kartochek-zaperty-pustym-claimed-a.md` · 2026-10-08
 - Ширина вывода ps: девять дверей одного класса, вред доказан у одной  ·  `inbox-shirina-vyvoda-ps-devyat-dverei-odnogo-k.md` · 2026-11-16
