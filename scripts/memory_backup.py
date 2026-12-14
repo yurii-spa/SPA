@@ -42,6 +42,8 @@ REPOS = {
 }
 SPA = HOME / "Documents" / "SPA_Claude"
 SHADOW_BRANCH = "feature/mobile-owner-remote"
+#: Имя НЕЗАВИСИМОГО полного клона origin внутри `HOME` — см. _declared_history_clones().
+MIRROR_RELATIVE = ("Documents", "SPA_mirror")
 STATE_SETS = {
     "bridge_state": (HOME / "Documents" / "studio_bridge" / "state",
                      ("activation_ipc/signer", "action_tokens.json", "coordinator.lock", ".db-shm", ".db-wal")),
@@ -111,6 +113,134 @@ def bundle_repo(name: str, repo: Path, store: Path, *, refs=("--all",), extra=()
             "sha256": _sha(dst)}
 
 
+def _repo_on_path() -> None:
+    """Корень дерева ЭТОГО файла — в `sys.path`, чтобы дверь способности ввозилась ОТСЮДА.
+
+    `sys.path[0]` у скрипта — каталог `scripts/`, и `spa_core` оттуда не виден вовсе
+    (дословно урок `.claude/rules/deployment.md` про `ModuleNotFoundError: spa_core` у
+    `com.spa.source_discovery`). Корень берётся от ``__file__``, а НЕ от `cwd`: иначе
+    прибор, запущенный из своего дерева, спрашивал бы способность ЧУЖИМ кодом — ровно
+    класс ADR-796. Путь дописывается в КОНЕЦ `sys.path`.
+    """
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.append(root)
+
+
+def _declared_history_clones() -> tuple:
+    """Объявленный ПОРЯДОК клонов для вопроса «лежит ли пререквизит связки на origin» (ADR-1271).
+
+    Клон, который РЕЗЕРВИРУЕТСЯ, сюда не входит и входить не может: пререквизиты порождены
+    ЕГО же обходом `--not --remotes=origin`, поэтому его ответ «они на origin» есть сверка
+    множества с самим собой. Выбор ПЕЧАТАЕТСЯ полем ``origin_membership_asked``.
+
+    Порядок РАЗРЕШАЕТСЯ в момент зова, а не на импорте: ``HOME`` у сцен подменяется, и
+    константа, вычисленная на импорте, заставила бы тест читать ЖИВОЙ хост — то есть
+    отвечать о клоне, которого в сцене нет (дословно урок ADR-796 про дерево байтов).
+    """
+    return (HOME.joinpath(*MIRROR_RELATIVE),)
+
+
+def _history_candidates(repo: Path, clones=None) -> list:
+    """Клоны, ВПРАВЕ отвечать «лежит ли коммит на origin» — БЕЗ того, чей ответ КРУГОВОЙ."""
+    subject = Path(repo).resolve()
+    out: list[Path] = []
+    for c in (_declared_history_clones() if clones is None else clones):
+        q = Path(c).resolve()
+        if q == subject or q in out:
+            continue
+        out.append(q)
+    return out
+
+
+def origin_membership(pre, repo: Path, *, clones=None, git=None) -> dict:
+    """Лежит ли каждый пререквизит связки на origin — по НЕЗАВИСИМОМУ способному клону.
+
+    Предмет — ШЕСТАЯ дверь класса усечённого клона (ADR-1271; первая ADR-1227, вторая
+    ADR-1267, третья ADR-1268, четвёртая ADR-1269, пятая ADR-1270). Вердикт «restore
+    would be incomplete» — единственное, что стои́т между ночным резервом и обещанием
+    «связку есть чем восстановить», — считался так: пререквизиты брались из ЗАГОЛОВКА
+    связки, построенной `--branches --not --remotes=origin` в одноразовом репозитории
+    над объектным складом прод-клона и с КОПИЕЙ его грефтов, а множество `on_origin` —
+    зовом `rev-list --remotes=origin` в ТОМ ЖЕ репозитории. Обе стороны, то есть,
+    происходили из одного обхода одних ссылок по одному усечённому графу.
+
+    **ДВА замера, и они говорят РАЗНОЕ.** (а) Усечение: в прод-клоне от ссылок origin
+    достижимо **28 044** коммита против **29 556** в полном зеркале — 1 512 коммитов
+    множеству `on_origin` не видны вовсе, а `rev-list` на усечённом графе выходит
+    кодом **0**, поэтому прежний третий исход (`rl.returncode != 0`) усечением НЕ
+    достигался НИКОГДА. (б) Круговая сверка: на живом прод-дереве 14.12 пререквизитов
+    **20**, `prerequisites_not_on_origin` — **[]**, и пусто оно ПО ПОСТРОЕНИЮ: всё,
+    что `--not --remotes=origin` оставило пререквизитом, достижимо от тех же ссылок
+    origin, то есть лежит в `on_origin` по определению. Сторож, сравнивающий множество
+    с самим собой, не может сработать НИ РАЗУ — это fail-OPEN, и он тише красного.
+
+    Поэтому вопрос задаётся клону, который пререквизитов НЕ порождал
+    (:func:`_history_candidates` вычёркивает сам резервируемый клон), и способность его
+    спрашивается ОДИН раз ЕДИНСТВЕННОЙ дверью
+    :func:`spa_core.owner_queue.origin_view.pick_history_clone`. Концов у вопроса
+    СТОЛЬКО ЖЕ, сколько пререквизитов, и ВСЕ они передаются той же двери (`also`):
+    клон, знающий лишь часть, ответил бы так же уверенно и так же мимо — «коммита нет»
+    и «клон отстал» по графу НЕРАЗЛИЧИМЫ.
+
+    Исходы различимы (инв. #17) полем ``state``:
+
+    * ``"no_prerequisites"`` — пререквизитов НЕТ, ответ ноль ПО ПОСТРОЕНИЮ; граф не
+      спрашивается вовсе (ноль по тождеству есть ЗАМЕР, урок ADR-1270);
+    * ``"measured"`` — клон НАЗВАН, ``not_on_origin`` есть список (возможно пустой);
+    * ``"unmeasured"`` — способного независимого клона нет либо он не обошёл origin;
+      ``not_on_origin`` тогда ``None``, а НЕ ``[]``: пустой список совпал бы с
+      «измерено и равно нулю» и вернул бы тот же fail-OPEN с другой стороны.
+    """
+    g = git or _git
+    out = {"state": "measured", "asked": None, "note": None, "reason": None,
+           "on_origin": [], "not_on_origin": []}
+    if not pre:
+        out.update(state="no_prerequisites", not_on_origin=[],
+                   note="граф не спрашивался: пререквизитов НЕТ — ноль ПО ПОСТРОЕНИЮ, это ЗАМЕР")
+        return out
+    cands = _history_candidates(repo, clones)
+    if not cands:
+        out.update(state="unmeasured", not_on_origin=None,
+                   reason=(f"независимого клона не объявлено ни одного: остаётся только сам "
+                           f"{Path(repo).name}, чей ответ КРУГОВОЙ — он же породил пререквизиты"))
+        return out
+    try:
+        _repo_on_path()
+        # Зов двери стои́т ЗДЕСЬ, а не за помощником, нарочно: перепись класса
+        # (`scripts/shallow_clone_door_census.py`) видит ОДИН хоп, и делегирование спрятало бы
+        # спрос способности от неё — ровно «delegation hides a debt from the one-hop prober».
+        from spa_core.owner_queue.origin_view import Unmeasured, pick_history_clone
+    except Exception as exc:  # noqa: BLE001 — «шва нет» это НЕ ИЗМЕРЕНО
+        out.update(state="unmeasured", not_on_origin=None,
+                   reason=(f"дверь способности клона не ввезена ({type(exc).__name__}: {exc}): "
+                           f"лежат ли пререквизиты на origin, НЕ ИЗМЕРЕНО"))
+        return out
+    try:
+        graph, rejected = pick_history_clone(cands, pre[0], also=tuple(pre[1:]))
+    except Unmeasured as exc:
+        out.update(state="unmeasured", not_on_origin=None, reason=str(exc))
+        return out
+    except Exception as exc:  # noqa: BLE001 — любой отказ двери есть НЕ ИЗМЕРЕНО, не список
+        out.update(state="unmeasured", not_on_origin=None,
+                   reason=f"дверь способности клона не ответила ({type(exc).__name__}: {exc})")
+        return out
+    rl = g(graph, "rev-list", "--remotes=origin")
+    if rl.returncode != 0:
+        out.update(state="unmeasured", not_on_origin=None, asked=Path(graph).name,
+                   reason=(f"клон {Path(graph).name} НАЗВАН, но origin в нём не обошёлся: "
+                           f"rc={rl.returncode} {(rl.stderr or '').strip()[-200:]!r}"))
+        return out
+    on = set(rl.stdout.split())
+    note = " · ".join(f"{Path(r).name} — {why}" for r, why in rejected)
+    out.update(asked=Path(graph).name,
+               note=(f"отвергнуты: {note}" if note
+                     else "первый клон объявленного порядка способен ответить"),
+               on_origin=[p for p in pre if p in on],
+               not_on_origin=[p for p in pre if p not in on])
+    return out
+
+
 def _bundle_header(path: Path) -> tuple[list, list]:
     """(prerequisites, heads) read from the bundle's own header — the bundle describes itself."""
     pre, heads = [], []
@@ -150,7 +280,7 @@ def _worktrees(repo: Path) -> list:
     return out
 
 
-def bundle_local_refs(name: str, repo: Path, store: Path) -> dict:
+def bundle_local_refs(name: str, repo: Path, store: Path, *, history_clones=None) -> dict:
     """Every local branch, EVERY stash entry (refs/stash is only the newest — the rest live in its reflog) and
     every worktree HEAD, minus what origin already has — WITHOUT writing to `repo`: refs are recreated in a
     throwaway bare repo whose objects/info/alternates points at repo's object store, and bundled from there.
@@ -195,20 +325,31 @@ def bundle_local_refs(name: str, repo: Path, store: Path) -> dict:
         res["worktree_heads"] = wt_heads
         if res.get("ok") and not res.get("empty"):
             pre, heads = _bundle_header(store / Path(res["bundle"]).name)
-            rl = subprocess.run(["git", "-C", str(t), "rev-list", "--remotes=origin"], capture_output=True, text=True)
-            if rl.returncode != 0:
-                res.update(ok=False, error=f"cannot walk origin history: {(rl.stderr or '').strip()[-200:]}")
-                return res
-            on_origin = set(rl.stdout.split())
             res["heads_count"] = len(heads)
             res["prerequisites"] = pre
-            res["prerequisites_not_on_origin"] = [p for p in pre if p not in on_origin]
+            # ADR-1271: «лежат ли пререквизиты на origin» спрашивается у НЕЗАВИСИМОГО клона,
+            # способность которого измерена дверью pick_history_clone. Прежний зов
+            # `rev-list --remotes=origin` шёл в ТОТ ЖЕ одноразовый репозиторий `t`, то есть
+            # сверял множество с самим собой (пусто ПО ПОСТРОЕНИЮ) и вдобавок по УСЕЧЁННОМУ
+            # графу прод-клона, чьи грефты сюда скопированы нарочно. Подробности — origin_membership.
+            mem = origin_membership(pre, repo, clones=history_clones)
+            res["origin_membership"] = mem["state"]
+            res["origin_membership_asked"] = mem["asked"]
+            res["origin_membership_note"] = mem["note"]
+            res["origin_membership_reason"] = mem["reason"]
+            res["prerequisites_on_origin"] = mem["on_origin"]
+            # НЕ ИЗМЕРЕНО несёт None, а НЕ []: пустой список неотличим от «измерено и равно нулю»
+            res["prerequisites_not_on_origin"] = mem["not_on_origin"]
             res["restore_needs"] = "origin (github.com/yurii-spa/SPA) for every prerequisite commit"
             in_bundle = {h["sha"] for h in heads}
             # refs whose tip is already on origin are not in the bundle by construction; name them
             res["refs_restored_from_origin"] = sorted(ref for sha, ref in lines
                                                       if not ref.startswith("refs/remotes/") and sha not in in_bundle)
-            if res["prerequisites_not_on_origin"]:
+            # НЕ ИЗМЕРЕНО резерв НЕ роняет — это НАЗВАННЫЙ выбор: связка `git bundle verify`
+            # проверена, а «восстановление полно» есть ОТДЕЛЬНОЕ утверждение, и отказ по нему
+            # краснел бы каждую ночь, когда зеркало отстало на полчаса, то есть на ВЕРНОМ
+            # состоянии (урок ADR-1073). Причина при этом НАЗВАНА и уезжает в MANIFEST.
+            if mem["state"] == "measured" and mem["not_on_origin"]:
                 res["ok"] = False
                 res["error"] = "bundle prerequisites missing from origin — restore would be incomplete"
         res["head"] = _git(repo, "rev-parse", "HEAD").stdout.strip()[:12]
@@ -454,7 +595,9 @@ def main(argv=None) -> int:
         print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"}))
         return 2
     print(json.dumps({k: r[k] for k in ("date", "dest", "offsite", "ok")} |
-                     {"bundles": [(b["name"], b["ok"]) for b in r["bundles"]],
+                     {"bundles": [(b["name"], b["ok"], b["origin_membership"])
+                                  if "origin_membership" in b else (b["name"], b["ok"])
+                                  for b in r["bundles"]],
                       "states": [(s["name"], s["ok"], s.get("files")) for s in r["states"]]}, ensure_ascii=False))
     return 0 if r["ok"] else 1
 

@@ -43678,7 +43678,235 @@ def _probe_repo_status_ahead_behind_asks_a_capable_clone(
         f"`fetch --depth=1 <предок>`, живой хост не читается ни одним полем")
 
 
+def _probe_memory_backup_origin_membership_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ночной резерв памяти спрашивает «пререквизит на origin?» НЕЗАВИСИМОГО клона.
+
+    Предмет — заказ G1227 п. 4, цикл #1441 (ADR-1271), ШЕСТАЯ дверь класса усечённого клона
+    (первая ADR-1227, вторая ADR-1267, третья ADR-1268, четвёртая ADR-1269, пятая ADR-1270).
+    `scripts/memory_backup.py` (ADR-527, живой через `scripts/daily_backup.sh`) держит
+    единственное обещание «связку есть чем восстановить» вердиктом
+    `prerequisites missing from origin — restore would be incomplete`. Считался он так:
+    пререквизиты читались из заголовка связки `--branches --not --remotes=origin`, собранной в
+    одноразовом репозитории над складом прод-клона и с КОПИЕЙ его грефтов, а множество
+    `on_origin` — зовом `rev-list --remotes=origin` в ТОМ ЖЕ репозитории.
+
+    **ДВА замера на живом прод-дереве 2026-12-14, и говорят они РАЗНОЕ.** (а) Усечение: от
+    ссылок origin достижимо **28 044** коммита в прод-клоне против **29 556** в полном
+    зеркале — 1 512 коммитов множеству не видны, а `rev-list` на усечённом графе выходит
+    кодом **0**, поэтому прежний третий исход (`rl.returncode != 0`) усечением НЕ достигался
+    НИКОГДА. (б) Круговая сверка: пререквизитов **20**, `prerequisites_not_on_origin` —
+    **[]**, и пусто оно ПО ПОСТРОЕНИЮ. Сторож, сверяющий множество с самим собой, не
+    срабатывает НИ РАЗУ — это fail-OPEN, и он тише красного.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни слова
+    «shallow»: она поднимает НАСТОЯЩИЙ git и читает поля результата ЗНАЧЕНИЕМ. Сцена несёт
+    клон, который объект пререквизита ЗНАЕТ, но от своих ссылок origin не достигает, — иначе
+    исходом была бы «не измерено», а находки в сцене не было бы вовсе.
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * независимый способный клон НАЗЫВАЕТ пререквизит, которого на его origin нет, а ВЫБОР
+      клона НАПЕЧАТАН. Порви звено — и вернётся молчание круговой сверки;
+    * **обратная половина:** независимый клон, у которого пререквизит НА origin, находки не
+      даёт. Порви звено — и проба зеленела бы у двери, кричащей «неполно» всегда;
+    * **круговой свидетель:** единственным кандидатом подан сам резервируемый клон ⇒
+      `unmeasured` с названной причиной, а НЕ его собственное «всё на origin»;
+    * **усечение:** независимый клон УСЕЧЁН ⇒ `unmeasured`, и `prerequisites_not_on_origin`
+      несёт ``None``, а не ``[]`` (инв. #17: пустой список совпал бы с измеренным нулём);
+    * **ноль по ТОЖДЕСТВУ:** пререквизитов нет ⇒ `no_prerequisites`, список пуст, графа не
+      спрашивали вовсе. Это ЗАМЕР нуля, а не подстановка (урок ADR-1270);
+    * **проводка:** `bundle_local_refs` роняет резерв на ИЗМЕРЕННОЙ находке и НЕ роняет на
+      «не измерено» — отказ по второму краснел бы каждую ночь, когда зеркало отстало.
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение есть
+    его СВОЙСТВО (ADR-918/1031), порог краснел бы на ВЕРНОМ состоянии. Живого хоста и живого
+    зеркала проба не читает ни одним полем.
+
+    Третий исход у пробы СВОЙ: прибора нет, `git` недоступен либо сцена не поднялась ⇒
+    `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)).resolve()
+    src = root / "scripts" / "memory_backup.py"
+    if not src.is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}"
+    try:
+        spec = _ilu.spec_from_file_location("memory_backup_probe", src)
+        mb = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mb)
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("origin_membership", "_history_candidates", "bundle_local_refs",
+                 "_declared_history_clones"):
+        if not hasattr(mb, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить нечем, "
+                                f"и это НЕ «не выполнено»")
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть НАСТОЯЩИЙ "
+                            "git, и подменить его нечем")
+
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    with _tf.TemporaryDirectory(prefix="spa_membackup_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up = box / "upstream"
+        (up / "src").mkdir(parents=True)
+        steps = [git(box, "init", "-q", "-b", "main", str(up))]
+        for i in range(3):
+            (up / "src" / f"f{i}.py").write_text(str(i), encoding="utf-8")
+            steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", f"c{i}")]
+        main_tip = git(up, "rev-parse", "HEAD").stdout.strip()
+        steps += [git(up, "checkout", "-q", "-b", "hidden")]
+        (up / "src" / "h.py").write_text("h", encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", "h1")]
+        hidden = git(up, "rev-parse", "HEAD").stdout.strip()
+        steps += [git(up, "checkout", "-q", "main")]
+        subject, indep, indep_all, cut = (box / n for n in ("subject", "indep", "indep_all", "cut"))
+        steps += [git(box, "clone", "-q", "--no-single-branch", "-b", "main",
+                      f"file://{up}", str(subject)),
+                  # ветка строится на НЕИЗМЕНЯЕМОМ sha, а не на `origin/<ветка>` по имени:
+                  # чтение ссылки по имени есть отдельный класс (ADR-1112), и живой гейт
+                  # доставки отказал на первой редакции этой сцены именно за него
+                  git(subject, "checkout", "-q", "-b", "work", hidden)]
+        (subject / "src" / "w.py").write_text("w", encoding="utf-8")
+        steps += [git(subject, "add", "-A"), git(subject, "commit", "-q", "-m", "w1"),
+                  # знает ОБЪЕКТ пререквизита, но от СВОИХ ссылок origin его не достигает
+                  git(box, "clone", "-q", "--single-branch", "-b", "main",
+                      f"file://{up}", str(indep)),
+                  git(indep, "fetch", "-q", "origin", "hidden:refs/heads/hidden_local"),
+                  # отслеживает ОБЕ ветки ⇒ пререквизит НА origin (обратная половина)
+                  git(box, "clone", "-q", "--no-single-branch", "-b", "main",
+                      f"file://{up}", str(indep_all)),
+                  # объект ЕСТЬ, граф НЕПОЛОН
+                  git(box, "clone", "-q", "--depth=1", "-b", "main", f"file://{up}", str(cut)),
+                  git(cut, "fetch", "-q", "--depth=1", "origin", hidden)]
+        bad = [x for x in steps if x.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        if git(cut, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` не дал "
+                                "усечённого клона, мерить предмет нечем")
+        if git(indep, "rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: независимый клон сцены оказался усечён"
+        # ПРЕДПОСЫЛКА мерится ТАМ, ГДЕ ДЕРЖИТСЯ: круговой клон обязан числить пререквизит
+        # «на origin», иначе fail-OPEN в сцене не воспроизведён и мутация «спрашивать себя»
+        # выжила бы; а независимый обязан знать ОБЪЕКТ, иначе исходом была бы «не измерено».
+        circ = git(subject, "rev-list", "--remotes=origin")
+        if circ.returncode != 0 or hidden not in circ.stdout.split():
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: круговой ответ в сцене не воспроизведён — клон, "
+                                "породивший пререквизит, его «на origin» не числит")
+        if git(indep, "cat-file", "-e", f"{hidden}^{{commit}}").returncode != 0:
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: независимый клон сцены не знает объекта "
+                                "пререквизита — находки в сцене нет, только «не измерено»")
+        if hidden in git(indep, "rev-list", "--remotes=origin").stdout.split():
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: независимый клон сцены числит пререквизит на "
+                                "своём origin — отрицательного входа в сцене нет")
+        try:
+            found = mb.origin_membership([hidden], subject, clones=[indep])
+            negative = mb.origin_membership([hidden], subject, clones=[indep_all])
+            circular = mb.origin_membership([hidden], subject, clones=[subject])
+            truncated = mb.origin_membership([hidden], subject, clones=[cut])
+            identity = mb.origin_membership([], subject, clones=[indep])
+            store = box / "store"
+            store.mkdir()
+            wired = mb.bundle_local_refs("spa_local_branches", subject, store,
+                                         history_clones=[indep])
+            store2 = box / "store2"
+            store2.mkdir()
+            soft = mb.bundle_local_refs("spa_local_branches", subject, store2,
+                                        history_clones=[cut])
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+
+    if (found.get("state"), found.get("not_on_origin")) != ("measured", [hidden]):
+        return NOT_SATISFIED, (
+            f"независимый способный клон дал state={found.get('state')!r} "
+            f"not_on_origin={found.get('not_on_origin')!r} вместо 'measured' [{hidden[:12]}…]: "
+            f"пререквизит, которого на origin НЕТ, снова не назван — ровно молчание круговой "
+            f"сверки, при которой `prerequisites_not_on_origin` пусто ПО ПОСТРОЕНИЮ")
+    if found.get("asked") != indep.name:
+        return NOT_SATISFIED, (
+            f"находка есть, а ВЫБОР клона не НАПЕЧАТАН: asked={found.get('asked')!r} вместо "
+            f"{indep.name!r} — молча подставить чужой граф хуже ошибки, читатель не узнает, "
+            f"о чьём origin ему ответили")
+    if (negative.get("state"), negative.get("not_on_origin")) != ("measured", []):
+        return NOT_SATISFIED, (
+            f"обратная половина: клон, у которого пререквизит НА origin, дал "
+            f"state={negative.get('state')!r} not_on_origin={negative.get('not_on_origin')!r} "
+            f"вместо 'measured' [] — мера перестала РАЗЛИЧАТЬ и прошла бы у двери, кричащей "
+            f"«восстановление неполно» всегда")
+    if circular.get("state") != "unmeasured" or circular.get("not_on_origin") is not None:
+        return NOT_SATISFIED, (
+            f"сам резервируемый клон подан единственным кандидатом и получил "
+            f"state={circular.get('state')!r} not_on_origin={circular.get('not_on_origin')!r} "
+            f"вместо 'unmeasured'/None: свидетелем самому себе он быть не может — пререквизиты "
+            f"порождены его же обходом `--not --remotes=origin`")
+    if not str(circular.get("reason") or "").strip():
+        return NOT_SATISFIED, "круговой клон отвергнут без ПРИЧИНЫ — это не исход, а молчание"
+    if truncated.get("state") != "unmeasured" or truncated.get("not_on_origin") is not None:
+        return NOT_SATISFIED, (
+            f"УСЕЧЁННЫЙ независимый клон дал state={truncated.get('state')!r} "
+            f"not_on_origin={truncated.get('not_on_origin')!r} вместо 'unmeasured'/None: "
+            f"пустой список совпал бы с «измерено и равно нулю», и тот же fail-OPEN вернулся "
+            f"бы с другой стороны (инв. #17)")
+    if not str(truncated.get("reason") or "").strip():
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+    if (identity.get("state"), identity.get("not_on_origin"), identity.get("asked")) != \
+            ("no_prerequisites", [], None):
+        return NOT_SATISFIED, (
+            f"пререквизитов НЕТ, а ответ объявлен {identity.get('state')!r} "
+            f"{identity.get('not_on_origin')!r} через {identity.get('asked')!r} вместо "
+            f"'no_prerequisites' [] без графа: ноль ПО ПОСТРОЕНИЮ есть ЗАМЕР, и подменять его "
+            f"вопросом к графу значит терять единственный ответ, не требующий истории")
+    if wired.get("origin_membership") != "measured" or \
+            wired.get("prerequisites_not_on_origin") != [hidden] or wired.get("ok"):
+        return NOT_SATISFIED, (
+            f"проводка: bundle_local_refs дал origin_membership="
+            f"{wired.get('origin_membership')!r} not_on_origin="
+            f"{wired.get('prerequisites_not_on_origin')!r} ok={wired.get('ok')!r} — "
+            f"измеренная находка обязана ронять резерв, иначе шов есть, а читателя у него нет")
+    if soft.get("origin_membership") != "unmeasured" or not soft.get("ok") or \
+            soft.get("prerequisites_not_on_origin") is not None:
+        return NOT_SATISFIED, (
+            f"проводка: на «не измерено» резерв получил ok={soft.get('ok')!r} "
+            f"not_on_origin={soft.get('prerequisites_not_on_origin')!r} — отказ здесь краснел "
+            f"бы каждую ночь, когда зеркало отстало на полчаса, то есть на ВЕРНОМ состоянии")
+    if _pathlib.Path(mb.SPA).resolve() in [_pathlib.Path(c).resolve()
+                                           for c in mb._declared_history_clones()]:
+        return NOT_SATISFIED, (
+            "резервируемый клон стои́т в ОБЪЯВЛЕННОМ порядке кандидатов — на живом пути "
+            "вопрос снова задавался бы тому, чей ответ круговой")
+
+    return SATISFIED, (
+        f"резерв спрашивает «пререквизит на origin?» НЕЗАВИСИМОГО способного клона: "
+        f"пререквизит, которого на его origin нет, НАЗВАН через напечатанный клон "
+        f"{indep.name!r}; клон, у которого тот же пререквизит НА origin, находки не даёт "
+        f"(обратная половина); сам резервируемый клон свидетелем не становится "
+        f"(unmeasured с причиной), усечённый даёт unmeasured и None вместо [] (инв. #17), "
+        f"пустой набор пререквизитов — ЗАМЕР нуля без зова графа; проводка роняет резерв на "
+        f"ИЗМЕРЕННОЙ находке и НЕ роняет на «не измерено»; сцена — настоящий git, живой хост "
+        f"не читается ни одним полем")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "memory_backup_origin_membership_asks_a_capable_clone":
+        _probe_memory_backup_origin_membership_asks_a_capable_clone,
     "repo_status_ahead_behind_asks_a_capable_clone":
         _probe_repo_status_ahead_behind_asks_a_capable_clone,
     "role_pack_ancestry_asks_a_capable_clone":

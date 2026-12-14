@@ -56,6 +56,13 @@ def scene(tmp_path):
     _git(spa, "add", "b.txt")
     _git(spa, "commit", "-qm", "local only")
     _git(spa, "checkout", "-q", "main")
+    # ADR-1271: НЕЗАВИСИМЫЙ полный клон origin — тот, кому задаётся вопрос «лежат ли
+    # пререквизиты связки на origin». Сам резервируемый клон ответить на него не вправе:
+    # пререквизиты порождены ЕГО обходом `--not --remotes=origin`, и его «да» есть сверка
+    # множества с самим собой. Клон стои́т по ОБЪЯВЛЕННОМУ адресу внутри подменённого HOME —
+    # живой хост сцена не читает ни одним полем.
+    subprocess.run(["git", "clone", "-q", "--no-checkout", str(origin),
+                    str(home / "Documents" / "SPA_mirror")], check=True)
     return tmp_path, origin, home, spa
 
 
@@ -90,6 +97,11 @@ def test_every_stash_entry_and_local_branch_restore_into_a_fresh_clone(scene, mo
     assert _git(fresh, "stash", "list", "--format=%H").split() == src_stash
     # and the manifest describes it: entries, prerequisites, all of them on origin
     assert b["stash_entries"] == src_stash
+    # ADR-1271: тот же НОЛЬ, но теперь ИЗМЕРЕННЫЙ — у независимого клона, а не у того, чей
+    # обход пререквизиты породил (прежде `[]` стояло здесь ПО ПОСТРОЕНИЮ и значило лишь, что
+    # множество сверили с самим собой). Третий исход различим: НЕ ИЗМЕРЕНО несёт None.
+    assert b["origin_membership"] == "measured", b
+    assert b["origin_membership_asked"] == "SPA_mirror", b
     assert b["prerequisites"] and b["prerequisites_not_on_origin"] == []
     subprocess.run(["git", "-C", str(fresh), "fsck", "--connectivity-only", "--no-progress"], check=True,
                    capture_output=True)
