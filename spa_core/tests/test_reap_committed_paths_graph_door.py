@@ -426,25 +426,30 @@ class TestCapabilityMarkersReachTheDoor:
         assert checked, "перечень обёрток пуст — сторож мерил бы НИЧЕГО"
 
     def _reaches_door(self, marker):
-        """Есть ли в репозитории определение `marker`, чьё тело зовёт единственную дверь."""
-        for rel in ("spa_core/monitoring/acceptance_tree_lineage.py",
-                    "spa_core/monitoring/push_base_provenance.py",
-                    "spa_core/monitoring/acceptance_tree.py",
-                    "scripts/check_undelivered_work.py",
-                    "scripts/check_memory_in_git.py"):
-            path = ROOT / rel
-            if not path.exists():
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                if node.name != marker:
-                    continue
-                body = ast.dump(node)
-                if self.DOOR in body or marker == self.DOOR:
-                    return True
-        return False
+        """Доходит ли `marker` до единственной двери — вопрос задаётся ДВЕРИ переписи.
+
+        **Своей копии разбора здесь больше НЕТ (цикл #1442).** Прежняя редакция
+        перечисляла ПЯТЬ файлов поимённо, и определение, живущее ШЕСТЫМ
+        (`spa_core/owner_queue/origin_view.pick_history_clone` — канонический шов
+        ADR-1227 и всей цепи ADR-1267…1271), не находилось ВООБЩЕ: константа охвата
+        у прибора, ровно класс ADR-1219. Цена ИЗМЕРЕНА — имя нельзя было дописать в
+        `CAPABILITY_MARKERS`, не покрасив ЭТОТ сторож, поэтому перепись класса не
+        засчитывала ни одну починку каноническим швом (носителей 22 до правки
+        `scripts/memory_backup.py` и 22 после).
+
+        «НЕ ИЗМЕРЕНО» (перечисление дало ноль файлов, кандидат не разобран) есть
+        ТРЕТИЙ исход и громкий отказ, а не «не доходит»: подмена сделала бы
+        «сторож ослеп» неотличимым от «имя выдумано».
+        """
+        census = self._census()
+        assert hasattr(census, "marker_reaches_door"), (
+            "у переписи нет двери `marker_reaches_door` — сторож перечня мерил бы "
+            "СВОЕЙ копией разбора, то есть принимал бы перечень по второму правилу")
+        verdict = census.marker_reaches_door(marker, ROOT, self.DOOR)
+        if verdict["state"] == "unmeasured":
+            pytest.fail(f"НЕ ИЗМЕРЕНО, доходит ли `{marker}` до `{self.DOOR}`: "
+                        f"{verdict.get('reason')}")
+        return verdict["state"] == "reaches"
 
     def test_the_census_now_counts_the_reaper_as_capability_asked(self):
         """Перепись обязана УВИДЕТЬ починку — иначе шов есть, а класс числит носителя."""

@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-14T07:58:41Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-14T11:27:28Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (3f1135edb) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (5c3664e5a) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1804** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1804 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1784 · НЕ ИЗМЕРЕНО 0.
 
-- **72.7% хроники** · 149416 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **72.3% хроники** · 147201 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -850,6 +850,7 @@
 - Перепись границ данных краснеет на чистом main: населения 39 против зафиксированных 35  ·  `inbox-perepis-granits-dannyh-krasneet-na-chist.md` · 2026-10-23
 - Перепись кандидатов §50 осиротела: храповик числит её одной из шести  ·  `inbox-perepis-kandidatov-50-osirotela-hrapovik.md` · 2026-12-07
 - Перепись класса ADR-875 не видит ПОЛЯРНОСТИ третьего исхода — честный отказ числится находкой  ·  `inbox-perepis-klassa-adr-875-ne-vidit-polyarno.md` · 2026-10-31
+- Перепись класса усечённого клона не засчитывает канонический шов починки  ·  `inbox-perepis-klassa-usechennogo-klona-ne-zasc.md` · 2026-12-14
 - Перепись перечней сливает чтения по ГОЛОМУ ИМЕНИ: одно противоядие снимает с предмета все одноимённые (368 имён, 1365 объявлений)  ·  `inbox-perepis-perechnei-slivaet-chteniya-po-go.md` · 2026-11-07
 - Перепись порядка списков ответа не называет ЗВАВШЕГО — вторая ось заказа G801 неизмерима по построению  ·  `inbox-perepis-poryadka-spiskov-otveta-ne-nazyv.md` · 2026-10-24
 - Перепись сирот слепа к КОПИЯМ дерева: один административный каталог — одна запись  ·  `inbox-perepis-sirot-slepa-k-kopiyam-dereva-odi.md` · 2026-11-05
@@ -1343,7 +1344,6 @@
 - Перепись 18 статических адаптеров: где литерал, где живой пул и сколько там доходности  ·  `inbox-perepis-18-staticheskih-adapterov.md` · 2026-08-29
 - Перепись cd-перед-git КРАСНА на main: deploy_all.sh берёт каталог из окружения  ·  `inbox-perepis-cd-pered-git-krasna-na-main-depl.md` · 2026-10-07
 - Перепись читателей не укладывается в порог шага: два срока в одной дороге спорят (900 с против 180 с)  ·  `inbox-perepis-chitatelei-ne-ukladyvaetsya-v-po.md` · 2026-10-09
-- Перепись класса усечённого клона не засчитывает канонический шов починки  ·  `inbox-perepis-klassa-usechennogo-klona-ne-zasc.md` · 2026-12-14
 - Перепись «куда смотрит git в shell-скрипте» красная на чистом origin/main (2 из 20)  ·  `inbox-perepis-kuda-smotrit-git-v-shell-skripte.md` · 2026-09-29
 - Перепись оси работника написана и не позвана: храповик сирот красен на чистой вершине  ·  `inbox-perepis-osi-rabotnika-napisana-i-ne-pozv.md` · 2026-10-15
 - Перепись падает KeyError, когда файл соседской переписи не разобран: третий исход назван, но читателю не даётся  ·  `inbox-perepis-padaet-keyerror-kogda-fail-sosed.md` · 2026-09-24

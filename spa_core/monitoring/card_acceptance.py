@@ -43904,7 +43904,171 @@ def _probe_memory_backup_origin_membership_asks_a_capable_clone(
         f"не читается ни одним полем")
 
 
+def _probe_census_counts_the_canonical_history_seam(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: перепись класса усечённого клона ЗАСЧИТЫВАЕТ канонический шов починки.
+
+    Предмет — карточка `inbox-perepis-klassa-usechennogo-klona-ne-zasc` (цикл #1442,
+    ADR-1272). `scripts/shallow_clone_door_census.py` ищет по всему дереву один класс:
+    «программа спросила историю репозитория у клона, который её не знает целиком».
+    Чинится класс КАНОНИЧЕСКИМ швом `pick_history_clone`
+    (`spa_core/owner_queue/origin_view.py`, ADR-1227 и вся цепь ADR-1267…1271) — а перепись
+    его НЕ ЗАСЧИТЫВАЛА: имени не было в `CAPABILITY_MARKERS` вовсе.
+
+    Дописать имя было НЕЛЬЗЯ: сторож перечня требовал, чтобы имя «доходило до единственной
+    двери», и разбирал ПЯТЬ файлов, названных поимённо, — `origin_view.py` среди них нет.
+    Константа охвата у прибора, ровно класс ADR-1219: дописанное имя покрасило бы сторожа.
+
+    **Замер цены (вершина `5c3664e5a`):** носителей `subject` **22** до починки
+    `scripts/memory_backup.py` каноническим швом и **22** после — не сдвинулось ни на один.
+    Следующий цикл, читая перечень носителей, шёл бы чинить уже починенное; эта ловушка
+    («названный переписью носитель — не находка») однажды стоила семнадцать дней.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет имени в тексте прибора: она поднимает
+    ОДНОРАЗОВОЕ дерево с файлом, который спрашивает историю, и читает ВЕРДИКТ переписи о нём
+    ЗНАЧЕНИЕМ. Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * файл со швом обязан стать `guarded`. Порви звено — и перепись не засчитает починку;
+    * **обратная половина:** ТОТ ЖЕ файл БЕЗ шва обязан остаться `subject`. Порви звено — и
+      число носителей падало бы не от починок, а от ослепшей мерки;
+    * **охват:** определение шва находится ШЕСТЫМ файлом, вне пяти, названных прежним
+      охватом, и путь НАЗЫВАЕТСЯ;
+    * **дверь не отвечает «доходит» всем:** выдуманное имя даёт `unreached`;
+    * **третий исход (инв. #17):** пустое перечисление и неразбираемый кандидат дают
+      `unmeasured` с НАЗВАННОЙ причиной, а не «не доходит» — слей их, и «сторож ослеп» стало
+      бы неотличимо от «имя выдумано»;
+    * **объявленные члены класса** по-прежнему видны переписью все до одного.
+
+    Третий исход у пробы СВОЙ: прибора нет либо он не ввозится ⇒ `unmeasured` с причиной.
+    """
+    import importlib.util as _ilu
+    import tempfile as _tf
+
+    root = (_pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)).resolve()
+    src_path = root / "scripts" / "shallow_clone_door_census.py"
+    if not src_path.is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}"
+    try:
+        spec = _ilu.spec_from_file_location("shallow_clone_door_census_probe", src_path)
+        census = _ilu.module_from_spec(spec)
+        sys.modules[spec.name] = census
+        spec.loader.exec_module(census)
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("CAPABILITY_MARKERS", "SINGLE_CAPABILITY_DOOR", "marker_reaches_door",
+                 "run_census", "KNOWN_MEMBERS"):
+        if not hasattr(census, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить нечем, "
+                                f"и это НЕ «не выполнено»")
+
+    seam = "pick_history_clone"
+    old_scope = ("spa_core/monitoring/acceptance_tree_lineage.py",
+                 "spa_core/monitoring/push_base_provenance.py",
+                 "spa_core/monitoring/acceptance_tree.py",
+                 "scripts/check_undelivered_work.py",
+                 "scripts/check_memory_in_git.py")
+
+    def _asker_tree(box: "_pathlib.Path", name: str, with_seam: bool) -> "_pathlib.Path":
+        repo = box / name
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "spa_core").mkdir(parents=True)
+        body = (f"    from spa_core.owner_queue.origin_view import {seam}\n"
+                f"    repo, _ = {seam}([root], base)\n") if with_seam else "    repo = root\n"
+        (repo / "scripts" / "asker.py").write_text(
+            "import subprocess\n\n\ndef ask(root, base):\n" + body
+            + "    return subprocess.run(['git', '-C', str(repo), 'rev-list', '--count', base],\n"
+              "                          capture_output=True, text=True)\n",
+            encoding="utf-8")
+        return repo
+
+    try:
+        with _tf.TemporaryDirectory(prefix="spa_seam_census_") as tmp:
+            box = _pathlib.Path(tmp)
+            with_seam = census.run_census(_asker_tree(box, "seam", True),
+                                          surface_roots=("scripts", "spa_core"), known=())
+            without = census.run_census(_asker_tree(box, "noseam", False),
+                                        surface_roots=("scripts", "spa_core"), known=())
+            (box / "empty").mkdir()
+            empty = census.marker_reaches_door(seam, box / "empty")
+            (box / "broken").mkdir()
+            (box / "broken" / "x.py").write_text(f"def {seam}(:\n", encoding="utf-8")
+            broken = census.marker_reaches_door(seam, box / "broken")
+            (box / "made_up").mkdir()
+            # Определение ЕСТЬ, зова двери НЕТ: иначе сцена не различала бы дверь,
+            # отвечающую «доходит» всякому, от двери, которая ничего не нашла —
+            # у выдуманного имени кандидатов не было бы вовсе.
+            (box / "made_up" / "y.py").write_text(
+                "def imaginary_capability_name(x):\n    return x\n", encoding="utf-8")
+            made_up = census.marker_reaches_door("imaginary_capability_name", box / "made_up")
+        reaches = census.marker_reaches_door(seam, root)
+        live = census.run_census(root)
+    except Exception as exc:  # noqa: BLE001 — сцена не поднялась
+        return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена пробы не поднялась "
+                            f"({type(exc).__name__}: {exc})")
+
+    seam_state = {e["path"]: e["state"] for e in with_seam["entries"]}.get("scripts/asker.py")
+    bare_state = {e["path"]: e["state"] for e in without["entries"]}.get("scripts/asker.py")
+
+    # ПЕРВИЧНЫЙ исход ВСЕХ сцен прежде любой детали: база первой, обратная половина второй.
+    if seam_state != "guarded":
+        return NOT_SATISFIED, (
+            f"файл, спрашивающий историю ЧЕРЕЗ канонический шов `{seam}`, объявлен "
+            f"{seam_state!r} вместо 'guarded' — перепись не засчитывает починку, и носитель "
+            f"остаётся носителем навсегда (замер цены: 22 → 22 на вершине 5c3664e5a)")
+    if bare_state != "subject":
+        return NOT_SATISFIED, (
+            f"обратная половина: ТОТ ЖЕ файл БЕЗ шва объявлен {bare_state!r} вместо "
+            f"'subject' — число носителей падало бы не от починок, а от ослепшей мерки")
+    if reaches.get("state") != "reaches":
+        return NOT_SATISFIED, (
+            f"определение `{seam}` в дереве {root} не доходит до "
+            f"`{census.SINGLE_CAPABILITY_DOOR}`: state={reaches.get('state')!r} "
+            f"{reaches.get('reason') or ''}")
+    if made_up.get("state") != "unreached":
+        return NOT_SATISFIED, (
+            f"выдуманное имя получило state={made_up.get('state')!r} вместо 'unreached' — "
+            f"дверь отвечала бы «доходит» всякому, и перечень принимался бы без меры")
+    if empty.get("state") != "unmeasured" or broken.get("state") != "unmeasured":
+        return NOT_SATISFIED, (
+            f"третий исход слит с соседним: пустое перечисление "
+            f"state={empty.get('state')!r}, неразбираемый кандидат "
+            f"state={broken.get('state')!r} — «сторож ослеп» обязан отличаться от "
+            f"«имя выдумано» (инв. #17)")
+
+    # Детали — ПОСЛЕ первичного исхода всех сцен.
+    #
+    # Проверки «`pick_history_clone` назван в CAPABILITY_MARKERS» здесь НЕТ намеренно:
+    # она ИЗБЫТОЧНА и это ИЗМЕРЕНО — сними имя из перечня, и база выше уже отвечает
+    # 'subject', а сцены, РАЗЛИЧАЮЩЕЙ эти два гейта, не существует (в дереве сцены
+    # никакой другой признак способности не встречается вовсе). Избыточный гейт
+    # СНИМАЮТ, а не обставляют сценой: иначе мутация любого из двух выживает, страхуя
+    # друг друга, и ни одна сцена их не различит ПО ПОСТРОЕНИЮ (урок ADR-1237).
+    if reaches.get("path") in old_scope:
+        return NOT_SATISFIED, (
+            f"определение шва нашлось внутри ПРЕЖНЕГО охвата ({reaches.get('path')}) — сцена "
+            f"не различает перечисление дерева от списка путей и мерила бы НИЧЕГО")
+    if not str(empty.get("reason") or "").strip() or \
+            not str(broken.get("reason") or "").strip():
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+    # Контроль «объявленные члены класса по-прежнему видны» живёт у САМОЙ переписи:
+    # `run_census` ОТКАЗЫВАЕТ на потере присутствующего члена. Проба несёт его исход
+    # наружу третьим исходом (`live` посчитан выше, в общем `try`), а СВОЕЙ копии этой
+    # проверки у неё НЕТ намеренно: такая ветка была бы НЕДОСТИЖИМА — перепись падает
+    # раньше, чем до неё дойдёт очередь, — то есть читалась бы как мера, ничего не меряя
+    # (урок «ветка третьего исхода может быть НЕДОСТИЖИМА»).
+    carriers = len([e for e in live["entries"] if e["state"] == "subject"])
+    return SATISFIED, (
+        f"перепись ЗАСЧИТЫВАЕТ канонический шов: файл со швом `{seam}` объявлен 'guarded', "
+        f"ТОТ ЖЕ файл без шва остаётся 'subject' (обратная половина), определение шва найдено "
+        f"ПЕРЕЧИСЛЕНИЕМ дерева в {reaches.get('path')} — вне пяти путей прежнего охвата, "
+        f"выдуманное имя даёт 'unreached', пустое перечисление и неразбираемый кандидат — "
+        f"'unmeasured' с названной причиной (инв. #17), объявленные члены класса видны все; "
+        f"носителей в дереве сейчас {carriers}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "census_counts_the_canonical_history_seam":
+        _probe_census_counts_the_canonical_history_seam,
     "memory_backup_origin_membership_asks_a_capable_clone":
         _probe_memory_backup_origin_membership_asks_a_capable_clone,
     "repo_status_ahead_behind_asks_a_capable_clone":

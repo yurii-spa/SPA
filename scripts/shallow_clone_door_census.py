@@ -142,7 +142,13 @@ WEAK_SUBCOMMANDS = frozenset({"log", "branch", "for-each-ref", "tag", "merge-tre
 #: `--is-shallow-repository` остаётся — он измеряет ЗОВ, а не имя.
 CAPABILITY_MARKERS = ("--is-shallow-repository", "history_completeness",
                       "pick_lineage_repo", "blob_history_source",
-                      "_clone_can_enumerate")
+                      "_clone_can_enumerate", "pick_history_clone")
+
+#: Единственная дверь способности, до которой обязано доходить КАЖДОЕ имя-обёртка
+#: перечня выше. Объявлена здесь, а не в сторожe: перечень и правило его принятия
+#: суть одно утверждение, и разойдись они — сторож пускал бы через себя ровно те
+#: имена, из-за которых написан.
+SINGLE_CAPABILITY_DOOR = "history_completeness"
 
 #: Известные члены класса — ОБЪЯВЛЕНЫ, и потеря любого есть отказ переписи.
 #: Состояние тут НЕ ЗАКРЕПЛЕНО (носитель может быть починен, и это ЖЕЛАЕМОЕ движение):
@@ -275,6 +281,87 @@ def _capability_asked(tree: ast.AST) -> list[str]:
             if "--is-shallow-repository" in _literals(node):
                 asked.add("--is-shallow-repository")
     return sorted(asked)
+
+
+def marker_reaches_door(marker: str, root: "Path",
+                        door: str = SINGLE_CAPABILITY_DOOR) -> dict:
+    """Есть ли в ДЕРЕВЕ определение `marker`, чьё тело зовёт единственную дверь `door`.
+
+    Разрешённый перечень `CAPABILITY_MARKERS` мутацией не судится: имя, дописанное в
+    него, объявляет носителя починенным, ничего не измерив. Поэтому у перечня есть
+    свой сторож, и вопрос ему задаёт ЭТА дверь — одна на сторожа и на пробу
+    приёмки. Своя копия у любого из них означала бы, что перечень принимается по
+    двум разным правилам.
+
+    **Охват — ПЕРЕЧИСЛЕНИЕ дерева, а не список путей (класс ADR-1219, находка цикла
+    #1442).** Прежняя редакция сторожа разбирала ПЯТЬ файлов, названных поимённо
+    (`acceptance_tree_lineage.py`, `push_base_provenance.py`, `acceptance_tree.py`,
+    `check_undelivered_work.py`, `check_memory_in_git.py`), и шов, живущий ШЕСТЫМ
+    (`spa_core/owner_queue/origin_view.pick_history_clone`, канонический шов
+    ADR-1227 и всей цепи ADR-1267…1271), не находился ВООБЩЕ. Цена ИЗМЕРЕНА: имя
+    нельзя было дописать в перечень, не покрасив сторожа, поэтому перепись не
+    засчитывала НИ ОДНУ починку каноническим швом — носителей 22 до правки
+    `scripts/memory_backup.py` и 22 после.
+
+    Отсев по тексту (`"def <имя>"`) — ДЕШЁВЫЙ ОТБОР, а не вердикт: решает разбор AST.
+    Исходы различимы (инв. #17): ``reaches`` (определение НАЙДЕНО и путь НАЗВАН) ·
+    ``unreached`` (перечисление прошло, определения с зовом двери нет) ·
+    ``unmeasured`` (перечисление дало НОЛЬ файлов · кандидат не прочитан · кандидат
+    не разбирается) — и последнее НЕ выдаётся за «не доходит».
+    """
+    root = Path(root)
+    if not root.is_dir():
+        return {"state": "unmeasured", "marker": marker, "scanned": 0,
+                "reason": f"корня нет на диске либо он не каталог: {root}"}
+    needle = f"def {marker}"
+    scanned = 0
+    unreadable: list[str] = []
+    unparsed: list[str] = []
+    candidates: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            unreadable.append(f"{path}: {type(exc).__name__}: {exc}")
+            continue
+        scanned += 1
+        if needle not in text:
+            continue
+        rel = str(path.relative_to(root)) if _within(path, root) else str(path)
+        candidates.append(rel)
+        try:
+            tree = ast.parse(text)
+        except SyntaxError as exc:
+            unparsed.append(f"{rel}: не разбирается ({exc.msg}, строка {exc.lineno})")
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if node.name != marker:
+                continue
+            if door in ast.dump(node):
+                return {"state": "reaches", "marker": marker, "path": rel,
+                        "scanned": scanned, "candidates": candidates}
+    if scanned == 0:
+        return {"state": "unmeasured", "marker": marker, "scanned": 0,
+                "reason": f"перечисление дерева {root} дало НОЛЬ файлов `*.py` — "
+                          f"сторож мерил бы НИЧЕГО"}
+    if unparsed:
+        return {"state": "unmeasured", "marker": marker, "scanned": scanned,
+                "candidates": candidates,
+                "reason": "кандидат(ы) с определением имени НЕ РАЗОБРАНЫ: "
+                          + "; ".join(unparsed)}
+    if unreadable:
+        return {"state": "unmeasured", "marker": marker, "scanned": scanned,
+                "candidates": candidates,
+                "reason": "байты файлов дерева НЕ ПРОЧИТАНЫ: " + "; ".join(unreadable)}
+    return {"state": "unreached", "marker": marker, "scanned": scanned,
+            "candidates": candidates,
+            "reason": (f"определения `{marker}`, чьё тело зовёт `{door}`, в дереве "
+                       f"{root} нет ни одного (файлов разобрано {scanned}, "
+                       f"кандидатов {len(candidates)})")}
 
 
 def _asking_functions(tree: ast.AST) -> set[str]:

@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Перепись класса усечённого клона не засчитывает канонический шов починки
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-14
 twin_key: "sha256:54b51f02f0579e41973ef6f759b15b76e1e25e1bc5594047a3b27a2c741f977b"
+acceptance_probe: census_counts_the_canonical_history_seam
+status_trail:
+  - "2026-12-14T09:37:30.643425+00:00 new -> in-progress · queue.set_status · cycle-16722"
+  - "2026-12-14T11:27:26.901312+00:00 in-progress -> done · queue.set_status/closed_by:cycle-52924/evidence:ADR-1272: проба приёмки census_counts_the_canonical_history_seam = satisfied (носителей 17); носителей 22 → 17, вилка 22…142 → 17…137, объявленных членов потеряно 0; батарея test_capability_marker_def · cycle-52924"
 ---
 
 ## Что случилось и почему это важно
