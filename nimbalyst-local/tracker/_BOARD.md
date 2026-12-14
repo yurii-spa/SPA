@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-14T18:10:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-14T20:23:31Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (5095ae4dd) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (72270cfe5) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1807** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1807 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1787 · НЕ ИЗМЕРЕНО 0.
 
-- **71.8% хроники** · 144513 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **71.8% хроники** · 144765 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -818,6 +818,7 @@
 - Обязательный шаг 1г поднимает долгий pytest В ДЕРЕВЕ ДОСТАВКИ: у прибора нет входа --repo-root, и правило ADR-886 нарушается по построению  ·  `inbox-obyazatelnyi-shag-1g-podnimaet-dolgii-py.md` · 2026-11-05
 - Очередь теряет карточки: читать обе формы frontmatter + сторож (решение владельца 09.08)  ·  `inbox-ochered-teryaet-kartochki-chitat-obe-for.md` · 2026-08-09
 - Очередь владельца читается из ПРОД-копии даже из worktree: owner-done 18 против 0 на origin/main  ·  `inbox-ochered-vladeltsa-chitaetsya-iz-prod-kop.md` · 2026-11-18
+- Одиннадцать заглушек живой формы в архивных страницах — ADR-1275 починил карточку, архив остался  ·  `inbox-odinnadtsat-zaglushek-zhivoi-formy-v-arh.md` · 2026-12-14
 - Офис знает о красном наборе ОДНО число: население 79 падений не разбирает никто  ·  `inbox-ofis-znaet-o-krasnom-nabore-odno-chislo.md` · 2026-11-01
 - Офис зовёт артефакт прочитанным ВХОЛОСТУЮ и тут же печатает его числа — счётчик перестал отвечать на свой вопрос  ·  `inbox-ofis-zovet-artefakt-prochitannym-vholost.md` · 2026-10-05
 - Операнд «сумма исходов двери» разошёлся с объявленным: 126 против 121, и сторож красен — +3 измерены по именам, остаток +2 нет  ·  `inbox-operand-summa-ishodov-dveri-razoshelsya.md` · 2026-10-24
@@ -1317,7 +1318,6 @@
 - Один спор — два вопроса владельцу за 9.5 часов: обе карточки живы, обе с кнопками (ADR-084)  ·  `inbox-odin-spor-dva-voprosa-vladeltsu-za-9-5-c.md` · 2026-08-30
 - Один вопрос — два прибора: «ставит pytest» против «гоняет pytest» измеряется дважды, и утверждение одного о другом опровергнуто замером  ·  `inbox-odin-vopros-dva-pribora-stavit-pytest-pr.md` · 2026-10-17
 - Одиннадцать агентов обходят существующее поле governed_by: их ADR лежит в заметке, где его не читает никто  ·  `inbox-odinnadtsat-agentov-obhodyat-suschestvuy.md` · 2026-10-03
-- Одиннадцать заглушек живой формы в архивных страницах — ADR-1275 починил карточку, архив остался  ·  `inbox-odinnadtsat-zaglushek-zhivoi-formy-v-arh.md` · 2026-12-14
 - Охрана честности дашборда не переехала на каноническую /dashboard — 8 проверок (18 утверждений) не исполняются ни разу  ·  `inbox-ohrana-chestnosti-dashborda-ne-pereehala.md` · 2026-10-07
 - Окно до 6 часов: ответ владельца между нажатием кнопки и прогоном моста живёт в одном экземпляре  ·  `inbox-okno-do-6-chasov-otvet-vladeltsa-mezhdu.md` · 2026-08-15
 - Окно свежести КОРОЧЕ бюджета работника — два порога одного вопроса без общего источника  ·  `inbox-okno-svezhesti-koroche-byudzheta-rabotni.md` · 2026-10-14

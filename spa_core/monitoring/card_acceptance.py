@@ -44410,9 +44410,263 @@ def _probe_live_form_stub_census_asks_the_body(
         f"Источник пары — {source}")
 
 
+# ---------------------------------------------------------------------------
+# ADR-1276 (#1447) — архивная страница: заглушка обязана НОСИТЬ форму снятия
+# ---------------------------------------------------------------------------
+
+_C1447_BASE_SHA = "72270cfe5"
+_C1447_PAGES = (
+    "docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+    "docs/journal/CARD-archive-portfolio-cio-orders-2026-11-30.md",
+)
+# Одиннадцать разделов, названных ПОИМЁННО карточкой
+# `inbox-odinnadtsat-zaglushek-zhivoi-formy-v-arh` (замер #1446, ADR-1275).
+_C1447_SUBJECT = (
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-11-30.md",
+     "### Контрольный прогон цикла #1272 (вписано ПОСЛЕ доставки)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1070 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1071 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1072 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1074 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1076 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1078 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1079 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1091 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1095 (следующему циклу)"),
+    ("docs/journal/CARD-archive-portfolio-cio-orders-2026-12-05.md",
+     "### Заказ G1096 (следующему циклу)"),
+)
+_C1447_RETIRED_SUFFIX = " — В АРХИВЕ"
+
+
+def _c1447_load_census(root: str):
+    """ЕДИНСТВЕННАЯ дверь к прибору ADR-1275. Возвращает (модуль, причина)."""
+    import importlib.util as _ilu
+
+    path = os.path.join(root, "scripts", "live_form_stub_census.py")
+    if not os.path.exists(path):
+        return None, (f"{path} не найден — исход НЕ ИЗМЕРИТЬ "
+                      f"(прибора ADR-1275 в этом дереве нет)")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_stub_c1447", path)
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as exc:                        # noqa: BLE001
+        return None, (f"прибор не ввезён ({type(exc).__name__}: {exc}) — "
+                      f"НЕ ИЗМЕРЕНО")
+    for attr in ("scan_text", "form_patterns", "FORMS"):
+        if not hasattr(mod, attr):
+            return None, f"у прибора нет {attr!r} — исход НЕ ИЗМЕРИТЬ"
+    return mod, ""
+
+
+def _c1447_named(found: "list[dict]", page: str) -> "list[tuple[str, str]]":
+    """Пара (страница, заголовок) у каждой находки — ИМЯ, а не только счёт."""
+    return sorted((row.get("path") or page, row["heading"]) for row in found)
+
+
+def _c1447_nonempty(text: str) -> "dict[str, int]":
+    """МУЛЬТИМНОЖЕСТВО непустых строк: «что-то пропало» ловится счётом."""
+    bag: "dict[str, int]" = {}
+    for line in text.splitlines():
+        if line.strip():
+            bag[line] = bag.get(line, 0) + 1
+    return bag
+
+
+def _probe_archive_stubs_carry_the_retired_form(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: в архивных страницах не осталось заглушек ЖИВОЙ формы.
+
+    Предмет — карточка ``inbox-odinnadtsat-zaglushek-zhivoi-formy-v-arh``
+    (находка #1446, ADR-1275): прибор назвал ПЯТНАДЦАТЬ разделов, чьё тело
+    ОТКРЫВАЕТСЯ заявлением о снятии, а строка заголовка держит живую форму.
+    Четыре были в карточке приказа и починены тем же пушем; ОДИННАДЦАТЬ
+    остались в двух архивных страницах. Читатель у формы не гипотетический:
+    порядок переноса G1059 п. 6 велит спрашивать адрес ПЕРВЫМ
+    (``grep -rn "^### Заказ G<N>"``), и под живой формой в архиве этот вопрос
+    отвечает «вхождений два».
+
+    **Меряется ИСХОД на НАСТОЯЩЕЙ паре байт, и сторона «до» идёт ПЕРВОЙ**
+    (урок «порядок сцен есть часть МЕРЫ»): база — байты обеих страниц у
+    ЗАКРЕПЛЁННОГО ``72270cfe5`` (состояние, которое карточка и измерила),
+    «после» — байты РАБОЧЕГО ДЕРЕВА. Мера, слепая на базе, дала бы «ноль
+    находок» и на починке, и вердикт читался бы как успех.
+
+    **Счёт и ИМЕНА спрашиваются ОДНИМ утверждением** (урок #1446: порознь это
+    два гейта на одно утверждение, и мутация любого выживает).
+
+    **Обратные половины — каждая своя, и каждая закрывает СВОЙ способ
+    получить ноль неправдой:**
+
+    * **тело СОХРАНЕНО** — мультимножество непустых строк страницы, за
+      вычетом РОВНО переписанных заголовков, совпадает побайтово. Без этой
+      половины «починкой» засчиталось бы УДАЛЕНИЕ одиннадцати разделов: ноль
+      заглушек получается и так (урок G1174 п. 7 — снятие «от записи до
+      записи» однажды унесло 14 ЧУЖИХ заголовков, и нашёл это не глаз);
+    * **адрес ВЫЖИЛ** — каждый из одиннадцати заголовков в дереве ЕСТЬ и
+      несёт ровно прежний текст плюс ``— В АРХИВЕ``. Иначе «переписал
+      заголовок» было бы неотличимо от «стёр заголовок»;
+    * **заголовок, САМ объявивший снятие, находкой НЕ является** — отказ
+      здесь краснил бы ВЕРНОЕ состояние. Спрашивается ШИРОКОЙ формой
+      (``any_order``): у ``live_order`` строка ``— В АРХИВЕ`` не проходит саму
+      её регулярку, и на узкой форме сцена была бы ИНЕРТНОЙ (замер #1446);
+    * **живая форма ВНУТРИ блока кода заголовком не является** — иначе
+      пример в документации читался бы как живой заказ.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): прибора нет · он не ввозится · байт
+    закреплённой вершины нет в истории дерева (усечённый клон — § поправка
+    #1031) ⇒ ``unmeasured`` с НАЗВАННОЙ причиной, и никогда ``satisfied``.
+    """
+    import subprocess as _sp
+
+    root = repo_root or REPO_ROOT
+    census, why = _c1447_load_census(root)
+    if census is None:
+        return UNMEASURED, why
+
+    forms, form_unmeasured = census.form_patterns(None)
+    if form_unmeasured:
+        return UNMEASURED, (f"формы прибора не объявлены читаемыми: "
+                            f"{'; '.join(form_unmeasured)} — исход НЕ ИЗМЕРИТЬ")
+
+    base_text: "dict[str, str]" = {}
+    tree_text: "dict[str, str]" = {}
+    for page in _C1447_PAGES:
+        try:
+            r = _sp.run(["git", "-C", root, "cat-file", "blob",
+                         f"{_C1447_BASE_SHA}:{page}"],
+                        capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"история git не спрошена "
+                                f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+        if r.returncode != 0 or not r.stdout:
+            return UNMEASURED, (
+                f"байт {_C1447_BASE_SHA}:{page} нет в истории дерева {root} "
+                f"(усечённый клон?) — сторону «до» взять НЕЧЕМ, исход "
+                f"НЕ ИЗМЕРЕН")
+        base_text[page] = r.stdout.decode("utf-8", "replace")
+        disk = os.path.join(root, page)
+        if not os.path.exists(disk):
+            return UNMEASURED, (f"{disk} нет в дереве — сторону «после» взять "
+                                f"НЕЧЕМ, исход НЕ ИЗМЕРЕН")
+        with open(disk, encoding="utf-8") as fh:
+            tree_text[page] = fh.read()
+
+    # --- Сцена БАЗЫ идёт ПЕРВОЙ: слепая мера ответила бы «0» на обеих. ------
+    base_found: "list[tuple[str, str]]" = []
+    for page in _C1447_PAGES:
+        scan = census.scan_text(base_text[page], forms)
+        base_found.extend(_c1447_named(scan["stub"], page))
+    missing = sorted(set(_C1447_SUBJECT) - set(base_found))
+    extra = sorted(set(base_found) - set(_C1447_SUBJECT))
+    if missing:
+        return NOT_SATISFIED, (
+            f"на ЗАКРЕПЛЁННОЙ базе {_C1447_BASE_SHA} прибор НЕ называет "
+            f"{len(missing)} из одиннадцати разделов, названных карточкой "
+            f"поимённо ({missing!r}) — мера слепа на базе, и её ноль в дереве "
+            f"ничего не значит")
+    if extra:
+        return NOT_SATISFIED, (
+            f"на ЗАКРЕПЛЁННОЙ базе {_C1447_BASE_SHA} прибор называет "
+            f"находками ещё {len(extra)} раздел(ов) сверх одиннадцати "
+            f"({extra!r}) — он судит ВЕРНОЕ состояние: у этих заголовков "
+            f"форма снятия УЖЕ стои́т, и отказ на них краснил бы правду")
+
+    # --- Сцена ДЕРЕВА: заглушек не осталось ни одной. -----------------------
+    tree_found: "list[tuple[str, str]]" = []
+    for page in _C1447_PAGES:
+        scan = census.scan_text(tree_text[page], forms)
+        tree_found.extend(_c1447_named(scan["stub"], page))
+    if tree_found:
+        return NOT_SATISFIED, (
+            f"в дереве {root} ещё {len(tree_found)} заглушек(и) живой формы: "
+            f"{tree_found!r} — архивная ось ADR-1275 НЕ закрыта")
+
+    # ПОРЯДОК ЭТИХ ДВУХ ПРОВЕРОК ЕСТЬ ЧАСТЬ МЕРЫ, и он ИЗМЕРЕН (замер #1447).
+    # Удаление раздела ЦЕЛИКОМ рвёт ОБА звена сразу, снятие одной строки
+    # заголовка — только второе. Спроси адрес первым — и обе сцены получили бы
+    # ОДИН диагноз («адрес обязан ВЫЖИТЬ»), то есть два теста утверждали бы
+    # одно, а мутация сцены удаления ВЫЖИВАЛА (так и вышло: M22 первого
+    # прогона). Тело спрашивается ПЕРВЫМ: «содержание потеряно» — факт более
+    # тяжёлый, и он обязан звучать своим именем.
+    # --- Обратная половина: ТЕЛО сохранено побайтово. -----------------------
+    #
+    # Без неё «ноль заглушек» давало бы и УДАЛЕНИЕ одиннадцати разделов.
+    for page in _C1447_PAGES:
+        before = _c1447_nonempty(base_text[page])
+        after = _c1447_nonempty(tree_text[page])
+        for _p, heading in _C1447_SUBJECT:
+            if _p != page:
+                continue
+            before[heading] = before.get(heading, 0) - 1
+            if before[heading] <= 0:
+                before.pop(heading, None)
+            want = heading + _C1447_RETIRED_SUFFIX
+            after[want] = after.get(want, 0) - 1
+            if after[want] <= 0:
+                after.pop(want, None)
+        if before != after:
+            lost = {k: v for k, v in before.items() if after.get(k) != v}
+            came = {k: v for k, v in after.items() if before.get(k) != v}
+            return NOT_SATISFIED, (
+                f"непустые строки {page} разошлись сверх переписанных "
+                f"заголовков: пропало {len(lost)} вид(ов) строк, пришло "
+                f"{len(came)} — тело или соседние разделы ЗАДЕТЫ "
+                f"(пример пропавшего: {next(iter(lost), '—')!r})")
+
+    # --- Обратная половина: АДРЕС выжил (переписан, а не стёрт). ------------
+    for page, heading in _C1447_SUBJECT:
+        want = heading + _C1447_RETIRED_SUFFIX
+        if want not in tree_text[page].splitlines():
+            return NOT_SATISFIED, (
+                f"заголовка {want!r} в {page} НЕТ — «переписал заголовок» "
+                f"неотличимо от «стёр заголовок», а адрес раздела обязан "
+                f"ВЫЖИТЬ (порядок G1059 п. 6)")
+
+    # Синтетической сцены «заголовок с „— В АРХИВЕ“ не находка» здесь НЕТ, и
+    # это РЕШЕНИЕ ПО ЗАМЕРУ, а не забывчивость: гейт ИЗМЕРЕННО ИЗБЫТОЧЕН.
+    # Прибор, судящий снятые заголовки, на НАСТОЯЩЕЙ базе называет 21 раздел
+    # вместо одиннадцати (замер #1447 — у десяти соседей тех же двух страниц
+    # форма снятия УЖЕ стои́т), то есть падает уже на проверке имён выше, и
+    # синтетическая сцена не могла отказать, не отказав ей. Избыточный гейт
+    # СНИМАЮТ, а не держат «на всякий случай»: иначе мутация любого из двух
+    # выживает (урок #1446). Направление расхождения базы названо ОТДЕЛЬНО
+    # (`missing` против `extra`) — одно утверждение, две названные причины.
+    # --- Обратная половина: живая форма внутри блока кода не заголовок. -----
+    fenced = ("## Пример\n\n```\n### Заказ G906 (следующему циклу)\n\n"
+              "Тело перенесено ПОБАЙТОВО циклом #1.\n```\n")
+    if census.scan_text(fenced, forms)["seen"]:
+        return NOT_SATISFIED, ("строка живой формы ВНУТРИ блока кода принята "
+                               "за заголовок — пример в документации читался "
+                               "бы как живой заказ")
+
+    return SATISFIED, (
+        f"архивная ось ADR-1275 закрыта: на закреплённой базе "
+        f"{_C1447_BASE_SHA} прибор называет ОДИННАДЦАТЬ заглушек живой формы "
+        f"поимённо, в дереве {root} — НОЛЬ; каждый из одиннадцати заголовков "
+        f"ЕСТЬ и несёт «{_C1447_RETIRED_SUFFIX.strip()}», а мультимножество "
+        f"непустых строк обеих страниц за вычетом РОВНО этих заголовков "
+        f"совпадает побайтово (тело не задето); на базе прибор не судит и "
+        f"ВЕРНОЕ состояние — ни одного раздела сверх одиннадцати. Обратная "
+        f"половина держит: живая форма внутри блока кода не заголовок")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "live_form_stub_census_asks_the_body":
         _probe_live_form_stub_census_asks_the_body,
+    "archive_stubs_carry_the_retired_form":
+        _probe_archive_stubs_carry_the_retired_form,
     "census_counts_the_canonical_history_seam":
         _probe_census_counts_the_canonical_history_seam,
     "memory_backup_origin_membership_asks_a_capable_clone":
