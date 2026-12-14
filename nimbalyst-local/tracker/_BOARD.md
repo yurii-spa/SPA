@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-14T15:13:12Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-14T18:10:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (4305a997e) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (5095ae4dd) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1806** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1807** · ждёт владельца: **22** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -53,9 +53,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1806 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1786 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1807 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1787 · НЕ ИЗМЕРЕНО 0.
 
-- **71.3% хроники** · 142153 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **71.8% хроники** · 144513 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -471,7 +471,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1088)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1089)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -678,6 +678,7 @@
 - Измерить население класса «ярлык артефакта спорит с тем, что артефакт делает» — закрыты 2 двери из неизвестного числа при 12 словарях режима  ·  `inbox-izmerit-naselenie-klassa-yarlyk-artefakt.md` · 2026-12-05
 - Измерить население класса «ярлык спорит с поведением» ЗА канонической дверью (вне data/, не-JSON, глубже оси C)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sporit-s.md` · 2026-12-06
 - Измерить население класса ADR-1217 ЗА ГРАНИЦАМИ объявленного охвата  ·  `inbox-izmerit-naselenie-klassa-za-granitsami-oh.md` · 2026-12-09
+- Измерить население класса «заглушка, сохранившая ЖИВУЮ форму заголовка» — прибора нет, спрашивать надо ТЕЛО  ·  `inbox-izmerit-naselenie-klassa-zaglushka-sohra.md` · 2026-12-14
 - Карта «чей это тест» ВЫДУМЫВАЕТСЯ, если в том же дереве идёт второй прогон: атрибуция по совпадению во времени, без единой проверки, что писал именно этот тест  ·  `inbox-karta-chei-eto-test-vydumyvaetsya-pri-parallelnom-progone.md` · 2026-08-23
 - Карточка про сторожа ИИ лежит у владельца в СТАРОЙ бескнопочной редакции — переотправить после окна анти-шторма  ·  `inbox-kartochka-pro-storozha-ii-lezhit-u-vlade.md` · 2026-09-07
 - Карточка, созданная посреди цикла, не доезжает: create пишет в ХОСТ-дерево, а пуш идёт из worktree  ·  `inbox-kartochka-sozdannaya-posredi-tsikla-ne-d.md` · 2026-08-06
@@ -1250,7 +1251,6 @@
 - Измерить население класса: утверждение о соседе набрано литералом и не спрошено  ·  `inbox-izmerit-naselenie-klassa-utverzhdenie-o.md` · 2026-11-30
 - Измерить население класса «вердикт сторожа верен, а предписанное им ДЕЙСТВИЕ вредно»: в шаге 0a таких дверей было ПЯТЬ, мерки у класса нет  ·  `inbox-izmerit-naselenie-klassa-verdikt-storozh.md` · 2026-12-08
 - Измерить население класса «ярлык состояния, который никто не сверяет с поведением» (за пределами ступени запуска)  ·  `inbox-izmerit-naselenie-klassa-yarlyk-sostoyan.md` · 2026-12-09
-- Измерить население класса «заглушка, сохранившая ЖИВУЮ форму заголовка» — прибора нет, спрашивать надо ТЕЛО  ·  `inbox-izmerit-naselenie-klassa-zaglushka-sohra.md` · 2026-12-14
 - Измерить население рода «пол над величиной, которую законная операция уменьшает»  ·  `inbox-izmerit-naselenie-roda-pol-nad-velichino.md` · 2026-11-18
 - Карта корпуса кромки разошлась с деревом: две пробы красны на чистом origin/main из-за edge_dcps_real_panel и edge_exogenous_lead_hedge  ·  `inbox-karta-korpusa-kromki-razoshlas-s-derevom.md` · 2026-11-29
 - Карточка голодающего приказа выросла до 4,95 МБ — это 31,8 % трекера, и её велено открывать ПЕРВОЙ каждый цикл  ·  `inbox-kartochka-golodayuschego-prikaza-vyrosla.md` · 2026-11-18
@@ -1317,6 +1317,7 @@
 - Один спор — два вопроса владельцу за 9.5 часов: обе карточки живы, обе с кнопками (ADR-084)  ·  `inbox-odin-spor-dva-voprosa-vladeltsu-za-9-5-c.md` · 2026-08-30
 - Один вопрос — два прибора: «ставит pytest» против «гоняет pytest» измеряется дважды, и утверждение одного о другом опровергнуто замером  ·  `inbox-odin-vopros-dva-pribora-stavit-pytest-pr.md` · 2026-10-17
 - Одиннадцать агентов обходят существующее поле governed_by: их ADR лежит в заметке, где его не читает никто  ·  `inbox-odinnadtsat-agentov-obhodyat-suschestvuy.md` · 2026-10-03
+- Одиннадцать заглушек живой формы в архивных страницах — ADR-1275 починил карточку, архив остался  ·  `inbox-odinnadtsat-zaglushek-zhivoi-formy-v-arh.md` · 2026-12-14
 - Охрана честности дашборда не переехала на каноническую /dashboard — 8 проверок (18 утверждений) не исполняются ни разу  ·  `inbox-ohrana-chestnosti-dashborda-ne-pereehala.md` · 2026-10-07
 - Окно до 6 часов: ответ владельца между нажатием кнопки и прогоном моста живёт в одном экземпляре  ·  `inbox-okno-do-6-chasov-otvet-vladeltsa-mezhdu.md` · 2026-08-15
 - Окно свежести КОРОЧЕ бюджета работника — два порога одного вопроса без общего источника  ·  `inbox-okno-svezhesti-koroche-byudzheta-rabotni.md` · 2026-10-14

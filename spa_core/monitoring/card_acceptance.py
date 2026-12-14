@@ -44257,7 +44257,162 @@ def _probe_census_counts_the_canonical_history_seam(
         f"носителей в дереве сейчас {carriers}")
 
 
+def _probe_live_form_stub_census_asks_the_body(
+    arg: str | None, *, repo_root: str | None = None,
+) -> tuple[str, str]:
+    """Критерий: население класса «заглушка в живой форме» мерится ТЕЛОМ.
+
+    Предмет — находка цикла #1445 (ADR-1274) и карточка
+    ``inbox-izmerit-naselenie-klassa-zaglushka-sohra``: объект объявляет себя
+    живым ФОРМОЙ заголовка, а его собственное тело говорит «снято». Это
+    четвёртое состояние, выглядящее как первое (урок ADR-1239), и ни один
+    сосед его не ловит: ADR-1220 судит ДВОЙНИКОВ одного номера, ADR-1243
+    живость принимает ВХОДОМ, ``guard_card_section_loss`` судит ПОТЕРЮ.
+
+    **Меряется ИСХОД на НАСТОЯЩЕЙ паре байт**, а не наличие функции: пара
+    взята из истории — родитель ``4305a997e7`` (пять заглушек держат живую
+    форму) и сама починка ``13e3801453`` (их ноль). Сторона «до» идёт ПЕРВОЙ:
+    мера, слепая на базе, дала бы «ноль находок» и на починке, и вердикт
+    читался бы как успех (урок «порядок сцен есть часть МЕРЫ»).
+
+    **Обратные половины — внутри пробы, и каждая своя:**
+
+    * заголовок, САМ объявивший снятие (``— В АРХИВЕ``), находкой НЕ является:
+      противоречия нет, и отказ здесь краснил бы ВЕРНОЕ состояние;
+    * ЖИВОЕ тело, которое про снятие лишь РАССКАЗЫВАЕТ (проза о классе),
+      находкой НЕ является — иначе рассказ о классе красил бы сторожа класса
+      (дословно граница, которую ADR-1239 объявил намеренной);
+    * строка живой формы ВНУТРИ блока кода заголовком НЕ является: иначе
+      пример в документации читался бы как живой заказ.
+
+    ТРИ ИСХОДА РАЗЛИЧИМЫ (инв. #17): прибора нет / он не ввозится / пары байт
+    нет в истории этого дерева (усечённый клон — § поправка #1031) ⇒
+    ``unmeasured`` с НАЗВАННОЙ причиной, и никогда ``satisfied``.
+    """
+    import importlib.util as _ilu
+    import subprocess as _sp
+
+    root = repo_root or REPO_ROOT
+    census_path = os.path.join(root, "scripts", "live_form_stub_census.py")
+    if not os.path.exists(census_path):
+        return UNMEASURED, (f"{census_path} не найден — население класса "
+                            f"НЕ ИЗМЕРЕНО (прибора в этом дереве нет)")
+    try:
+        spec = _ilu.spec_from_file_location("_probe_stub_c1446", census_path)
+        census = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(census)
+    except Exception as exc:                        # noqa: BLE001
+        return UNMEASURED, (f"прибор не ввезён ({type(exc).__name__}: {exc}) — "
+                            f"НЕ ИЗМЕРЕНО")
+    for attr in ("scan_text", "form_patterns", "heading_sections",
+                 "body_verdict", "FORMS"):
+        if not hasattr(census, attr):
+            return UNMEASURED, (f"у прибора нет {attr!r} — исход НЕ ИЗМЕРИТЬ")
+
+    forms, form_unmeasured = census.form_patterns(["live_order"])
+    if form_unmeasured or "live_order" not in forms:
+        return UNMEASURED, (f"форма live_order не объявлена читаемой: "
+                            f"{'; '.join(form_unmeasured) or 'нет в FORMS'}")
+
+    card = ("nimbalyst-local/tracker/"
+            "inbox-task-portfolio-cio-dynamic-capital-alloc.md")
+    parent, fixed = "4305a997e7", "13e3801453"
+    blobs = {}
+    for sha in (parent, fixed):
+        try:
+            r = _sp.run(["git", "-C", root, "cat-file", "blob", f"{sha}:{card}"],
+                        capture_output=True, timeout=60)
+        except Exception as exc:                    # noqa: BLE001
+            return UNMEASURED, (f"история git не спрошена "
+                                f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")
+        if r.returncode != 0 or not r.stdout:
+            return UNMEASURED, (f"байт {sha}:{card} нет в истории дерева "
+                                f"{root} (усечённый клон?) — исход "
+                                f"НЕ ИЗМЕРЕН")
+        blobs[sha] = r.stdout.decode("utf-8", "replace")
+    source = f"история git ({parent} → {fixed})"
+
+    # Сцена БАЗЫ идёт ПЕРВОЙ: слепая мера ответила бы «0» на обеих сторонах.
+    #
+    # Счёт и ИМЕНА спрашиваются ОДНИМ утверждением намеренно: порознь это два
+    # гейта на одно утверждение, и мутация любого из них выживала бы —
+    # «пять разделов» без имён совпало бы на любых пяти, а имена без счёта не
+    # заметили бы шестого (замер #1446: порознь M20 ВЫЖИЛА).
+    base = census.scan_text(blobs[parent], forms)
+    named = sorted(row["heading"].split()[2] for row in base["stub"]
+                   if len(row["heading"].split()) > 2)
+    if named != ["G1068", "G1069", "G1227", "G1228", "G1229"]:
+        return NOT_SATISFIED, (
+            f"на ЧИСТОЙ базе {parent} прибор называет {named} вместо ПЯТИ "
+            f"заглушек, названных ADR-1274 (G1068/G1069/G1227/G1228/G1229) — "
+            f"мера слепа на базе, и её ноль на починке ничего не значит "
+            f"({source})")
+
+    after = census.scan_text(blobs[fixed], forms)
+    if after["stub"]:
+        return NOT_SATISFIED, (
+            f"на починке {fixed} прибор всё ещё видит "
+            f"{len(after['stub'])} заглушек(и) живой формы — ось заказа "
+            f"НЕ закрыта")
+    if after["live"] != 1:
+        return NOT_SATISFIED, (f"на починке {fixed} живых заказов "
+                               f"{after['live']}, а объявлен РОВНО один — "
+                               f"мера считает не то")
+
+    # Обратная половина №1: заголовок САМ объявил снятие.
+    #
+    # Спрашивается ШИРОКОЙ формой (`any_order`), и это ИЗМЕРЕНО, а не выбрано:
+    # у формы `live_order` строка «— В АРХИВЕ» не проходит саму её регулярку
+    # (`(следующему циклу)` требуется В КОНЦЕ СТРОКИ), поэтому словарь
+    # `HEAD_RETIRED_RE` на ней не несёт НИЧЕГО и сцена была бы инертной
+    # (замер #1446: с узкой формой порча словаря пробу ПРОХОДИЛА). Несущим он
+    # становится ровно там, где форма снятие в себе не кодирует.
+    wide, wide_unmeasured = census.form_patterns(["any_order"])
+    if wide_unmeasured or "any_order" not in wide:
+        return UNMEASURED, (f"широкая форма any_order не объявлена читаемой: "
+                            f"{'; '.join(wide_unmeasured) or 'нет в FORMS'} — "
+                            f"обратную половину «заголовок сам объявил "
+                            f"снятие» НЕ ИЗМЕРИТЬ")
+    retired = ("### Заказ G900 (следующему циклу) — В АРХИВЕ\n\n"
+               "Тело снято циклом #1 — архив `docs/journal/x.md`.\n")
+    retired_seen = census.scan_text(retired, wide)
+    if retired_seen["stub"]:
+        return NOT_SATISFIED, ("заголовок, САМ объявивший снятие, посчитан "
+                               "находкой — отказ на ВЕРНОМ состоянии")
+    if not retired_seen["seen"]:
+        return NOT_SATISFIED, ("широкая форма не УВИДЕЛА раздел «— В АРХИВЕ» "
+                               "вовсе — тогда её молчание есть «судить "
+                               "нечего», а не «судили, чисто»")
+
+    # Обратной половины «проза о снятии» здесь НЕТ, и это РЕШЕНИЕ ПО ЗАМЕРУ,
+    # а не забывчивость: сцена была ИЗБЫТОЧНОЙ. Прибор, путающий прозу с
+    # заглушкой, на НАСТОЯЩЕЙ базе даёт ШЕСТЬ разделов вместо пяти (замер
+    # #1446), то есть падает уже на проверке имён выше — синтетическая сцена
+    # не могла отказать, не отказав ей. Избыточный гейт СНИМАЮТ, а не держат
+    # «на всякий случай»: мутация любого из двух иначе выживает. В батарее
+    # `test_prose_about_removal_is_not_a_stub` остаётся — там он НЕСУЩИЙ.
+
+    # Обратная половина №2: живая форма ВНУТРИ блока кода не заголовок.
+    fenced = ("## Пример\n\n```\n### Заказ G902 (следующему циклу)\n\n"
+              "Тело снято циклом #1.\n```\n")
+    if census.scan_text(fenced, forms)["seen"]:
+        return NOT_SATISFIED, ("строка живой формы ВНУТРИ блока кода принята "
+                               "за заголовок — пример в документации читался "
+                               "бы как живой заказ")
+
+    return SATISFIED, (
+        f"население класса мерится ТЕЛОМ: на базе {parent} прибор называет "
+        f"ПЯТЬ заглушек живой формы поимённо (G1068/G1069/G1227/G1228/G1229), "
+        f"на починке {fixed} — НОЛЬ при РОВНО одном живом заказе; обратные "
+        f"половины держат (заголовок с «— В АРХИВЕ» не находка · живая "
+        f"форма внутри блока кода не заголовок; обратная половина «проза о "
+        f"снятии» СНЯТА как измеренно-избыточная — см. комментарий). "
+        f"Источник пары — {source}")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "live_form_stub_census_asks_the_body":
+        _probe_live_form_stub_census_asks_the_body,
     "census_counts_the_canonical_history_seam":
         _probe_census_counts_the_canonical_history_seam,
     "memory_backup_origin_membership_asks_a_capable_clone":

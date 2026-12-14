@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Измерить население класса «заглушка, сохранившая ЖИВУЮ форму заголовка» — прибора нет, спрашивать надо ТЕЛО
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-14
 twin_key: "sha256:db737560234220eb0722ea46edb0c6e1effbfbc6aff55ec26dbe78d92c59e3f7"
+acceptance_probe: live_form_stub_census_asks_the_body
+status_trail:
+  - "2026-12-14T16:37:34.088966+00:00 new -> in-progress · queue.set_status · cycle-54188"
+  - "2026-12-14T17:29:44.710715+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1446/evidence:проба live_form_stub_census_asks_the_body = satisfied (ИСХОД на настоящей паре байт 4305a997e7 -> 13e3801453: 5 заглушек поимённо -> 0 при одном живом); прибор scripts/live_form_stub_census.py напечат · cycle-54188"
 ---
 
 ## Что случилось и почему это важно
