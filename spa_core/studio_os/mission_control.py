@@ -863,12 +863,68 @@ def _git_feed(inp: MCInputs, hours: int = 48, limit: int = 25) -> Optional[list]
 
 
 def _is_ancestor(root: Path, sha: str, of: str) -> Optional[bool]:
+    """Is `sha` contained in `of` — asked of the graph in `root`.
+
+    The answer is only as good as the graph: on a TRUNCATED clone `merge-base
+    --is-ancestor` returns 1 («not an ancestor») for a commit that IS one, with
+    exit code 1 and not a word of warning. This function cannot tell the two
+    apart and must not try: who may be asked is decided ONCE, by
+    :func:`_history_graph`, through the single capability door.
+    """
     try:
         r = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", sha, of],
                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
     return True if r.returncode == 0 else False if r.returncode == 1 else None
+
+
+def _history_graph(inp: MCInputs, base_sha: str) -> tuple[Optional[Path], str]:
+    """Which clone may be asked «is this commit in production» — and WHY that one.
+
+    **The cost of not asking is MEASURED, on live input** (cycle #1438, ADR-1268).
+    The production clone is SHALLOW (`rev-parse --is-shallow-repository` = `true`,
+    12 graft points, 347 commits reachable from `origin/main` against **28 704** in
+    the full mirror). Asked `merge-base --is-ancestor <commit> <production sha>`
+    over 600 commits of `origin/main` whose files code-sync delivers, it answered
+    **112 of 305 verdicts WRONGLY** — `False` where the full graph says `True` —
+    and it never once said «I do not know»: scattered grafts leave holes in the
+    MIDDLE of the graph, so a commit can be present and still unreachable.
+
+    That is why the old loop — ask the production clone, then the mirror, break on
+    the first answer that is not ``None`` — reached the mirror **never**: the
+    wrong answer is a confident answer. 112 commits that ARE in the production
+    tree were labelled `ON_MAIN` («delivered to main, not yet in production») on
+    the owner's cockpit. Today's 48-hour window measures **0** of them, and that
+    is a property of TODAY, not of the class: a bomb whose anchor has not yet
+    drifted past its own threshold is still a bomb.
+
+    The declared order is UNCHANGED (production clone first: it has fetched what
+    code-sync delivered and the mirror may lag it) — only the incapable clone is
+    now refused, with a named reason. The capability question is asked by the
+    SINGLE door `owner_queue.origin_view.pick_history_clone` (the ADR-1227 seam
+    over ADR-918): a second copy of the rule here would be a second place for it
+    to drift. No capable clone is a NAMED THIRD OUTCOME, not a verdict (inv. #17).
+
+    Returns (clone to ask or ``None``, the reason — printed into the read model).
+    The clone is named by its DIRECTORY NAME, never its absolute path: the cockpit
+    model carries no `/Users/` (``test_mission_control_contract`` redaction), and a
+    choice redacted to «<path>» would print nothing the reader could act on.
+    """
+    try:
+        from spa_core.owner_queue.origin_view import Unmeasured, pick_history_clone
+    except Exception as exc:  # noqa: BLE001 — «no seam» is NOT MEASURED, never «clean»
+        return None, f"clone-capability door not importable ({type(exc).__name__}: {exc})"
+    try:
+        chosen, rejected = pick_history_clone([Path(inp.repo), Path(inp.mirror)], base_sha)
+    except Unmeasured as exc:
+        names = " + ".join(dict.fromkeys((Path(inp.repo).name, Path(inp.mirror).name)))
+        why = f"no declared clone ({names}) can answer containment: {exc}"
+        return None, safe_text(why, 400) or why[:400]
+    why = f"containment asked of the clone {chosen.name}"
+    if rejected:
+        why += " · refused: " + " · ".join(f"{Path(r).name} — {reason}" for r, reason in rejected)
+    return chosen, safe_text(why, 400) or why[:400]
 
 
 def _kind(subject: str) -> str:
@@ -894,18 +950,21 @@ def release_feed(inp: MCInputs, now: datetime, cs: Optional[dict]) -> dict:
     if feed is None:
         return _nm(["git origin/main (mirror)"], now, "git history not readable")
     prod = (cs or {}).get("origin_main") if str((cs or {}).get("result", "")).upper() in ("IN_SYNC", "SYNCED") else None
+    # WHO may be asked is decided ONCE — the base sha is the same for every item, and the choice
+    # is carried to the reader below: silently substituting a clone is worse than an error, the
+    # reader would not learn whose `main` answered (§ amendment #1031, .claude/rules/deployment.md).
+    graph: Optional[Path] = None
+    graph_note = "containment not asked (no production sha, or host not measured)"
+    if prod and inp.measure_host:
+        graph, graph_note = _history_graph(inp, str(prod))
     items = []
     for c in feed:
         subj = c["subject"]
         contains = None
         files = c.get("files")
         synced = None if files is None else any(f.startswith(SYNCED_PREFIXES) for f in files)
-        if prod and inp.measure_host and synced:
-            # the production clone has fetched the commit code-sync delivered; the mirror may lag it
-            for root in (Path(inp.repo), Path(inp.mirror)):
-                contains = _is_ancestor(root, c["full"], prod)
-                if contains is not None:
-                    break
+        if graph is not None and synced:
+            contains = _is_ancestor(graph, c["full"], str(prod))
         items.append({
             "at": c["at"], "commit": c["sha"], "kind": _kind(subj),
             "summary": safe_text(re.sub(r"^\w+(\([^)]*\))?:\s*", "", subj), 180),
@@ -919,6 +978,9 @@ def release_feed(inp: MCInputs, now: datetime, cs: Optional[dict]) -> dict:
     return {"_meta": _meta("HEALTHY", ["git origin/main (mirror)", "data/code_sync_status.json"], _mirror_synced_at(inp), now,
                            MIRROR_STALE_MIN),
             "production_commit": prod[:9] if prod else None, "items": items,
+            # the graph the containment verdict was asked of — PRINTED, not guessed (ADR-1268).
+            # The clone's NAME, never its path: this model carries no `/Users/` by contract.
+            "history_graph": graph.name if graph else None, "history_graph_note": graph_note,
             "release_note": ("IN_PROD_TREE: in the production tree via code-sync; long-lived services run it after a restart. "
                              "NOT_APPLICABLE: docs/site/tracker commits are not delivered by code-sync.")}
 

@@ -43053,7 +43053,223 @@ def _probe_tracker_drift_history_asks_a_capable_clone(
         f"читается ни одним полем")
 
 
+def _probe_cockpit_release_feed_asks_a_capable_clone(
+        arg: str | None = None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: пульт владельца судит «коммит в проде» историей СПОСОБНОГО клона.
+
+    Предмет — заказ G1224 п. 4, цикл #1438 (ADR-1268). `mission_control.release_feed`
+    делит `IN_PROD_TREE` от `ON_MAIN` РОВНО одним вопросом: «содержится ли коммит в той
+    вершине, на которую синхронизирован прод». Вопрос задавался ПРОД-клону первым, а он
+    УСЕЧЁН (12 границ, 347 коммитов от `origin/main` против 28 704 в полном зеркале), и
+    цикл `for root in (repo, mirror)` ломался на первом ответе, НЕ равном `None`. Уверенно
+    ЛОЖНЫЙ ответ — тоже не `None`, поэтому до зеркала очередь не доходила НИКОГДА.
+
+    Замер 14.12 на живом входе (та же вершина, те же коммиты, те же двери, два клона):
+    на окне 600 коммитов `origin/main` из **305** вердиктов о синхронизируемых путях
+    **112 ВЫДУМАНЫ** — `False` там, где полный граф отвечает `True`, — и прод-клон не
+    сказал «не знаю» НИ РАЗУ. После правки: 305 сошлись, выдумано **0**, не измерено 0.
+    На окне 48 ч (вход СЕГОДНЯШНЕГО прогона) выдумано **0** — и это свойство ДНЯ, а не
+    класса: бомба, чей якорь ещё не отъехал за порог своего сравнения, остаётся бомбой.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в исходниках ни имени функции, ни
+    слова «shallow»: она поднимает НАСТОЯЩИЙ git и читает ярлык `release` ЗНАЧЕНИЕМ поля.
+    Сцена воспроизводит ровно ту форму, что у живого прод-клона, — `clone --depth=1`, а
+    затем ПРИЦЕЛЬНЫЙ `fetch --depth=1 <sha>`: объект ПРИСУТСТВУЕТ, но от вершины
+    НЕДОСТИЖИМ, и `merge-base --is-ancestor` отвечает кодом **1** (не предок) там, где
+    полный клон отвечает **0**. Без этой формы мутация «снять вопрос о способности»
+    ВЫЖИЛА БЫ: усечённый клон, не имеющий объекта вовсе, честно даёт `None`, и прежний
+    цикл дошёл бы до зеркала (дыра СЦЕНЫ, урок #1202/#1217/#1385).
+
+    Контроль в обе стороны лежит ВНУТРИ самой проверки:
+
+    * коммит, предком вершины ЯВЛЯЮЩИЙСЯ и усечённому клону недостижимый, при способном
+      зеркале ⇒ `IN_PROD_TREE`, и ВЫБОР клона НАПЕЧАТАН в самой секции. Порви звено — и
+      112 коммитов из 305 снова объявлены владельцу не доехавшими до прода;
+    * тот же вход, где способного клона НЕТ НИ ОДНОГО ⇒ `PRODUCTION_UNKNOWN`, `history_graph`
+      пуст, а ПРИЧИНА названа. Порви звено — и уверенный `ON_MAIN` вернётся вердиктом;
+    * **обратная половина:** ПОЛНЫЙ прод-клон выбирается ПЕРВЫМ по объявленному порядку и
+      даёт `IN_PROD_TREE` БЕЗ всякого зеркала. Порви звено — и мера доказывала бы лишь
+      «зеркало подставилось», то есть прошла бы и у двери, которая всегда берёт зеркало;
+    * **настоящий отрицательный:** коммит боковой ветки, предком вершины НЕ являющийся,
+      при способном клоне ⇒ `ON_MAIN`. Порви звено — и проба зеленела бы у двери, которая
+      отвечает `IN_PROD_TREE` всегда.
+
+    **Чего проба НЕ требует и почему.** Что прод-клон стал полным — не требует: усечение
+    прод-дерева есть его СВОЙСТВО (ADR-918/1031), и такой порог краснел бы на ВЕРНОМ
+    состоянии. Живого хоста и живого зеркала проба не читает ни одним полем: оба клона
+    она поднимает сама, а ленту коммитов подаёт входом `MCInputs.git_log`.
+
+    Третий исход у пробы СВОЙ: прибор не ввезён, `git` недоступен либо сцена не
+    поднялась ⇒ `unmeasured` с названной причиной, а не «не выполнено».
+    """
+    import shutil as _shutil
+    import subprocess as _sp
+    import tempfile as _tf
+    from datetime import datetime as _dt, timezone as _tz
+
+    root = (_pathlib.Path(repo_root) if repo_root else _pathlib.Path(REPO_ROOT)).resolve()
+    if not (root / "spa_core" / "studio_os" / "mission_control.py").is_file():
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибора нет в дереве {root}"
+    try:
+        from spa_core.studio_os import mission_control as _mc
+    except Exception as exc:  # noqa: BLE001 — ввоз прибора есть предпосылка
+        return UNMEASURED, f"НЕ ИЗМЕРЕНО: прибор не ввезён ({type(exc).__name__}: {exc})"
+    for door in ("release_feed", "MCInputs", "_history_graph", "SYNCED_PREFIXES"):
+        if not hasattr(_mc, door):
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: у прибора нет двери {door!r} — мерить "
+                                f"нечем, и это НЕ «не выполнено»")
+    # НАЛИЧИЕ инструмента — ОТДЕЛЬНЫЙ вопрос, и его отсутствие есть ТРЕТИЙ исход, а не
+    # ноль и не скип (дословный урок `pyflakes`).
+    if not _shutil.which("git"):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: `git` не найден в PATH — сцена пробы есть "
+                            "НАСТОЯЩИЙ git, и подменить его нечем")
+
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+
+    def git(cwd, *args):
+        try:
+            return _sp.run(["git", "-C", str(cwd), *args], capture_output=True,
+                           text=True, env=env)
+        except OSError as exc:
+            return _sp.CompletedProcess(args, 127, "", f"git недоступен: {exc}")
+
+    now = _dt(2026, 12, 14, 12, 0, tzinfo=_tz.utc)
+
+    def feed_of(*shas):
+        rows = [{"sha": s[:9], "full": s, "at": now.isoformat(),
+                 "subject": f"цикл #1 (ADR-999): правка {s[:7]}", "co_author": "",
+                 "files": ["spa_core/x.py"]} for s in shas]
+        return lambda hours=48: rows
+
+    def run(repo, mirror, *shas, tip=None):
+        inp = _mc.MCInputs(repo=_pathlib.Path(repo), mirror=_pathlib.Path(mirror),
+                           now=now, measure_host=True, git_log=feed_of(*shas),
+                           mirror_synced_at=now)
+        return _mc.release_feed(inp, now, {"result": "IN_SYNC", "origin_main": tip})
+
+    with _tf.TemporaryDirectory(prefix="spa_cockpit_hist_") as tmp:
+        box = _pathlib.Path(tmp)
+        up = box / "upstream"
+        (up / "spa_core").mkdir(parents=True)
+        steps = [git(box, "init", "-q", "-b", "main", str(up))]
+        for i in range(8):
+            (up / "spa_core" / f"f{i}.py").write_text(str(i), encoding="utf-8")
+            steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", f"c{i}")]
+        deep = git(up, "rev-parse", "HEAD~6").stdout.strip()     # предок вершины
+        tip = git(up, "rev-parse", "HEAD").stdout.strip()
+        steps += [git(up, "checkout", "-q", "-b", "side", deep)]
+        (up / "spa_core" / "side.py").write_text("side", encoding="utf-8")
+        steps += [git(up, "add", "-A"), git(up, "commit", "-q", "-m", "боковая"),
+                  git(up, "rev-parse", "HEAD"), git(up, "checkout", "-q", "main")]
+        side = steps[-2].stdout.strip()                          # НЕ предок вершины
+        cut, cut2, full = box / "cut", box / "cut2", box / "full"
+        for dst in (cut, cut2):
+            steps += [git(box, "clone", "-q", "--depth=1", "-b", "main",
+                          f"file://{up}", str(dst)),
+                      # ПРИЦЕЛЬНЫЙ доворот: объект есть, от вершины НЕДОСТИЖИМ — ровно
+                      # форма живого прод-клона (12 разрозненных границ усечения)
+                      git(dst, "fetch", "-q", "--depth=1", "origin", deep)]
+        steps += [git(box, "clone", "-q", "--no-single-branch", "-b", "main",
+                      f"file://{up}", str(full)),
+                  git(full, "fetch", "-q", "origin", "side:refs/remotes/origin/side")]
+        bad = [x for x in steps if x.returncode != 0]
+        if bad:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не поднялась — git ответил "
+                                f"rc={bad[0].returncode} {bad[0].stderr.strip()[:140]!r}")
+        if git(cut, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
+            return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не усечена — `clone --depth=1` не дал "
+                                "усечённого клона, мерить предмет нечем")
+        if git(full, "rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон сцены оказался усечён"
+        # ПРЕДПОСЫЛКА сцены, и мерится она ТАМ, ГДЕ ДЕРЖИТСЯ: усечённый клон обязан
+        # отвечать УВЕРЕННО и ЛОЖНО, иначе мутация «снять вопрос о способности» выживет.
+        # Вопрос ОДИН, и отдельной пробы «есть ли объект» тут НЕТ намеренно: её
+        # ИЗБЫТОЧНОСТЬ ИЗМЕРЕНА (цикл #1438) — при отсутствующем объекте `merge-base`
+        # отвечает кодом 128, то есть этой же проверкой, а мутация, которую не закрывает
+        # НИ ОДНА сцена, есть избыточный гейт, и его СНИМАЮТ (ADR-1237).
+        rc_cut = git(cut, "merge-base", "--is-ancestor", deep, tip).returncode
+        if rc_cut != 1:
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: усечённый клон не ответил «не предок» кодом "
+                                f"1, а дал {rc_cut} — выдуманного вердикта в сцене нет "
+                                f"(код 128 = объекта в клоне нет вовсе, и тогда он дал бы "
+                                f"честное «не знаю», а предмета класса сцена не несёт)")
+        if git(full, "merge-base", "--is-ancestor", deep, tip).returncode != 0:
+            return UNMEASURED, "НЕ ИЗМЕРЕНО: полный клон не признал предка — сцена неверна"
+        try:
+            seeing = run(cut, full, deep, tip=tip)
+            blind = run(cut, cut2, deep, tip=tip)
+            own = run(full, box / "__no_such_mirror__", deep, tip=tip)
+            negative = run(cut, full, side, tip=tip)
+        except Exception as exc:  # noqa: BLE001
+            return UNMEASURED, (f"НЕ ИЗМЕРЕНО: сцена не отработала "
+                                f"({type(exc).__name__}: {exc})")
+
+    def one(section):
+        items = (section or {}).get("items") or []
+        return items[0] if len(items) == 1 else None
+
+    i_see, i_blind, i_own, i_neg = (one(seeing), one(blind), one(own), one(negative))
+    if not (i_see and i_blind and i_own and i_neg):
+        return UNMEASURED, ("НЕ ИЗМЕРЕНО: сцена не дала ровно одной строки ленты в каждой "
+                            "из четырёх половин — сверять нечего")
+
+    if i_see["release"] != "IN_PROD_TREE":
+        return NOT_SATISFIED, (
+            f"предок вершины, усечённому клону НЕДОСТИЖИМЫЙ, при способном зеркале получил "
+            f"{i_see['release']!r} вместо 'IN_PROD_TREE' — это ровно 112 коммитов из 305, "
+            f"которые усечение объявляло владельцу не доехавшими до прода")
+    if (seeing.get("history_graph") or "") != full.name:
+        return NOT_SATISFIED, (
+            f"вердикт есть, а ВЫБОР клона не НАПЕЧАТАН: history_graph="
+            f"{seeing.get('history_graph')!r} вместо {full.name!r} — молча подставить "
+            f"чужой граф хуже ошибки, читатель не узнает, о чьём `main` ему ответили")
+    if cut.name not in (seeing.get("history_graph_note") or ""):
+        return NOT_SATISFIED, (
+            f"отвергнутый клон не НАЗВАН: history_graph_note="
+            f"{seeing.get('history_graph_note')!r} — «выбор напечатан» без причины отказа "
+            f"не отличает способный клон от молчаливой подстановки")
+
+    if i_blind["release"] != "PRODUCTION_UNKNOWN":
+        return NOT_SATISFIED, (
+            f"БЕЗ способного клона ярлык объявлен {i_blind['release']!r} вместо "
+            f"'PRODUCTION_UNKNOWN': «не измерено» снова неотличимо от измеренного "
+            f"«не в проде» (инв. #17)")
+    if blind.get("history_graph") is not None:
+        return NOT_SATISFIED, (
+            f"способного клона нет, а history_graph={blind.get('history_graph')!r} — "
+            f"секция называет граф, которого не спрашивала")
+    if not (blind.get("history_graph_note") or "").strip():
+        return NOT_SATISFIED, "третий исход есть, а ПРИЧИНЫ при нём нет — это не исход"
+
+    if i_own["release"] != "IN_PROD_TREE" or (own.get("history_graph") or "") != full.name:
+        return NOT_SATISFIED, (
+            f"ПОЛНЫЙ прод-клон БЕЗ зеркала дал {i_own['release']!r}/"
+            f"{own.get('history_graph')!r} вместо 'IN_PROD_TREE'/{full.name!r}: мера "
+            f"доказывала бы лишь «зеркало подставилось», а не «вопрос задан способному», "
+            f"и прошла бы у двери, которая всегда берёт второй клон")
+
+    if i_neg["release"] != "ON_MAIN":
+        return NOT_SATISFIED, (
+            f"коммит боковой ветки, предком вершины НЕ являющийся, при способном клоне "
+            f"получил {i_neg['release']!r} вместо 'ON_MAIN': дверь перестала РАЗЛИЧАТЬ, и "
+            f"проба зеленела бы у той, что отвечает 'IN_PROD_TREE' всегда")
+
+    return SATISFIED, (
+        f"ярлык доставки пульта спрашивается у клона, СПОСОБНОГО ответить: предок вершины, "
+        f"усечённому клону недостижимый, получил 'IN_PROD_TREE' через НАЗВАННЫЙ клон "
+        f"{full.name!r} (отвергнутый {cut.name!r} назван с причиной), БЕЗ способного клона — "
+        f"'PRODUCTION_UNKNOWN' с причиной и без имени графа, свой ПОЛНЫЙ клон даёт тот же "
+        f"'IN_PROD_TREE' БЕЗ зеркала (обратная половина), а коммит боковой ветки остаётся "
+        f"'ON_MAIN' (настоящий отрицательный); сцена — настоящий git, `clone --depth=1` плюс "
+        f"ПРИЦЕЛЬНЫЙ `fetch --depth=1 <sha>` (объект есть, от вершины недостижим), живой "
+        f"хост не читается ни одним полем")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
+    "cockpit_release_feed_asks_a_capable_clone":
+        _probe_cockpit_release_feed_asks_a_capable_clone,
     "tracker_drift_history_asks_a_capable_clone":
         _probe_tracker_drift_history_asks_a_capable_clone,
     "owner_gate_interlock_is_one_implementation":
