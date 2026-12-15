@@ -5387,6 +5387,307 @@ def delivery_evidence_placeholder_summary() -> str:
     return "заглушка в доказательстве: нет ни одной в уезжающих байтах"
 
 
+# ─── СЕМНАДЦАТАЯ ОСЬ ТОГО ЖЕ ВОПРОСА: ЗАГЛУШКА ВНУТРИ ПРОЗЫ (ADR-1283) ───────
+# Шестнадцатая ось выше судит строку, ВСЯ содержательная часть которой есть
+# токен-заглушка, и предел объявляет сама. 15.12 у формы «заглушка ВНУТРИ прозы»
+# появился ПЕРВЫЙ ИЗМЕРЕННЫЙ ЧЛЕН, и пришёл он из почти-аварии на пути к `main`:
+# мёртвый цикл #1454 оставил в строке приёмки заказа подстановочную переменную
+# вместо числа мутаций. Дверь молчала ДВАЖДЫ — строка не есть токен целиком, и
+# сам токен не совпадает ни с одним из пяти `PLACEHOLDER_MARKS`. Нашёл заглушку
+# ЧЕЛОВЕК при чтении, а не гейт.
+#
+# ОСЬ СВОЯ И ПРОВЕНАНСНАЯ: «счёт пяти токенов внутри прозы» ПРОПУСТИЛ БЫ первого
+# измеренного члена. Спрашивается, кто ПРОИЗВОДИТ значение: в позиции
+# доказательства стои́т ЗАГЛАВНОЕ ИМЯ, которого НЕ ПРОИЗВОДИТ НИЧТО В СИСТЕМЕ.
+# Вердикт `RED`/`OK`/`SATISFIED` производит КОД и потому он в словаре дерева.
+#
+# Соседи молчат, и каждый ВЕРНО:
+#   · шестнадцатая ось (ADR-1239) — строка не есть токен целиком;
+#   · пин байтов (ADR-774) — «байты не подменились»: сверил заглушку с ней же;
+#   · гейт разбора (ADR-886/1200) — `*.md` не объявлял себя Python;
+#   · потеря раздела (ADR-729) — заглушка ЗАПОЛНЯЕТ, а не убирает;
+#   · колонка реестра · строка доски · перепись · однозначность заказа ·
+#     существование преемника — другие проекции.
+PROSE_PLACEHOLDER_EXIT = 26
+
+#: Прибор переписи — ЕДИНСТВЕННОЕ место, где объявлен ОХВАТ вопроса «кто
+#: производит это значение». Гейт его ВВОЗИТ, а не повторяет: разойдись копии —
+#: прибор мерил бы один охват, а дверь гейтила другой, и расхождение двух ответов
+#: об одном классе было бы невидимо (тот же класс, что `ADAPTER_REGISTRY` в трёх
+#: лицах). Он же — настоящий ЧИТАТЕЛЬ прибора: «отказ fail-CLOSED БЕЗ ЧИТАТЕЛЯ
+#: есть ТИШИНА», и храповик `test_unwired_scripts_ratchet` этот вопрос задаёт.
+PROSE_CENSUS_REL = "scripts/prose_placeholder_census.py"
+
+
+def _prose_census(runner_file: Optional[str] = None):
+    """``(модуль прибора, причина)`` — прибор из дерева ЗАПУЩЕННОГО CLI (ADR-796)."""
+    import importlib.util as _ilu
+
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    path = base / PROSE_CENSUS_REL
+    try:
+        spec = _ilu.spec_from_file_location("_prose_census_for_gate", path)
+        if spec is None or spec.loader is None:
+            return None, (f"прибор переписи `{PROSE_CENSUS_REL}` не ввезён из "
+                          f"{base} — охват вопроса НЕ ОБЪЯВЛЕН")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:
+        return None, (f"прибор переписи `{PROSE_CENSUS_REL}` не ввезён "
+                      f"({type(e).__name__}: {e}) — охват вопроса НЕ ОБЪЯВЛЕН")
+    if not hasattr(mod, "DEFAULT_CODE_ROOTS"):
+        return None, (f"прибор `{PROSE_CENSUS_REL}` ввезён, но охвата "
+                      f"(`DEFAULT_CODE_ROOTS`) в нём НЕТ — спрашивать нечего")
+    return mod, None
+
+_PROSE_PLACEHOLDER_VERDICTS: list = []
+_PROSE_PLACEHOLDER_GATE: dict = {"called": False}
+
+
+class DeliveryGrowsProsePlaceholders(RuntimeError):
+    """Доставка добавляет заглушку ВНУТРИ ПРОЗЫ."""
+
+
+def _prose_placeholder_tally(mod, raw: bytes, source: str, produced) -> tuple:
+    """``(Counter токен→кратность, строки находок | None, причина)``.
+
+    КРАТНОСТЬ, а не множество и не номер строки — обе альтернативы ошибаются, и
+    каждая в свою сторону (урок ADR-1222). Байты декодируются РОВНО ОДИН раз и
+    БЕЗ подстановки символов: `errors="replace"` дал бы разбор КАЛЕКИ.
+    """
+    from collections import Counter
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return None, None, f"байты {source} не декодируются как UTF-8 ({e})"
+    rows_subject, _weak = mod.prose_placeholder_rows(text, produced)
+    tally: "Counter[str]" = Counter()
+    rows = []
+    for row in rows_subject:
+        tally[row["token"]] += 1
+        rows.append({"token": row["token"], "line": row["line"]})
+    return tally, rows, None
+
+
+def enforce_delivery_no_prose_placeholder(
+        file_args: list, allow: bool = False,
+        runner_file: Optional[str] = None, branch: str = "main") -> list:
+    """Доставка не вправе ДОБАВИТЬ заглушку ВНУТРИ ПРОЗЫ.
+
+    Предмет опознаётся уезжающими БАЙТАМИ, а не именем файла; охват `*.md`
+    ОБЪЯВЛЕН, и население за ним НЕ ИЗМЕРЕНО — это граница ОХВАТА, а не замер
+    его пустоты. Разбор — ЕДИНСТВЕННОЙ дверью `_evidence_placeholder.py`
+    (своей копии нет: разойдись она с прибором переписи — гейт пускал бы через
+    себя ровно те заглушки, из-за которых понадобился).
+
+    Мерка ДИФФЕРЕНЦИАЛЬНАЯ, и это несущая половина: замер 15.12 дал на
+    `origin/main` предмет **10** давних имён, поэтому порог «предмета нет» запер
+    бы ЧУЖУЮ починку краснотой на ВЕРНОМ состоянии (урок ADR-1073). Давний
+    предмет НАЗЫВАЕТСЯ и доставку НЕ держит.
+
+    Исходы различимы (инв. #17): ЧИСТО · РАСТИТ (отказ, с токеном, файлом и
+    номерами строк) · ДАВНИЙ ПРЕДМЕТ (назван, не держит) · НЕ ИЗМЕРЕНО с
+    названной причиной (не держит — тот же названный выбор, что у
+    десятой…семнадцатой двери).
+    """
+    _PROSE_PLACEHOLDER_VERDICTS.clear()
+    _PROSE_PLACEHOLDER_GATE["called"] = True
+
+    pages = []
+    for fa in file_args:
+        key = _delivery_abs(fa)
+        if key.replace(os.sep, "/").endswith(EVIDENCE_PLACEHOLDER_SUFFIX):
+            pages.append(key)
+    if not pages:
+        print(f"  {delivery_prose_placeholder_summary()}")
+        return list(_PROSE_PLACEHOLDER_VERDICTS)
+
+    mod, parser_why = _placeholder_door(runner_file)
+    if mod is None or not hasattr(mod, "prose_placeholder_rows"):
+        why = parser_why or (f"дверь `{EVIDENCE_PLACEHOLDER_DOOR_REL}` ввезена, "
+                             f"но семнадцатой оси (`prose_placeholder_rows`) в "
+                             f"ней НЕТ — заглушки внутри прозы НЕ ИЗМЕРЕНЫ")
+        _PROSE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
+                                            "reason": why})
+        print(f"  {delivery_prose_placeholder_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {why}")
+        return list(_PROSE_PLACEHOLDER_VERDICTS)
+
+    #: Словарь «кто производит значение» берётся из дерева ЗАПУЩЕННОГО CLI
+    #: (ADR-796) — тем же порядком, что и сама дверь разбора. ПУСТОЙ словарь
+    #: есть НЕ ИЗМЕРЕНО: на нём ось объявила бы заглушкой каждый вердикт
+    #: системы, то есть ошиблась бы в сторону отказа на ВЕРНОМ состоянии.
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    prober, prober_why = _prose_census(runner_file)
+    if prober is None:
+        _PROSE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
+                                            "reason": prober_why})
+        print(f"  {delivery_prose_placeholder_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {prober_why}")
+        return list(_PROSE_PLACEHOLDER_VERDICTS)
+    produced, vocab_why = mod.code_produced_names(
+        [base / r for r in prober.DEFAULT_CODE_ROOTS])
+    if not produced:
+        why = (f"словарь кода дерева {base} ПУСТ ({'; '.join(vocab_why[:2]) or 'причин не названо'}) — "
+               f"на нём ось объявила бы заглушкой КАЖДЫЙ вердикт системы")
+        _PROSE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
+                                            "reason": why})
+        print(f"  {delivery_prose_placeholder_summary()}")
+        print(f"    НЕ ИЗМЕРЕНО   {why}")
+        return list(_PROSE_PLACEHOLDER_VERDICTS)
+
+    root, root_why = _delivery_repo_root(file_args)
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha
+    #: (ADR-1112 п. 4): ссылку по имени эта дверь не читает ни разу, и `git
+    #: fetch` здесь ЗАПРЕЩЁН — он сдвинул бы ссылку, на которую в том же
+    #: прогоне опираются соседние гейты.
+    tip = tip_whence = None
+    tip_why = root_why
+    if root is not None:
+        tip, tip_whence, tip_why = origin_tip_sha(root, branch)
+
+    grown_rows, debt_rows, unmeasured_rows = [], [], []
+    for key in pages:
+        name = os.path.basename(key)
+        try:
+            mine = read_delivery_bytes(key)
+        except OSError as e:
+            unmeasured_rows.append({
+                "state": "unmeasured", "page": name,
+                "reason": (f"байты уезжающей страницы не прочитаны "
+                           f"({type(e).__name__}: {e})")})
+            continue
+        after, rows_after, why = _prose_placeholder_tally(
+            mod, mine, f"уезжающая {name}", produced)
+        if after is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": why})
+            continue
+        if not after:
+            continue                     # предмета не несёт — не дело двери
+        if tip is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": tip_why})
+            continue
+        rel = _rel_within(root, key)
+        if rel is None:
+            unmeasured_rows.append({
+                "state": "unmeasured", "page": name,
+                "reason": (f"путь {_display_path(key)} не лежит внутри дерева "
+                           f"{root} — копию на origin спросить НЕЧЕМ")})
+            continue
+        raw, whence, why = card_on_origin(rel, root, tip, tip_whence or "")
+        if raw is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": why})
+            continue
+        before, _rows_before, why = _prose_placeholder_tally(
+            mod, raw, f"origin {name}", produced)
+        if before is None:
+            unmeasured_rows.append({"state": "unmeasured", "page": name,
+                                    "reason": f"сторона «до доставки»: {why}"})
+            continue
+        for token in sorted(after):
+            delta = after[token] - before.get(token, 0)
+            lines = [r["line"] for r in rows_after if r["token"] == token]
+            if delta > 0:
+                grown_rows.append({"state": "grown", "page": name, "rel": rel,
+                                   "token": token, "delta": delta,
+                                   "before": before.get(token, 0),
+                                   "after": after[token], "lines": lines,
+                                   "whence": whence})
+            else:
+                debt_rows.append({"state": "debt", "page": name, "rel": rel,
+                                  "token": token, "after": after[token],
+                                  "before": before.get(token, 0),
+                                  "lines": lines, "whence": whence})
+
+    #: Страница без предмета вердикта не получает — кроме случая, когда она его
+    #: УБРАЛА: такую доставку надо НАЗВАТЬ чистой, иначе «починка» и «не судили»
+    #: склеятся.
+    if pages and not (grown_rows or debt_rows or unmeasured_rows):
+        _PROSE_PLACEHOLDER_VERDICTS.append(
+            {"state": "clean", "pages": len(pages)})
+    _PROSE_PLACEHOLDER_VERDICTS.extend(grown_rows + debt_rows
+                                       + unmeasured_rows)
+    print(f"  {delivery_prose_placeholder_summary()}")
+    for row in unmeasured_rows:
+        print(f"    НЕ ИЗМЕРЕНО   {row['page']}: {row['reason']}")
+    for row in debt_rows:
+        print(f"    ДАВНИЙ ПРЕДМЕТ {row['page']}: `{row['token']}` ×"
+              f"{row['after']} (на origin ×{row['before']}) — долг не этой "
+              f"доставки, отказа по нему нет")
+    for row in grown_rows:
+        print(f"    РАСТИТ ЗАГЛУШКУ В ПРОЗЕ {row['page']}: `{row['token']}` "
+              f"×{row['before']} → ×{row['after']}, строки "
+              f"{', '.join(str(n) for n in row['lines'])}")
+
+    if grown_rows and allow:
+        print("    ⚠️  --allow-prose-placeholder: доставка добавляет заглушку "
+              "внутри прозы, это НАЗВАНО, но доставку не остановит")
+        return list(_PROSE_PLACEHOLDER_VERDICTS)
+    if grown_rows:
+        first = grown_rows[0]
+        where = "\n".join(
+            f"    · строка {n}: `{first['token']}`" for n in first["lines"])
+        raise DeliveryGrowsProsePlaceholders(
+            f"`{first['token']}` в {first['rel']}: пуш оставил бы на origin "
+            f"{len(grown_rows)} ЗАГЛУШК(У/И) ВНУТРИ ПРОЗЫ — первая "
+            f"`{first['token']}` ×{first['before']} → ×{first['after']}:\n"
+            f"{where}\n"
+            f"Мерено дифференциально: уезжающие байты против копии того же "
+            f"пути в ВЕРШИНЕ origin/{branch}, спрошенной у СЕРВЕРА "
+            f"({first['whence']}); предмет, уже лежащий там, отказа НЕ "
+            f"вызывает.\n"
+            f"Ось: в позиции доказательства стои́т ЗАГЛАВНОЕ ИМЯ, которого НЕ "
+            f"ПРОИЗВОДИТ НИЧТО В СИСТЕМЕ (словарь дерева — "
+            f"{len(produced)} имён). Вердикт системы (`RED`, `OK`), ссылка на "
+            f"запись (`G1232`) и ЦИТАТА улики в ограждённом блоке предметом НЕ "
+            f"являются и отказа не вызывают.\n"
+            f"Почему это дефект, а не косметика: заглушка есть ЧЕТВЁРТОЕ "
+            f"состояние числа, и выглядит оно как ПЕРВОЕ (инв. #17). 15.12 так "
+            f"в строке приёмки заказа стояло «Мутации — <подстановка>» вместо "
+            f"числа: сессия умерла, не дописав его, и нашёл заглушку ЧЕЛОВЕК "
+            f"при чтении, а не гейт. Шестнадцатая ось молчит ВЕРНО — строка не "
+            f"есть токен целиком.\n"
+            f"Что делать: дописать ЗАМЕР вместо имени — ЛИБО, если имя и есть "
+            f"ответ, увести строку в ограждённый блок цитаты. Перемерить одним "
+            f"зовом: `python3 scripts/prose_placeholder_census.py "
+            f"--repo-root <своё>`.\n"
+            f"Осознанный обход — `--allow-prose-placeholder` "
+            f"(`SPA_PUSH_ALLOW_PROSE_PLACEHOLDER=1`).")
+    return list(_PROSE_PLACEHOLDER_VERDICTS)
+
+
+def delivery_prose_placeholder_summary() -> str:
+    """Одна строка итога по семнадцатой оси. Своя строка, а не слагаемое чужой.
+
+    Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
+    (библиотечный вызов минуя CLI), либо «звали, и страниц в наборе не было».
+    """
+    if not _PROSE_PLACEHOLDER_VERDICTS:
+        if _PROSE_PLACEHOLDER_GATE["called"]:
+            return (f"заглушка внутри прозы: страниц "
+                    f"`*{EVIDENCE_PLACEHOLDER_SUFFIX}` в наборе нет — судить "
+                    f"нечего")
+        return "заглушка внутри прозы: гейт не зван НИ РАЗУ"
+    grown = [v for v in _PROSE_PLACEHOLDER_VERDICTS if v["state"] == "grown"]
+    if grown:
+        return (f"заглушка внутри прозы: доставка РАСТИТ {len(grown)} "
+                f"токен(а/ов) — следующий цикл прочтёт имя как замер")
+    unmeasured = [v for v in _PROSE_PLACEHOLDER_VERDICTS
+                  if v["state"] == "unmeasured"]
+    if unmeasured:
+        return (f"заглушка внутри прозы: НЕ ИЗМЕРЕНО ({len(unmeasured)} "
+                f"причин(а)) — доставку не держит, но и «чисто» это не значит")
+    debt = [v for v in _PROSE_PLACEHOLDER_VERDICTS if v["state"] == "debt"]
+    if debt:
+        return (f"заглушка внутри прозы: НЕ УХУДШЕНА (давних предметов "
+                f"{len(debt)}, они не этой доставки)")
+    return "заглушка внутри прозы: нет ни одной в уезжающих байтах"
+
+
 DANGLING_SUCCESSOR_EXIT = 24
 
 #: Прибор ADR-1243 — ЕДИНСТВЕННАЯ дверь разбора цепи преемников. Своей копии
@@ -7885,6 +8186,15 @@ def main():
                              "перемерить такую претензию нечем, и следующий "
                              "цикл чинит то, чего нет — ADR-1124/1125; долг, "
                              "существовавший ДО доставки, отказа не вызывает)")
+    parser.add_argument("--allow-prose-placeholder", action="store_true",
+                        help="ОСОЗНАННО доставить страницу `*.md`, которая "
+                             "ДОБАВЛЯЕТ заглушку ВНУТРИ ПРОЗЫ — ЗАГЛАВНОЕ "
+                             "имя в позиции доказательства, которого не "
+                             "производит ничто в системе (по умолчанию "
+                             "такой пуш отклоняется: ADR-1283; давний "
+                             "предмет, вердикт системы, ссылка на запись и "
+                             "цитата улики в ограждённом блоке отказа НЕ "
+                             "вызывают)")
     parser.add_argument("--allow-evidence-placeholder", action="store_true",
                         help="ОСОЗНАННО доставить страницу, которая ДОБАВЛЯЕТ "
                              "токен-заглушку в позицию доказательства (по "
@@ -8188,6 +8498,28 @@ def main():
         print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
               f"{e}", file=sys.stderr)
         sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ РАСТИТ ЛИ ЭТОТ ПУШ ЗАГЛУШКУ ВНУТРИ ПРОЗЫ (ADR-1283) ───────────────
+    # Семнадцатая ОСЬ того же вопроса, что шестнадцатая дверь, и своя дверь
+    # семейства. Шестнадцатая судит строку, ВСЮ состоящую из токена, и предел
+    # объявляет сама; 15.12 у формы «заглушка ВНУТРИ прозы» появился первый
+    # измеренный член — подстановочная переменная вместо числа мутаций в строке
+    # приёмки заказа, найденная ЧЕЛОВЕКОМ, а не гейтом. Ось своя и
+    # ПРОВЕНАНСНАЯ: в позиции доказательства стои́т имя, которого не производит
+    # ничто в системе. Мерка дифференциальная — давний предмет НАЗЫВАЕТСЯ.
+    allow_prose_placeholder = bool(
+        getattr(args, "allow_prose_placeholder", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_PROSE_PLACEHOLDER") == "1"
+    try:
+        enforce_delivery_no_prose_placeholder(
+            all_files, allow=allow_prose_placeholder, runner_file=__file__)
+    except DeliveryGrowsProsePlaceholders as e:
+        print(f"\nОТКАЗ (доставка растит заглушку внутри прозы): {e}",
+              file=sys.stderr)
+        sys.exit(PROSE_PLACEHOLDER_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

@@ -311,6 +311,19 @@ DeliveryGrowsEvidencePlaceholders = \
 EVIDENCE_PLACEHOLDER_EXIT = _root_push.EVIDENCE_PLACEHOLDER_EXIT
 EVIDENCE_PLACEHOLDER_DOOR_REL = _root_push.EVIDENCE_PLACEHOLDER_DOOR_REL
 
+# Семнадцатая ОСЬ того же вопроса — «не растит ли этот пуш заглушку ВНУТРИ
+# ПРОЗЫ» (ADR-1283) — та же ОДНА реализация и тот же порядок, что у соседей:
+# своя копия означала бы, что одна дверь отказывает, а вторая молча везёт имя,
+# которое следующий цикл прочтёт как замер.
+# ⚠️ Имена ввозятся ВСЕ, какие упомянуты ниже в `except` и в вызове (урок #1217).
+enforce_delivery_no_prose_placeholder = \
+    _root_push.enforce_delivery_no_prose_placeholder
+delivery_prose_placeholder_summary = \
+    _root_push.delivery_prose_placeholder_summary
+DeliveryGrowsProsePlaceholders = _root_push.DeliveryGrowsProsePlaceholders
+PROSE_PLACEHOLDER_EXIT = _root_push.PROSE_PLACEHOLDER_EXIT
+PROSE_CENSUS_REL = _root_push.PROSE_CENSUS_REL
+
 # Семнадцатая дверь — «не обрывает ли этот пуш цепь преемников тетради»
 # (ADR-1243) — та же ОДНА реализация и тот же порядок, что у соседей: своя
 # копия означала бы, что одна дверь отказывает, а вторая молча везёт тетрадь,
@@ -407,6 +420,11 @@ def main():
                              "живого заказа; по умолчанию такой пуш "
                              "ОТКЛОНЯЕТСЯ (ADR-1220), давний двойник отказа "
                              "не вызывает")
+    parser.add_argument("--allow-prose-placeholder", action="store_true",
+                        help="ОСОЗНАННО доставить страницу `*.md`, которая "
+                             "ДОБАВЛЯЕТ заглушку ВНУТРИ ПРОЗЫ; по "
+                             "умолчанию такой пуш ОТКЛОНЯЕТСЯ (ADR-1283), "
+                             "давний предмет отказа не вызывает")
     parser.add_argument("--allow-evidence-placeholder", action="store_true",
                         help="ОСОЗНАННО доставить страницу `*.md`, которая "
                              "ДОБАВЛЯЕТ токен-заглушку в позицию "
@@ -645,6 +663,25 @@ def main():
         print(f"\nОТКАЗ (доставка растит заглушку в позиции доказательства): "
               f"{e}", file=sys.stderr)
         sys.exit(EVIDENCE_PLACEHOLDER_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ РАСТИТ ЛИ ЭТОТ ПУШ ЗАГЛУШКУ ВНУТРИ ПРОЗЫ (ADR-1283) ───────────────
+    # Тот же вызов и тот же порядок, что в push_to_github.py: реализация одна,
+    # дверей две. Спрашивается ПРОВЕНАНС имени в позиции доказательства —
+    # шестнадцатая ось о нём не знает ничего: она судит строку, ВСЮ состоящую
+    # из токена, и 15.12 вышла кодом 0 на подстановочной переменной в прозе.
+    allow_prose_placeholder = bool(
+        getattr(args, "allow_prose_placeholder", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_PROSE_PLACEHOLDER") == "1"
+    try:
+        enforce_delivery_no_prose_placeholder(
+            all_files, allow=allow_prose_placeholder, runner_file=__file__)
+    except DeliveryGrowsProsePlaceholders as e:
+        print(f"\nОТКАЗ (доставка растит заглушку внутри прозы): {e}",
+              file=sys.stderr)
+        sys.exit(PROSE_PLACEHOLDER_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)
