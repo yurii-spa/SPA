@@ -44662,6 +44662,184 @@ def _probe_archive_stubs_carry_the_retired_form(
         f"половина держит: живая форма внутри блока кода не заголовок")
 
 
+def _probe_step_0a_summary_separates_the_genera(arg: str | None) -> tuple[str, str]:
+    """Критерий: сводка шага 0a печатает РОД находки, а не их СУММУ.
+
+    Карточка-заказчик — `inbox-shag-0a-skleivaet-v-odno-chislo-podnyat` (ADR-1277).
+    Тело отчёта шага 0a различает ЧЕТЫРЕ рода находки, и предписанное действие у них
+    ПРОТИВОПОЛОЖНОЕ: «осиротело»/«не доставлено» велят ПОДНЯТЬ руками, «только чужие
+    деревья»/«стухшая копия» поднимать ЗАПРЕЩАЮТ. Сводка же, которую сессия читает
+    ПЕРВОЙ (`scripts/lib/undelivered_prefix.py`, она же префикс промпта), печатала
+    ОДНО число — сумму всех четырёх — и один приказ «Поднять ЕЁ до выбора своей
+    задачи».
+
+    **Ошибка шла в ОБЕ стороны, и обе ИЗМЕРЕНЫ на живом отчёте:**
+
+    | день | тело | что говорила сводка | цена |
+    |---|---|---|---|
+    | 14.12 (#1448) | подъём **9** · чужой дрейф 7 | «16 путей … Поднять ЕЁ» | шесть циклов вывели «шапка врёт счётчиком, поднимать нечего» — на этот день ЛОЖНЫЙ НОЛЬ, работа #1447 пролежала три часа |
+    | 15.12 (#1449) | подъём **0** · чужой дрейф **34** | «34 путь(ей) … Поднять ЕЁ» | ЛОЖНЫЙ ПРИКАЗ поднять то, чего поднимать нечего |
+
+    Это инвариант #17 со стороны ЧИТАТЕЛЯ: исходы различимы у прибора и склеены в
+    сводке над ним. Прибор в неверном вердикте НЕ обвиняется — тело отвечает ВЕРНО.
+
+    **Мерка — ИСХОД живой двери на сценах, отличающихся РОВНО родом, и звеньев ШЕСТЬ:**
+
+    | звено | как молчит, если порвано |
+    |---|---|
+    | у сводки есть дверь рода (`genus_of`, `genus_counts`, четыре `GENUS_*`, `RAISE_GENERA`) | род назвать нечем |
+    | четыре рода РАЗЛИЧИМЫ значениями | род схлопнут в соседний (инв. #17) |
+    | сцена «ТОЛЬКО чужой дрейф» ⇒ слова «поднять» НЕТ ни разу | ложный приказ поднять чужие байты (замер 15.12) |
+    | **обратная половина:** сцена «ТОЛЬКО подъём» ⇒ приказ ЕСТЬ и число подъёма названо | починка была бы глушением находки (инв. #16) |
+    | сцена «смесь» ⇒ числа родов НАЗВАНЫ порознь, а СУММА как число путей НЕ печатается | склейка вернулась бы под видом подробности |
+    | тело и сводка считают род ОДНОЙ дверью (разделы тела сходятся с `genus_counts`, а `render` своей копии предиката не держит) | две копии разошлись бы молча, и спорить было бы нечем |
+
+    Сцены — словари отчёта, отличающиеся РОВНО полями рода (`foreign_only`,
+    `within_grace`, `direction`); путь, сессия и состояние у них побайтово одни и те
+    же, поэтому вердикт меняет именно РОД, а не что-то рядом. Настоящего git сцене не
+    нужно: предмет — СВОДКА над уже построенным отчётом.
+
+    Третий исход СВОЙ: дверь или прибор не поднимаются ⇒ `unmeasured`, а не
+    «не выполнено».
+    """
+    import ast as _ast
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+
+    #: Слово, которым сводка зовёт поднимать. Стем, а не целое слово: «Поднять»,
+    #: «ПОДНЯТЬ» и «поднять» — одна и та же команда читателю, и карточка-заказчик
+    #: назвала критерий именно так («не зовёт слово „поднять“ ни разу»).
+    raise_stem = "однять"
+
+    lib_path = _Path(REPO_ROOT) / "scripts" / "lib" / "undelivered_prefix.py"
+    try:
+        spec = _ilu.spec_from_file_location("_step0a_summary_for_probe", lib_path)
+        lib = _ilu.module_from_spec(spec)            # type: ignore[arg-type]
+        spec.loader.exec_module(lib)                 # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сводка шага 0a не поднимается ({lib_path}): "
+                            f"{type(exc).__name__}: {exc} — род НЕ ИЗМЕРЕН")
+
+    for name in ("genus_of", "genus_counts", "findings_rows", "RAISE_GENERA",
+                 "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN", "GENUS_BEHIND"):
+        if not hasattr(lib, name):
+            return NOT_SATISFIED, (
+                f"у сводки шага 0a нет двери рода: отсутствует `{name}` — «поднять» "
+                f"по-прежнему неотличимо от «поднимать нельзя», и число в шапке есть "
+                f"их СУММА")
+    kinds = {lib.GENUS_ORPHAN, lib.GENUS_EXPIRED, lib.GENUS_FOREIGN, lib.GENUS_BEHIND}
+    if len(kinds) != 4:
+        return NOT_SATISFIED, (
+            f"рода НЕ РАЗЛИЧИМЫ: четыре имени дают {len(kinds)} значени(е/я) "
+            f"({sorted(kinds)}) — род схлопнут в соседний (инв. #17)")
+
+    # Поля сверх рода даны ВСЕ, какие читает печать тела: их нехватка дала бы
+    # `not_satisfied` «тело не печатается» на ВЕРНОМ коде, то есть дефект МЕРКИ.
+    row = {"path": "docs/сцена.md", "session": "cycle-сцена", "state": "differs",
+           "ts": "2026-12-15T00:00:00Z", "summary": "сцена рода",
+           "session_state": "процесс сессии завершён", "detail": "сцена",
+           "direction_detail": [], "also_declared_by": [], "declared_as": "docs/сцена.md"}
+    orphan = dict(row, foreign_only=False, within_grace=True, direction="mixed")
+    foreign = dict(row, path="docs/чужое.md", foreign_only=True,
+                   within_grace=True, direction="mixed")
+    behind = dict(row, path="docs/отстало.md", foreign_only=False,
+                  within_grace=False, direction=lib.DIR_BEHIND)
+
+    def _doc(rows):
+        return {"findings": list(rows), "orphan_registrations": [], "unmeasured": [],
+                "sibling_clones": [], "memory_claims": {"outcome": "ok"}}
+
+    try:
+        only_drift = lib.prefix(1, _doc([foreign, behind]))
+        only_raise = lib.prefix(1, _doc([orphan]))
+        mixed = lib.prefix(1, _doc([orphan, foreign, behind]))
+        counts_mixed = lib.genus_counts(lib.findings_rows(_doc([orphan, foreign, behind])))
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"сцена рода не собралась: {type(exc).__name__}: {exc}")
+
+    if raise_stem in only_drift.lower() or raise_stem.upper() in only_drift:
+        return NOT_SATISFIED, (
+            f"сцена «ТОЛЬКО чужой дрейф» (подъём 0, чужих деревьев 1, стухших копий 1) "
+            f"всё равно зовёт поднимать: {only_drift[:200]!r} — это ложный приказ "
+            f"поднять то, чего поднимать нечего (замер 15.12: 34 строки из 34)")
+    if not (raise_stem in only_raise.lower() or raise_stem.upper() in only_raise):
+        return NOT_SATISFIED, (
+            f"обратная половина ПОРВАНА: сцена «ТОЛЬКО подъём» приказа не зовёт вовсе "
+            f"({only_raise[:200]!r}) — находка о потерянной работе заглушена, а это "
+            f"инв. #16, а не починка")
+    if counts_mixed != {lib.GENUS_ORPHAN: 1, lib.GENUS_EXPIRED: 0,
+                        lib.GENUS_FOREIGN: 1, lib.GENUS_BEHIND: 1}:
+        return NOT_SATISFIED, (
+            f"дверь рода считает смесь неверно: {counts_mixed} при сцене «подъём 1 · "
+            f"чужой дрейф 1 · стухшая копия 1»")
+    if "3 путь" in mixed:
+        return NOT_SATISFIED, (
+            f"сводка печатает СУММУ родов как число путей («3 путь…»): {mixed[:200]!r} — "
+            f"ровно та склейка, из-за которой написан критерий")
+    for token in ("ПОДНЯТЬ 1 путь", "чужих деревьев 1", "стухших копий 1"):
+        if token not in mixed:
+            return NOT_SATISFIED, (
+                f"сводка не называет род порознь: в ней нет «{token}» — "
+                f"{mixed[:240]!r}")
+
+    # ── ОДНА дверь на тело и на сводку ───────────────────────────────────────
+    guard_path = _Path(REPO_ROOT) / "scripts" / "check_undelivered_work.py"
+    try:
+        gspec = _ilu.spec_from_file_location("_step0a_body_for_probe", guard_path)
+        guard = _ilu.module_from_spec(gspec)         # type: ignore[arg-type]
+        gspec.loader.exec_module(guard)              # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"тело шага 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — согласие тела и сводки "
+                            f"НЕ ИЗМЕРЕНО")
+    report = _doc([orphan, foreign, behind])
+    report.update({"base_ref": "main", "base_sha": "0" * 40, "entries_checked": 1,
+                   "sessions_active": 0, "sessions_checked": 1, "grace_hours": 3.0,
+                   "fresh": [], "stale_copies": [], "reaped": [], "nowhere": [],
+                   "by_design": [], "dropped": [], "card_closed": [], "card_findings": [],
+                   "deleted_on_origin": [], "on_branch": [], "dead_worktrees": [],
+                   "branches_with_owner_work": [], "branches_code_only": [],
+                   "unannounced": [], "checkouts": [], "exit_code": 1,
+                   "blob_history": {"state": "unmeasured", "reason": "сцена"}})
+    try:
+        body = guard.render(report)
+    except Exception as exc:  # noqa: BLE001
+        return NOT_SATISFIED, (
+            f"тело отчёта не печатается вовсе: {type(exc).__name__}: {exc} — дверь "
+            f"рода у тела либо не ввезена, либо не та (ADR-1277)")
+    for header, n in (("ОСИРОТЕЛО, НО ОКНО НЕ ИСТЕКЛО (1)", 1),
+                      ("РАСХОЖДЕНИЕ ТОЛЬКО В ЧУЖИХ ДЕРЕВЬЯХ (1)", 1),
+                      ("СТУХШАЯ КОПИЯ, А НЕ ПОТЕРЯННАЯ РАБОТА (1)", 1)):
+        if header not in body:
+            return NOT_SATISFIED, (
+                f"разделы ТЕЛА не сходятся со сводкой: в теле нет «{header}», а "
+                f"`genus_counts` насчитала {counts_mixed} — две копии предиката "
+                f"разошлись бы молча")
+    try:
+        tree = _ast.parse(guard_path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as exc:
+        return UNMEASURED, (f"тело шага 0a не разобрано AST ({guard_path}): {exc} — "
+                            f"«своей копии предиката нет» НЕ ИЗМЕРЕНО")
+    own_copy = [
+        node for node in _ast.walk(tree)
+        if isinstance(node, _ast.FunctionDef) and node.name == "render"
+        for inner in _ast.walk(node)
+        if isinstance(inner, _ast.Constant) and inner.value == "foreign_only"]
+    if own_copy:
+        return NOT_SATISFIED, (
+            f"у тела отчёта СВОЯ копия предиката рода: `render` читает `foreign_only` "
+            f"сам ({len(own_copy)} мест(о/а)) — разойдись она со сводкой, спорить было "
+            f"бы нечем (ADR-1277)")
+
+    return SATISFIED, (
+        f"род находки шага 0a печатается РАЗДЕЛЬНО: сцена «ТОЛЬКО чужой дрейф» "
+        f"(подъём 0 · чужих 1 · стухших 1) слова «поднять» не зовёт ни разу, сцена "
+        f"«ТОЛЬКО подъём» зовёт, смесь называет «ПОДНЯТЬ 1 путь · чужих деревьев 1 · "
+        f"стухших копий 1» и СУММУ (3) числом путей не печатает; дверь рода ОДНА — "
+        f"разделы тела ({counts_mixed}) сошлись со сводкой, а `render` своей копии "
+        f"`foreign_only` не держит")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "live_form_stub_census_asks_the_body":
         _probe_live_form_stub_census_asks_the_body,
@@ -44691,6 +44869,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     #: (ADR-1273): ось ПРИНАДЛЕЖНОСТИ дрейфа, третий исход отделён от находки.
     "step_0a_drift_ownership_is_measured":
         _probe_step_0a_drift_ownership_is_measured,
+    "step_0a_summary_separates_the_genera":
+        _probe_step_0a_summary_separates_the_genera,
     "inbox_triage_names_what_origin_hides":
         _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":

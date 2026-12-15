@@ -4222,6 +4222,40 @@ def _stamp(iso):
     return s[:16].replace("T", " ") if len(s) >= 16 and s[10:11] == "T" else s
 
 
+def genus_door():
+    """Дверь рода находки — ЕДИНСТВЕННАЯ на тело отчёта и на сводку промпта.
+
+    Род живёт в `scripts/lib/undelivered_prefix.py` (ADR-1277), потому что
+    СКЛЕИВАЛА роды именно сводка, а тело их различало с ADR-1218. Своей копии
+    предикатов у тела быть не должно: разойдись они — сводка называла бы родом
+    не тот раздел, который печатает тело, и спорить было бы нечем.
+
+    Ввоз — из каталога ЗАПУЩЕННОГО скрипта (`.claude/rules/deployment.md`
+    § «ДЕРЕВО, ИЗ КОТОРОГО ЧИТАЮТСЯ БАЙТЫ»), а не из `sys.path`: в живом прогоне
+    там стои́т и прод-дерево, и зеркало. Двери нет ⇒ **ГРОМКИЙ отказ**, а не своя
+    копия предикатов: молчаливый возврат к копии и есть предмет этого решения.
+    Путь `--json`, которым вердикт доходит до сессии, эту дверь не зовёт вовсе.
+    """
+    import importlib.util as _ilu
+    path = Path(__file__).resolve().parent / "lib" / "undelivered_prefix.py"
+    try:
+        spec = _ilu.spec_from_file_location("_step0a_genus_door", path)
+        mod = _ilu.module_from_spec(spec)            # type: ignore[arg-type]
+        spec.loader.exec_module(mod)                 # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            f"РОД НАХОДКИ НЕ ИЗМЕРЕН: дверь рода {path} не поднялась "
+            f"({type(exc).__name__}: {exc}). Своей копии предикатов у тела нет "
+            f"намеренно (ADR-1277) — разделы печатать нечем") from exc
+    for name in ("genus_of", "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN",
+                 "GENUS_BEHIND"):
+        if not hasattr(mod, name):
+            raise RuntimeError(
+                f"РОД НАХОДКИ НЕ ИЗМЕРЕН: у двери {path} нет `{name}` — версия двери "
+                f"не та, которую ждёт тело отчёта (ADR-1277)")
+    return mod
+
+
 def render(report) -> str:
     out = []
     base = report["base_ref"]
@@ -4290,19 +4324,18 @@ def render(report) -> str:
     # Сироты в окне — первыми: работа свежая, дерево ещё на диске, поднять её дешевле всего.
     # «Только чужие деревья» выведено из обоих разделов в свой: это НЕ потерянная работа
     # объявившей сессии, и держать её среди «подними руками» значит учить пролистывать раздел.
-    foreign = [f for f in report["findings"] if f.get("foreign_only")]
     # Отставшее дерево выведено из ОБОИХ разделов «подними руками» в свой — по тому же
     # доводу и тем же прецедентом (#243), что и «только чужие деревья»: вердикт верен, а
     # предписанное им действие для отставшей копии РАЗРУШИТЕЛЬНО. Находка не исчезает ни
     # одной буквой, меняются раздел и формулировка (ADR-1218).
-    behind = [f for f in report["findings"]
-              if f.get("direction") == DIR_BEHIND and not f.get("foreign_only")]
-    orphans = [f for f in report["findings"]
-               if f.get("within_grace") and not f.get("foreign_only")
-               and f.get("direction") != DIR_BEHIND]
-    expired = [f for f in report["findings"]
-               if not f.get("within_grace") and not f.get("foreign_only")
-               and f.get("direction") != DIR_BEHIND]
+    # Предикаты рода НЕ набраны здесь: их спрашивают у ЕДИНСТВЕННОЙ двери (ADR-1277),
+    # той же, которой сводка промпта считает «поднять N · чужих M · стухших K».
+    _g = genus_door()
+    _genus = [(_g.genus_of(f), f) for f in report["findings"]]
+    foreign = [f for g, f in _genus if g == _g.GENUS_FOREIGN]
+    behind = [f for g, f in _genus if g == _g.GENUS_BEHIND]
+    orphans = [f for g, f in _genus if g == _g.GENUS_ORPHAN]
+    expired = [f for g, f in _genus if g == _g.GENUS_EXPIRED]
 
     if orphans:
         out.append("")
