@@ -27085,6 +27085,160 @@ def _probe_known_member_list_completeness_is_asked(
                        f"НЕ РАЗОБРАНО файлов {len(unparsed)}")
 
 
+def _probe_family_doors_are_adjudicated(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: о дверях СВОЕГО семейства вопрос о членстве ЗАДАН.
+
+    Предмет — та же карточка `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas`,
+    заказ G1236 п. 4 приказа владельца «Portfolio CIO», находка ADR-1280.
+    Сосед `known_member_list_completeness_is_asked` спрашивает «приговорены ли
+    все кандидаты ГЕНЕРАТОРА», и этого МАЛО: генератор производит кандидата по
+    СЛОВУ В ЗАГОЛОВКЕ реестра, поэтому его `ПОЛОН` есть ответ о ГЕНЕРАТОРЕ, а
+    не о КЛАССЕ — ровно та подмена, против которой написан сам прибор
+    (ADR-1113). Замер 15.12 на вершине `7697c2e07`: правило доставки называет
+    **10** дверей семейства, генератор производил **7**, и про `ADR-796`,
+    `ADR-897`, `ADR-1220` вопрос не задавался ВООБЩЕ при зелёном `ПОЛОН`.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в приборе ни слова
+    «семейство», ни имени константы: она зовёт `family_door_gap` и спрашивает
+    ЗНАЧЕНИЕ на одноразовых сценах. Подстрокой она не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **ОСЬ ЧИТАЕТ ПРАВИЛО, А НЕ ЗАГОЛОВОК.** Сцена даёт двери заголовок, в
+      котором НЕТ ни одного слова генератора (дословная форма `ADR-1220`:
+      «Двойник заголовка в тетради…» не несёт ни «доставк», ни «двер»).
+      Дверь обязана быть найдена ВСЁ РАВНО — иначе ось повторяет дефект, ради
+      которого написана;
+    * **ОБРАТНАЯ ПОЛОВИНА, И ОНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ.** То же дерево с
+      полным приговором даёт пустой остаток И непустой список приговорённых:
+      ось, не нашедшая НИ ОДНОЙ двери, зелена по построению;
+    * **третий исход — НЕ ИЗМЕРЕНО с причиной** (инв. #17): правила нет ·
+      правило есть, а самоназыва двери в объявленной форме нет (fail-CLOSED:
+      «ноль дверей» читалось бы как «ось чиста») · дверь названа правилом, но
+      строки в реестре у неё нет (приговор выносится СТРОКЕ реестра);
+    * **живое дерево:** остаток обязан быть ПУСТ, а приговорённых — не ноль.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов,
+    pid, сети и подпроцессов она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «задан ли вопрос о дверях семейства», пофайловой "
+                            "формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "known_member_list_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора полноты нет: {tool} отсутствует — вопрос "
+                               "о дверях семейства не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmlc_family_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmlc_family_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("family_doors", "family_door_gap", "FAMILY_RULE_PATH",
+                 "read_registry", "_declaration_of"):
+        if not hasattr(mod, door):
+            return NOT_SATISFIED, (f"у прибора нет двери `{door}` — ось «задан ли "
+                                   "вопрос о дверях семейства» не проведена вовсе")
+
+    rel = str(mod.FAMILY_RULE_PATH)
+    # Заголовок БЕЗ единого слова генератора — дословная форма ADR-1220.
+    blind_title = "Двойник заголовка в тетради: живой заказ был НЕОДНОЗНАЧЕН"
+    scene_rows = {"ADR-7001": blind_title, "ADR-7002": "вторая дверь семейства"}
+    rule_text = (
+        "## ПЕРВАЯ ДВЕРЬ — раздел\n\n"
+        "Первая стоит у доставки, и до `ADR-7001` её не охранял никто: текст.\n\n"
+        "## ВТОРАЯ ДВЕРЬ — раздел\n\n"
+        "Вторая стоит там же и до ADR-7002 не охранялась ничем: текст.\n")
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_family_") as tmp:
+        scene = _pathlib.Path(tmp)
+        rule = scene / rel
+        rule.parent.mkdir(parents=True, exist_ok=True)
+
+        # (1) правила нет вовсе ⇒ третий исход с причиной
+        _s, _u, why_absent = mod.family_door_gap(scene, scene_rows, {"members": {}})
+        if not why_absent:
+            return NOT_SATISFIED, ("правила семейства в дереве НЕТ, а ось не назвала "
+                                   "причины — «не измерено» неотличимо от «чисто»")
+
+        # (2) правило есть, самоназыва двери нет ⇒ fail-CLOSED
+        rule.write_text("## РАЗДЕЛ\n\nпроза без самоназыва двери.\n",
+                        encoding="utf-8")
+        _s, _u, why_mute = mod.family_door_gap(scene, scene_rows, {"members": {}})
+        if not why_mute:
+            return NOT_SATISFIED, ("правило без самоназыва двери дало пустую причину: "
+                                   "«ни одной двери» читается как «ось чиста»")
+
+        # (3) положительный контроль: приговорена ОДНА из двух
+        rule.write_text(rule_text, encoding="utf-8")
+        half = {"members": {"ADR-7002": "почему"}, "non_members": {}}
+        sent_half, unjudged, why_half = mod.family_door_gap(scene, scene_rows, half)
+        if why_half:
+            return UNMEASURED, f"сцена положительного контроля не измерена: {why_half}"
+        if unjudged != ["ADR-7001"]:
+            return NOT_SATISFIED, (
+                f"дверь с заголовком БЕЗ слов генератора ({blind_title!r}) дала "
+                f"остаток {unjudged!r} вместо ['ADR-7001'] — ось читает ЗАГОЛОВОК, "
+                "а не правило семейства, то есть повторяет дефект ADR-1280")
+        if sent_half != ["ADR-7002"]:
+            return NOT_SATISFIED, (f"приговорённые на той же сцене {sent_half!r} "
+                                   "вместо ['ADR-7002']")
+
+        # (4) обратная половина — и она ОБЯЗАНА что-то увидеть
+        whole = {"members": {"ADR-7002": "почему"},
+                 "non_members": {"ADR-7001": "почему"}}
+        sent_all, rest, why_all = mod.family_door_gap(scene, scene_rows, whole)
+        if why_all or rest:
+            return NOT_SATISFIED, (f"полный приговор дал остаток {rest!r} / причину "
+                                   f"{why_all!r} вместо пустого")
+        if len(sent_all) != 2:
+            return NOT_SATISFIED, ("обратная половина увидела "
+                                   f"{len(sent_all)} двер(и) вместо 2 — половина, "
+                                   "ничего не увидевшая, половиной не является")
+
+        # (5) дверь названа правилом, а строки в реестре у неё нет
+        _s, _u, why_absent_row = mod.family_door_gap(
+            scene, {"ADR-7002": "вторая"}, whole)
+        if not why_absent_row or "ADR-7001" not in why_absent_row:
+            return NOT_SATISFIED, ("дверь без строки в реестре не названа причиной "
+                                   f"(дано {why_absent_row!r}) — молча зачтена "
+                                   "приговорённой")
+
+    # ── живое дерево ─────────────────────────────────────────────────────────
+    rows, unreadable = mod.read_registry(root)
+    if unreadable:
+        return UNMEASURED, "реестр решений не прочитан: " + "; ".join(unreadable)
+    decl, named, why = mod._declaration_of(root, "scripts/derived_artifact_census.py")
+    if decl is None:
+        return NOT_SATISFIED, f"объявления источника полноты нет: {why}"
+    sentenced, unjudged, why_live = mod.family_door_gap(root, rows, decl)
+    if why_live:
+        return UNMEASURED, f"живое дерево: {why_live}"
+    if unjudged:
+        return NOT_SATISFIED, ("о дверях СВОЕГО семейства вопрос о членстве НЕ ЗАДАН: "
+                               + ", ".join(unjudged)
+                               + f" (названо правилом {rel}, приговорено "
+                                 f"{len(sentenced)})")
+    if not sentenced:
+        return UNMEASURED, (f"живое правило {rel} не назвало НИ ОДНОЙ двери — "
+                            "пустая ось зелена по построению")
+    return SATISFIED, (f"прибор {tool.name}: двери семейства приговорены все "
+                       f"{len(sentenced)} (источник — {rel}, не заголовок реестра); "
+                       "ось РАЗЛИЧАЕТ мир — на сцене с заголовком без слов "
+                       "генератора остаток назван поимённо; третий исход различим "
+                       "трижды (правила нет · самоназыва нет · строки реестра нет)")
+
+
 def _probe_snapshot_view_exclusions_are_measured(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ни одно поле снимка не может напечатать «undefined» молча.
@@ -45091,6 +45245,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_snapshot_view_exclusions_are_measured,
     "known_member_list_completeness_is_asked":
         _probe_known_member_list_completeness_is_asked,
+    "family_doors_are_adjudicated":
+        _probe_family_doors_are_adjudicated,
     "empty_verdict_carries_its_coverage":
         _probe_empty_verdict_carries_its_coverage,
     "named_data_dir_axis_sees_the_entry_guard":

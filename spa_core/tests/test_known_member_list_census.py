@@ -898,3 +898,326 @@ def test_the_sources_half_does_not_drag_the_other_two(tmp_path, capsys):
     assert "ВЕРДИКТ по объявившим источник" not in out
     assert str(tmp_path) in out
     assert code in (0, 1, 2)
+
+
+# ───── двери СВОЕГО семейства: кандидат НЕ из заголовка реестра (ADR-1280) ──
+#
+# Положительный контроль всей группы — НАСТОЯЩАЯ находка 15.12 (цикл #1452) на
+# вершине `7697c2e07`: правило доставки называло 10 дверей семейства, генератор
+# по слову заголовка производил 7, и про ADR-796 / ADR-897 / ADR-1220 вопрос о
+# членстве не задавался ВООБЩЕ — а вердикт при этом был `ПОЛОН`.
+_FAMILY_RULE = (
+    "## ПЕРВАЯ ДВЕРЬ — раздел\n\n"
+    "Первая стоит у доставки, и до `ADR-7001` её не охранял никто: текст.\n\n"
+    "## ВТОРАЯ ДВЕРЬ — раздел\n\n"
+    "Вторая стоит там же и до ADR-7002 не охранялась ничем: текст.\n")
+#: Заголовок БЕЗ единого слова объявленного генератора — дословная форма
+#: `ADR-1220` («Двойник заголовка в тетради…» не несёт ни «доставк», ни «двер»).
+_BLIND_ROWS = {"ADR-7001": "Двойник заголовка в тетради: живой заказ был НЕОДНОЗНАЧЕН",
+               "ADR-7002": "вторая дверь семейства"}
+
+
+def _family_scene(tmp_path: pathlib.Path, text: str | None = _FAMILY_RULE
+                  ) -> pathlib.Path:
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        rule.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_family_door_is_found_by_the_rule_not_by_the_registry_title(tmp_path):
+    """Ось читает ПРАВИЛО. Заголовок без слов генератора её не прячет."""
+    root = _family_scene(tmp_path)
+    assert not kmlc.generated_candidates(
+        _BLIND_ROWS, {"all": ("доставк",), "any": ("двер",)}), \
+        "предпосылка сцены: генератор по слову НЕ производит этих строк"
+    sentenced, unjudged, why = kmlc.family_door_gap(
+        root, _BLIND_ROWS, {"members": {"ADR-7002": "почему"}})
+    assert not why, why
+    assert unjudged == ["ADR-7001"], unjudged
+    assert sentenced == ["ADR-7002"], sentenced
+
+
+def test_a_fully_sentenced_family_leaves_no_remainder_and_sees_the_doors(tmp_path):
+    """Обратная половина — и она ОБЯЗАНА что-то увидеть (иначе зелена даром)."""
+    root = _family_scene(tmp_path)
+    sentenced, unjudged, why = kmlc.family_door_gap(
+        root, _BLIND_ROWS,
+        {"members": {"ADR-7002": "почему"}, "non_members": {"ADR-7001": "почему"}})
+    assert not why, why
+    assert unjudged == []
+    assert len(sentenced) == 2, sentenced
+
+
+def test_a_missing_family_rule_is_the_third_outcome(tmp_path):
+    doors, why = kmlc.family_doors(_family_scene(tmp_path, None))
+    assert doors == []
+    assert kmlc.FAMILY_RULE_PATH in why and why.strip()
+
+
+def test_a_rule_without_a_door_sentence_is_fail_closed(tmp_path):
+    """«Ни одной двери» не выдаётся за «ось чиста»."""
+    root = _family_scene(tmp_path, "## РАЗДЕЛ\n\nпроза без самоназыва двери.\n")
+    doors, why = kmlc.family_doors(root)
+    assert doors == []
+    assert "объявленной форме" in why
+    _s, _u, gap_why = kmlc.family_door_gap(root, _BLIND_ROWS, {"members": {}})
+    assert gap_why == why
+
+
+def test_a_door_absent_from_the_registry_is_named_not_silently_sentenced(tmp_path):
+    root = _family_scene(tmp_path)
+    _s, _u, why = kmlc.family_door_gap(
+        root, {"ADR-7002": "вторая"},
+        {"members": {"ADR-7002": "x"}, "non_members": {"ADR-7001": "x"}})
+    assert "ADR-7001" in why and "реестр" in why
+
+
+def test_an_unreadable_registry_blinds_the_family_axis_too(tmp_path):
+    """Причина ИМЕННО про пустой реестр, а не про дверь без строки.
+
+    Слово «реестр» несут ОБЕ причины, и проверка по нему ТАВТОЛОГИЧНА: при
+    снятом условии `not rows` ось уходит в ветку «двери нет в реестре» и
+    assert по подстроке остаётся зелёным (замер мутации M4).
+    """
+    _s, _u, why = kmlc.family_door_gap(_family_scene(tmp_path), {}, {"members": {}})
+    assert "ни одной строки" in why, why
+
+
+def test_the_live_family_doors_are_all_adjudicated():
+    """Живое дерево: вопрос ЗАДАН о каждой двери, и дверей не ноль."""
+    rows, unreadable = kmlc.read_registry(REPO)
+    assert not unreadable, unreadable
+    decl, _named, why = kmlc._declaration_of(
+        REPO, "scripts/derived_artifact_census.py")
+    assert decl is not None, why
+    sentenced, unjudged, gap_why = kmlc.family_door_gap(REPO, rows, decl)
+    assert not gap_why, gap_why
+    assert unjudged == [], unjudged
+    assert len(sentenced) >= 10, sentenced
+
+
+def test_the_three_doors_of_the_finding_are_sentenced_with_a_reason():
+    """Положительный контроль находки 15.12: именно эти три не спрашивались."""
+    decl, _named, why = kmlc._declaration_of(
+        REPO, "scripts/derived_artifact_census.py")
+    assert decl is not None, why
+    judged = dict(decl.get("members") or {}) | dict(decl.get("non_members") or {})
+    for num in ("ADR-796", "ADR-897", "ADR-1220"):
+        assert num in judged, num
+        assert judged[num].strip(), num
+
+
+def test_the_verdict_text_answers_about_the_generator_not_the_registry():
+    """`ПОЛОН` не вправе утверждать больше, чем мерил: ответ о ГЕНЕРАТОРЕ."""
+    rows, _ = kmlc.read_registry(REPO)
+    decl, _named, _why = kmlc._declaration_of(
+        REPO, "scripts/derived_artifact_census.py")
+    verdict, detail = kmlc.verdict_for_declaration(decl, rows, set(decl["members"]))
+    assert verdict == kmlc.COMPLETE, detail
+    assert "ОБЪЯВЛЕННОГО ГЕНЕРАТОРА" in detail, detail
+
+
+def test_the_rendered_verdict_names_the_family_axis_in_both_directions(tmp_path):
+    """Находка оси обязана ДОЕХАТЬ до читателя и до кода возврата."""
+    rows, _ = kmlc.read_registry(REPO)
+    assert rows
+    text, code = kmlc.render_verdicts(REPO, kmlc.measure_surface(REPO)[0])
+    assert "двери семейства приговорены все" in text
+    assert code == 0, text[-400:]
+
+
+def test_the_card_probe_of_the_family_axis_is_registered_and_satisfied():
+    from spa_core.monitoring import card_acceptance as ca
+    assert "family_doors_are_adjudicated" in ca.PROBES
+    status, detail = ca.PROBES["family_doors_are_adjudicated"](None)
+    assert status == ca.SATISFIED, detail
+
+
+def test_the_card_probe_of_the_family_axis_refuses_an_argument():
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca.PROBES["family_doors_are_adjudicated"]("x.md")
+    assert status == ca.UNMEASURED
+    assert detail.strip()
+
+
+def test_the_card_probe_refuses_an_instrument_without_the_family_axis(tmp_path):
+    """Контроль пробы: прибор БЕЗ оси ⇒ критерий НЕ ВЫПОЛНЕН по имени двери."""
+    from spa_core.monitoring import card_acceptance as ca
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "known_member_list_census.py").write_text(
+        "FAMILY_RULE_PATH = '.claude/rules/deployment.md'\n", encoding="utf-8")
+    status, detail = ca._probe_family_doors_are_adjudicated(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED
+    assert "family_doors" in detail
+
+
+def _verdict_scene(tmp_path: pathlib.Path, non_members: dict[str, str]
+                   ) -> pathlib.Path:
+    """Одноразовое дерево: реестр, правило семейства и полное объявление.
+
+    `KNOWN` называет ДВЕ двери и обе объявлены членами, поэтому вердикт
+    генератора ПОЛОН; третью (`ADR-7003`) правило называет дверью, а генератор
+    не производит — её заголовок слова генератора не несёт. Это дословная
+    форма находки 15.12.
+    """
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    members = {"ADR-7001": "почему", "ADR-7002": "почему"}
+    (tmp_path / "scripts" / "m.py").write_text(
+        "KNOWN = " + repr(members) + "\n"
+        + kmlc.DECLARATION_NAME + " = {'describes': 'KNOWN', "
+        "'generator': {'any': ('семейств',)}, 'members': " + repr(members)
+        + ", 'non_members': " + repr(non_members) + "}\n"
+        "def lost(found):\n"
+        "    return {k: v for k, v in KNOWN.items() if k not in found}\n",
+        encoding="utf-8")
+    reg = tmp_path / "docs" / "decisions"
+    reg.mkdir(parents=True, exist_ok=True)
+    (reg / "INDEX.md").write_text(
+        "| ADR-7001 | первая дверь семейства |\n"
+        "| ADR-7002 | вторая дверь семейства |\n"
+        "| ADR-7003 | Двойник заголовка в тетради |\n", encoding="utf-8")
+    (reg / "INDEX-ARCHIVE.md").write_text("", encoding="utf-8")
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(_FAMILY_RULE
+                    + "\n## ТРЕТЬЯ ДВЕРЬ — раздел\n\n"
+                      "Третья стоит там же и до ADR-7003 её не охранял никто: текст.\n",
+                    encoding="utf-8")
+    return tmp_path
+
+
+def test_the_rendered_verdict_turns_a_family_gap_into_exit_one(tmp_path):
+    """Находка оси ДОЕЗЖАЕТ до читателя и до кода возврата (ADR-526)."""
+    root = _verdict_scene(tmp_path, {})
+    entries, unparsed = kmlc.measure_surface(root, ("scripts",))
+    assert not unparsed, unparsed
+    text, code = kmlc.render_verdicts(root, entries)
+    assert code == 1, text
+    assert "ADR-7003" in text, text
+    assert kmlc.COMPLETE in text, "вердикт генератора обязан остаться ПОЛОН: " + text
+
+
+def test_the_same_scene_with_a_full_sentence_exits_zero(tmp_path):
+    """Обратная половина ТОЙ ЖЕ сцены — иначе код 1 мог быть чем угодно."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    entries, unparsed = kmlc.measure_surface(root, ("scripts",))
+    assert not unparsed, unparsed
+    text, code = kmlc.render_verdicts(root, entries)
+    assert code == 0, text
+    assert "двери семейства приговорены все 3" in text, text
+
+
+def test_the_card_probe_names_the_doors_nobody_asked_about(tmp_path):
+    """Положительный контроль пробы — НАСТОЯЩЕЕ состояние `7697c2e07`.
+
+    Объявление без приговоров трём дверям (байты того дня) ⇒ критерий НЕ
+    ВЫПОЛНЕН, и три имени названы. Сцена строится копией ЖИВОГО прибора:
+    предмет здесь — объявление, а не прибор.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    import re as _re
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "known_member_list_census.py").write_text(
+        _TOOL.read_text(encoding="utf-8"), encoding="utf-8")
+    census = (REPO / "scripts" / "derived_artifact_census.py").read_text(
+        encoding="utf-8")
+    for num in ("ADR-796", "ADR-897", "ADR-1220"):
+        census = _re.sub(r'\n        "' + num + r'": "(?:[^"]*"\n *")*[^"]*",',
+                         "", census, count=1)
+    (tmp_path / "scripts" / "derived_artifact_census.py").write_text(
+        census, encoding="utf-8")
+    for rel in ("docs/decisions/INDEX.md", "docs/decisions/INDEX-ARCHIVE.md",
+                kmlc.FAMILY_RULE_PATH):
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text((REPO / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    status, detail = ca._probe_family_doors_are_adjudicated(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED, detail
+    for num in ("ADR-796", "ADR-897", "ADR-1220"):
+        assert num in detail, detail
+
+
+def _family_probe_scene(tmp_path: pathlib.Path,
+                        patch: tuple[str, str] | None = None) -> str:
+    """Дерево для пробы оси семейства: реестр, перепись и ПРАВИЛО — настоящие."""
+    root = _probe_scene(tmp_path, patch=patch)
+    dst = pathlib.Path(root) / kmlc.FAMILY_RULE_PATH
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text((REPO / kmlc.FAMILY_RULE_PATH).read_text(encoding="utf-8"),
+                   encoding="utf-8")
+    return root
+
+
+def test_the_family_probe_refuses_an_instrument_blind_to_a_missing_rule(tmp_path):
+    """Контроль пробы: прибор, молчащий об отсутствии правила ⇒ НЕ ВЫПОЛНЕН.
+
+    На ИСПРАВНОМ приборе эта ветка не срабатывает никогда, поэтому без такой
+    сцены мутация «проба: контроль отсутствующего правила снят» ВЫЖИЛА БЫ —
+    дыра покрытия, а не дефект кода (дословно урок #1261).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        '        return [], f"{rel}: {type(exc).__name__}: {exc}"',
+        '        return [], ""'))
+    status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "причин" in detail, detail
+
+
+def test_the_family_probe_refuses_an_instrument_that_reads_a_mute_rule_as_clean(
+        tmp_path):
+    """Контроль пробы: «ни одной двери» выданное за «чисто» ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "    if not doors:\n        return [], (f\"{rel}: ни одного самоназыва двери "
+        "в объявленной форме \"",
+        "    if False:\n        return [], (f\"{rel}: ни одного самоназыва двери "
+        "в объявленной форме \""))
+    status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "самоназыв" in detail or "ось чиста" in detail, detail
+
+
+def test_the_family_probe_refuses_an_instrument_blind_to_the_registry_row(tmp_path):
+    """Контроль пробы: дверь без строки реестра, молча зачтённая ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=("    if absent:", "    if False:"))
+    status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "реестр" in detail, detail
+
+
+def test_the_family_probe_refuses_an_instrument_that_reads_the_title(tmp_path):
+    """Контроль пробы: ось, вернувшаяся к заголовку реестра ⇒ НЕ ВЫПОЛНЕН.
+
+    Это и есть предмет ADR-1280: мерка по слову заголовка не видит `ADR-1220`.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "    unjudged = [d for d in known if d not in judged]",
+        "    unjudged = [d for d in known if d not in judged "
+        "and 'доставк' in str(rows.get(d, '')).lower()]"))
+    status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "ЗАГОЛОВОК" in detail or "заголовок" in detail, detail
+
+
+def test_the_family_probe_refuses_an_instrument_that_sees_only_one_door(tmp_path):
+    """Контроль пробы: ось, видящая ЧАСТЬ дверей ⇒ НЕ ВЫПОЛНЕН.
+
+    Сцена РАЗЛИЧАЮЩАЯ: прибор отдаёт только ПЕРВУЮ приговорённую дверь, то
+    есть сцену «приговорена одна из двух» проходит, а «обе приговорены» —
+    нет. Без неё гейт обратной половины мутацией не убивается (мутация без
+    различающей сцены ВЫЖИВАЕТ).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "    sentenced = [d for d in known if d in judged]",
+        "    sentenced = [d for d in known if d in judged][:1]"))
+    status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "половина" in detail, detail
