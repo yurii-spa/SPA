@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-15T16:30:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-15T20:03:24Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (69ff21dc6) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (2f5a18451) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1813** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1813 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1793 · НЕ ИЗМЕРЕНО 0.
 
-- **73.3% хроники** · 152453 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **73.2% хроники** · 151910 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -1046,6 +1046,7 @@
 - У падения контрольного прогона нет ПРИЧИНЫ в отчёте — только место  ·  `inbox-u-padeniya-kontrolnogo-progona-net-prich.md` · 2026-11-01
 - У ПЕРВОЙ доставки вопроса владельцу нет маршрута: карточка, рождённая на ветке, не доезжает до него ничем  ·  `inbox-u-pervoi-dostavki-voprosa-vladeltsu-net.md` · 2026-08-22
 - У прибора переписи разборов ленты нет читателя — срок пробоя бюджета узнаёт только тот, кто наберёт команду руками  ·  `inbox-u-pribora-perepisi-razborov-lenty-net-ch.md` · 2026-10-22
+- У шага 0a нет бухгалтерии разобранных пар «сессия × путь» — поэтому исчезновение записи находится только чтением кода  ·  `inbox-u-shaga-0a-net-buhgalterii-razobrannyh-p.md` · 2026-12-15
 - Уборщик читает историю пути в УСЕЧЁННОМ клоне: 1 версия против 9 в полном  ·  `inbox-uborschik-chitaet-istoriyu-puti-v-useche.md` · 2026-12-11
 - Уборщик деревьев судит «доставлено?» по БАЗЕ дерева, а не по origin — и отказывает на верно доставленном  ·  `inbox-uborschik-derevev-sudit-dostavleno-po-ba.md` · 2026-08-17
 - Уборщик мёртвых деревьев не запускается из worktree — а по протоколу сессии работают только там  ·  `inbox-uborschik-mertvyh-derevev-ne-zapuskaetsy.md` · 2026-08-14
@@ -1539,7 +1540,6 @@
 - У исходящих приёма нет квитанции доставки: «отдали каналу» не означает «владелец прочитал»  ·  `inbox-u-ishodyaschih-priema-net-kvitantsii-dos.md` · 2026-10-29
 - У ОБЪЯВЛЕННОГО критерия третьего исхода нет читателя: 12 мест python и 2 оболочки судятся прозой  ·  `inbox-u-obyavlennogo-kriteriya-tretego-ishoda.md` · 2026-10-31
 - У шага 0-офис нет памяти: число CRITICAL выросло с 85 до 87, и какие две — не измерено  ·  `inbox-u-shaga-0-ofis-net-pamyati-chislo-critic.md` · 2026-10-15
-- У шага 0a нет бухгалтерии разобранных пар «сессия × путь» — поэтому исчезновение записи находится только чтением кода  ·  `inbox-u-shaga-0a-net-buhgalterii-razobrannyh-p.md` · 2026-12-15
 - У журналов агентов в /tmp нет предела размера — один снова вырос до 2,3 ГБ  ·  `inbox-u-zhurnalov-agentov-v-tmp-net-predela-ra.md` · 2026-10-08
 - Убитый прогон переписи оставляет МУТАНТ чужого модуля в рабочем дереве: форсированный исходник пишется сквозь символическую ссылку  ·  `inbox-ubityi-progon-perepisi-ostavlyaet-mutant.md` · 2026-10-09
 - Убрать два пустых артефакта из корня прод-дерева после починки контракта переписей  ·  `inbox-ubrat-dva-pustyh-artefakta-iz-kornya-pro.md` · 2026-09-11

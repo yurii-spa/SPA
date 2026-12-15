@@ -69,8 +69,18 @@ BEHIND = dict(_ROW, path="docs/отстало.md", foreign_only=False,
 
 
 def _doc(rows):
+    # `pair_accounting` объявлен ЗДЕСЬ намеренно, и это НЕ ослабление (инв. #16).
+    # Дверь `undelivered_prefix.pair_accounting_part` на ОТСУТСТВУЮЩИЙ раздел отвечает
+    # «пары НЕ СОЧТЕНЫ» — fail-CLOSED и ВЕРНО: молчание читалось бы как «ни одна пара
+    # не потеряна». Значит отчёт БЕЗ раздела описывает не «чисто», а «версия шага 0a в
+    # дереве не та, которую ждёт классификатор», и сцена без него мерила бы СВОЙ
+    # возраст, а не предмет (дословно замер #1449 про `memory_claims`). Сторож самого
+    # класса «раздела нет ⇒ НЕ ИЗМЕРЕНО» снятию НЕ подлежит и живёт ОТДЕЛЬНО —
+    # `test_step_0a_pair_accounting.py::ReachesThePrompt`.
+    from spa_core.tests import _step_0a_sandbox
     return {"findings": list(rows), "orphan_registrations": [], "unmeasured": [],
-            "sibling_clones": [], "memory_claims": {"outcome": "ok"}}
+            "sibling_clones": [], "memory_claims": {"outcome": "ok"},
+            "pair_accounting": dict(_step_0a_sandbox.CLEAN_PAIR_ACCOUNTING)}
 
 
 def _calls_to_raise(text: str) -> bool:

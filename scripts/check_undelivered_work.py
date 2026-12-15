@@ -3465,6 +3465,121 @@ def render_memory_claims(record) -> list:
     return out
 
 
+# ── БУХГАЛТЕРИЯ РАЗОБРАННЫХ ПАР «сессия × путь» (карточка
+#    `inbox-u-shaga-0a-net-buhgalterii-razobrannyh-p`) ─────────────────────────
+#
+# Сосед `shadow_of_real_finding` (ADR-1282) закрыл ОДНО место, где разобранная пара
+# исчезала, и сам назвал остаток: исход `DELIVERED` не клал пару НИ В ОДИН раздел, то
+# есть «пара разобрана и доставлена» было НЕОТЛИЧИМО от «пары не было» — ровно инв. #17.
+# Замер 14.12 (цикл #1444) нашёл 31 такую пару, а МЕХАНИЗМ нашёлся чтением кода 15.12,
+# не прибором: бухгалтерии у шага 0a не было ни одной, и любое новое `continue` уносило
+# бы пару молча — тише красного теста.
+#
+# **Вместилища ЧИТАЮТСЯ ИЗ САМОГО ОТЧЁТА, а не объявлены списком.** Перечень-константа
+# устарел бы молча на первом же новом разделе (дословно урок ADR-1219 про охват-константу),
+# и тогда бухгалтерия назвала бы потерянными пары, которые новый раздел исправно называет.
+# Цена выбора названа честно: ось видит ЛЮБОЙ список словарей с ключом `path`, поэтому
+# раздел, который заведут завтра, зачтётся сам, а раздел, хранящий пару в иной форме, —
+# нет, и такая пара придёт НАХОДКОЙ, а не тишиной (ошибка в сторону находки).
+PAIR_ACCOUNTING_KEY = "pair_accounting"
+#: Доставленные пары. До этого решения исход `DELIVERED` был ЕДИНСТВЕННЫМ, у которого
+#: раздела не было вовсе; счётчик без имён на вопрос «какая пара» не отвечает, поэтому
+#: раздел — список, а в промпт и в человеческий отчёт идёт ЧИСЛО (имена — `--json`).
+DELIVERED_KEY = "delivered"
+PAIR_MEASURED = "measured"
+PAIR_UNMEASURED = "unmeasured"
+
+
+def pairs_named_by_report(report):
+    """Пары «сессия × путь», названные ХОТЬ ОДНИМ вместилищем отчёта.
+
+    Считаются три формы называния, и каждая — потому что она в отчёте ЕСТЬ:
+
+    * сама запись (`session` + `path`);
+    * **свидетель** (`also_declared_by`) — вторая сессия, объявившая тот же путь:
+      записи о ней не заводится намеренно (`add_witness`), и не считать её значило
+      бы объявить потерянной каждую вторую запись о пути;
+    * **объявленная форма пути** (`declared_as`) — вместилища хранят путь то как
+      объявлен (`raw`), то как разрешён (`rel`); сверь одну форму из двух — и класс
+      раздулся бы до всего журнала, то есть настоящая находка утонула бы в ложных.
+    """
+    named = set()
+    if not isinstance(report, dict):
+        return named
+    for key, rows in report.items():
+        if key == PAIR_ACCOUNTING_KEY or not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            who = [row["session"]] if row.get("session") is not None else []
+            who += [w for w in (row.get("also_declared_by") or []) if w is not None]
+            where = [row[k] for k in ("path", "declared_as", "rel")
+                     if row.get(k) is not None]
+            for s in who:
+                for p in where:
+                    named.add((str(s), str(p)))
+    return named
+
+
+def pair_accounting(entered, report):
+    """Сверка «пары на входе петли по файлам» ↔ «пары, названные отчётом».
+
+    `entered` — пары, зарегистрированные НА ВХОДЕ петли, до любой её ветки: это
+    единственное место, которое не может обойти ни один `continue`. `report` —
+    собранный отчёт.
+
+    **Исходы различимы** (инв. #17): измерено · измерено и неучтённых НОЛЬ ·
+    НЕ ИЗМЕРЕНО с названной причиной. «Учтено + неучтено» равно входу ПО
+    ПОСТРОЕНИЮ, и это проверяет проба приёмки: мера, теряющая пару, воспроизводила
+    бы предмет внутри себя.
+
+    **Кода возврата бухгалтерия НЕ держит, и это НАЗВАННЫЙ выбор.** Неучтённая пара
+    есть дефект МЕРЫ, а не наблюдение о недоставленной работе; слей их в один код —
+    и «отчёт потерял пару» стало бы неотличимо от «работа лежит недоставленной»,
+    то есть вернулся бы дефект ADR-1277 на новом месте. Читатель у находки есть и он
+    живой: `scripts/lib/undelivered_prefix.py` печатает её строкой промпта КАЖДОГО
+    цикла.
+    """
+    if not isinstance(entered, list):
+        return {"state": PAIR_UNMEASURED, "entered": None, "accounted": None,
+                "unaccounted": [], "containers": [],
+                "reason": (f"пары на входе петли не список, а {type(entered).__name__} — "
+                           "сверять нечего, и нулём это не считается")}
+    if not isinstance(report, dict):
+        return {"state": PAIR_UNMEASURED, "entered": len(entered), "accounted": None,
+                "unaccounted": [], "containers": [],
+                "reason": (f"отчёт не словарь, а {type(report).__name__} — вместилища "
+                           "прочитать нечем, и нулём это не считается")}
+    named = pairs_named_by_report(report)
+    accounted, unaccounted, containers = 0, [], set()
+    for pair in entered:
+        if not isinstance(pair, dict):
+            unaccounted.append({"session": None, "path": None, "rel": None,
+                                "reason": (f"запись пары не словарь, а "
+                                           f"{type(pair).__name__} — кто и что объявил, "
+                                           "прочитать нечем")})
+            continue
+        session = str(pair.get("session") or "")
+        forms = {str(pair.get(k)) for k in ("raw", "rel") if pair.get(k) is not None}
+        if any((session, form) in named for form in forms):
+            accounted += 1
+            continue
+        unaccounted.append({
+            "session": pair.get("session"), "path": pair.get("raw"),
+            "rel": pair.get("rel"),
+            "reason": ("пара разобрана петлёй по файлам и НЕ НАЗВАНА ни одним "
+                       "вместилищем отчёта: род у неё отсутствует, то есть «разобрана» "
+                       "неотличима от «не было» (инв. #17)")})
+    for key, rows in report.items():
+        if key == PAIR_ACCOUNTING_KEY or not isinstance(rows, list):
+            continue
+        if any(isinstance(r, dict) and r.get("path") is not None for r in rows):
+            containers.add(key)
+    return {"state": PAIR_MEASURED, "entered": len(entered), "accounted": accounted,
+            "unaccounted": unaccounted, "containers": sorted(containers), "reason": None}
+
+
 def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                  malformed_lines=0, log_path=None, now=None,
                  grace_hours=DEFAULT_GRACE_HOURS, self_session_trusted=True,
@@ -3476,7 +3591,11 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
     grace = timedelta(hours=grace_hours)
     findings, unmeasured, fresh, stale_copies, card_findings = [], [], [], [], []
     reaped, nowhere, by_design, card_closed, deleted = [], [], [], [], []
-    on_branch, dropped = [], []
+    on_branch, dropped, delivered = [], [], []
+    # Пары «сессия × путь», ВОШЕДШИЕ в петлю по файлам. Регистрация стои́т ПЕРВЫМ
+    # оператором тела петли — её не обойдёт ни один `continue`, и в этом вся мера:
+    # класс «разобранная пара исчезла» жил ровно потому, что считать было нечем.
+    entered_pairs = []
     # Объявления «решено НЕ везти» читаются из ВСЕГО журнала, а не из среза `--last`: решение
     # принимает ОДНА сессия, а спотыкается о путь потом ЛЮБАЯ (журнал объявляет один и тот же
     # файл десятками записей). Срез — про то, чью работу мы сегодня разбираем; решение о пути
@@ -3521,6 +3640,14 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         # раздела читатель обязан понять как «не измерено», а молчаливое отсутствие и
         # есть то, чем класс «запись исчезла» жил (инв. #17).
         SHADOWED_KEY: [],
+        # Доставленные пары и БУХГАЛТЕРИЯ пар. Объявлены ЗДЕСЬ, до любого раннего
+        # возврата: отсутствие раздела читатель обязан понять как «пары не считали», а
+        # молчаливое отсутствие и есть то, чем класс жил (инв. #17).
+        DELIVERED_KEY: delivered,
+        PAIR_ACCOUNTING_KEY: {"state": PAIR_UNMEASURED, "entered": None,
+                              "accounted": None, "unaccounted": [], "containers": [],
+                              "reason": ("петля по файлам ещё не шла — вопрос «все ли "
+                                         "разобранные пары названы» не задавался")},
         "branches_with_owner_work": [],
         "branches_code_only": [],
         "unmeasured": unmeasured,
@@ -3689,6 +3816,11 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         why = f"{why}; объявлено {age_h}ч назад"
         report["sessions_checked"] += 1
         for raw in announced_files(entry):
+            # ПЕРВЫЙ оператор тела петли — иначе ветка, добавленная завтра, унесёт пару
+            # молча, и класс вернётся на новом месте. `rel` дописывается ниже, когда
+            # путь разрешён: вместилища хранят то объявленную форму, то разрешённую.
+            pair = {"session": entry.get("session"), "raw": str(raw), "rel": None}
+            entered_pairs.append(pair)
             foreign_only = False           # расхождение живёт только в ЧУЖИХ деревьях
             # Направление расхождения (ADR-1218). `None` до вопроса — вопрос задаётся только
             # ветке DIFFERS: у ABSENT сравнивать не с чем, файла на базе нет вовсе.
@@ -3710,6 +3842,14 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     # у соседей. Осадок в обязательном к прочтению отчёте — это механизм,
                     # которым сторожа глохнут (#243/#291): читатель учится листать раздел.
                     wt, row, rel_in_tree = reap_match(raw, reap_ledger)
+                    # Разрешённая форма пути дописывается в пару, КАК ТОЛЬКО она
+                    # известна. Иначе двойник по ярлыку (`/tmp` ↔ `/private/tmp` — один
+                    # каталог на macOS) сворачивается в свидетеля, чья строка хранит
+                    # ДРУГУЮ сырую форму, и бухгалтерия назвала бы свёрнутую пару
+                    # потерянной: ошибка меры в сторону ложной находки. Поймано сценой
+                    # соседа `test_the_collapsed_twin_is_still_printed_once`.
+                    if rel_in_tree is not None:
+                        pair["rel"] = rel_in_tree
                     # Ключ — ДЕРЕВО+путь внутри него, а не объявленная строка: на macOS `/tmp`
                     # и `/private/tmp` — один каталог, и один файл объявляется то одной формой,
                     # то другой (тот же класс, что закрыл #303 в шаге 0b). По сырой строке
@@ -3801,8 +3941,26 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                                    "reason": err,
                                    "tree_gone": err.startswith(TREE_GONE)})
                 continue
+            pair["rel"] = rel
             st, detail, locs = file_state(root, base_ref, rel, git=git, diff_sets=diff_sets)
             if st == DELIVERED:
+                # РОД, а не тишина. До этой строки исход `DELIVERED` был единственным,
+                # который не клал пару ни в один раздел: «разобрана и доставлена» и
+                # «пары не было» выглядели одинаково (инв. #17, карточка
+                # `inbox-u-shaga-0a-net-buhgalterii-razobrannyh-p`). Дедуп — тот же
+                # `seen`/`add_witness`, что у соседей: вторая сессия о том же пути
+                # становится свидетелем, и бухгалтерия засчитывает её по свидетельству.
+                key = (rel, DELIVERED)
+                if key in seen:
+                    add_witness(delivered[seen[key]], entry.get("session"))
+                    continue
+                seen[key] = len(delivered)
+                delivered.append({"session": entry.get("session"), "ts": entry.get("ts"),
+                                  "path": rel, "state": DELIVERED, "detail": detail,
+                                  "declared_as": str(raw),
+                                  "session_state": why, "within_grace": within_grace,
+                                  "summary": (entry.get("summary") or "")[:160],
+                                  "also_declared_by": []})
                 continue
 
             if st == ABSENT:
@@ -4184,6 +4342,13 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                            else (1 if (findings or card_findings or nowhere or on_branch
                                        or orphan_findings or unannounced_findings
                                        or report["branches_with_owner_work"]) else 0))
+    # Сверка стои́т ПОСЛЕ всех разделов и ПОСЛЕ кода возврата намеренно: раздел, который
+    # наполняется после цикла (`unannounced`, «намеренно не доставлено», снятые тени),
+    # обязан успеть назвать свои пары — спроси бухгалтерию раньше, и она объявила бы
+    # потерянным то, что отчёт называет парой строк ниже. Кода возврата она не трогает
+    # (см. `pair_accounting`): «отчёт потерял пару» и «работа недоставлена» — разные
+    # утверждения, и склеить их значило бы вернуть дефект ADR-1277.
+    report[PAIR_ACCOUNTING_KEY] = pair_accounting(entered_pairs, report)
     return report
 
 
@@ -4674,6 +4839,27 @@ def render(report) -> str:
                        + (f" ({f['ts']})" if f.get("ts") else ""))
             if f.get("also_declared_by"):
                 out.append(f"      тот же путь объявляли ещё: {', '.join(f['also_declared_by'])}")
+
+    # БУХГАЛТЕРИЯ ПАР печатается ВСЕГДА, включая измеренный ноль: «неучтённых нет» и
+    # «пары не считали» читатель обязан различать, и на этом различии стои́т весь вывод
+    # (инв. #17). Доставленные пары — ЧИСЛОМ: имена их есть в `--json`, а в человеческом
+    # отчёте перечень из сотен строк утопил бы находки.
+    acc = report.get(PAIR_ACCOUNTING_KEY) or {}
+    out.append("")
+    if acc.get("state") != PAIR_MEASURED:
+        out.append(f"🧮 ПАРЫ «сессия × путь» НЕ СОЧТЕНЫ: {acc.get('reason') or 'причина не названа'}"
+                   " — нулём это не считается")
+    else:
+        un = acc.get("unaccounted") or []
+        out.append(f"🧮 БУХГАЛТЕРИЯ ПАР «сессия × путь»: разобрано {acc.get('entered')} · "
+                   f"названо вместилищами {acc.get('accounted')} · НЕ НАЗВАНО {len(un)}"
+                   f" · доставленных пар {len(report.get(DELIVERED_KEY) or [])}"
+                   f" (имена — `--json`)")
+        out.append(f"      вместилища ПРОЧИТАНЫ из отчёта, а не объявлены списком: "
+                   f"{', '.join(acc.get('containers') or []) or 'ни одно не назвало пары'}")
+        for row in un:
+            out.append(f"  [НЕ ИЗМЕРЕНО] {row.get('path')} — объявляла сессия "
+                       f"{row.get('session')}: {row.get('reason')}")
 
     if report.get("deleted_on_origin"):
         out.append("")

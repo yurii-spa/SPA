@@ -84,7 +84,8 @@ _REAL_FINDING = {
 def _report(**over):
     """Отчёт шага 0a в форме СЕГОДНЯШНЕГО сторожа, а не вчерашнего.
 
-    Раздел `memory_claims` берётся из песочницы ОДНИМ значением (`CLEAN_MEMORY_CLAIMS`),
+    Разделы `memory_claims` и `pair_accounting` берутся из песочницы ОДНИМ значением
+    (`CLEAN_MEMORY_CLAIMS` / `CLEAN_PAIR_ACCOUNTING`),
     а не повторяется здесь: разойдись две копии, «чистый отчёт» у батареи и у проводки
     значил бы РАЗНОЕ, и спорить было бы нечем. Почему раздел обязан быть назван —
     в докстринге самой константы: его отсутствие есть fail-CLOSED «НЕ ИЗМЕРЕНО»
@@ -92,7 +93,8 @@ def _report(**over):
     """
     doc = {"findings": [], "orphan_registrations": [], "unmeasured": [],
            "sibling_clones": [],
-           "memory_claims": dict(_step_0a_sandbox.CLEAN_MEMORY_CLAIMS)}
+           "memory_claims": dict(_step_0a_sandbox.CLEAN_MEMORY_CLAIMS),
+           "pair_accounting": dict(_step_0a_sandbox.CLEAN_PAIR_ACCOUNTING)}
     doc.update(over)
     return doc
 

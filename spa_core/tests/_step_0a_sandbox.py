@@ -41,9 +41,21 @@ _REPO = pathlib.Path(__file__).resolve().parents[2]
 #: зелень мерит проба `step_0a_prompt_guards_are_green_on_base` (ADR-1278).
 CLEAN_MEMORY_CLAIMS: Dict[str, Any] = {"outcome": "ok"}
 
+#: Бухгалтерия пар «сессия × путь» в состоянии «измерено, неучтённых НЕТ».
+#: ⚠️ Объявлена ЗДЕСЬ по той же причине, что `memory_claims`, и это НЕ ослабление
+#: (инв. #16): дверь `undelivered_prefix.pair_accounting_part` на ОТСУТСТВУЮЩИЙ раздел
+#: отвечает «пары НЕ СОЧТЕНЫ» — fail-CLOSED и ВЕРНО, потому что молчание читалось бы
+#: как «ни одна пара не потеряна». Отчёт БЕЗ раздела описывает не «чисто», а «версия
+#: шага 0a в дереве не та, которую ждёт классификатор».
+CLEAN_PAIR_ACCOUNTING: Dict[str, Any] = {
+    "state": "measured", "entered": 0, "accounted": 0, "unaccounted": [],
+    "containers": [], "reason": None,
+}
+
 CLEAN_REPORT: Dict[str, Any] = {
     "findings": [], "orphan_registrations": [], "unmeasured": [], "sibling_clones": [],
     "memory_claims": dict(CLEAN_MEMORY_CLAIMS),
+    "pair_accounting": dict(CLEAN_PAIR_ACCOUNTING),
 }
 
 #: Отчёт с НАСТОЯЩЕЙ недоставленной работой — форма замера 29.11 (цикл #1288).
@@ -54,6 +66,7 @@ FINDING_REPORT: Dict[str, Any] = {
                   "detail": "на origin/main файла нет, но он ЛЕЖИТ в /private/tmp/spa_c1287"}],
     "orphan_registrations": [], "unmeasured": [], "sibling_clones": [],
     "memory_claims": dict(CLEAN_MEMORY_CLAIMS),
+    "pair_accounting": dict(CLEAN_PAIR_ACCOUNTING),
 }
 
 

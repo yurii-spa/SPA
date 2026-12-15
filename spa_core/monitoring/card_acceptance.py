@@ -27442,6 +27442,255 @@ def _probe_step_0a_names_the_shadowed_announcement(
                        f"ПУТЁМ, настоящая находка не снимается, раздел {key!r} "
                        "есть в отчёте даже на самом раннем возврате (код 2)")
 
+def _probe_step_0a_names_every_parsed_pair(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: у КАЖДОЙ разобранной пары «сессия × путь» есть РОД, а не тишина.
+
+    Предмет — карточка `inbox-u-shaga-0a-net-buhgalterii-razobrannyh-p`. Сосед
+    `step_0a_names_the_shadowed_announcement` (ADR-1282) закрыл ОДНО место, где
+    разобранная пара исчезала (пост-петлевой фильтр тени), и сам назвал остаток:
+    исход `DELIVERED` не кладёт пару НИ В ОДИН раздел вовсе, поэтому «пара
+    разобрана и доставлена» неотличима от «пары не было». Это ровно инв. #17.
+    Замер 14.12 (цикл #1444) нашёл **31** пару без записи ни в одном вместилище,
+    и механизм нашёлся ЧТЕНИЕМ КОДА, а не прибором — потому что БУХГАЛТЕРИИ у
+    шага 0a не было ни одной.
+
+    **Меряется ИСХОД, а не структура:** проба зовёт дверь `pair_accounting` и
+    спрашивает ЗНАЧЕНИЕ на одноразовых сценах; слова «бухгалтерия» она в приборе
+    не ищет и подстрокой не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ — дословная форма остатка.** Пара вошла в петлю,
+      ни одно вместилище её не назвало ⇒ она обязана быть НАЗВАНА поимённо
+      (сессия и путь), а не посчитана. Число без имён на вопрос «какая пара
+      исчезла» не отвечает;
+    * **ОБРАТНАЯ ПОЛОВИНА, И ОНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ.** Та же пара, названная
+      вместилищем, уходит в «учтено», и неучтённых НЕТ: дверь, объявляющая
+      неучтённой каждую пару, дала бы «находку» на всяком прогоне;
+    * **СВИДЕТЕЛЬ СЧИТАЕТСЯ** (`also_declared_by`): вторая сессия, объявившая тот
+      же путь, названа ИМЕННО свидетелем — не считай его, и каждая вторая
+      запись о пути читалась бы как потерянная;
+    * **`raw` И `rel` — ОДНА пара.** Вместилища хранят путь то как объявлен, то
+      как разрешён; сверь только одну форму — и класс раздулся бы до всего
+      журнала, то есть находка утонула бы среди ложных;
+    * **ВМЕСТИЛИЩА ЧИТАЮТСЯ ИЗ ОТЧЁТА, А НЕ ОБЪЯВЛЕНЫ СПИСКОМ.** Сцена кладёт
+      пару в раздел, которого дверь знать не может, и он обязан зачесться:
+      список-константа устарел бы молча на первом же новом разделе (урок
+      ADR-1219 про охват-константу);
+    * **ЛИЧНОСТЬ СЕССИИ ЗНАЧИМА.** Тот же путь, названный ДРУГОЙ сессией, пару НЕ
+      закрывает: иначе одна запись покрыла бы всех объявивших, и замер #1444
+      прочёлся бы как ноль;
+    * **НИ ОДНА ПАРА НЕ ТЕРЯЕТСЯ В САМОЙ БУХГАЛТЕРИИ:** на КАЖДОЙ сцене
+      «учтено + неучтено» равно входу. Мера, теряющая пару, воспроизводила бы
+      предмет внутри себя;
+    * **третий исход — НЕ ИЗМЕРЕНО с причиной** (инв. #17): прибора нет · он не
+      импортируется · двери в нём нет · отчёт не словарь (fail-CLOSED);
+    * **живой отчёт:** разделы бухгалтерии и доставленных пар ОБЪЯВЛЕНЫ всегда и
+      ДО любого раннего возврата — отсутствие раздела читатель обязан понять как
+      «пары не считали», а молчаливое отсутствие и есть то, чем класс жил.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов, pid,
+    сети и подпроцессов она не спрашивает, git не зовёт ни разу.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — ось "
+                            "«названа ли КАЖДАЯ разобранная пара», пофайловой формы у "
+                            "него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+    from datetime import datetime as _datetime, timezone as _timezone
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "check_undelivered_work.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"шага 0a в дереве нет: {tool} отсутствует — пары не "
+                               "разбирает и не считает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_step0a_pairs_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_step0a_pairs_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"шаг 0a не импортируется: {type(exc).__name__}: {exc}"
+
+    if not hasattr(mod, "pair_accounting"):
+        return NOT_SATISFIED, ("у шага 0a нет двери `pair_accounting` — сверки «все ли "
+                               "разобранные пары куда-нибудь попали» не делает никто, и "
+                               "исчезновение пары остаётся находимым только чтением кода")
+    door = mod.pair_accounting
+
+    SESSION, OTHER = "cycle-34686", "cycle-99867"
+    RAW = "/private/tmp/spa_c1444/docs/STATE.md"
+    REL = "docs/STATE.md"
+
+    def _pair(session=SESSION, raw=RAW, rel=REL):
+        return {"session": session, "raw": raw, "rel": rel}
+
+    def _ask(entered, report):
+        try:
+            got = door(list(entered), report)
+        except BaseException as exc:  # noqa: BLE001
+            return None, f"дверь упала на сцене: {type(exc).__name__}: {exc}"
+        if not isinstance(got, dict):
+            return None, f"дверь вернула {type(got).__name__}, а не словарь вердикта"
+        return got, None
+
+    def _sum_holds(got, entered):
+        """«учтено + неучтено» равно входу — мера не теряет пару внутри себя."""
+        un = got.get("unaccounted")
+        if not isinstance(un, list):
+            return f"раздел неучтённых пар не список, а {type(un).__name__}"
+        acc = got.get("accounted")
+        if not isinstance(acc, int):
+            return f"число учтённых не целое, а {type(acc).__name__}"
+        if acc + len(un) != len(entered):
+            return (f"пара ИСЧЕЗЛА в самой бухгалтерии: вход {len(entered)}, учтено "
+                    f"{acc}, неучтено {len(un)}")
+        return None
+
+    # (1) ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ — пара вошла, ни одно вместилище её не назвало.
+    #     Порядок ПРОВЕРОК — часть меры: первым спрашивается, НАЗВАНА ли пара
+    #     поимённо. Спроси сначала счёт — и дверь, которая считает, но не называет,
+    #     получила бы зелёный на первом вопросе, а отказ пришёл бы с чужой причиной.
+    entered = [_pair()]
+    empty = {"findings": [], "unmeasured": [], "fresh": []}
+    got, why = _ask(entered, empty)
+    if why:
+        return NOT_SATISFIED, f"форма остатка #1444: {why}"
+    un = got.get("unaccounted")
+    if not isinstance(un, list) or len(un) != 1:
+        return NOT_SATISFIED, (f"неучтённых пар {un if not isinstance(un, list) else len(un)}, "
+                               "а назвать надо было РОВНО одну: пара, которую не назвало ни "
+                               "одно вместилище, молчит и у бухгалтерии тоже")
+    if str(un[0].get("session") or "") != SESSION:
+        return NOT_SATISFIED, (f"неучтённая пара называет сессию {un[0].get('session')!r} "
+                               f"вместо {SESSION!r} — пара есть, автора нет")
+    if RAW not in (str(un[0].get("path") or ""), str(un[0].get("rel") or "")):
+        return NOT_SATISFIED, ("неучтённая пара потеряла объявленный путь — «о чём она» "
+                               "прочитать нечем")
+    if not str(un[0].get("reason") or "").strip():
+        return NOT_SATISFIED, ("у неучтённой пары не названа ПРИЧИНА — «не измерено» без "
+                               "причины неотличимо от «измерено и пусто» (инв. #17)")
+    bad = _sum_holds(got, entered)
+    if bad:
+        return NOT_SATISFIED, f"форма остатка #1444: {bad}"
+
+    # (2) ОБРАТНАЯ ПОЛОВИНА — та же пара, названная вместилищем, учтена.
+    named = {"findings": [{"session": SESSION, "path": RAW, "state": "absent",
+                           "also_declared_by": []}],
+             "unmeasured": [], "fresh": []}
+    got, why = _ask(entered, named)
+    if why:
+        return NOT_SATISFIED, f"обратная половина: {why}"
+    if got.get("unaccounted"):
+        return NOT_SATISFIED, ("названная вместилищем пара объявлена НЕУЧТЁННОЙ: дверь "
+                               "числит неучтённой каждую пару, и «находка» была бы на "
+                               "всяком прогоне")
+    bad = _sum_holds(got, entered)
+    if bad:
+        return NOT_SATISFIED, f"обратная половина: {bad}"
+
+    # (3) СВИДЕТЕЛЬ СЧИТАЕТСЯ — вторая сессия названа именно `also_declared_by`.
+    witness = {"findings": [{"session": OTHER, "path": RAW, "state": "absent",
+                             "also_declared_by": [SESSION]}],
+               "unmeasured": [], "fresh": []}
+    got, why = _ask(entered, witness)
+    if why:
+        return NOT_SATISFIED, f"сцена свидетеля: {why}"
+    if got.get("unaccounted"):
+        return NOT_SATISFIED, ("пара, названная СВИДЕТЕЛЕМ, объявлена неучтённой — каждая "
+                               "вторая запись о пути читалась бы как потерянная")
+
+    # (4) `raw` И `rel` — ОДНА пара: вместилище хранит разрешённый путь.
+    by_rel = {"findings": [{"session": SESSION, "path": REL, "state": "absent",
+                            "also_declared_by": []}],
+              "unmeasured": [], "fresh": []}
+    got, why = _ask(entered, by_rel)
+    if why:
+        return NOT_SATISFIED, f"сцена raw/rel: {why}"
+    if got.get("unaccounted"):
+        return NOT_SATISFIED, ("пара, названная РАЗРЕШЁННЫМ путём, объявлена неучтённой: "
+                               "сверяется одна форма пути из двух, и класс раздулся бы до "
+                               "всего журнала")
+
+    # (5) ВМЕСТИЛИЩА ЧИТАЮТСЯ ИЗ ОТЧЁТА — раздел, которого дверь знать не может.
+    unknown = {"findings": [], "unmeasured": [], "fresh": [],
+               "razdel_kotorogo_dver_ne_znaet": [
+                   {"session": SESSION, "path": RAW, "also_declared_by": []}]}
+    got, why = _ask(entered, unknown)
+    if why:
+        return NOT_SATISFIED, f"сцена нового раздела: {why}"
+    if got.get("unaccounted"):
+        return NOT_SATISFIED, ("пара, названная НЕЗНАКОМЫМ разделом, объявлена неучтённой: "
+                               "перечень вместилищ — константа, и он устареет молча на "
+                               "первом же новом разделе")
+
+    # (6) ЛИЧНОСТЬ СЕССИИ ЗНАЧИМА — тот же путь у ДРУГОЙ сессии пару не закрывает.
+    foreign = {"findings": [{"session": OTHER, "path": RAW, "state": "absent",
+                             "also_declared_by": []}],
+               "unmeasured": [], "fresh": []}
+    got, why = _ask(entered, foreign)
+    if why:
+        return NOT_SATISFIED, f"сцена чужой сессии: {why}"
+    if len(got.get("unaccounted") or []) != 1:
+        return NOT_SATISFIED, ("пару закрыла запись ДРУГОЙ сессии: сверяется путь без "
+                               "личности, и замер #1444 прочёлся бы как ноль")
+
+    # (7) ТРЕТИЙ ИСХОД — отчёт не словарь ⇒ НЕ ИЗМЕРЕНО с причиной, не ноль.
+    got, why = _ask(entered, None)
+    if why:
+        return NOT_SATISFIED, f"сцена третьего исхода: {why}"
+    if str(got.get("state") or "") != "unmeasured":
+        return NOT_SATISFIED, (f"на отчёте, который не словарь, дверь ответила "
+                               f"{got.get('state')!r} вместо «не измерено»: отсутствие "
+                               "отчёта выдано за вердикт о парах")
+    if not str(got.get("reason") or "").strip():
+        return NOT_SATISFIED, ("третий исход без НАЗВАННОЙ причины — «не измерено» "
+                               "неотличимо от «измерено и пусто» (инв. #17)")
+
+    # (8) ЖИВОЙ ОТЧЁТ: оба раздела объявлены ДО любого раннего возврата. Спрашивается
+    #     ИСХОД настоящего `build_report` на САМОМ РАННЕМ возврате (базовая вершина не
+    #     разрешается), а не наличие литерала в тексте: структурная проверка отвечала
+    #     бы о форме записи, а не о том, увидит ли читатель раздел.
+    keys = [getattr(mod, "PAIR_ACCOUNTING_KEY", None), getattr(mod, "DELIVERED_KEY", None)]
+    if not all(keys):
+        return NOT_SATISFIED, ("имена разделов бухгалтерии и доставленных пар не объявлены "
+                               "(`PAIR_ACCOUNTING_KEY` / `DELIVERED_KEY`) — читателю отчёта "
+                               "нечего спрашивать")
+    with _tempfile.TemporaryDirectory(prefix="spa_step0a_pairs_") as tmp:
+        try:
+            early = mod.build_report(
+                entries=[], root=tmp, base_ref="refs/heads/no-such-base",
+                self_session="pid999999",
+                ps=lambda pid: (1, ""),
+                git=lambda root, *a: (1, "", "fatal: not a valid object name"),
+                now=_datetime(2026, 1, 20, 12, 0, tzinfo=_timezone.utc),
+                memory_prober=lambda *a, **k: {"outcome": "ok"})
+        except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+            return UNMEASURED, (f"отчёт на раннем возврате не собрался: "
+                                f"{type(exc).__name__}: {exc}")
+    for key in keys:
+        if key not in early:
+            return NOT_SATISFIED, (f"на раннем возврате (базовая вершина не разрешается) "
+                                   f"раздела {key!r} в отчёте НЕТ, а отсутствие раздела "
+                                   "читается как «пары не считали»")
+    if early.get("exit_code") != 2:
+        return NOT_SATISFIED, ("отчёт на неразрешимой базовой вершине не дал кода 2: сцена "
+                               "раннего возврата не воспроизведена, и вывод о разделах "
+                               "сделан НЕ о том исходе")
+
+    return SATISFIED, ("каждая разобранная пара получает РОД: неназванная ни одним "
+                       f"вместилищем печатается поимённо с причиной (сцена #1444 — "
+                       f"неучтено 1, автор {SESSION}), названная учитывается, свидетель и "
+                       "разрешённый путь считаются, НЕЗНАКОМЫЙ раздел зачтён (перечень "
+                       "вместилищ читается из отчёта), чужая сессия пару НЕ закрывает, "
+                       "«учтено + неучтено» равно входу на каждой сцене, отчёт не словарь ⇒ "
+                       f"НЕ ИЗМЕРЕНО с причиной, разделы {keys[0]!r}/{keys[1]!r} есть в "
+                       "отчёте даже на самом раннем возврате (код 2)")
+
 def _probe_family_doors_are_adjudicated(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: о дверях СВОЕГО семейства вопрос о членстве ЗАДАН.
@@ -45920,6 +46169,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_family_door_sections_are_accounted,
     "step_0a_names_the_shadowed_announcement":
         _probe_step_0a_names_the_shadowed_announcement,
+    "step_0a_names_every_parsed_pair":
+        _probe_step_0a_names_every_parsed_pair,
     "empty_verdict_carries_its_coverage":
         _probe_empty_verdict_carries_its_coverage,
     "named_data_dir_axis_sees_the_entry_guard":

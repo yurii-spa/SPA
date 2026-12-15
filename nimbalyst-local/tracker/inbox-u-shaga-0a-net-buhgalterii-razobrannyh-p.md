@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: У шага 0a нет бухгалтерии разобранных пар «сессия × путь» — поэтому исчезновение записи находится только чтением кода
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-15
 twin_key: "sha256:12ff1c742cd3fabcd356bf5e9d1e8f987ba5ca6bc4c3b4aa59af9090aa2e85ec"
+acceptance_probe: step_0a_names_every_parsed_pair
+status_trail:
+  - "2026-12-15T19:36:13.665660+00:00 new -> in-progress · queue.set_status · cycle-41893"
+  - "2026-12-15T20:03:22.346135+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1458/evidence:проба step_0a_names_every_parsed_pair satisfied (до работы not_satisfied); батарея 30 passed против 29 failed/1 passed на чистой базе 2f5a18451; мутаций 29/29 убито ОБЪЯВЛЕННЫМ в свежем c1458mut2, бай · cycle-41893"
 ---
 
 ## Что случилось и почему это важно

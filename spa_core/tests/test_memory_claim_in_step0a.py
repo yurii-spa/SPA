@@ -317,8 +317,15 @@ def test_a_missing_section_renders_as_not_measured(step0a):
 # ───────────────────── вердикт доходит до ПРОМПТА ─────────────────────────────
 
 def _work_doc(**over):
+    # `pair_accounting` объявлен ЗДЕСЬ по ТОЙ ЖЕ причине, по которой этот файл требует
+    # объявленного `memory_claims`, и это НЕ ослабление (инв. #16): отсутствие раздела
+    # дверь `pair_accounting_part` читает как fail-CLOSED «пары НЕ СОЧТЕНЫ», то есть
+    # отчёт без него описывает версию сторожа, а не чистоту. Сторож класса живёт
+    # ОТДЕЛЬНО — `test_step_0a_pair_accounting.py::ReachesThePrompt`.
+    from spa_core.tests import _step_0a_sandbox
     doc = {"findings": [], "orphan_registrations": [], "unmeasured": [],
-           "sibling_clones": []}
+           "sibling_clones": [],
+           "pair_accounting": dict(_step_0a_sandbox.CLEAN_PAIR_ACCOUNTING)}
     doc.update(over)
     return doc
 
