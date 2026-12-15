@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Шаг 0a теряет записи поздних сессий о пути, у которого уже есть находка ранней
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-14
 twin_key: "sha256:fdce1e23f8fbfc5f5344731ed37cbaec905a3f153426933617dd2c37f2add166"
+acceptance_probe: step_0a_names_the_shadowed_announcement
+status_trail:
+  - "2026-12-15T11:36:16.131683+00:00 new -> in-progress · queue.set_status · cycle-38434"
+  - "2026-12-15T11:59:41.632178+00:00 in-progress -> done · queue.set_status/closed_by:cycle-38434/evidence:ADR-1282: механизм ИЗМЕРЕН (пост-петлевой фильтр тени), тень снимает единственная дверь shadow_of_real_finding, снятое названо разделом shadowed; проба step_0a_names_the_shadowed_announcement объявлен · cycle-38434"
 ---
 
 ## Что случилось и почему это важно

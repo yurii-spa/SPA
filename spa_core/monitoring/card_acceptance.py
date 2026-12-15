@@ -22748,9 +22748,10 @@ def _probe_unmeasured_gate_order_population_measured(
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
                             "население класса, пофайловой формы у него нет")
 
-    import ast as _ast
     import importlib.util as _ilu
     import sys as _sys
+    import tempfile as _tempfile
+    from datetime import datetime as _datetime, timezone as _timezone
 
     root = _pathlib.Path(repo_root or REPO_ROOT)
     census_path = root / "scripts" / "unmeasured_gate_order_census.py"
@@ -27262,6 +27263,184 @@ def _probe_family_door_sections_are_accounted(
                        "пересказ в теле разделом не считается; третий исход "
                        "различим дважды (правила нет · ни одного раздела)")
 
+
+def _probe_step_0a_names_the_shadowed_announcement(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: запись ПОЗДНЕЙ сессии о пути с чужой находкой не исчезает молча.
+
+    Предмет — карточка `inbox-shag-0a-teryaet-zapisi-pozdnih-sessii-o`, замер
+    2026-12-14 (ADR-1273, дифференциальный прогон на одном снимке журнала):
+    **31** пара «сессия × путь» не давала записи НИ В ОДНОМ из 13 вместилищ
+    отчёта шага 0a. Механизм найден чтением 15.12 (ADR-1282) и это
+    пост-петлевой фильтр ТЕНИ: когда у пути есть НАСТОЯЩАЯ находка, строки
+    `foreign_only` о том же пути удалялись из `findings` и не попадали никуда
+    больше — ни в «не измерено», ни в свидетели. Исчезновение — НЕ род
+    (инв. #17).
+
+    **Меряется ИСХОД, а не структура:** проба зовёт дверь
+    `shadow_of_real_finding` и спрашивает ЗНАЧЕНИЕ на одноразовых сценах; ни
+    имени поля, ни слова «тень» она в приборе не ищет и подстрокой не
+    проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ — дословная форма замера #1444.** Сцена даёт
+      настоящую находку ранней сессии о пути `P` и запись `foreign_only`
+      поздней сессии о ТОМ ЖЕ пути: тень обязана УЙТИ из находок (иначе те
+      же байты названы дважды) И ПОЯВИТЬСЯ названной записью, в которой
+      стоит ПОЗДНЯЯ сессия. Запись, потерявшая сессию, ничем не лучше
+      исчезнувшей: читатель шага 0b спрашивает именно «кто ещё объявлял»;
+    * **ОБРАТНАЯ ПОЛОВИНА, И ОНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ.** Без настоящей
+      находки та же запись `foreign_only` ОСТАЁТСЯ находкой (код 1 держится),
+      а снятых записей НЕТ: дверь, которая снимает всё подряд, обнулила бы
+      раздел находок целиком;
+    * **ТЕНЬ — СВОЙСТВО ПУТИ, А НЕ ПРИЗНАКА.** `foreign_only` о ДРУГОМ пути
+      не снимается: совпадение признака без совпадения пути тенью не
+      является;
+    * **НАСТОЯЩАЯ НАХОДКА НЕ СНИМАЕТСЯ НИКОГДА.** Две настоящие находки об
+      одном пути остаются обе — иначе дверь молча съела бы предмет сторожа;
+    * **ни одна запись не теряется ни в одном исходе:** на каждой сцене
+      сумма «осталось + снято» равна входу, и сцена это проверяет отдельно —
+      счёт на вопрос «названа ли сессия» не отвечает, но на вопрос «не
+      исчезла ли запись» отвечает прямо;
+    * **третий исход — НЕ ИЗМЕРЕНО с причиной** (инв. #17): прибора нет ·
+      прибор не импортируется · двери в нём нет (fail-CLOSED);
+    * **живой отчёт:** раздел снятых теней ОБЪЯВЛЕН в отчёте всегда, и
+      объявлен ДО любого раннего возврата — отсутствие раздела читатель
+      обязан понять как «не измерено», а молчаливое отсутствие и есть то,
+      чем класс жил.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов,
+    pid, сети и подпроцессов она не спрашивает, git не зовёт ни разу.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «не исчезает ли запись поздней сессии», пофайловой "
+                            "формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+    from datetime import datetime as _datetime, timezone as _timezone
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "check_undelivered_work.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"шага 0a в дереве нет: {tool} отсутствует — вопрос о "
+                               "потерянных записях не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_step0a_shadow_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_step0a_shadow_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"шаг 0a не импортируется: {type(exc).__name__}: {exc}"
+
+    if not hasattr(mod, "shadow_of_real_finding"):
+        return NOT_SATISFIED, ("у шага 0a нет двери `shadow_of_real_finding` — тень "
+                               "снимается прямо в теле отчёта, и снятая запись не "
+                               "попадает никуда: исчезновение выдано за род")
+    door = mod.shadow_of_real_finding
+
+    def _find(session, path, foreign):
+        return {"session": session, "path": path, "state": "differs",
+                "detail": "сцена", "foreign_only": foreign, "also_declared_by": []}
+
+    def _ask(rows):
+        try:
+            kept, shadowed = door(list(rows))
+        except BaseException as exc:  # noqa: BLE001
+            return None, None, f"дверь упала на сцене: {type(exc).__name__}: {exc}"
+        if len(kept) + len(shadowed) != len(rows):
+            return None, None, (f"запись ИСЧЕЗЛА: вход {len(rows)}, осталось "
+                                f"{len(kept)}, снято {len(shadowed)}")
+        return list(kept), list(shadowed), None
+
+    # (1) положительный контроль — дословная форма замера #1444
+    early, late = "cycle-34686", "cycle-99867"
+    rows = [_find(early, "docs/STATE.md", False), _find(late, "docs/STATE.md", True)]
+    kept, shadowed, why = _ask(rows)
+    if why:
+        return NOT_SATISFIED, f"форма замера #1444: {why}"
+    # Порядок ПРОВЕРОК — часть меры: первым спрашивается, НАЗВАНА ли снятая
+    # запись. Спроси сначала «ушла ли тень из находок» — и дверь, которая
+    # просто удаляет строку (дефект ADR-1282), получила бы зелёный на первом
+    # же вопросе, а отказ пришёл бы со ВТОРОГО, то есть с чужой причиной.
+    if len(shadowed) != 1:
+        return NOT_SATISFIED, (f"снятых записей {len(shadowed)}, а снять надо было РОВНО "
+                               "одну тень — запись поздней сессии не названа")
+    if shadowed[0].get("session") != late:
+        return NOT_SATISFIED, (f"снятая запись называет сессию {shadowed[0].get('session')!r} "
+                               f"вместо поздней {late!r} — запись есть, автора нет")
+    if shadowed[0].get("path") != "docs/STATE.md":
+        return NOT_SATISFIED, ("снятая запись потеряла путь — «о чём она» прочитать "
+                               "нечем")
+    if [f["session"] for f in kept] != [early]:
+        return NOT_SATISFIED, (f"в находках осталось {[f['session'] for f in kept]!r}: тень "
+                               "обязана уйти из находок, а настоящая находка — остаться")
+
+    # (2) обратная половина — без настоящей находки тень ОСТАЁТСЯ находкой
+    kept, shadowed, why = _ask([_find(late, "docs/STATE.md", True)])
+    if why:
+        return NOT_SATISFIED, f"обратная половина: {why}"
+    if shadowed or [f["session"] for f in kept] != [late]:
+        return NOT_SATISFIED, ("без настоящей находки запись `foreign_only` снята: "
+                               f"осталось {[f['session'] for f in kept]!r}, снято "
+                               f"{len(shadowed)} — дверь снимает всё подряд")
+
+    # (3) тень — свойство ПУТИ, а не признака
+    kept, shadowed, why = _ask([_find(early, "docs/STATE.md", False),
+                                _find(late, "scripts/other.py", True)])
+    if why:
+        return NOT_SATISFIED, f"сцена разных путей: {why}"
+    if shadowed:
+        return NOT_SATISFIED, ("снята запись о ДРУГОМ пути: тень опознана по признаку, "
+                               "а не по совпадению пути")
+
+    # (4) настоящая находка не снимается никогда
+    kept, shadowed, why = _ask([_find(early, "docs/STATE.md", False),
+                                _find(late, "docs/STATE.md", False)])
+    if why:
+        return NOT_SATISFIED, f"сцена двух настоящих находок: {why}"
+    if shadowed or len(kept) != 2:
+        return NOT_SATISFIED, (f"снята НАСТОЯЩАЯ находка: осталось {len(kept)}, снято "
+                               f"{len(shadowed)} — дверь съела предмет сторожа")
+
+    # (5) раздел ОБЪЯВЛЕН в отчёте всегда, и до любого раннего возврата
+    key = getattr(mod, "SHADOWED_KEY", None)
+    if not key:
+        return NOT_SATISFIED, ("имя раздела снятых теней не объявлено (`SHADOWED_KEY`) — "
+                               "читателю отчёта нечего спрашивать")
+    # Спрашивается ИСХОД, а не синтаксис: отчёт берётся у НАСТОЯЩЕГО `build_report` на
+    # САМОМ РАННЕМ возврате — базовая вершина не разрешается. Структурная проверка
+    # («есть ли литерал в словаре») отвечала бы на вопрос о форме записи, а не о том,
+    # увидит ли читатель раздел.
+    with _tempfile.TemporaryDirectory(prefix="spa_step0a_shadow_") as tmp:
+        try:
+            early_report = mod.build_report(
+                entries=[], root=tmp, base_ref="refs/heads/no-such-base",
+                self_session="pid999999",
+                ps=lambda pid: (1, ""),
+                git=lambda root, *a: (1, "", "fatal: not a valid object name"),
+                now=_datetime(2026, 1, 20, 12, 0, tzinfo=_timezone.utc),
+                memory_prober=lambda *a, **k: {"outcome": "ok"})
+        except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+            return UNMEASURED, (f"отчёт на раннем возврате не собрался: "
+                                f"{type(exc).__name__}: {exc}")
+    if key not in early_report:
+        return NOT_SATISFIED, (f"на раннем возврате (базовая вершина не разрешается) "
+                               f"раздела {key!r} в отчёте НЕТ, а отсутствие раздела "
+                               "читается как «тени не снимались»")
+    if early_report.get("exit_code") != 2:
+        return NOT_SATISFIED, ("отчёт на неразрешимой базовой вершине не дал кода 2: "
+                               "сцена раннего возврата не воспроизведена, и вывод о "
+                               "разделе сделан НЕ о том исходе")
+
+    return SATISFIED, ("запись поздней сессии НЕ исчезает: тень снимается названной "
+                       f"записью с автором и путём (сцена #1444 — снято 1, автор "
+                       f"{late}), обратная половина держит находку, тень опознаётся "
+                       f"ПУТЁМ, настоящая находка не снимается, раздел {key!r} "
+                       "есть в отчёте даже на самом раннем возврате (код 2)")
 
 def _probe_family_doors_are_adjudicated(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
@@ -45427,6 +45606,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":
         _probe_family_door_sections_are_accounted,
+    "step_0a_names_the_shadowed_announcement":
+        _probe_step_0a_names_the_shadowed_announcement,
     "empty_verdict_carries_its_coverage":
         _probe_empty_verdict_carries_its_coverage,
     "named_data_dir_axis_sees_the_entry_guard":
