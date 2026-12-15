@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-15T01:15:38Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-15T02:26:33Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (359a6dbd5) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (3ef9deb5c) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1809** · ждёт владельца: **22** · занято сессиями: **13**.
 
@@ -55,7 +55,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1809 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1789 · НЕ ИЗМЕРЕНО 0.
 
-- **72.1% хроники** · 146082 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **72.3% хроники** · 146998 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -597,6 +597,7 @@
 - card_acceptance.py не разбирается на Python 3.11 — CI красен на 402 из-за одной f-строки (ADR-1125)  ·  `inbox-card-acceptance-py-ne-razbiraetsya-na-py.md` · 2026-11-28
 - Чекап ушёл с главной, но остался в МЕНЮ: раздел назван по несуществующему продукту (остаток ADR-089 §5)  ·  `inbox-chekap-ushel-s-glavnoi-no-ostalsya-v-men.md` · 2026-08-20
 - Четыре читателя сводят «не измерено» с «отказано» — ПОЧИНИТЬ (население измерено ADR-870; три находки в инструменте доставки)  ·  `inbox-chetyre-chitatelya-svodyat-ne-izmereno-s.md` · 2026-10-30
+- Четыре красных теста шага 0a на чистом origin/main: фикстура «чистого отчёта» не несёт раздела памяти  ·  `inbox-chetyre-krasnyh-testa-shaga-0a-na-chisto.md` · 2026-12-14
 - Число «циклов мимо» у голодающего приказа считает КАЛЕНДАРЬ, а не приказ: 880 против 455 назвавших карточку  ·  `inbox-chislo-tsiklov-mimo-u-golodayuschego-pri.md` · 2026-10-31
 - Читатель артефактов go-live склеивает три исхода: «судить нечем» неотличимо от «писателя нет»  ·  `inbox-chitatel-artefaktov-go-live-skleivaet-tr.md` · 2026-10-31
 - Читатель считает население по ВСЕМ записям, а не по несущим новое поле — класс шире одного экземпляра (ADR-851)  ·  `inbox-chitatel-schitaet-naselenie-po-vsem-zapi.md` · 2026-10-28
@@ -1154,7 +1155,6 @@
 - Блок CI в шаге 0-офис печатает ВОЗРАСТ одного наблюдения рядом с ПРОГОНОМ другого  ·  `inbox-blok-ci-v-shage-0-ofis-pechataet-vozrast.md` · 2026-11-15
 - Бот на прямой вопрос владельца отрицает существующую needs-owner карточку (own-54) — ответ про очередь обязан читаться из доски, не из контекст-брифа  ·  `inbox-bot-otritsaet-suschestvuyuschuyu-own-kartochku.md` · 2026-08-19
 - Бриф владельцу называет ПРОГОНЫ сутками: один день, переигранный трижды, печатается как «3-й день подряд»  ·  `inbox-brif-vladeltsu-nazyvaet-progony-sutkami.md` · 2026-09-15
-- Четыре красных теста шага 0a на чистом origin/main: фикстура «чистого отчёта» не несёт раздела памяти  ·  `inbox-chetyre-krasnyh-testa-shaga-0a-na-chisto.md` · 2026-12-14
 - Четыре прибора написаны и не позваны: step_time_drift, worker_axis_census и две R&D-идеи без строки Скрипт в реестре  ·  `inbox-chetyre-pribora-napisany-i-ne-pozvany-st.md` · 2026-10-27
 - Четыре сторожа красны на чистом origin/main (замер #1218), пятый закрыт тем же циклом  ·  `inbox-chetyre-storozha-krasny-na-chistom-origi.md` · 2026-11-23
 - Четыре строки отчёта объявлены читателем шага 0-офис, а печатает их только лог моста  ·  `inbox-chetyre-stroki-otcheta-obyavleny-chitate.md` · 2026-10-26

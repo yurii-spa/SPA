@@ -2,11 +2,15 @@
 trackerStatus:
   type: inbox
 title: "Четыре красных теста шага 0a на чистом origin/main: фикстура «чистого отчёта» не несёт раздела памяти"
-status: new
+status: done
 created: 2026-12-14
 kind: task
 priority: high
 twin_key: "sha256:5a9627706e8d1c2170be3e50c10d129c82a69a48a55e2e262408bca44f1f342a"
+acceptance_probe: step_0a_prompt_guards_are_green_on_base
+status_trail:
+  - "2026-12-15T01:33:07.260586+00:00 new -> in-progress · queue.set_status · cycle-2718"
+  - "2026-12-15T02:26:28.172187+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1450 (ADR-1278)/evidence:проба step_0a_prompt_guards_are_green_on_base: not_satisfied на чистой базе 3ef9deb5 (все четыре имени поимённо) → satisfied в дереве доставки; дифференциал семьи 4 failed/544 passed → 0 failed/559 pa · cycle-2718"
 ---
 
 ## Что случилось и почему это важно

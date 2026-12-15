@@ -44840,6 +44840,157 @@ def _probe_step_0a_summary_separates_the_genera(arg: str | None) -> tuple[str, s
         f"`foreign_only` не держит")
 
 
+def _probe_step_0a_prompt_guards_are_green_on_base(arg: str | None) -> tuple[str, str]:
+    """Критерий: сторожа промпта шага 0a ЗЕЛЕНЫ на базе, и зелены НЕ ценой снятия.
+
+    Карточка-заказчик — `inbox-chetyre-krasnyh-testa-shaga-0a-na-chisto`
+    (находка цикла #1449). Замер того дня, дифференциально и в ЧИСТОМ дереве
+    `origin/main` 359a6dbd5: `test_step_0a_reaches_the_prompt.py` плюс
+    `test_undelivered_receipt_render.py` дают **4 failed / 36 passed**, и дают ровно
+    то же в дереве с правками — падения ПРЕДСУЩЕСТВУЮЩИЕ. Красный тест на `main`
+    обесценивает КАЖДЫЙ следующий дифференциальный замер: «было красно и стало
+    красно» перестаёт быть сигналом.
+
+    **Красен не код, красна МЕРКА, и у четырёх падений причины ДВЕ.**
+
+    | падение | причина |
+    |---|---|
+    | три в `test_step_0a_reaches_the_prompt.py` | фикстура `_report()` описывает «чистый отчёт» версией шага 0a, у которой раздела `memory_claims` ещё не было; дверь `memory_part` на отсутствующий раздел честно отвечает «вердикт о ПАМЯТИ НЕ ИЗМЕРЕН» (ADR-1208), то есть fail-CLOSED и ВЕРНО |
+    | одно в `test_undelivered_receipt_render.py` | якорь длины резал отчёт `split("🧾")[1]` и брал ВЕСЬ хвост. Пока раздел квитанций был ПОСЛЕДНИМ, хвост и был разделом; с приходом раздела памяти тот же срез стал мерить весь остаток отчёта — 465 строк вместо 2 |
+
+    **Мерка — ИСХОД, и ног у неё ТРИ, потому что «зелено» ловится тремя способами,
+    из которых два — обман:**
+
+    | нога | как молчит, если порвана |
+    |---|---|
+    | обе батареи зелены (`pytest`, 0 failed) | предмет карточки не закрыт |
+    | **сторож fail-CLOSED на месте и ЗЕЛЁН** (`test_memory_claim_in_step0a.py`, два поимённых узла) | «чистый отчёт» можно было покрасить, СНЯВ сторожа отсутствующего раздела — это инв. #16, а не починка |
+    | **якорь длины ещё КУСАЕТ:** раздел квитанций, за которым ИДЁТ другой раздел, стоит РОВНО две строки на дерево | срез, взявший весь хвост, зеленел бы от `takewhile`, а не от свёртки, и следующий раздел снова сломал бы его молча |
+
+    Третья нога зовёт ЖИВУЮ дверь `render` на отчёте, у которого после квитанции
+    СТОИТ ещё один раздел, — то есть ровно ту сцену, которой у батареи не было и
+    из-за которой она покраснела. Мерить «стало зелено» без неё значило бы
+    поверить, что починка — это `split`, а не граница раздела.
+
+    Третий исход СВОЙ: прибора/дерева/pytest нет либо узлы не собрались ⇒
+    `unmeasured`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import subprocess as _sp
+    from pathlib import Path as _Path
+
+    root = _Path(arg).resolve() if arg else _Path(REPO_ROOT)
+    batteries = ("spa_core/tests/test_step_0a_reaches_the_prompt.py",
+                 "spa_core/tests/test_undelivered_receipt_render.py")
+    #: Сторож класса «раздела нет ⇒ НЕ ИЗМЕРЕНО» живёт ОТДЕЛЬНЫМ файлом, и именно он
+    #: держит fail-CLOSED после того, как фикстура «чистого отчёта» назвала раздел.
+    keepers = ("spa_core/tests/test_memory_claim_in_step0a.py::"
+               "test_a_missing_section_renders_as_not_measured",
+               "spa_core/tests/test_memory_claim_in_step0a.py::"
+               "test_a_missing_memory_section_does_not_blind_the_whole_step")
+
+    for rel in batteries + tuple(k.split("::")[0] for k in keepers):
+        if not (root / rel).is_file():
+            return UNMEASURED, (f"в дереве {root} нет `{rel}` — зелены сторожа промпта "
+                                f"или нет, НЕ ИЗМЕРЕНО, а не «чисто»")
+
+    env = {k: v for k, v in os.environ.items()}
+    env.update(SPA_ENV="ci", PYTHONHASHSEED="0")
+
+    def _run(nodes):
+        return _sp.run([sys.executable, "-m", "pytest", "-q", "-p", "no:randomly",
+                        "--tb=line", *nodes],
+                       cwd=str(root), capture_output=True, text=True, env=env, timeout=900)
+
+    try:
+        got = _run(list(batteries))
+    except (_sp.TimeoutExpired, OSError) as exc:
+        return UNMEASURED, f"батареи промпта шага 0a не ответили: {exc}"
+    if got.returncode == 5 or "no tests ran" in (got.stdout or ""):
+        return UNMEASURED, (f"батареи промпта шага 0a не собрались в дереве {root} — "
+                            f"НЕ ИЗМЕРЕНО: {(got.stdout or got.stderr).strip()[-300:]}")
+    if got.returncode != 0:
+        return NOT_SATISFIED, (
+            f"сторожа промпта шага 0a КРАСНЫ на базе (pytest → {got.returncode}): "
+            f"{(got.stdout or got.stderr).strip()[-500:]} — дифференциальный замер "
+            f"этой семьи перестал быть сигналом")
+
+    try:
+        kept = _run(list(keepers))
+    except (_sp.TimeoutExpired, OSError) as exc:
+        return UNMEASURED, f"сторож fail-CLOSED раздела памяти не ответил: {exc}"
+    if kept.returncode == 5 or "no tests ran" in (kept.stdout or ""):
+        return NOT_SATISFIED, (
+            f"сторож класса «раздела `memory_claims` нет ⇒ НЕ ИЗМЕРЕНО» НЕ СОБРАЛСЯ по "
+            f"узлам {keepers} — «чистый отчёт» покрашен снятием сторожа, а это инв. #16")
+    if kept.returncode != 0:
+        return NOT_SATISFIED, (
+            f"сторож fail-CLOSED раздела памяти КРАСЕН (pytest → {kept.returncode}): "
+            f"{(kept.stdout or kept.stderr).strip()[-300:]}")
+
+    # ── третья нога: якорь длины ещё КУСАЕТ ──────────────────────────────────
+    guard_path = root / "scripts" / "check_undelivered_work.py"
+    try:
+        gspec = _ilu.spec_from_file_location("_step0a_body_for_length_probe", guard_path)
+        guard = _ilu.module_from_spec(gspec)         # type: ignore[arg-type]
+        gspec.loader.exec_module(guard)              # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"тело шага 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — якорь длины НЕ ИЗМЕРЕН")
+
+    paths = ("docs/STATE.md", "docs/journal/2026-W34.md", "scripts/check_card_claim.py")
+    reaped = [{"tree": "/private/tmp/spa_c303", "path": f"/private/tmp/spa_c303/{rel}",
+               "rel": rel, "session": "cycle-сцена", "reason": "дерево снято",
+               "verdict": "не расходился с базой", "reap_ts": "2026-12-15T00:00:00Z",
+               "archive": "/arch/a", "also_declared_by": []} for rel in paths]
+    report = {"findings": [], "orphan_registrations": [], "unmeasured": [],
+              "sibling_clones": [], "reaped": reaped,
+              # Раздел ПОСЛЕ квитанции — та самая сцена, которой у батареи не было.
+              "memory_claims": {"outcome": "findings", "findings": [
+                  {"note": "сцена-запись", "absent": ["spa_core/нет_такого.py"]}]},
+              "base_ref": "main", "base_sha": "0" * 40, "entries_checked": 1,
+              "sessions_active": 0, "sessions_checked": 1, "grace_hours": 3.0,
+              "fresh": [], "stale_copies": [], "nowhere": [], "by_design": [],
+              "dropped": [], "card_closed": [], "card_findings": [],
+              "deleted_on_origin": [], "on_branch": [], "dead_worktrees": [],
+              "branches_with_owner_work": [], "branches_code_only": [],
+              "unannounced": [], "checkouts": [], "exit_code": 1,
+              "blob_history": {"state": "unmeasured", "reason": "сцена"}}
+    try:
+        text = guard.render(report)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"тело отчёта не печатается на сцене якоря длины: "
+                            f"{type(exc).__name__}: {exc}")
+    if "🧾" not in text:
+        return UNMEASURED, ("в отчёте сцены нет раздела квитанций — якорь длины мерить "
+                            "не на чем, и это НЕ «две строки»")
+    # Граница раздела — ОТСТУП, а не пустая строка: пустая отделяет РАЗДЕЛЫ, но
+    # вердикт `✅ измерено полностью…` печатается БЕЗ неё, и срез по пустой строке
+    # даёт на этой сцене 3 строки вместо 2 (замер #1450). Строки тела любого раздела
+    # начинаются с пробела, заголовки и вердикты — с нулевой колонки.
+    tail = text.split("🧾", 1)[1].splitlines()[1:]
+    section = []
+    for line in tail:
+        if not line[:1].isspace():
+            break
+        section.append(line)
+    if len(section) != 2:
+        return NOT_SATISFIED, (
+            f"раздел квитанций стои́т {len(section)} строк(и) на ОДНО дерево с ОДНИМ "
+            f"вердиктом вместо двух: {section} — свёртка по деревьям не держит")
+    if len(tail) <= len(section):
+        return NOT_SATISFIED, (
+            "за разделом квитанций в этой сцене НЕ ИДЁТ ни одной строки нулевой "
+            "колонки — значит сцена не воспроизводит поломку, из-за которой якорь "
+            "длины покраснел, и зелёный её вердикт ничего не доказывает")
+
+    return SATISFIED, (
+        f"сторожа промпта шага 0a зелены на базе ({len(batteries)} батареи, pytest → 0) "
+        f"и зелены НЕ ценой снятия: сторож класса «раздела `memory_claims` нет ⇒ НЕ "
+        f"ИЗМЕРЕНО» собрался по обоим узлам и зелён; якорь длины ещё КУСАЕТ — раздел "
+        f"квитанций на сцене с ТРЕМЯ путями одного дерева и СЛЕДУЮЩИМ за ним разделом "
+        f"стои́т ровно 2 строки при {len(tail)} строках хвоста")
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "live_form_stub_census_asks_the_body":
         _probe_live_form_stub_census_asks_the_body,
@@ -44871,6 +45022,10 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_step_0a_drift_ownership_is_measured,
     "step_0a_summary_separates_the_genera":
         _probe_step_0a_summary_separates_the_genera,
+    #: (ADR-1278): сторожа промпта шага 0a зелены на базе, и зелены НЕ ценой снятия
+    #: сторожа fail-CLOSED и не от среза, взявшего весь хвост отчёта.
+    "step_0a_prompt_guards_are_green_on_base":
+        _probe_step_0a_prompt_guards_are_green_on_base,
     "inbox_triage_names_what_origin_hides":
         _probe_inbox_triage_names_what_origin_hides,
     "one_predicate_class_population_is_measured":

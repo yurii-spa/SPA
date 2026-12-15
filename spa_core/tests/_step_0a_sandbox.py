@@ -29,8 +29,21 @@ _REPO = pathlib.Path(__file__).resolve().parents[2]
 
 #: Отчёт «всё измерено и всё доставлено». На нём классификатор обязан вернуть ПУСТОЙ
 #: префикс — промпт не засоряется, и соседние тесты про чистый промпт остаются верны.
+#: ⚠️ `memory_claims` объявлен ЗДЕСЬ намеренно, и это НЕ ослабление (инв. #16).
+#: Дверь `undelivered_prefix.memory_part` (ADR-1208) на ОТСУТСТВУЮЩИЙ раздел отвечает
+#: «вердикт о ПАМЯТИ НЕ ИЗМЕРЕН» — fail-CLOSED и ВЕРНО: молчание читалось бы как
+#: «память не врёт». Поэтому отчёт БЕЗ раздела описывает не «чисто», а «версия шага 0a
+#: в дереве не та, которую ждёт классификатор», и сцена, назвавшая такой отчёт чистым,
+#: мерила СВОЙ возраст, а не предмет (замер #1449: три падения из четырёх — ровно это).
+#: Сторож самого класса «раздела нет ⇒ НЕ ИЗМЕРЕНО» снятию НЕ подлежит и живёт
+#: ОТДЕЛЬНО — `test_memory_claim_in_step0a.py::test_a_missing_section_renders_as_not_measured`
+#: и `::test_a_missing_memory_section_does_not_blind_the_whole_step`; его присутствие и
+#: зелень мерит проба `step_0a_prompt_guards_are_green_on_base` (ADR-1278).
+CLEAN_MEMORY_CLAIMS: Dict[str, Any] = {"outcome": "ok"}
+
 CLEAN_REPORT: Dict[str, Any] = {
     "findings": [], "orphan_registrations": [], "unmeasured": [], "sibling_clones": [],
+    "memory_claims": dict(CLEAN_MEMORY_CLAIMS),
 }
 
 #: Отчёт с НАСТОЯЩЕЙ недоставленной работой — форма замера 29.11 (цикл #1288).
@@ -40,6 +53,7 @@ FINDING_REPORT: Dict[str, Any] = {
                   "state": "absent",
                   "detail": "на origin/main файла нет, но он ЛЕЖИТ в /private/tmp/spa_c1287"}],
     "orphan_registrations": [], "unmeasured": [], "sibling_clones": [],
+    "memory_claims": dict(CLEAN_MEMORY_CLAIMS),
 }
 
 

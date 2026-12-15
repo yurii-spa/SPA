@@ -82,8 +82,17 @@ _REAL_FINDING = {
 
 
 def _report(**over):
+    """Отчёт шага 0a в форме СЕГОДНЯШНЕГО сторожа, а не вчерашнего.
+
+    Раздел `memory_claims` берётся из песочницы ОДНИМ значением (`CLEAN_MEMORY_CLAIMS`),
+    а не повторяется здесь: разойдись две копии, «чистый отчёт» у батареи и у проводки
+    значил бы РАЗНОЕ, и спорить было бы нечем. Почему раздел обязан быть назван —
+    в докстринге самой константы: его отсутствие есть fail-CLOSED «НЕ ИЗМЕРЕНО»
+    (ADR-1208), а не чистота, и сцена без него мерила свой возраст.
+    """
     doc = {"findings": [], "orphan_registrations": [], "unmeasured": [],
-           "sibling_clones": []}
+           "sibling_clones": [],
+           "memory_claims": dict(_step_0a_sandbox.CLEAN_MEMORY_CLAIMS)}
     doc.update(over)
     return doc
 
