@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-15T04:51:42Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-15T09:20:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (125e4daac) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (cfc7b38f6).
 >
-> Всего карточек: **1810** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1811** · ждёт владельца: **22** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -53,9 +53,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1810 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1790 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1811 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1791 · НЕ ИЗМЕРЕНО 0.
 
-- **72.3% хроники** · 147308 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **72.5% хроники** · 148322 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -471,7 +471,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1092)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1093)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -490,6 +490,7 @@
 - Класс «литерал соседа в тесте живого замера» измерен — у объявления нет такта, и бомба проверена не у всех шагов  ·  `inbox-klass-literal-soseda-v-teste-zhivogo-zam.md` · 2026-11-04
 - Критерий §49 «Architecture»: существует ли владелец решения на уровне ВСЕГО портфеля — не мерил никто  ·  `inbox-kriterii-49-architecture-suschestvuet-li.md` · 2026-09-28
 - Ось «из какого дерева взяты числа» спрашивала одну дверь из трёх, и каждая вторая пометка «не измерено» была о её собственном вопросе  ·  `inbox-os-dereva-chisel-sprashivala-odnu-dver.md` · 2026-12-03
+- Ось дверей семейства спрашивала формулу, а не разделы: о шести дверях вопрос не задавался  ·  `inbox-os-dverei-semeistva-sprashivala-formulu.md` · 2026-12-15
 - Перепись платит за вложенные worktree: 88,7 % прод-дерева — чужие клоны  ·  `inbox-perepis-platit-za-vlozhennye-worktree-88.md` · 2026-11-05
 - Полные прогоны мёртвой сессии продолжают жить и морят машину — третий случай за сутки, а сторож этого класса сам осиротел  ·  `inbox-polnye-progony-mertvoi-sessii-zhivut-i-morya.md` · 2026-08-28 · 🔒 `pid87687`
 - Порог свежести артефакта живёт в ДВУХ местах и они не пересекаются — расхождение никем не проверяется  ·  `inbox-porog-svezhesti-zhivet-v-dvuh-mestah.md` · 2026-08-28 · 🔒 `cycle-42991`

@@ -1221,3 +1221,364 @@ def test_the_family_probe_refuses_an_instrument_that_sees_only_one_door(tmp_path
     status, detail = ca._probe_family_doors_are_adjudicated(None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
     assert "половина" in detail, detail
+
+
+# ───── РАЗДЕЛ-ДВЕРЬ: о ком формула вообще задала вопрос (ADR-1281) ──────────
+#
+# Положительный контроль всей группы — НАСТОЯЩАЯ находка 15.12 (цикл #1453) на
+# чистой вершине `cfc7b38f6`: правило доставки вело **16** разделов-дверей,
+# формула самоназыва называла **10**, и о ШЕСТИ вопрос о членстве не задавался
+# ВООБЩЕ — а соседняя ось (ADR-1280) при этом отвечала «двери семейства
+# приговорены все 10», и это было ВЕРНО. Ответ о ФОРМУЛЕ подан как ответ о
+# ПРАВИЛЕ: дословно дефект ADR-1113/1280 уровнем выше.
+_SEC_ONE = "## ПЕРВАЯ СТЕНА — шестая дверь того же семейства"
+_SEC_TWO = "## ВТОРАЯ СТЕНА — седьмая дверь того же семейства"
+_SEC_PLAIN = "## ПРОСТО РАЗДЕЛ, НЕ ДВЕРЬ"
+_SEC_ONE_BODY = "\n\nПервая стоит у доставки, и до `ADR-7001` её не охранял никто.\n\n"
+#: Пересказ предшественниц — ровно так написано тело КАЖДОЙ настоящей двери
+#: («Девять разделов выше: КАЛЕНДАРЬ · …»). Разделом-дверью он не делает.
+_SEC_PLAIN_BODY = ("\n\nПять разделов выше, и пятая дверь того же семейства стоит "
+                   "у доставки: пересказ, а не самоназыв.\n\n")
+
+
+def _sections_scene(tmp_path: pathlib.Path, second_body: str) -> pathlib.Path:
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(_SEC_ONE + _SEC_ONE_BODY + _SEC_TWO + second_body
+                    + _SEC_PLAIN + _SEC_PLAIN_BODY, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_door_section_without_a_self_report_is_named_by_its_heading(tmp_path):
+    """Находка 15.12: раздел-дверь, о котором формула не спросила ВООБЩЕ."""
+    root = _sections_scene(tmp_path, "\n\nВторая стои́т там же, и это проза.\n\n")
+    accounted, unaccounted, why = kmlc.family_door_sections(root)
+    assert not why, why
+    assert unaccounted == [_SEC_TWO], unaccounted
+    assert [num for _h, num, _k in accounted] == ["ADR-7001"], accounted
+
+
+def test_a_declared_absence_of_a_decision_without_a_reason_is_not_a_report(tmp_path):
+    """«Решения нет» БЕЗ причины неотличимо от забытой формулы ⇒ не отчёт."""
+    root = _sections_scene(tmp_path, "\n\nРешения у этой двери нет.\n\n")
+    _acc, unaccounted, why = kmlc.family_door_sections(root)
+    assert not why, why
+    assert unaccounted == [_SEC_TWO], unaccounted
+
+
+def test_a_declared_absence_with_a_reason_is_a_distinguishable_report(tmp_path):
+    """Обратная половина — и она ОБЯЗАНА увидеть ОБА рода отчёта."""
+    root = _sections_scene(
+        tmp_path, "\n\nРешения у этой двери нет: раздел старше практики ADR.\n\n")
+    accounted, unaccounted, why = kmlc.family_door_sections(root)
+    assert not why, why
+    assert unaccounted == []
+    assert len(accounted) == 2, accounted
+    kinds = {kind.split(":")[0].strip() for _h, _n, kind in accounted}
+    assert kinds == {"формула", "решения нет"}, kinds
+
+
+def test_a_recital_in_the_body_is_not_a_door_section(tmp_path):
+    """Ось читает ЗАГОЛОВОК. По телу она считала бы ПЕРЕСКАЗ предшественниц.
+
+    Замер 15.12: ось по телу даёт 14 разделов, и у одиннадцатой двери находит
+    ещё и «девятая дверь» — номер у такой оси неоднозначен по построению.
+    """
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(_SEC_PLAIN + _SEC_PLAIN_BODY, encoding="utf-8")
+    accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
+    assert accounted == [] and unaccounted == []
+    assert "объявленной форме" in why, why
+
+
+def test_a_missing_rule_is_the_third_outcome_for_the_section_axis(tmp_path):
+    accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
+    assert accounted == [] and unaccounted == []
+    assert kmlc.FAMILY_RULE_PATH in why and why.strip()
+
+
+def test_the_live_rule_has_every_door_section_accounted():
+    """Живое дерево: остаток ПУСТ, а разделов не меньше шестнадцати."""
+    accounted, unaccounted, why = kmlc.family_door_sections(REPO)
+    assert not why, why
+    assert unaccounted == [], unaccounted
+    assert len(accounted) >= 16, len(accounted)
+
+
+def test_the_six_doors_of_the_finding_now_report_their_decision():
+    """Положительный контроль находки 15.12: именно эти шесть молчали."""
+    accounted, _un, why = kmlc.family_door_sections(REPO)
+    assert not why, why
+    by_head = {head: (num, kind) for head, num, kind in accounted}
+    for fragment, expected in (("Время в тестах", ""),
+                               ("ЛИЧНОСТЬ ПРОЦЕССА", ""),
+                               ("GIT-ОКРУЖЕНИЕ", "ADR-479"),
+                               ("ОКНО МУТАЦИОННОГО ПРИБОРА", "ADR-772"),
+                               ("ОКНО ДОСТАВКИ", "ADR-774"),
+                               ("СОСЕД ПО ПРОЦЕССУ", "ADR-1075")):
+        hits = [h for h in by_head if fragment in h]
+        assert len(hits) == 1, (fragment, hits)
+        num, kind = by_head[hits[0]]
+        assert num == expected, (fragment, num, expected)
+        if not expected:
+            assert kind.startswith("решения нет:"), (fragment, kind)
+            assert kind.split(":", 1)[1].strip(), (fragment, kind)
+
+
+def test_the_rendered_verdict_turns_a_section_gap_into_exit_one(tmp_path):
+    """Находка оси обязана ДОЕХАТЬ до читателя и до кода возврата (ADR-526)."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    _sections_scene(root, "\n\nВторая стои́т там же, и это проза.\n\n")
+    entries, _ = kmlc.measure_surface(root, ("scripts",))
+    text, code = kmlc.render_verdicts(root, entries)
+    assert "БЕЗ ОТЧЁТА" in text, text
+    assert _SEC_TWO in text, text
+    assert code == 1, (code, text)
+
+
+def test_the_same_section_scene_with_a_full_report_exits_zero(tmp_path):
+    """Обратная половина у вердикта: полный отчёт — код 0 и счёт родов."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    _sections_scene(root, "\n\nРешения у этой двери нет: раздел старше ADR.\n\n")
+    entries, _ = kmlc.measure_surface(root, ("scripts",))
+    text, code = kmlc.render_verdicts(root, entries)
+    assert "разделы-двери отчитались все 2" in text, text
+    assert "«решения нет» с причиной 1" in text, text
+    assert code == 0, (code, text)
+
+
+def test_the_section_card_probe_is_registered_and_satisfied():
+    from spa_core.monitoring import card_acceptance as ca
+    assert "family_door_sections_are_accounted" in ca.PROBES
+    status, detail = ca.PROBES["family_door_sections_are_accounted"](None)
+    assert status == ca.SATISFIED, detail
+    assert "разделов-дверей" in detail, detail
+
+
+def test_the_section_card_probe_refuses_an_argument():
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca.PROBES["family_door_sections_are_accounted"]("x.md")
+    assert status == ca.UNMEASURED, detail
+    assert "аргумент" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_without_the_section_door(tmp_path):
+    """Контроль пробы: прибора БЕЗ двери разбора разделов ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "def family_door_sections(", "def family_door_sections_renamed("))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "family_door_sections" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_that_never_names_a_gap(tmp_path):
+    """Контроль пробы: ось, молчащая о неотчитавшемся разделе ⇒ НЕ ВЫПОЛНЕН.
+
+    Это и есть предмет ADR-1281: прибор, считающий ФОРМУЛУ, остаток не
+    называет вовсе, и его вердикт зелен по построению.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "        unaccounted.append(head.strip())",
+        "        accounted.append((head.strip(), '', 'молча зачтён'))"))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "поимённо" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_that_takes_a_bare_absence(tmp_path):
+    """Контроль пробы: «решения нет» БЕЗ причины, зачтённое отчётом ⇒ отказ."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        'r"решения у этой двери нет\\s*:\\s*(\\S[^\\n]*)"',
+        'r"решения у этой двери нет()"'))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "без причины" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_blind_to_a_missing_rule(tmp_path):
+    """Контроль пробы: молчание об отсутствующем правиле ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        '        return [], [], f"{rel}: {type(exc).__name__}: {exc}"',
+        '        return [], [], ""'))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "причин" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_reading_a_body_recital(tmp_path):
+    """Контроль пробы: ось по ТЕЛУ зачтёт пересказ за дверь ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "                or _SECTION_ORDINAL_RE.search(_leading_quote(body))):",
+        "                or _SECTION_ORDINAL_RE.search(body)):"))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "ПЕРЕСКАЗ" in detail or "пересказ" in detail, detail
+
+
+def test_an_undecodable_rule_is_the_third_outcome_for_the_section_axis(tmp_path):
+    """Нечитаемые байты правила — причина, а не «ноль разделов»."""
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_bytes(b"## \xff\xfe " + "шестая дверь того же семейства\n".encode("utf-8"))
+    accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
+    assert accounted == [] and unaccounted == []
+    assert "не декодируется" in why, why
+
+
+def test_the_rendered_verdict_turns_a_blind_section_axis_into_exit_two(tmp_path):
+    """Третий исход оси разделов ДОЕЗЖАЕТ до читателя и до кода возврата."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    (root / kmlc.FAMILY_RULE_PATH).write_bytes(
+        b"## \xff\xfe " + "шестая дверь того же семейства\n".encode("utf-8"))
+    entries, _ = kmlc.measure_surface(root, ("scripts",))
+    text, code = kmlc.render_verdicts(root, entries)
+    assert "разделы-двери" in text and "не декодируется" in text, text
+    assert code == 2, (code, text)
+
+
+def test_the_section_probe_refuses_an_instrument_that_sees_only_one_section(tmp_path):
+    """Контроль пробы: ось, видящая ЧАСТЬ разделов ⇒ НЕ ВЫПОЛНЕН.
+
+    Сцена РАЗЛИЧАЮЩАЯ: прибор роняет разделы только когда их больше двух, то
+    есть сцены пробы проходит, а живое правило (16) — нет. Без неё мутация
+    «гейт живого счёта снят» ВЫЖИЛА БЫ (мутация без различающей сцены не
+    убивается).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        "    if not accounted and not unaccounted:",
+        "    if len(accounted) > 2:\n        accounted = accounted[:2]\n"
+        "    if not accounted and not unaccounted:"))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "шестнадцати" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_that_blurs_the_two_kinds(tmp_path):
+    """Контроль пробы: роды отчёта, слитые в один ⇒ НЕ ВЫПОЛНЕН.
+
+    «Номер назван формулой» и «решения нет с причиной» — РАЗНЫЕ утверждения;
+    слей их, и читатель не отличит дверь с решением от двери без него.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        '            accounted.append((head.strip(), "", "решения нет: "',
+        '            accounted.append((head.strip(), "", "формула" or "решения нет: "'))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "роды отчёта" in detail, detail
+
+
+def test_a_rule_naming_a_door_outside_any_numbered_section_blinds_only_this_axis(
+        tmp_path):
+    """РАЗЛИЧАЮЩАЯ сцена третьего исхода: соседняя ось при этом ВИДИТ дверь.
+
+    Без неё мутация «третий исход оси разделов не красит код возврата» ВЫЖИЛА
+    БЫ: на нечитаемом правиле слепнет и соседняя ось (ADR-1280), и код 2
+    приходит ОТ НЕЁ — то есть сцена мерила бы чужой гейт (замер мутации M9).
+    """
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    (root / kmlc.FAMILY_RULE_PATH).write_text(
+        "## РАЗДЕЛ БЕЗ ЧИСЛИТЕЛЬНОГО\n\n"
+        "Текст, и до `ADR-7001` её не охранял никто.\n", encoding="utf-8")
+    rows, _ = kmlc.read_registry(root)
+    doors, why_doors = kmlc.family_doors(root)
+    assert doors == ["ADR-7001"] and not why_doors, (doors, why_doors)
+    entries, _ = kmlc.measure_surface(root, ("scripts",))
+    text, code = kmlc.render_verdicts(root, entries)
+    assert "двери семейства приговорены все" in text, text
+    assert "разделы-двери" in text and "ось слепа" in text, text
+    assert code == 2, (code, text)
+
+
+def test_the_section_probe_refuses_an_instrument_that_drops_one_kind(tmp_path):
+    """Контроль пробы: обратная половина, потерявшая ОДИН род ⇒ НЕ ВЫПОЛНЕН.
+
+    Сцена РАЗЛИЧАЮЩАЯ: прибор роняет род «решения нет», поэтому сцена с ОДНОЙ
+    формулой проходит, а обратная половина даёт ОДИН раздел вместо двух. Без
+    неё мутация «обратная половина не считает разделы» ВЫЖИЛА БЫ — отказ
+    приходил от ДРУГОГО гейта (замер мутации M15).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path, patch=(
+        '            accounted.append((head.strip(), "", "решения нет: "\n'
+        '                              + no_decision.group(1).strip()))\n'
+        "            continue",
+        "            continue"))
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "половина" in detail, detail
+
+
+def test_the_section_probe_refuses_an_instrument_green_on_a_live_remainder(tmp_path):
+    """Контроль пробы: остаток в ЖИВОМ правиле обязан держать вердикт.
+
+    Сцена кладёт в копию настоящего правила ещё один раздел-дверь БЕЗ отчёта.
+    Без неё мутация «живой остаток не гейтится» ВЫЖИЛА БЫ: на исправленном
+    правиле остаток ПУСТ, и снятый гейт ничего не меняет (замер мутации M20).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _family_probe_scene(tmp_path)
+    rule = pathlib.Path(root) / kmlc.FAMILY_RULE_PATH
+    rule.write_text(rule.read_text(encoding="utf-8")
+                    + "\n## НОВАЯ СТЕНА — семнадцатая дверь того же семейства\n\n"
+                      "Проза без самоназыва и без объявления.\n",
+                    encoding="utf-8")
+    status, detail = ca._probe_family_door_sections_are_accounted(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "НОВАЯ СТЕНА" in detail, detail
+
+
+def test_an_ordinal_in_the_leading_quote_declares_a_door_section(tmp_path):
+    """Второе объявленное место — блок-цитата СРАЗУ ПОД заголовком.
+
+    Заголовки правила при этом НЕ ТРОНУТЫ ни байтом: страж перезаписи
+    переименование заголовка от снятия раздела отличить не может и отказал
+    ВЕРНО (замер 15.12: пуш с четырьмя переименованными заголовками — код 4).
+    """
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(
+        "## ЗАГОЛОВОК БЕЗ ЧИСЛИТЕЛЬНОГО\n\n"
+        "> **ПЕРВАЯ дверь того же семейства.**\n\n"
+        "Текст, и до `ADR-7001` её не охранял никто.\n", encoding="utf-8")
+    accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
+    assert not why, why
+    assert unaccounted == []
+    assert [num for _h, num, _k in accounted] == ["ADR-7001"], accounted
+
+
+def test_an_ordinal_below_the_leading_quote_does_not_declare_a_door(tmp_path):
+    """Проза объявлением НЕ является, даже стоя сразу за цитатой.
+
+    Иначе ось вернулась бы к чтению ВСЕГО тела — то есть к счёту ПЕРЕСКАЗА
+    предшественниц, ради которого она и отделена от прозы.
+    """
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    # Проза ВПРИТЫК к цитате, без пустой строки: пустая строка оборвала бы
+    # сбор и у СЛОМАННОГО прибора тоже, то есть сцена не различала бы ничего
+    # (замер мутации M22 — «убита НЕ ТЕМ»).
+    rule.write_text(
+        "## ЗАГОЛОВОК БЕЗ ЧИСЛИТЕЛЬНОГО\n\n"
+        "> **Замечание, числительного не несущее.**\n"
+        "Пять разделов выше, и пятая дверь того же семейства стои́т у доставки.\n",
+        encoding="utf-8")
+    accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
+    assert accounted == [] and unaccounted == []
+    assert "объявленной форме" in why, why

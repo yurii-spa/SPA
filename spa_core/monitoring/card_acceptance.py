@@ -27085,6 +27085,184 @@ def _probe_known_member_list_completeness_is_asked(
                        f"НЕ РАЗОБРАНО файлов {len(unparsed)}")
 
 
+def _probe_family_door_sections_are_accounted(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: КАЖДЫЙ раздел-дверь правила семейства отчитался о решении.
+
+    Предмет — заказ G1237 п. 4 приказа владельца «Portfolio CIO», находка
+    ADR-1281. Сосед `family_doors_are_adjudicated` спрашивает «приговорены ли
+    двери, которые НАЗВАЛА ФОРМУЛА», и этого МАЛО: замер 15.12 на вершине
+    `cfc7b38f6` — правило ведёт **16** разделов-дверей, формулой названы
+    **10**, и о ШЕСТИ вопрос о членстве не задавался ВООБЩЕ при зелёном
+    «двери семейства приговорены все 10». Ответ о ФОРМУЛЕ подан как ответ о
+    ПРАВИЛЕ — дословно дефект ADR-1113/1280 уровнем выше.
+
+    **Счёт на этот вопрос не отвечает по построению:** «названы 10» и
+    «разделов 10» — РАЗНЫЕ утверждения, и первое было ВЕРНЫМ всё время.
+
+    **Меряется ИСХОД, а не структура:** проба зовёт `family_door_sections` и
+    спрашивает ЗНАЧЕНИЕ на одноразовых сценах; ни слова «раздел», ни имени
+    константы она в приборе не ищет, подстрокой не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **РАЗДЕЛ БЕЗ ОТЧЁТА НАЗЫВАЕТСЯ ПОИМЁННО.** Сцена даёт две двери, у
+      одной формула есть, у второй нет вовсе — остаток обязан быть РОВНО
+      вторым заголовком (дословная форма находки: `## GIT-ОКРУЖЕНИЕ … —
+      третий член того же семейства` формулы не несла);
+    * **ОБРАТНАЯ ПОЛОВИНА, И ОНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ.** То же дерево, где
+      вторая дверь объявила «решения у этой двери НЕТ: <причина>», даёт
+      пустой остаток И НЕПУСТОЙ список отчитавшихся: ось, не нашедшая ни
+      одного раздела, зелена по построению;
+    * **ПРИЧИНА — ЧАСТЬ ОБЪЯВЛЕНИЯ.** «Решения нет» без причины принимать
+      нельзя: оно неотличимо от «забыли дописать формулу», и сцена это
+      проверяет отдельной мутацией текста;
+    * **ОСЬ ЧИТАЕТ ЗАГОЛОВОК, А НЕ ПЕРЕСКАЗ В ТЕЛЕ.** Сцена кладёт в тело
+      НЕ-двери фразу «пятая дверь того же семейства» (так тело настоящей
+      двери перечисляет предшественниц) — разделом-дверью она стать НЕ
+      должна;
+    * **третий исход — НЕ ИЗМЕРЕНО с причиной** (инв. #17): правила нет ·
+      правило есть, а ни одного раздела-двери в объявленной форме нет
+      (**fail-CLOSED**);
+    * **живое дерево:** остаток ПУСТ, а разделов не меньше шестнадцати —
+      столько их насчитано замером 15.12; уронив порядковое числительное в
+      заголовке, правило уронит и это число.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов,
+    pid, сети и подпроцессов она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «отчитался ли КАЖДЫЙ раздел-дверь», пофайловой "
+                            "формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "known_member_list_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора полноты нет: {tool} отсутствует — вопрос "
+                               "о разделах-дверях не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmlc_sections_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmlc_sections_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("family_door_sections", "FAMILY_RULE_PATH"):
+        if not hasattr(mod, door):
+            return NOT_SATISFIED, (f"у прибора нет двери `{door}` — ось «отчитался "
+                                   "ли каждый раздел-дверь» не проведена вовсе")
+
+    rel = str(mod.FAMILY_RULE_PATH)
+    head_one = "## ПЕРВАЯ СТЕНА — шестая дверь того же семейства"
+    head_two = "## ВТОРАЯ СТЕНА — седьмая дверь того же семейства"
+    head_plain = "## ПРОСТО РАЗДЕЛ, НЕ ДВЕРЬ"
+    body_one = "\n\nПервая стоит у доставки, и до `ADR-7001` её не охранял никто.\n\n"
+    # Пересказ предшественниц — ровно так тело настоящей двери и написано.
+    body_plain = ("\n\nПять разделов выше, и пятая дверь того же семейства "
+                  "стоит у доставки: пересказ, а не самоназыв.\n\n")
+
+    def _rule(second_body: str) -> str:
+        return (head_one + body_one + head_two + second_body
+                + head_plain + body_plain)
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_sections_") as tmp:
+        scene = _pathlib.Path(tmp)
+        rule = scene / rel
+        rule.parent.mkdir(parents=True, exist_ok=True)
+
+        # (1) правила нет вовсе ⇒ третий исход с причиной
+        _a, _u, why_absent = mod.family_door_sections(scene)
+        if not why_absent:
+            return NOT_SATISFIED, ("правила семейства в дереве НЕТ, а ось не назвала "
+                                   "причины — «не измерено» неотличимо от «чисто»")
+
+        # (2) правило есть, ни одного раздела-двери ⇒ fail-CLOSED
+        rule.write_text(head_plain + body_plain, encoding="utf-8")
+        acc_mute, un_mute, why_mute = mod.family_door_sections(scene)
+        # ПОРЯДОК ПРОВЕРОК — часть меры: первым спрашивается, НАШЛА ли ось
+        # раздел там, где его нет. Спроси сначала «назвала ли причину» — и
+        # ось, прочитавшая ПЕРЕСКАЗ в теле, получила бы отказ с ЧУЖОЙ
+        # причиной («ноль разделов»), хотя разделов она нашла РОВНО один.
+        if acc_mute or un_mute:
+            return NOT_SATISFIED, ("ось прочла ПЕРЕСКАЗ в теле как раздел-дверь: "
+                                   f"отчитались {acc_mute!r}, остаток {un_mute!r} — "
+                                   "заголовок и тело перепутаны местами")
+        if not why_mute:
+            return NOT_SATISFIED, ("правило без единого раздела-двери дало пустую "
+                                   "причину: «ноль разделов» читается как «ось чиста»")
+
+        # (3) положительный контроль: раздел БЕЗ отчёта назван поимённо
+        rule.write_text(_rule("\n\nВторая стои́т там же, и это проза.\n\n"),
+                        encoding="utf-8")
+        acc, un, why = mod.family_door_sections(scene)
+        if why:
+            return UNMEASURED, f"сцена положительного контроля не измерена: {why}"
+        if un != [head_two]:
+            return NOT_SATISFIED, (f"раздел-дверь без отчёта дал остаток {un!r} "
+                                   f"вместо [{head_two!r}] — ось не называет "
+                                   "поимённо того, о ком вопрос не задан")
+        if [n for _h, n, _k in acc] != ["ADR-7001"]:
+            return NOT_SATISFIED, (f"отчитавшиеся на той же сцене {acc!r} вместо "
+                                   "одной двери ADR-7001")
+
+        # (4) «решения нет» БЕЗ причины принимать нельзя
+        rule.write_text(_rule("\n\nРешения у этой двери нет.\n\n"),
+                        encoding="utf-8")
+        _a, un_bare, why_bare = mod.family_door_sections(scene)
+        if why_bare or un_bare != [head_two]:
+            return NOT_SATISFIED, ("«решения у этой двери нет» БЕЗ причины зачтено "
+                                   f"отчётом (остаток {un_bare!r}, причина "
+                                   f"{why_bare!r}) — объявление без причины "
+                                   "неотличимо от забытой формулы")
+
+        # (5) обратная половина — и она ОБЯЗАНА что-то увидеть
+        rule.write_text(
+            _rule("\n\nРешения у этой двери нет: раздел старше практики ADR.\n\n"),
+            encoding="utf-8")
+        acc_all, un_all, why_all = mod.family_door_sections(scene)
+        if why_all or un_all:
+            return NOT_SATISFIED, (f"полный отчёт дал остаток {un_all!r} / причину "
+                                   f"{why_all!r} вместо пустого")
+        if len(acc_all) != 2:
+            return NOT_SATISFIED, ("обратная половина увидела "
+                                   f"{len(acc_all)} раздел(а) вместо 2 — половина, "
+                                   "ничего не увидевшая, половиной не является")
+        kinds = {k.split(":")[0].strip() for _h, _n, k in acc_all}
+        if kinds != {"формула", "решения нет"}:
+            return NOT_SATISFIED, (f"роды отчёта {sorted(kinds)!r} вместо двух "
+                                   "различимых («формула» и «решения нет»)")
+
+    # ── живое дерево ─────────────────────────────────────────────────────────
+    acc_live, un_live, why_live = mod.family_door_sections(root)
+    if why_live:
+        return UNMEASURED, f"живое дерево: {why_live}"
+    if un_live:
+        return NOT_SATISFIED, ("разделы-двери, НЕ отчитавшиеся о своём решении: "
+                               + "; ".join(un_live)
+                               + f" (правило {rel}, отчитались {len(acc_live)}) — "
+                                 "о них вопрос о членстве не задавался ВООБЩЕ, "
+                                 "а соседняя ось отвечает о ФОРМУЛЕ")
+    if len(acc_live) < 16:
+        return NOT_SATISFIED, (f"разделов-дверей найдено {len(acc_live)} при "
+                               "шестнадцати, насчитанных замером 15.12 — у "
+                               "заголовка пропало порядковое числительное, и "
+                               "дверь стала осью НЕ ВИДНА")
+    named = sum(1 for _h, n, _k in acc_live if n)
+    return SATISFIED, (f"прибор {tool.name}: разделов-дверей {len(acc_live)}, "
+                       f"номер решения назван формулой у {named}, объявлено "
+                       f"«решения нет» с причиной у {len(acc_live) - named}, БЕЗ "
+                       f"отчёта 0 (правило {rel}); ось РАЗЛИЧАЕТ мир — раздел без "
+                       "формулы назван поимённо, объявление без причины отказано, "
+                       "пересказ в теле разделом не считается; третий исход "
+                       "различим дважды (правила нет · ни одного раздела)")
+
+
 def _probe_family_doors_are_adjudicated(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: о дверях СВОЕГО семейства вопрос о членстве ЗАДАН.
@@ -45247,6 +45425,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_known_member_list_completeness_is_asked,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
+    "family_door_sections_are_accounted":
+        _probe_family_door_sections_are_accounted,
     "empty_verdict_carries_its_coverage":
         _probe_empty_verdict_carries_its_coverage,
     "named_data_dir_axis_sees_the_entry_guard":
