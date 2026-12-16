@@ -2057,3 +2057,406 @@ def test_the_door_probe_refuses_an_instrument_that_credits_only_one_door(tmp_pat
         None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
     assert "половиной не является" in detail, detail
+
+
+# ───── ОДНА дверь приговора кандидатам поверхности (ADR-1287) ───────────────
+#
+# Положительный контроль всей группы — НАСТОЯЩИЙ замер 16.12 (цикл #1462) на
+# вершине `d192c9f61`: вопрос «приговорён ли КАЖДЫЙ кандидат» задавали ТРИ
+# читателя СВОИМИ копиями, и ответы РАСХОДИЛИСЬ. Человеческий рендер знал два
+# рода из трёх, машинная половина `--json --sources` не несла ключа ни про
+# устаревший приговор, ни про приговор без причины ВОВСЕ (то есть прибор-
+# читатель получал «чисто» там, где человек видел находку), а сторож краснел на
+# обоих. Слепее всех оказалась ровно та половина, которую читает прибор.
+
+
+class _V:
+    """Запись кандидата сцены — ровно те поля, которые читает дверь."""
+
+    def __init__(self, path: str, name: str, provenance: str) -> None:
+        self.path, self.name, self.provenance = path, name, provenance
+
+
+_OUTSIDE = sorted(kmlc.OPERAND_FROM_OUTSIDE)[0]
+_A, _B = _V("scripts/a.py", "ALPHA", _OUTSIDE), _V("scripts/b.py", "BETA", _OUTSIDE)
+_KEY_A, _KEY_B = "scripts/a.py::ALPHA", "scripts/b.py::BETA"
+_WHOLE = {_KEY_A: (kmlc.CONFIRMED, "причина названа"),
+          _KEY_B: (kmlc.REJECTED, "причина названа")}
+
+
+def test_the_whole_contour_of_sentencing_is_green():
+    """Целый контур: оба приговорены с причиной ⇒ НИ ОДНОЙ находки."""
+    s = kmlc.surface_sentencing([_A, _B], dict(_WHOLE))
+    assert s.measured and not s.findings and not s.no_subject
+    assert s.candidates == [_KEY_A, _KEY_B]
+    assert s.confirmed == [_KEY_A] and s.rejected == [_KEY_B]
+
+
+def test_a_candidate_without_a_sentence_is_named_by_name():
+    """Порвано звено «приговор вынесен» — дословная находка 15.12."""
+    s = kmlc.surface_sentencing([_A, _B], {_KEY_A: _WHOLE[_KEY_A]})
+    assert s.findings == [(kmlc.UNSENTENCED, _KEY_B)]
+    assert s.unsentenced == [_KEY_B] and not s.stale and not s.without_reason
+
+
+def test_a_stale_sentence_gets_its_own_genus():
+    """Устаревший приговор НЕ схлопывается в «без приговора»: чинится снятием строки."""
+    s = kmlc.surface_sentencing([_A], dict(_WHOLE))
+    assert s.findings == [(kmlc.SENTENCE_STALE, _KEY_B)]
+    assert s.stale == [_KEY_B] and not s.unsentenced
+
+
+def test_a_sentence_without_a_reason_gets_its_own_genus():
+    """Приговор без причины приговором НЕ ЯВЛЯЕТСЯ, и чинится он ТРЕТЬИМ действием.
+
+    Это тот род, о котором молчали ОБА читателя прибора: ни человеческий
+    рендер, ни машинная половина его не называли.
+    """
+    s = kmlc.surface_sentencing(
+        [_A, _B], {_KEY_A: _WHOLE[_KEY_A], _KEY_B: (kmlc.REJECTED, "   ")})
+    assert s.findings == [(kmlc.SENTENCE_WITHOUT_REASON, _KEY_B)]
+    assert not s.unsentenced and not s.stale
+
+
+def test_a_stale_sentence_without_a_reason_is_counted_by_both_genera():
+    """Устаревшая строка БЕЗ причины — два рода сразу, а не один.
+
+    Спроси причину только у живых кандидатов — и такая строка прошла бы молча
+    мимо обоих родов: род «устарел» её назовёт, род «без причины» промолчит.
+    """
+    s = kmlc.surface_sentencing([_A], {_KEY_A: _WHOLE[_KEY_A],
+                                       _KEY_B: (kmlc.REJECTED, "")})
+    assert set(s.findings) == {(kmlc.SENTENCE_STALE, _KEY_B),
+                               (kmlc.SENTENCE_WITHOUT_REASON, _KEY_B)}
+
+
+def test_all_three_genera_arrive_separately_on_one_scene():
+    """Три порванных звена разом — ТРИ рода, а не одна куча."""
+    c = _V("scripts/c.py", "GAMMA", _OUTSIDE)
+    s = kmlc.surface_sentencing(
+        [_A, _B, c], {_KEY_A: (kmlc.CONFIRMED, "причина"),
+                      _KEY_B: (kmlc.REJECTED, " "),
+                      "scripts/gone.py::GONE": (kmlc.REJECTED, "причина")})
+    assert {genus for genus, _ in s.findings} == set(kmlc.SENTENCING_GENERA)
+    assert s.unsentenced == ["scripts/c.py::GAMMA"]
+    assert s.stale == ["scripts/gone.py::GONE"]
+    assert s.without_reason == [_KEY_B]
+
+
+@pytest.mark.parametrize("sentences, why_part", [
+    (["не словарь"], "не словарь"),
+    ({_KEY_A: "не пара"}, "не пара"),
+    ({_KEY_A: ("НЕИЗВЕСТНЫЙ ВЕРДИКТ", "причина")}, "не из объявленных"),
+    ({_KEY_A: (kmlc.CONFIRMED,)}, "не пара"),
+])
+def test_an_unreadable_sentence_is_the_third_outcome(sentences, why_part):
+    """Нечитаемый приговор — НЕ ИЗМЕРЕНО с НАЗВАННОЙ причиной, а не «чисто» (инв. #17)."""
+    s = kmlc.surface_sentencing([_A], sentences)
+    assert not s.measured, s.unmeasured
+    assert any(why_part in why for why in s.unmeasured), s.unmeasured
+
+
+def test_no_candidates_is_the_fourth_outcome_not_the_third():
+    """«Судить нечего» отделено от «не измерено»: кандидатов нет ВООБЩЕ."""
+    s = kmlc.surface_sentencing([], {})
+    assert s.measured and s.no_subject and not s.findings
+
+
+def test_a_candidate_whose_operand_is_not_outside_is_not_judged():
+    """Кандидатом является ТОЛЬКО операнд ИЗВНЕ модуля: у строки полноты нет (G1089 п. 2)."""
+    inside = _V("scripts/d.py", "DELTA", kmlc.MODULE_LOCAL)
+    s = kmlc.surface_sentencing([inside], {})
+    assert s.measured and s.no_subject and not s.findings
+
+
+def test_the_sentences_are_an_input_not_a_module_attribute():
+    """Приговоры — ВХОД двери, и умолчание есть живой перечень прибора.
+
+    Инъекция нужна затем, чтобы положительный контроль не ставился подменой
+    модульного атрибута: такая подмена пережила бы сцену и отравила соседа по
+    процессу (ADR-1075, двенадцатая дверь).
+    """
+    default = kmlc.surface_sentencing([_A, _B])
+    explicit = kmlc.surface_sentencing([_A, _B], kmlc.ADJUDICATED)
+    assert default.unsentenced == explicit.unsentenced == [_KEY_A, _KEY_B]
+    assert kmlc.ADJUDICATED, "умолчание — живой перечень, а не пустота"
+
+
+def test_both_readers_ask_the_one_door_and_keep_no_copy():
+    """Расхождение трёх читателей чинится ОДНОЙ дверью, и это меряется AST.
+
+    Мерка подстрокой здесь не годится: слово `ADJUDICATED` стои́т и в прозе
+    прибора, и в печати строк находки. Спрашивается СТРУКТУРА — сверка
+    множеств, чей операнд есть сам перечень.
+    """
+    import ast
+    tree = ast.parse(_TOOL.read_text(encoding="utf-8"))
+    parents = {id(ch): p for p in ast.walk(tree) for ch in ast.iter_child_nodes(p)}
+
+    def enclosing(node):
+        cur = parents.get(id(node))
+        while cur is not None:
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                return cur.name
+            cur = parents.get(id(cur))
+        return "<модуль>"
+
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
+            for side in (node.left, node.right):
+                if "ADJUDICATED" in _names_in(side):
+                    offenders.append((enclosing(node), ast.dump(side)[:60]))
+    assert offenders == [], (
+        "сверка множеств против самого перечня живёт ВНЕ единственной двери: "
+        f"{offenders!r} — это и есть вторая копия вопроса")
+
+    callers = {enclosing(node) for node in ast.walk(tree)
+               if isinstance(node, ast.Call)
+               and isinstance(node.func, ast.Name)
+               and node.func.id == "surface_sentencing"}
+    assert {"render_sources", "main"} <= callers, (
+        f"дверь зовут не оба читателя, а {sorted(callers)}: половина, не позвавшая "
+        "её, снова ответит на СВОЙ вопрос")
+
+
+def _names_in(node) -> set[str]:
+    import ast
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def test_the_machine_half_carries_every_genus(tmp_path, capsys):
+    """`--json --sources` несёт ВСЕ ТРИ рода, а не один.
+
+    Дефект, ради которого написан тест: ключей `stale` и `without_reason` в
+    машинном ответе не было ВОВСЕ, поэтому читающий его прибор получал «чисто».
+    """
+    import json
+    _scene(tmp_path, 'A = ("a", "b")\n')
+    code = kmlc.main(["--sources", "--json", "--repo-root", str(tmp_path)])
+    payload = json.loads(capsys.readouterr().out)["sources"]
+    for key in ("unsentenced", "stale", "without_reason",
+                "sentencing_unmeasured", "sentencing_no_subject"):
+        assert key in payload, f"машинная половина молчит о `{key}`"
+    assert code in (0, 1, 2)
+
+
+def test_the_human_half_names_the_third_genus(tmp_path):
+    """Человеческий рендер НАЗЫВАЕТ приговор БЕЗ ПРИЧИНЫ, и код возврата это держит.
+
+    Это тот самый род, о котором рендер МОЛЧАЛ на вершине `d192c9f61`: замер
+    показал «называет УСТАРЕЛ: True · называет БЕЗ ПРИЧИНЫ: False».
+    """
+    # ⚠️ Сцена СОБРАНА ТАК, чтобы код возврата был ЧУВСТВИТЕЛЕН к третьему роду.
+    # Первая редакция давала код 1 на ЛЮБОЙ сцене: соседняя ось (`render_measures`)
+    # поднимает его и за «подтверждённый без объявления мерки», и за «объявление
+    # мерки устарело». Мутация «код не держит третий род» на ней ВЫЖИВАЛА —
+    # дефект МОЕЙ сцены, а не кода (прогон #1462, №14). Поэтому кандидаты сцены —
+    # РОВНО те, у кого мерка объявлена, дерево НАСТОЯЩЕЕ (адреса мерок обязаны
+    # разрешиться), и целый контур на ней ОБЯЗАН дать 0.
+    keys = list(kmlc.MEASURES)
+    verdicts = [kmlc.SourceVerdict(k.split("::")[0], k.split("::")[1], 2,
+                                   _OUTSIDE, "сцена", 1) for k in keys]
+    verdicts.append(kmlc.SourceVerdict(_A.path, _A.name, 2, _OUTSIDE, "сцена", 1))
+    sentences = {k: (kmlc.CONFIRMED, "причина") for k in keys}
+
+    whole = kmlc.surface_sentencing(
+        verdicts, dict(sentences, **{_KEY_A: (kmlc.REJECTED, "причина")}))
+    clean, clean_code = kmlc.render_sources(REPO, verdicts, [], whole)
+    assert not whole.findings and kmlc.SENTENCE_WITHOUT_REASON not in clean
+    assert clean_code == 0, (
+        "целый контур на этой сцене обязан дать 0 — иначе проверка кода ниже "
+        f"нечувствительна: {clean[-800:]}")
+
+    hurt = kmlc.surface_sentencing(
+        verdicts, dict(sentences, **{_KEY_A: (kmlc.REJECTED, "  ")}))
+    text, code = kmlc.render_sources(REPO, verdicts, [], hurt)
+    assert kmlc.SENTENCE_WITHOUT_REASON in text, text[-1500:]
+    assert _KEY_A in text and code == 1
+
+
+def test_the_human_half_names_an_unreadable_sentence_as_the_third_outcome(tmp_path):
+    """НЕ ИЗМЕРЕНО у приговора поднимает код 2, а не печатается тише нуля."""
+    verdicts = [kmlc.SourceVerdict(_A.path, _A.name, 2, _OUTSIDE, "сцена", 1)]
+    blind = kmlc.surface_sentencing(verdicts, ["не словарь"])
+    text, code = kmlc.render_sources(tmp_path, verdicts, [], blind)
+    assert "НЕ ИЗМЕРЕНО" in text and code == 2
+
+
+def test_the_live_tree_sentencing_has_no_finding():
+    """Живое дерево: находок НЕТ ни по одному роду — ЗАМЕР нуля, не молчание.
+
+    Обратная половина обязана что-то увидеть: кандидатов НЕ МЕНЬШЕ одного,
+    иначе зелёный вердикт зелен ПО ПОСТРОЕНИЮ.
+    """
+    entries, _ = kmlc.measure_surface(REPO)
+    verdicts, _why = kmlc.measure_sources(REPO, entries)
+    s = kmlc.surface_sentencing(verdicts)
+    assert s.measured, s.unmeasured
+    assert s.candidates, "ни одного кандидата поверхности — ось слепа по построению"
+    assert not s.findings, s.findings
+
+
+def test_the_sentencing_probe_is_registered_and_satisfied():
+    from spa_core.monitoring import card_acceptance as ca
+    name = "every_surface_candidate_is_sentenced"
+    assert name in ca.PROBES
+    status, detail = ca.PROBES[name](None)
+    assert status == ca.SATISFIED, detail
+
+
+def test_the_sentencing_probe_refuses_an_argument():
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca.PROBES["every_surface_candidate_is_sentenced"]("x.md")
+    assert status == ca.UNMEASURED
+    assert detail.strip()
+
+
+def test_the_sentencing_probe_fails_without_the_instrument(tmp_path):
+    """Контроль пробы: порвано звено «прибор есть» ⇒ критерий НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED
+    assert "known_member_list_census.py" in detail
+
+
+def test_the_cost_of_the_one_door_is_named_not_hidden():
+    """ЦЕНА единственной двери ИЗМЕРЕНА и ПРИКОЛОЧЕНА, а не замечена позже.
+
+    Переезд сверки в `surface_sentencing` сменил роль вхождения `ADJUDICATED` с
+    `positive_control` на `no_comparison`: операндом стал ПАРАМЕТР, а мерка
+    ролей видит ОДИН ХОП. Имя при этом НЕ ПОТЕРЯНО — тест требует, чтобы оно
+    по-прежнему было закрытым перечнем на поверхности прибора, а вопрос о его
+    полноте задавали дверь и проба, а не роль-прокси.
+
+    Тест стои́т ровно затем, чтобы следующий читатель не прочёл эту смену как
+    случайную потерю члена класса (та же болезнь, что перепись, не видящая
+    собственного члена).
+    """
+    entries, _ = kmlc.measure_surface(REPO)
+    mine = {e.name: e.role for e in entries
+            if e.path == "scripts/known_member_list_census.py"}
+    assert "ADJUDICATED" in mine, (
+        "перечень приговоров исчез с поверхности прибора ВОВСЕ — это уже не "
+        "цена двери, а потеря имени")
+    assert mine["ADJUDICATED"] == kmlc.NO_COMPARISON, (
+        f"роль `ADJUDICATED` = {mine['ADJUDICATED']!r}: цена двери изменилась, и "
+        "строка прибора о ней устарела в тот же миг — перемерь и перепиши её")
+
+
+def test_unmeasured_is_not_no_subject():
+    """«Не измерено» НЕ выдаётся за «судить нечего»: это РАЗНЫЕ исходы (инв. #17).
+
+    Схлопни их — и нечитаемый приговор читался бы как «кандидатов нет», то есть
+    незнание стало бы чистым замером.
+    """
+    s = kmlc.surface_sentencing([_A], ["не словарь"])
+    assert not s.measured and not s.no_subject
+
+
+def test_the_probe_refuses_an_instrument_that_collapses_the_stale_genus(tmp_path):
+    """Контроль пробы: прибор, потерявший род «приговор устарел» ⇒ НЕ ВЫПОЛНЕН.
+
+    На ИСПРАВНОМ приборе эта ветка пробы не срабатывает никогда, поэтому без
+    такого контроля мутация «сцена устаревшего приговора снята» выжила бы —
+    дыра МОЕГО покрытия, а не кода (дословный урок соседних контролей выше).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _probe_scene(tmp_path, patch=(
+        "                      sorted(set(sentences) - keys),",
+        "                      [],"))
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert kmlc.SENTENCE_STALE in detail, detail
+
+
+def test_the_probe_refuses_an_instrument_blind_to_a_missing_reason(tmp_path):
+    """Контроль пробы: прибор, не видящий приговора БЕЗ ПРИЧИНЫ ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _probe_scene(tmp_path, patch=(
+        "        if not isinstance(why, str) or not why.strip():\n"
+        "            without_reason.append(key)\n"
+        "        if verdict == CONFIRMED:",
+        "        if verdict == CONFIRMED:"))
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert kmlc.SENTENCE_WITHOUT_REASON in detail, detail
+
+
+def test_the_probe_refuses_an_instrument_that_calls_the_unreadable_measured(tmp_path):
+    """Контроль пробы: прибор, объявляющий нечитаемый приговор измеренным ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _probe_scene(tmp_path, patch=(
+        "        return not self.unmeasured",
+        "        return True"))
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "не измерено" in detail.lower(), detail
+
+
+def test_a_verdict_record_without_a_field_is_the_third_outcome():
+    """Запись кандидата БЕЗ поля — НЕ ИЗМЕРЕНО с причиной, а не тихий пропуск.
+
+    Дыра МОЕГО покрытия, найденная мутационным прогоном #1462: мутация «запись
+    кандидата без поля проглочена молча» ВЫЖИЛА — ни одна сцена не кормила
+    дверь записью, у которой нет `provenance`. Проглоти такую запись — и
+    кандидат исчезнет из знаменателя, а вердикт останется «чисто».
+    """
+    class _Broken:
+        path, name = "scripts/x.py", "XI"
+
+    s = kmlc.surface_sentencing([_A, _Broken()], dict(_WHOLE))
+    assert not s.measured, "запись без поля проглочена молча"
+    assert any("без поля" in why for why in s.unmeasured), s.unmeasured
+    assert s.candidates == [_KEY_A], s.candidates
+
+
+#: Сцена с НАСТОЯЩИМ кандидатом поверхности: операнд полноты читается ИЗВНЕ
+#: модуля, поэтому `measure_sources` даёт `external_read`, а не `parameter`.
+_OUTSIDE_SCENE = (
+    "import json\n"
+    "import pathlib\n\n"
+    "KNOWN = {'a': 'ADR-001', 'b': 'ADR-002'}\n\n"
+    "def lost():\n"
+    "    found = json.loads(pathlib.Path('x.json').read_text())\n"
+    "    return {k: v for k, v in KNOWN.items() if k not in found}\n")
+
+
+def test_the_probe_is_unmeasured_when_the_tree_has_no_candidate(tmp_path):
+    """Контроль пробы: дерево БЕЗ кандидатов ⇒ НЕ ИЗМЕРЕНО, а не «выполнено».
+
+    Дыра МОЕГО покрытия (мутация «обратная половина может ничего не увидеть»
+    ВЫЖИЛА в прогоне #1462): на живом дереве ветка не срабатывает никогда, и
+    кормить пробу надо деревом, в котором кандидатов НЕТ. Зелёный вердикт там
+    был бы зелен ПО ПОСТРОЕНИЮ.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _probe_scene(tmp_path)
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=root)
+    assert status == ca.UNMEASURED, detail
+    assert "кандидата" in detail, detail
+
+
+def test_the_probe_refuses_a_tree_with_an_unsentenced_candidate(tmp_path):
+    """Контроль пробы: кандидат БЕЗ приговора В ДЕРЕВЕ ⇒ критерий НЕ ВЫПОЛНЕН.
+
+    Та же дыра с другой стороны (мутация «проба зелена при находках живого
+    дерева»): сцена даёт НАСТОЯЩЕГО кандидата (`external_read`) и ПУСТОЙ
+    перечень приговоров, то есть воспроизводит находку 15.12 в миниатюре.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _probe_scene(tmp_path, patch=(
+        "ADJUDICATED: dict[str, tuple[str, str]] = {",
+        "ADJUDICATED: dict[str, tuple[str, str]] = {} or {"))
+    (pathlib.Path(root) / "scripts" / "m.py").write_text(
+        _OUTSIDE_SCENE, encoding="utf-8")
+    status, detail = ca._probe_every_surface_candidate_is_sentenced(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert kmlc.UNSENTENCED in detail and "scripts/m.py::KNOWN" in detail, detail
+

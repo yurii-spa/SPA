@@ -810,6 +810,149 @@ ADJUDICATED: dict[str, tuple[str, str]] = {
 }
 
 
+#: РОДЫ находки приговора — ТРИ, и схлопывать их друг в друга нельзя: каждый
+#: чинится ДРУГИМ действием. «Без приговора» ⇒ вынести приговор · «приговор
+#: устарел» ⇒ снять строку · «приговор без причины» ⇒ дописать причину. Слей
+#: их — и починка одного читалась бы как нерешённость другого (урок ADR-1220 п. 5
+#: о третьем роде, который не схлопывается во второй).
+UNSENTENCED = "БЕЗ ПРИГОВОРА"
+SENTENCE_STALE = "ПРИГОВОР УСТАРЕЛ"
+SENTENCE_WITHOUT_REASON = "ПРИГОВОР БЕЗ ПРИЧИНЫ"
+SENTENCING_GENERA: tuple[str, ...] = (UNSENTENCED, SENTENCE_STALE,
+                                      SENTENCE_WITHOUT_REASON)
+
+
+class Sentencing:
+    """Ответ ЕДИНСТВЕННОЙ двери о приговорах кандидатам поверхности.
+
+    Исходы РАЗЛИЧИМЫ (инв. #17): измерено · измерено и находок НОЛЬ ·
+    **судить нечего** (ни одного кандидата) · **НЕ ИЗМЕРЕНО** с названной
+    причиной. Четвёртый от третьего отделён намеренно: дерево без единого
+    кандидата предмета не имеет, а нечитаемый приговор — это незнание, и
+    выдать одно за другое значило бы объявить чистым то, чего не мерили.
+    """
+
+    __slots__ = ("candidates", "confirmed", "rejected", "unsentenced", "stale",
+                 "without_reason", "unmeasured")
+
+    def __init__(self, candidates: list[str], confirmed: list[str],
+                 rejected: list[str], unsentenced: list[str], stale: list[str],
+                 without_reason: list[str], unmeasured: list[str]) -> None:
+        self.candidates, self.confirmed, self.rejected = candidates, confirmed, rejected
+        self.unsentenced, self.stale = unsentenced, stale
+        self.without_reason, self.unmeasured = without_reason, unmeasured
+
+    @property
+    def measured(self) -> bool:
+        """Причины НЕТ ⇒ ответ дан. Пустой список находок сам по себе ответом не является."""
+        return not self.unmeasured
+
+    @property
+    def no_subject(self) -> bool:
+        """Судить нечего: кандидатов нет ВООБЩЕ, и это ЗАМЕР, а не «чисто»."""
+        return self.measured and not self.candidates
+
+    @property
+    def findings(self) -> list[tuple[str, str]]:
+        """``(род, ключ)`` по ВСЕМ трём родам — перечень родов берётся из
+        ``SENTENCING_GENERA``, а не набирается здесь второй раз."""
+        by_genus = {UNSENTENCED: self.unsentenced,
+                    SENTENCE_STALE: self.stale,
+                    SENTENCE_WITHOUT_REASON: self.without_reason}
+        return [(genus, key) for genus in SENTENCING_GENERA
+                for key in by_genus[genus]]
+
+
+def _sentence_pair(sentence) -> tuple | None:
+    """Пара «вердикт, причина» либо ``None`` — форму спрашивают ТИПОМ, не индексом.
+
+    Строка индексируется, поэтому `sentence[0]` на ней ВЕРНЁТ БУКВУ, и причина
+    отказа вышла бы ЛОЖНОЙ: вердикт честен («не измерено»), а названная при нём
+    причина — «вердикт `'н'` не из объявленных» — выдумана. Дефект нашла
+    собственная проба этой двери, а не чтение глазами.
+    """
+    if isinstance(sentence, (str, bytes)) or not isinstance(sentence,
+                                                            (tuple, list)):
+        return None
+    if len(sentence) < 2:
+        return None
+    return sentence[0], sentence[1]
+
+
+def surface_sentencing(verdicts, adjudicated: dict | None = None) -> Sentencing:
+    """ЕДИНСТВЕННАЯ дверь вопроса «приговорён ли КАЖДЫЙ кандидат поверхности».
+
+    До ADR-1287 этот вопрос задавали ТРИ читателя СВОИМИ копиями, и ответы у
+    них РАСХОДИЛИСЬ — замер 16.12 на настоящих байтах вершины ``d192c9f61``:
+
+    | читатель | устаревший приговор | приговор без причины |
+    |---|---|---|
+    | человеческий рендер ``--sources`` | НАЗВАН, код 1 | **молчит** |
+    | машинная половина ``--json --sources`` | **ключа нет ВОВСЕ** | **молчит** |
+    | сторож ``test_..._every_candidate_sentenced`` | красный | красный |
+
+    Слепее всех оказалась ровно та половина, которую читает прибор, — дословно
+    класс «мера отвечает на СВОЙ вопрос, а не на нужный».
+
+    Приговоры — ВХОД (``adjudicated``), умолчание ``ADJUDICATED``: без этого
+    положительный контроль пришлось бы ставить подменой модульного атрибута,
+    то есть дверью, пережившей бы сцену (ADR-1075, двенадцатая дверь).
+    """
+    sentences = ADJUDICATED if adjudicated is None else adjudicated
+    if not isinstance(sentences, dict):
+        return Sentencing([], [], [], [], [], [], [
+            f"приговоры не словарь: {type(sentences).__name__}"])
+    unmeasured: list[str] = []
+    keys: set[str] = set()
+    try:
+        items = list(verdicts)
+    except TypeError as exc:
+        return Sentencing([], [], [], [], [], [], [
+            f"кандидаты не перечислимы: {type(exc).__name__}: {exc}"])
+    for v in items:
+        try:
+            key = f"{v.path}::{v.name}"
+            provenance = v.provenance
+        except AttributeError as exc:
+            unmeasured.append(f"запись кандидата без поля: {exc}")
+            continue
+        if provenance in OPERAND_FROM_OUTSIDE:
+            keys.add(key)
+    confirmed, rejected, without_reason = [], [], []
+    for key in sorted(keys & set(sentences)):
+        sentence = sentences[key]
+        pair = _sentence_pair(sentence)
+        if pair is None:
+            unmeasured.append(f"{key}: приговор не пара «вердикт, причина»: "
+                              f"{sentence!r}")
+            continue
+        verdict, why = pair
+        if not isinstance(why, str) or not why.strip():
+            without_reason.append(key)
+        if verdict == CONFIRMED:
+            confirmed.append(key)
+        elif verdict == REJECTED:
+            rejected.append(key)
+        else:
+            unmeasured.append(f"{key}: вердикт `{verdict!r}` не из объявленных "
+                              f"({CONFIRMED!r}, {REJECTED!r})")
+    # Приговор БЕЗ ПРИЧИНЫ спрашивается и у тех, чей кандидат УЖЕ УШЁЛ: иначе
+    # устаревшая строка без причины прошла бы молча оба рода сразу.
+    for key in sorted(set(sentences) - keys):
+        pair = _sentence_pair(sentences[key])
+        if pair is None:
+            unmeasured.append(f"{key}: приговор не пара «вердикт, причина»: "
+                              f"{sentences[key]!r}")
+            continue
+        why = pair[1]
+        if not isinstance(why, str) or not why.strip():
+            without_reason.append(key)
+    return Sentencing(sorted(keys), confirmed, rejected,
+                      sorted(keys - set(sentences)),
+                      sorted(set(sentences) - keys),
+                      sorted(without_reason), unmeasured)
+
+
 def _parents(tree: ast.AST) -> dict[int, ast.AST]:
     """Карта «узел → родитель» (по `id`): нужна, чтобы найти объемлющую функцию."""
     out: dict[int, ast.AST] = {}
@@ -1252,15 +1395,24 @@ def render_measures(root: pathlib.Path, confirmed: list[str]) -> tuple[list[str]
 
 
 def render_sources(root: pathlib.Path, verdicts: list[SourceVerdict],
-                   unmeasured: list[str]) -> tuple[str, int]:
-    """Ответ на вопрос G1089 п. 2: есть ли у перечня ФОРМЫ внешний источник ВООБЩЕ."""
+                   unmeasured: list[str],
+                   sentencing: "Sentencing | None" = None) -> tuple[str, int]:
+    """Ответ на вопрос G1089 п. 2: есть ли у перечня ФОРМЫ внешний источник ВООБЩЕ.
+
+    Приговор — ВХОД (`sentencing`, умолчание — ответ единственной двери):
+    положительный контроль родов ставится СЦЕНОЙ, а не подменой модульного
+    атрибута, которая пережила бы сцену (ADR-1075, двенадцатая дверь).
+    """
     counts = {b: sum(1 for v in verdicts if v.provenance == b) for b in PROVENANCES}
     has = [v for v in verdicts if v.provenance in OPERAND_FROM_OUTSIDE]
-    keys = {f"{v.path}::{v.name}" for v in has}
-    unsentenced = sorted(keys - set(ADJUDICATED))
-    stale = sorted(set(ADJUDICATED) - keys)
-    confirmed = sorted(k for k in keys
-                       if ADJUDICATED.get(k, (None,))[0] == CONFIRMED)
+    # ЕДИНСТВЕННАЯ дверь вопроса (ADR-1287): своя копия здесь и была причиной
+    # расхождения трёх читателей — человеческий рендер знал два рода из трёх.
+    if sentencing is None:
+        sentencing = surface_sentencing(verdicts)
+    unsentenced, stale = sentencing.unsentenced, sentencing.stale
+    without_reason, sent_unmeasured = (sentencing.without_reason,
+                                       sentencing.unmeasured)
+    confirmed = sentencing.confirmed
     none_q = [v for v in verdicts if v.provenance in NO_QUESTION]
     one_hop = [v for v in verdicts
                if v.provenance in (PARAMETER, MODULE_LOCAL)]
@@ -1299,19 +1451,37 @@ def render_sources(root: pathlib.Path, verdicts: list[SourceVerdict],
                      f"в замере больше нет (сверка ушла или сменила форму):")
         for k in stale:
             lines.append(f"  ~ {k} — {ADJUDICATED[k][0]}: {ADJUDICATED[k][1]}")
+    if without_reason:
+        lines.append("")
+        lines.append(f"🚨 {SENTENCE_WITHOUT_REASON}: {len(without_reason)} — "
+                     f"приговор без причины приговором НЕ ЯВЛЯЕТСЯ, и род этот "
+                     f"ЧИНИТСЯ ДРУГИМ действием, чем два выше:")
+        for k in without_reason:
+            lines.append(f"  ! {k}")
+    if sent_unmeasured:
+        lines.append("")
+        lines.append(f"[НЕ ИЗМЕРЕНО] приговор не прочитан: {len(sent_unmeasured)} — "
+                     f"это НЕ ноль и НЕ находка:")
+        for why in sent_unmeasured:
+            lines.append(f"  ? {why}")
     lines.append("")
     lines.append(f"ВИЛКА предмета мерки: {len(confirmed)} … "
                  f"{len(has) + len(one_hop) + len(unres)} — нижняя граница это те, "
                  f"у кого источник НАЗВАН; верхняя включает один хоп и неразобранное")
     lines.append("")
-    lines.append("⚠️ `ADJUDICATED` этого прибора САМ является членом ФОРМЫ (156 → "
-                 "157 → 158 с его появлением): сверка «приговор без кандидата» "
-                 "имеет форму положительного контроля. Его полнота СПРАШИВАЕТСЯ — "
-                 "строкой «КАНДИДАТ БЕЗ ПРИГОВОРА» выше, — но признак `declares` "
-                 "знает только объявление ПО РЕЕСТРУ РЕШЕНИЙ, а у приговоров "
-                 "источник другой (кандидатов производит сам замер). Поэтому "
-                 "половина `--surface` числит его НЕ спрашивающим, и это граница "
-                 "признака, а не дефект перечня.")
+    lines.append("⚠️ `ADJUDICATED` этого прибора БОЛЬШЕ НЕ ЧИСЛИТСЯ членом ФОРМЫ, "
+                 "и это ЦЕНА единственной двери, НАЗВАННАЯ замером (ADR-1287). "
+                 "Пока сверка «приговор без кандидата» стояла в теле читателя, "
+                 "роль вхождения была `positive_control`; с переездом сверки в "
+                 "`surface_sentencing` её операнд стал ПАРАМЕТРОМ `sentences`, и "
+                 "та же мерка ролей отвечает `no_comparison` — замер 16.12: роль "
+                 "сменилась РОВНО у этого имени, ушло 1, пришло 1. Это ОДИН ХОП, "
+                 "граница признака, уже названная соседними приборами, а НЕ потеря "
+                 "вопроса: полноту `ADJUDICATED` теперь спрашивают ТРИ рода "
+                 "единственной двери И проба приёмки "
+                 "`every_surface_candidate_is_sentenced`, то есть строже, чем "
+                 "прежняя роль-прокси. Пин — `test_the_cost_of_the_one_door_is_"
+                 "named_not_hidden`.")
     lines.append("")
     lines.append("⚠️ Ведро «ВОПРОСА НЕТ» мерки НЕ ТРЕБУЕТ и находкой НЕ является: "
                  "у строки нет элементов, и объявить такой перечень неполным значило "
@@ -1357,8 +1527,9 @@ def render_sources(root: pathlib.Path, verdicts: list[SourceVerdict],
     # кандидат без строки в `MEASURES` по-прежнему даёт код 1.
     measure_lines, measure_code = render_measures(root, confirmed)
     lines.extend(measure_lines)
-    code = 2 if unmeasured and not verdicts else (
-        1 if unsentenced or stale or unmeasured or measure_code else 0)
+    code = 2 if (unmeasured and not verdicts) or sent_unmeasured else (
+        1 if unsentenced or stale or without_reason or unmeasured
+        or measure_code else 0)
     return "\n".join(lines), code
 
 
@@ -1552,19 +1723,24 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.sources:
             verdicts, src_unmeasured = measure_sources(root, entries)
+            _sentencing = surface_sentencing(verdicts)
             payload["sources"] = {
                 "counts": {b: sum(1 for v in verdicts if v.provenance == b)
                            for b in PROVENANCES},
                 "candidates": [f"{v.path}::{v.name}" for v in verdicts
                                if v.provenance in OPERAND_FROM_OUTSIDE],
-                "confirmed": sorted(
-                    f"{v.path}::{v.name}" for v in verdicts
-                    if v.provenance in OPERAND_FROM_OUTSIDE
-                    and ADJUDICATED.get(f"{v.path}::{v.name}",
-                                        (None,))[0] == CONFIRMED),
-                "unsentenced": sorted(
-                    {f"{v.path}::{v.name}" for v in verdicts
-                     if v.provenance in OPERAND_FROM_OUTSIDE} - set(ADJUDICATED)),
+                # ТА ЖЕ дверь, что у человеческого рендера (ADR-1287). Своя
+                # копия здесь знала ОДИН род из трёх: устаревшего приговора и
+                # приговора без причины в машинном ответе не было КЛЮЧА ВОВСЕ,
+                # то есть прибор-читатель получал «чисто» там, где человек
+                # видел находку.
+                "confirmed": _sentencing.confirmed,
+                "rejected": _sentencing.rejected,
+                "unsentenced": _sentencing.unsentenced,
+                "stale": _sentencing.stale,
+                "without_reason": _sentencing.without_reason,
+                "sentencing_unmeasured": _sentencing.unmeasured,
+                "sentencing_no_subject": _sentencing.no_subject,
                 "no_question": [f"{v.path}::{v.name}" for v in verdicts
                                 if v.provenance in NO_QUESTION],
                 "unmeasured": src_unmeasured,

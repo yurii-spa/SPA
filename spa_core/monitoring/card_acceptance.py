@@ -27892,6 +27892,162 @@ def _probe_step_0a_names_every_parsed_pair(
                        f"НЕ ИЗМЕРЕНО с причиной, разделы {keys[0]!r}/{keys[1]!r} есть в "
                        "отчёте даже на самом раннем возврате (код 2)")
 
+def _probe_every_surface_candidate_is_sentenced(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: приговор есть у КАЖДОГО кандидата поверхности, и роды не слиты.
+
+    Предмет — карточка `inbox-tri-chitatelya-prigovora-otvechayut-po-r`, заказ
+    G1242 п. 4 приказа владельца «Portfolio CIO». ADR-1279 сам назвал долг:
+    «полноту `ADJUDICATED` спрашивает сторож, но НЕ проба приёмки… из трёх
+    красных она меряла ДВА».
+
+    **Замер 16.12 нашёл дефект крупнее, чем отсутствие пробы:** вопрос задавали
+    ТРИ читателя СВОИМИ копиями, и ответы РАСХОДИЛИСЬ на настоящих байтах
+    вершины `d192c9f61` — человеческий рендер знал два рода из трёх, машинная
+    половина `--json --sources` не несла ключа ни про устаревший приговор, ни
+    про приговор без причины ВОВСЕ, и слепее всех оказалась ровно та половина,
+    которую читает прибор.
+
+    **Меряется ИСХОД, а не структура.** Проба зовёт
+    `scripts/known_member_list_census.py::surface_sentencing` и спрашивает
+    ВЕРДИКТ ЗНАЧЕНИЕМ; подстрокой она не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **КАНДИДАТ БЕЗ ПРИГОВОРА НАЗЫВАЕТСЯ ПОИМЁННО** — дословная находка 15.12
+      (`FIXTURE_BOOKS` двое суток краснил `main`);
+    * **ТРИ РОДА НЕ СХЛОПЫВАЮТСЯ** — устаревший приговор и приговор БЕЗ
+      ПРИЧИНЫ приходят каждый своим родом, потому что чинятся РАЗНЫМИ
+      действиями; схлопни их — и починка одного читалась бы как нерешённость
+      другого;
+    * **ОБРАТНАЯ ПОЛОВИНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ** — на живом дереве
+      кандидатов НЕ МЕНЬШЕ ОДНОГО: ось, не нашедшая ни одного кандидата,
+      зелена по построению (урок «обратная половина, ничего не увидевшая,
+      половиной не является»);
+    * **ЧЕТВЁРТЫЙ ИСХОД — «СУДИТЬ НЕЧЕГО» — ОТДЕЛЁН ОТ «НЕ ИЗМЕРЕНО»**: пустой
+      набор кандидатов даёт `no_subject`, а нечитаемый приговор — причину
+      (инв. #17);
+    * **ОДНА ДВЕРЬ, А НЕ ТРИ** — вопрос обязан задаваться ОДНОЙ реализацией:
+      своя копия у читателя и была предметом замера, поэтому проба спрашивает
+      у машинной половины `--json --sources` ВСЕ ТРИ рода, а не один;
+    * **живое дерево:** находок НЕТ ни по одному роду, и это ЗАМЕР нуля.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов,
+    pid, сети и подпроцессов она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «приговорён ли каждый кандидат поверхности», "
+                            "пофайловой формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "known_member_list_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора полноты нет: {tool} отсутствует — вопрос "
+                               "«приговорён ли каждый кандидат» не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmlc_sentencing_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmlc_sentencing_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("surface_sentencing", "measure_surface", "measure_sources",
+                 "ADJUDICATED", "CONFIRMED", "REJECTED", "SENTENCING_GENERA",
+                 "UNSENTENCED", "SENTENCE_STALE", "SENTENCE_WITHOUT_REASON",
+                 "OPERAND_FROM_OUTSIDE"):
+        if not hasattr(mod, door):
+            return NOT_SATISFIED, (f"у прибора нет двери `{door}` — ось «приговорён "
+                                   "ли каждый кандидат поверхности» не проведена "
+                                   "вовсе")
+
+    class _V:
+        """Запись кандидата сцены — ровно те поля, которые читает дверь."""
+
+        def __init__(self, path: str, name: str, provenance: str) -> None:
+            self.path, self.name, self.provenance = path, name, provenance
+
+    outside = sorted(mod.OPERAND_FROM_OUTSIDE)[0]
+    a, b = _V("scripts/a.py", "ALPHA", outside), _V("scripts/b.py", "BETA", outside)
+    key_a, key_b = "scripts/a.py::ALPHA", "scripts/b.py::BETA"
+    whole = {key_a: (mod.CONFIRMED, "причина названа"),
+             key_b: (mod.REJECTED, "причина названа")}
+
+    # (1) целый контур: оба приговорены, причины есть ⇒ находок НЕТ
+    s = mod.surface_sentencing([a, b], dict(whole))
+    if not s.measured:
+        return UNMEASURED, f"целый контур не измерен: {s.unmeasured}"
+    if s.findings or s.no_subject or sorted(s.candidates) != [key_a, key_b]:
+        return NOT_SATISFIED, (f"целый контур дал находки {s.findings!r} / "
+                               f"«нечего» {s.no_subject!r} / кандидатов "
+                               f"{s.candidates!r} — ось краснеет на ВЕРНОМ "
+                               "состоянии")
+
+    # (2) порванное звено: приговора НЕТ — род `UNSENTENCED`, и ПОИМЁННО
+    s = mod.surface_sentencing([a, b], {key_a: whole[key_a]})
+    if s.findings != [(mod.UNSENTENCED, key_b)]:
+        return NOT_SATISFIED, (f"кандидат БЕЗ приговора дал {s.findings!r} вместо "
+                               f"одного рода {mod.UNSENTENCED!r} с именем {key_b}")
+
+    # (3) порванное звено: приговор УСТАРЕЛ — СВОЙ род, не первый
+    s = mod.surface_sentencing(
+        [a], {key_a: whole[key_a], key_b: whole[key_b]})
+    if s.findings != [(mod.SENTENCE_STALE, key_b)]:
+        return NOT_SATISFIED, (f"устаревший приговор дал {s.findings!r} вместо "
+                               f"одного рода {mod.SENTENCE_STALE!r} — род СХЛОПНУТ "
+                               "в соседний, а чинится он ДРУГИМ действием")
+
+    # (4) порванное звено: приговор БЕЗ ПРИЧИНЫ — третий род, не первые два
+    s = mod.surface_sentencing(
+        [a, b], {key_a: whole[key_a], key_b: (mod.REJECTED, "   ")})
+    if s.findings != [(mod.SENTENCE_WITHOUT_REASON, key_b)]:
+        return NOT_SATISFIED, (f"приговор без причины дал {s.findings!r} вместо "
+                               f"одного рода {mod.SENTENCE_WITHOUT_REASON!r} — "
+                               "приговор без причины приговором НЕ ЯВЛЯЕТСЯ")
+
+    # (5) третий исход: приговоры НЕ СЛОВАРЬ ⇒ причина НАЗВАНА, а не «чисто»
+    s = mod.surface_sentencing([a, b], ["не словарь"])
+    if s.measured or s.findings:
+        return NOT_SATISFIED, ("приговоры НЕ СЛОВАРЬ, а ось назвала измеренным "
+                               f"(причины {s.unmeasured!r}, находки {s.findings!r}) "
+                               "— «не измерено» неотличимо от «чисто»")
+
+    # (6) четвёртый исход: кандидатов НЕТ ⇒ «судить нечего», и это НЕ «не измерено»
+    s = mod.surface_sentencing([], {})
+    if not s.measured or not s.no_subject or s.findings:
+        return NOT_SATISFIED, ("пустой набор кандидатов дал причину "
+                               f"{s.unmeasured!r} / «нечего» {s.no_subject!r} — "
+                               "четвёртый исход схлопнут в третий")
+
+    # (7) ЖИВОЕ ДЕРЕВО — исход, а не сцена. Обратная половина обязана увидеть
+    #     хотя бы одного кандидата: ноль кандидатов зелен по построению.
+    try:
+        entries, _unparsed = mod.measure_surface(root)
+        verdicts, _why = mod.measure_sources(root, entries)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, (f"живое дерево не измерено: {type(exc).__name__}: {exc}")
+    live = mod.surface_sentencing(verdicts)
+    if not live.measured:
+        return UNMEASURED, f"приговоры живого дерева не прочитаны: {live.unmeasured}"
+    if not live.candidates:
+        return UNMEASURED, (f"в дереве {root} НИ ОДНОГО кандидата поверхности — "
+                            "обратная половина ничего не увидела, и зелёный "
+                            "вердикт здесь был бы зелен ПО ПОСТРОЕНИЮ")
+    if live.findings:
+        return NOT_SATISFIED, (
+            "приговор есть НЕ у каждого кандидата: "
+            + " · ".join(f"{genus} {key}" for genus, key in live.findings))
+    return SATISFIED, (
+        f"приговорены все {len(live.candidates)} кандидат(а/ов) поверхности "
+        f"(ПОДТВЕРЖДЁН {len(live.confirmed)}, ОТКЛОНЁН {len(live.rejected)}), "
+        f"ни одного устаревшего приговора и ни одного без причины; роды "
+        f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
+
+
 def _probe_family_doors_are_adjudicated(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: о дверях СВОЕГО семейства вопрос о членстве ЗАДАН.
@@ -46364,6 +46520,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_snapshot_view_exclusions_are_measured,
     "known_member_list_completeness_is_asked":
         _probe_known_member_list_completeness_is_asked,
+    "every_surface_candidate_is_sentenced":
+        _probe_every_surface_candidate_is_sentenced,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":
