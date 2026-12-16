@@ -1382,8 +1382,8 @@ def test_the_section_probe_refuses_an_instrument_that_never_names_a_gap(tmp_path
     """
     from spa_core.monitoring import card_acceptance as ca
     root = _family_probe_scene(tmp_path, patch=(
-        "        unaccounted.append(head.strip())",
-        "        accounted.append((head.strip(), '', 'молча зачтён'))"))
+        "        unaccounted.append(head)",
+        "        accounted.append((head, '', 'молча зачтён'))"))
     status, detail = ca._probe_family_door_sections_are_accounted(
         None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
@@ -1406,8 +1406,8 @@ def test_the_section_probe_refuses_an_instrument_blind_to_a_missing_rule(tmp_pat
     """Контроль пробы: молчание об отсутствующем правиле ⇒ НЕ ВЫПОЛНЕН."""
     from spa_core.monitoring import card_acceptance as ca
     root = _family_probe_scene(tmp_path, patch=(
-        '        return [], [], f"{rel}: {type(exc).__name__}: {exc}"',
-        '        return [], [], ""'))
+        '        return "", f"{rel}: {type(exc).__name__}: {exc}"',
+        '        return "", ""'))
     status, detail = ca._probe_family_door_sections_are_accounted(
         None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
@@ -1463,7 +1463,7 @@ def test_the_section_probe_refuses_an_instrument_that_sees_only_one_section(tmp_
     status, detail = ca._probe_family_door_sections_are_accounted(
         None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
-    assert "шестнадцати" in detail, detail
+    assert "ДВАДЦАТИ" in detail, detail
 
 
 def test_the_section_probe_refuses_an_instrument_that_blurs_the_two_kinds(tmp_path):
@@ -1474,8 +1474,8 @@ def test_the_section_probe_refuses_an_instrument_that_blurs_the_two_kinds(tmp_pa
     """
     from spa_core.monitoring import card_acceptance as ca
     root = _family_probe_scene(tmp_path, patch=(
-        '            accounted.append((head.strip(), "", "решения нет: "',
-        '            accounted.append((head.strip(), "", "формула" or "решения нет: "'))
+        '            accounted.append((head, "", "решения нет: "',
+        '            accounted.append((head, "", "формула" or "решения нет: "'))
     status, detail = ca._probe_family_door_sections_are_accounted(
         None, repo_root=root)
     assert status == ca.NOT_SATISFIED, detail
@@ -1514,7 +1514,7 @@ def test_the_section_probe_refuses_an_instrument_that_drops_one_kind(tmp_path):
     """
     from spa_core.monitoring import card_acceptance as ca
     root = _family_probe_scene(tmp_path, patch=(
-        '            accounted.append((head.strip(), "", "решения нет: "\n'
+        '            accounted.append((head, "", "решения нет: "\n'
         '                              + no_decision.group(1).strip()))\n'
         "            continue",
         "            continue"))
@@ -1582,3 +1582,478 @@ def test_an_ordinal_below_the_leading_quote_does_not_declare_a_door(tmp_path):
     accounted, unaccounted, why = kmlc.family_door_sections(tmp_path)
     assert accounted == [] and unaccounted == []
     assert "объявленной форме" in why, why
+
+
+# ─── ЧЕТВЁРТАЯ ось: дверь живёт в КОДЕ, а не в правиле (ADR-1285) ───────────
+# Находка 15.12 на вершине `2a94ff3fe`: три оси выше берут ЗНАМЕНАТЕЛЬ у
+# ПРАВИЛА, и у всех трёх один предел — дверь доставки живёт в КОДЕ, а правило
+# может не знать о ней ВОВСЕ. Гейтов, достижимых от `main()`, — 14, правилом НЕ
+# НАЗВАНЫ 3, и ещё у одной раздел ЕСТЬ, а объявления НЕТ, при зелёном
+# «разделы-двери отчитались все 16» у соседней оси. Счёт разделов на этот
+# вопрос не отвечает по построению: «разделов 16» и «дверей 14» суть
+# утверждения о РАЗНЫХ населениях, и оба были ВЕРНЫ.
+_DOORS_CLI = "push_to_github.py"
+#: Игрушечный CLI: дверь опознаётся ДОСТИЖИМОСТЬЮ от `main()`, поэтому обе
+#: обязаны быть позваны — иначе перечислитель числит их «без запускающего».
+_DOORS_CLI_BODY = (
+    "def enforce_delivery_alpha(files):\n    return []\n\n"
+    "def enforce_delivery_beta(files):\n    return []\n\n"
+    "def main():\n    enforce_delivery_alpha([])\n    enforce_delivery_beta([])\n")
+_DOORS_HEAD_A = "## ПЕРВАЯ СТЕНА — шестая дверь того же семейства"
+_DOORS_HEAD_B = "## ВТОРАЯ СТЕНА — седьмая дверь того же семейства"
+_DOORS_BODY_A = ("\n\nПервая стоит у доставки: `enforce_delivery_alpha`, и до "
+                 "`ADR-7001` её не охранял никто.\n\n")
+_DOORS_BODY_B = ("\n\nВторая там же: `enforce_delivery_beta`, и до `ADR-7002` "
+                 "её не охранял никто.\n\n")
+
+
+def _doors_scene(tmp_path: pathlib.Path, rule_text: str | None,
+                 *, with_cli: bool = True) -> pathlib.Path:
+    if with_cli:
+        (tmp_path / _DOORS_CLI).write_text(_DOORS_CLI_BODY, encoding="utf-8")
+    if rule_text is not None:
+        rule = tmp_path / kmlc.FAMILY_RULE_PATH
+        rule.parent.mkdir(parents=True, exist_ok=True)
+        rule.write_text(rule_text, encoding="utf-8")
+    return tmp_path
+
+
+def _doors(root: pathlib.Path):
+    return kmlc.doors_without_a_section(root, clis=(_DOORS_CLI,))
+
+
+def test_a_code_door_without_any_rule_section_is_named_by_name(tmp_path):
+    """Положительный контроль находки 15.12, род первый: раздела НЕТ ВОВСЕ."""
+    root = _doors_scene(tmp_path, _DOORS_HEAD_A + _DOORS_BODY_A)
+    named, gaps, why, no_subject = _doors(root)
+    assert not why and not no_subject, (why, no_subject)
+    assert [(d, k) for d, k, _w in gaps] == [("enforce_delivery_beta",
+                                              kmlc.NO_SECTION)], gaps
+    assert [d for d, _h in named] == ["enforce_delivery_alpha"], named
+
+
+def test_a_section_that_names_the_door_but_never_declares_itself_is_the_second_genus(
+        tmp_path):
+    """Род ВТОРОЙ — дословная форма находки про `no_prose_placeholder`.
+
+    Раздел её называет, а объявления (порядковое числительное) не несёт, и обе
+    прежние оси о ней молчат: формула её не видит, а счёт разделов отвечает
+    «отчитались все» о ДРУГОМ населении. Склей два рода — и починка одного
+    («дописать объявление») читалась бы как починка другого («написать раздел»).
+    """
+    root = _doors_scene(
+        tmp_path,
+        _DOORS_HEAD_A + _DOORS_BODY_A + "## ПРОСТО РАЗДЕЛ, НЕ ДВЕРЬ"
+        + "\n\nЗдесь живёт `enforce_delivery_beta`, и это проза.\n\n")
+    _named, gaps, why, no_subject = _doors(root)
+    assert not why and not no_subject, (why, no_subject)
+    assert [(d, k) for d, k, _w in gaps] == [("enforce_delivery_beta",
+                                              kmlc.SECTION_UNDECLARED)], gaps
+
+
+def test_two_genera_of_the_door_finding_are_never_the_same_string():
+    """Роды обязаны быть РАЗЛИЧИМЫ: чинятся они разным действием."""
+    assert kmlc.NO_SECTION != kmlc.SECTION_UNDECLARED
+    assert kmlc.NO_SECTION.strip() and kmlc.SECTION_UNDECLARED.strip()
+
+
+def test_every_code_door_named_by_a_declared_section_leaves_no_remainder(tmp_path):
+    """Обратная половина — и она ОБЯЗАНА увидеть ОБЕ двери."""
+    root = _doors_scene(tmp_path,
+                        _DOORS_HEAD_A + _DOORS_BODY_A + _DOORS_HEAD_B + _DOORS_BODY_B)
+    named, gaps, why, no_subject = _doors(root)
+    assert not why and not no_subject, (why, no_subject)
+    assert gaps == [], gaps
+    assert sorted(d for d, _h in named) == ["enforce_delivery_alpha",
+                                            "enforce_delivery_beta"], named
+
+
+def test_a_tree_without_a_delivery_cli_has_no_subject_not_an_unmeasured_axis(tmp_path):
+    """ЧЕТВЁРТЫЙ исход отделён от третьего: предмета нет — это ИЗМЕРЕННЫЙ ноль.
+
+    Схлопни его в «НЕ ИЗМЕРЕНО» — и любая одноразовая сцена СОСЕДНЕЙ оси стала
+    бы получать код 2 от чужого вопроса (так и случилось на первом прогоне).
+    """
+    root = _doors_scene(tmp_path, _DOORS_HEAD_A + _DOORS_BODY_A, with_cli=False)
+    named, gaps, why, no_subject = _doors(root)
+    assert named == [] and gaps == []
+    assert not why, why
+    assert no_subject.strip() and _DOORS_CLI in no_subject
+
+
+def test_a_tree_with_a_cli_but_no_rule_is_the_third_outcome(tmp_path):
+    """Правила нет при живом CLI ⇒ НЕ ИЗМЕРЕНО, и причина — О ЧТЕНИИ.
+
+    Причина обязана утверждать о том, что мера МЕРИЛА: «ни одного раздела в
+    объявленной форме» на отсутствующем файле — ЧУЖАЯ причина, и именно её
+    отдавал ВТОРОЙ читатель байтов, пока их было два (замер #1459).
+    """
+    root = _doors_scene(tmp_path, None)
+    named, gaps, why, no_subject = _doors(root)
+    assert named == [] and gaps == []
+    assert kmlc.FAMILY_RULE_PATH in why, why
+    assert "FileNotFoundError" in why, why
+    assert "раздела-двери" not in why, why
+    assert not no_subject, no_subject
+
+
+def test_a_cli_whose_doors_are_unreachable_from_main_blinds_the_axis(tmp_path):
+    """Поверхность ПУСТА при живом CLI ⇒ fail-CLOSED, а не зелёный ноль.
+
+    «Ноль дверей» читалось бы как «ось чиста» — ровно тот зелёный, против
+    которого ось написана.
+    """
+    (tmp_path / _DOORS_CLI).write_text("def main():\n    return 0\n",
+                                       encoding="utf-8")
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_text(_DOORS_HEAD_A + _DOORS_BODY_A, encoding="utf-8")
+    named, gaps, why, no_subject = _doors(tmp_path)
+    assert named == [] and gaps == []
+    assert "НИ ОДНОГО гейта" in why, why
+    assert not no_subject, no_subject
+
+
+def test_an_undecodable_rule_is_the_third_outcome_for_the_door_axis(tmp_path):
+    (tmp_path / _DOORS_CLI).write_text(_DOORS_CLI_BODY, encoding="utf-8")
+    rule = tmp_path / kmlc.FAMILY_RULE_PATH
+    rule.parent.mkdir(parents=True, exist_ok=True)
+    rule.write_bytes(b"\xff\xfe\x00 not utf-8")
+    named, gaps, why, no_subject = _doors(tmp_path)
+    assert named == [] and gaps == []
+    assert "не декодируется" in why, why
+    assert "раздела-двери" not in why, why
+    assert not no_subject, no_subject
+
+
+def test_the_door_axis_imports_the_enumerator_and_keeps_no_copy():
+    """Перечислитель ЕДИНСТВЕННЫЙ и ВВЕЗЁННЫЙ — своей копии у оси нет.
+
+    Разойдись копия с прибором ADR-1245 — ось пускала бы через себя ровно те
+    двери, из-за которых написана (тот же порядок, что у ADR-1060 с
+    `board_status_map` и ADR-1073 с `census_names_from_source`).
+    """
+    mod, why = kmlc._import_door_prober()
+    assert not why, why
+    assert mod is not None
+    assert hasattr(mod, "door_surface")
+    source = _TOOL.read_text(encoding="utf-8")
+    assert "def door_surface" not in source
+
+
+def test_a_missing_enumerator_is_the_third_outcome_not_a_clean_axis(monkeypatch,
+                                                                   tmp_path):
+    """Прибора-перечислителя нет ⇒ НЕ ИЗМЕРЕНО с причиной (инв. #17)."""
+    mod, why = kmlc._import_door_prober("scripts/нет-такого-прибора.py")
+    assert mod is None
+    assert why.strip() and "нет-такого-прибора" in why
+
+
+def test_the_live_tree_names_every_code_door_by_a_declared_section():
+    """Живое дерево: находок НЕТ, дверей не меньше четырнадцати (замер 15.12)."""
+    named, gaps, why, no_subject = kmlc.doors_without_a_section(REPO)
+    assert not why, why
+    assert not no_subject, no_subject
+    assert gaps == [], gaps
+    assert len(named) >= 14, len(named)
+
+
+def test_the_four_doors_of_the_finding_now_have_a_declared_section():
+    """Положительный контроль находки: именно об этих четырёх не спрашивали."""
+    named, gaps, why, _ns = kmlc.doors_without_a_section(REPO)
+    assert not why and gaps == [], (why, gaps)
+    by_door = dict(named)
+    for door in ("enforce_delivery_toolchain",
+                 "enforce_delivery_ci_claim_identity",
+                 "enforce_delivery_order_successor_exists",
+                 "enforce_delivery_no_prose_placeholder"):
+        assert door in by_door, (door, sorted(by_door))
+        assert by_door[door].startswith("## "), (door, by_door[door])
+
+
+def test_the_rendered_verdict_turns_a_door_gap_into_exit_one(tmp_path):
+    """Находка оси обязана ДОЕХАТЬ до читателя и до кода возврата (ADR-526)."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    _sections_scene(root, "\n\nРешения у этой двери нет: раздел старше ADR.\n\n")
+    rule = pathlib.Path(root) / kmlc.FAMILY_RULE_PATH
+    rule.write_text(rule.read_text(encoding="utf-8") + _DOORS_HEAD_B
+                    + "\n\nВторая там же, и до `ADR-7002` её не охранял никто.\n\n",
+                    encoding="utf-8")
+    (pathlib.Path(root) / _DOORS_CLI).write_text(_DOORS_CLI_BODY, encoding="utf-8")
+    entries, _ = kmlc.measure_surface(pathlib.Path(root), ("scripts",))
+    text, code = kmlc.render_verdicts(pathlib.Path(root), entries)
+    assert "enforce_delivery_alpha" in text, text
+    assert kmlc.NO_SECTION in text, text
+    assert code == 1, (code, text)
+
+
+def test_a_tree_without_a_delivery_cli_does_not_drag_the_verdict(tmp_path):
+    """«Судить нечего» кода возврата НЕ держит — иначе чужой вопрос красил бы сцену."""
+    root = _verdict_scene(tmp_path, {"ADR-7003": "почему"})
+    _sections_scene(root, "\n\nРешения у этой двери нет: раздел старше ADR.\n\n")
+    entries, _ = kmlc.measure_surface(pathlib.Path(root), ("scripts",))
+    text, code = kmlc.render_verdicts(pathlib.Path(root), entries)
+    assert "судить нечего" in text, text
+    assert code == 0, (code, text)
+
+
+#: ТОЧНЫЕ байты возврата «судить нечего» — якорь мутации ниже.
+_NO_SUBJECT_RETURN = (
+    '        return [], [], "", (f"ни одного CLI доставки в дереве замера "\n'
+    '                            f"({\', \'.join(names)}) — у вопроса нет ПРЕДМЕТА, "\n'
+    '                            "и это ИЗМЕРЕННЫЙ ноль поверхности, а не "\n'
+    '                            "несработавшая мера")'
+)
+
+
+def _doors_probe_scene(tmp_path: pathlib.Path,
+                       patch: tuple[str, str] | None = None) -> str:
+    """Дерево для пробы оси дверей: правило, перечислитель и ОБА CLI — настоящие.
+
+    Перечислитель ввозится из дерева ЗАПУЩЕННОГО прибора (ADR-796), поэтому в
+    сцену он обязан попасть вместе с ним, а CLI доставки — иначе живая половина
+    пробы получит «судить нечего» вместо вердикта.
+    """
+    root = _family_probe_scene(tmp_path, patch=patch)
+    dst = pathlib.Path(root)
+    for rel in ("scripts/delivery_door_probe_census.py",
+                "push_to_github.py", "push_to_github_batch.py"):
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dst / rel).write_text((REPO / rel).read_text(encoding="utf-8"),
+                               encoding="utf-8")
+    return root
+
+
+def test_the_door_card_probe_is_registered_and_satisfied():
+    from spa_core.monitoring import card_acceptance as ca
+    assert "delivery_doors_have_a_rule_section" in ca.PROBES
+    status, detail = ca.PROBES["delivery_doors_have_a_rule_section"](None)
+    assert status == ca.SATISFIED, detail
+    assert "14" in detail, detail
+
+
+def test_the_door_card_probe_refuses_an_argument():
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca.PROBES["delivery_doors_have_a_rule_section"]("x.md")
+    assert status == ca.UNMEASURED
+    assert detail.strip()
+
+
+def test_the_door_probe_refuses_an_instrument_without_the_axis(tmp_path):
+    """Контроль пробы: звено «ось проведена» порвано ⇒ критерий НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path, patch=(
+        "def doors_without_a_section(", "def doors_without_a_section_renamed("))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "doors_without_a_section" in detail, detail
+
+
+def test_the_door_probe_refuses_an_instrument_that_never_names_a_gap(tmp_path):
+    """Прибор, молчащий о двери БЕЗ раздела, пробу пройти не должен.
+
+    На ИСПРАВНОМ приборе эта ветка не срабатывает никогда, поэтому без такой
+    сцены мутация «проба: положительный контроль снят» ВЫЖИЛА БЫ — дыра
+    покрытия, а не дефект кода (дословно урок #1261 и #1458).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path, patch=(
+        """            findings.append((door, NO_SECTION,
+                             "ни один раздел правила не называет её по имени"))
+            continue""",
+        "            continue"))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "enforce_delivery_beta" in detail or "поимённо" in detail, detail
+
+
+def test_the_door_probe_refuses_an_instrument_that_collapses_the_two_genera(tmp_path):
+    """Прибор, выдающий ВТОРОЙ род за первый, пробу пройти не должен."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path, patch=(
+        """            findings.append((door, SECTION_UNDECLARED,
+                             "называет её " + "; ".join(naming)))""",
+        """            findings.append((door, NO_SECTION,
+                             "называет её " + "; ".join(naming)))"""))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert kmlc.SECTION_UNDECLARED in detail, detail
+
+
+def test_the_door_probe_refuses_an_instrument_that_calls_an_empty_tree_unmeasured(
+        tmp_path):
+    """Прибор, схлопнувший «судить нечего» в «НЕ ИЗМЕРЕНО», пробу не проходит.
+
+    Мутация ОБЯЗАНА сохранять арность: урони она один слот — проба получила бы
+    `ValueError` вместо отказа, то есть «убито НЕ ТЕМ» при верном коде
+    (дословно урок #1458 про дефект САМОЙ мутации)."""
+    from spa_core.monitoring import card_acceptance as ca
+    collapsed = '        return [], [], "нет CLI доставки — мера не сработала", ""'
+    root = _doors_probe_scene(tmp_path, patch=(_NO_SUBJECT_RETURN, collapsed))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "четвёртый исход схлопнут" in detail, detail
+
+
+def test_the_door_probe_refuses_an_instrument_blind_to_a_missing_rule(tmp_path):
+    """Прибор, молчащий об отсутствии правила при живом CLI ⇒ НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path, patch=(
+        '        return [], [], read_why, ""',
+        '        return [], [], "", ""'))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "не измерено" in detail.lower(), detail
+
+
+def test_a_longer_identifier_does_not_credit_a_shorter_door(tmp_path):
+    """Имя двери ищется ПО ГРАНИЦЕ СЛОВА, а не подстрокой.
+
+    Раздел, называющий `enforce_delivery_betamax`, о двери
+    `enforce_delivery_beta` не говорит НИЧЕГО — зачти его подстрокой, и ось
+    объявила бы названной дверь, о которой правило молчит.
+    """
+    root = _doors_scene(
+        tmp_path,
+        _DOORS_HEAD_A + _DOORS_BODY_A + _DOORS_HEAD_B
+        + "\n\nВторая там же: `enforce_delivery_betamax`, и до `ADR-7002` "
+          "её не охранял никто.\n\n")
+    _named, gaps, why, no_subject = _doors(root)
+    assert not why and not no_subject, (why, no_subject)
+    assert [(d, k) for d, k, _w in gaps] == [("enforce_delivery_beta",
+                                              kmlc.NO_SECTION)], gaps
+
+
+def test_a_rule_without_a_single_declared_door_section_blinds_the_door_axis(tmp_path):
+    """Ось РАЗБОРА разделов ослепла ⇒ ось дверей НЕ ИЗМЕРЕНА, а не «чисто»."""
+    root = _doors_scene(tmp_path, "## ПРОСТО РАЗДЕЛ, НЕ ДВЕРЬ"
+                        + "\n\nЗдесь живёт `enforce_delivery_alpha`.\n\n")
+    named, gaps, why, no_subject = _doors(root)
+    assert named == [] and gaps == []
+    assert "объявленной форме" in why, why
+    assert not no_subject, no_subject
+
+
+def test_the_door_probe_names_the_door_whose_section_was_removed(tmp_path):
+    """Живая половина пробы обязана НАЗВАТЬ дверь, у которой раздел сняли.
+
+    Это дословная форма находки 15.12 — и без такой сцены мутация «живая
+    проверка находок снята» ВЫЖИЛА БЫ: на исправном дереве находок НОЛЬ, то
+    есть ветка не исполняется ни разу (урок #1458 про сцену, ничего не
+    различающую).
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path)
+    rule = pathlib.Path(root) / kmlc.FAMILY_RULE_PATH
+    text = rule.read_text(encoding="utf-8")
+    head = "## ПРЕЕМНИК, НА КОТОРОГО ССЫЛАЕТСЯ ЗАГЛУШКА"
+    start = text.index(head)
+    end = text.index("\n## ", start + 1)
+    rule.write_text(text[:start] + text[end + 1:], encoding="utf-8")
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "enforce_delivery_order_successor_exists" in detail, detail
+    assert kmlc.NO_SECTION in detail, detail
+
+
+def test_the_door_probe_refuses_a_tree_whose_surface_shrank(tmp_path):
+    """Храповик живого дерева: дверей не меньше четырнадцати.
+
+    Сцена — ИГРУШЕЧНЫЙ CLI под каноническим именем: находок ноль, а дверь
+    всего одна. Без этой сцены мутация «храповик снят» ВЫЖИЛА БЫ.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path)
+    (pathlib.Path(root) / "push_to_github.py").write_text(
+        "def enforce_delivery_alpha(files):\n    return []\n\n"
+        "def main():\n    enforce_delivery_alpha([])\n", encoding="utf-8")
+    (pathlib.Path(root) / "push_to_github_batch.py").write_text(
+        "def main():\n    return 0\n", encoding="utf-8")
+    rule = pathlib.Path(root) / kmlc.FAMILY_RULE_PATH
+    rule.write_text(_DOORS_HEAD_A + _DOORS_BODY_A, encoding="utf-8")
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "ЧЕТЫРНАДЦАТИ" in detail, detail
+
+
+def test_an_enumerator_without_its_door_is_the_third_outcome(tmp_path):
+    """Перечислитель БЕЗ двери `door_surface` ⇒ НЕ ИЗМЕРЕНО с причиной.
+
+    Прибор ввозится из дерева ЗАПУЩЕННОГО файла (ADR-796), поэтому сцена
+    загружает КОПИЮ прибора из одноразового дерева — иначе вопрос «а если
+    перечислитель переименовали» задать нечем.
+    """
+    (tmp_path / "scripts").mkdir(exist_ok=True)
+    (tmp_path / "scripts" / "known_member_list_census.py").write_text(
+        _TOOL.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / "scripts" / "delivery_door_probe_census.py").write_text(
+        (REPO / "scripts" / "delivery_door_probe_census.py")
+        .read_text(encoding="utf-8")
+        .replace("def door_surface(", "def door_surface_renamed("),
+        encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(
+        "kmlc_scene_enumerator", tmp_path / "scripts" / "known_member_list_census.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["kmlc_scene_enumerator"] = mod
+    spec.loader.exec_module(mod)
+    prober, why = mod._import_door_prober()
+    assert prober is None
+    assert "door_surface" in why, why
+
+
+def test_both_section_readers_slice_the_rule_through_one_door():
+    """Нарезка разделов — ОДНА дверь: своей копии у оси дверей нет.
+
+    Разойдись копии — ось пускала бы через себя ровно те разделы, из-за
+    которых написана (тот же порядок, что у ADR-1060 с `board_status_map`).
+    """
+    source = _TOOL.read_text(encoding="utf-8")
+    assert source.count('re.finditer(r"^##+ .*$"') == 1, source.count(
+        'r"^##+ .*$"')
+    heads = [h for h, _b in kmlc._rule_sections(
+        (REPO / kmlc.FAMILY_RULE_PATH).read_text(encoding="utf-8"))]
+    accounted, _un, why = kmlc.family_door_sections(REPO)
+    assert not why, why
+    assert set(h for h, _n, _k in accounted) <= set(heads)
+
+
+def test_the_door_probe_refuses_a_live_tree_without_a_delivery_cli(tmp_path):
+    """У живой половины «судить нечего» — ОТКАЗ, а не молчаливый зачёт.
+
+    Без этой сцены мутация «проба живое „судить нечего" зачла» ВЫЖИВАЕТ: на
+    исправном дереве CLI есть, и ветка не исполняется ни разу.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path)
+    for rel in ("push_to_github.py", "push_to_github_batch.py"):
+        (pathlib.Path(root) / rel).unlink()
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "ни одного CLI доставки" in detail, detail
+
+
+def test_the_door_probe_refuses_an_instrument_that_credits_only_one_door(tmp_path):
+    """Обратная половина обязана требовать ОБЕ двери, а не «хотя бы одну».
+
+    Прибор, оставляющий в списке названных ПОСЛЕДНЮЮ дверь, проходит и
+    положительный контроль (там названа ровно одна), и оба рода находки — его
+    ловит ТОЛЬКО проверка «увидено 2».
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    root = _doors_probe_scene(tmp_path, patch=(
+        "        named.append((door, next(h for h in naming "
+        "if h in declared_heads)))",
+        "        named[:] = [(door, next(h for h in naming "
+        "if h in declared_heads))]"))
+    status, detail = ca._probe_delivery_doors_have_a_rule_section(
+        None, repo_root=root)
+    assert status == ca.NOT_SATISFIED, detail
+    assert "половиной не является" in detail, detail

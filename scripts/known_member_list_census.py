@@ -100,6 +100,7 @@ import json
 import pathlib
 import re
 import sys
+from collections.abc import Sequence
 
 # ── объявленный ОХВАТ (граница, а не замер пустоты остального) ───────────────
 SOURCE_DIRS: tuple[str, ...] = ("scripts", "spa_core")
@@ -356,6 +357,26 @@ _NO_DECISION_RE = re.compile(r"решения у этой двери нет\s*:\
                              re.IGNORECASE)
 
 
+def _rule_sections(text: str) -> list[tuple[str, str]]:
+    """`[(заголовок, тело)]` — та же нарезка, что у `family_door_sections`."""
+    heads = [(m.start(), m.end(), m.group(0))
+             for m in re.finditer(r"^##+ .*$", text, re.MULTILINE)]
+    bounds = [h[0] for h in heads] + [len(text)]
+    return [(heads[i][2].strip(), text[heads[i][1]:bounds[i + 1]])
+            for i in range(len(heads))]
+
+
+def _read_rule_text(root: pathlib.Path, rel: str) -> tuple[str, str]:
+    """`(текст правила, причина НЕ ИЗМЕРЕНО)` — ЕДИНСТВЕННЫЙ читатель байтов."""
+    path = root / rel
+    try:
+        return path.read_text(encoding="utf-8"), ""
+    except OSError as exc:
+        return "", f"{rel}: {type(exc).__name__}: {exc}"
+    except UnicodeDecodeError as exc:
+        return "", f"{rel}: не декодируется ({exc})"
+
+
 def _leading_quote(body: str) -> str:
     """Блок-цитата СРАЗУ ПОД заголовком — и ничего больше.
 
@@ -378,6 +399,8 @@ def _leading_quote(body: str) -> str:
 
 def family_door_sections(root: pathlib.Path,
                          rel: str = FAMILY_RULE_PATH,
+                         *,
+                         text: str | None = None,
                          ) -> tuple[list[tuple[str, str, str]], list[str], str]:
     """`(отчитавшиеся, НЕ отчитавшиеся, причина НЕ ИЗМЕРЕНО)`.
 
@@ -387,38 +410,167 @@ def family_door_sections(root: pathlib.Path,
     правило не прочитано либо ни одного раздела-двери в объявленной форме
     (**fail-CLOSED**: «ноль разделов» читалось бы как «ось чиста»).
     """
-    path = root / rel
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return [], [], f"{rel}: {type(exc).__name__}: {exc}"
-    except UnicodeDecodeError as exc:
-        return [], [], f"{rel}: не декодируется ({exc})"
-    heads = [(m.start(), m.end(), m.group(0))
-             for m in re.finditer(r"^##+ .*$", text, re.MULTILINE)]
-    bounds = [h[0] for h in heads] + [len(text)]
+    # Байты правила читает ОДНА дверь. Вызывающий, уже прочитавший их, передаёт
+    # их `text=` — иначе о НЕЧИТАЕМОМ правиле отвечали бы ДВА читателя, и
+    # мутация, снявшая причину у первого, получала бы ЧУЖУЮ причину от второго
+    # (измерено циклом #1459: мутация «нечитаемое правило молчит» выжила ровно
+    # так, и это был избыточный гейт, а не дефект сцены).
+    if text is None:
+        text, why_read = _read_rule_text(root, rel)
+        if why_read:
+            return [], [], why_read
     accounted: list[tuple[str, str, str]] = []
     unaccounted: list[str] = []
-    for i, (_start, end, head) in enumerate(heads):
-        body = text[end:bounds[i + 1]]
+    for head, body in _rule_sections(text):
         if not (_SECTION_ORDINAL_RE.search(head)
                 or _SECTION_ORDINAL_RE.search(_leading_quote(body))):
             continue
         formula = [m.group(1) for m in _FAMILY_DOOR_RE.finditer(body)]
         if formula:
-            accounted.append((head.strip(), formula[0], "формула"))
+            accounted.append((head, formula[0], "формула"))
             continue
         no_decision = _NO_DECISION_RE.search(body)
         if no_decision:
-            accounted.append((head.strip(), "", "решения нет: "
+            accounted.append((head, "", "решения нет: "
                               + no_decision.group(1).strip()))
             continue
-        unaccounted.append(head.strip())
+        unaccounted.append(head)
     if not accounted and not unaccounted:
         return [], [], (f"{rel}: ни одного раздела-двери в объявленной форме "
                         "(порядковое числительное + «дверь»/«член» в "
                         "ЗАГОЛОВКЕ) — ось слепа")
     return accounted, unaccounted, ""
+
+
+# ──────── ДВЕРЬ ЖИВЁТ В КОДЕ, А НЕ В ПРАВИЛЕ: четвёртая ось (ADR-1285) ──────
+# Три оси выше берут ЗНАМЕНАТЕЛЬ из ПРАВИЛА: заголовок реестра (ADR-1113),
+# формулу самоназыва (ADR-1280), сами разделы (ADR-1281). У всех трёх один и
+# тот же предел, и он ИЗМЕРЕН 15.12 на вершине `2a94ff3fe`: **дверь доставки
+# живёт в КОДЕ**, и правило о ней может не знать ВОВСЕ — тогда ни один вопрос
+# о ней не задаётся, а вердикт звучит зелёным.
+#
+# | ось | ответ на вершине | о чём молчит |
+# |---|---|---|
+# | формула самоназыва (ADR-1280) | «приговорены все 14» | о двери, которой правило не называет |
+# | разделы-двери (ADR-1281) | «отчитались все 16» | о разделе БЕЗ объявления и о двери БЕЗ раздела |
+# | гейты, достижимые от `main()` | **14** | — |
+# | из них правилом НЕ НАЗВАНЫ | **3** | `enforce_delivery_toolchain` · `enforce_delivery_ci_claim_identity` (ADR-1126, код 21) · `enforce_delivery_order_successor_exists` (ADR-1243, код 24) |
+# | раздел ЕСТЬ, объявления НЕТ | **1** | `enforce_delivery_no_prose_placeholder` — заголовок назвал её «семнадцатой ОСЬЮ», а объявление требует «дверь»/«член», и обе прежние оси её НЕ ВИДЯТ |
+#
+# **Счёт разделов на этот вопрос не отвечает ПО ПОСТРОЕНИЮ** — дословно урок
+# ADR-1281 ещё уровнем выше: «разделов 16» и «дверей 14» суть утверждения о
+# РАЗНЫХ населениях, и оба были ВЕРНЫ. Поэтому знаменатель берётся у КОДА.
+#
+# **Перечисляет гейты ЕДИНСТВЕННАЯ дверь — ввезённая** `door_surface`
+# (`scripts/delivery_door_probe_census.py`, ADR-1245). Своей копии здесь нет
+# намеренно: разойдись она с тем прибором — эта ось пускала бы через себя
+# ровно те двери, из-за которых написана (тот же порядок, что у ADR-1060 с
+# `board_status_map` и у ADR-1073 с `census_names_from_source`).
+DOOR_PROBER_REL = "scripts/delivery_door_probe_census.py"
+#: Род находки. Два, и второй НЕ схлопывается в первый: «раздела нет вовсе» и
+#: «раздел есть, а объявления не несёт» чинятся РАЗНЫМ действием (написать
+#: раздел против дописать объявление), и склей их — починка одного читалась бы
+#: как нерешённая у другого.
+NO_SECTION = "раздела НЕТ"
+SECTION_UNDECLARED = "раздел БЕЗ объявления"
+
+
+def _import_door_prober(rel: str = DOOR_PROBER_REL):
+    """`(модуль | None, причина НЕ ИЗМЕРЕНО)`.
+
+    Прибор берётся из дерева ЗАПУЩЕННОГО файла (ADR-796), а НЕ из дерева
+    замера: сцена пробы несёт только правило и CLI, и чтение перечислителя
+    оттуда сделало бы ось неизмеримой на любой одноразовой сцене.
+    """
+    import importlib.util
+
+    tool = pathlib.Path(__file__).resolve().parent.parent / rel
+    if not tool.is_file():
+        return None, (f"перечислителя дверей нет: {tool} отсутствует — "
+                      "знаменатель брать неоткуда")
+    try:
+        spec = importlib.util.spec_from_file_location("spa_kmlc_door_surface", tool)
+        mod = importlib.util.module_from_spec(spec)      # type: ignore[arg-type]
+        sys.modules["spa_kmlc_door_surface"] = mod
+        spec.loader.exec_module(mod)                     # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return None, (f"перечислитель дверей не импортируется: "
+                      f"{type(exc).__name__}: {exc}")
+    if not hasattr(mod, "door_surface"):
+        return None, (f"у {rel} нет двери `door_surface` — перечисление гейтов "
+                      "не проведено вовсе")
+    return mod, ""
+
+
+def doors_without_a_section(root: pathlib.Path,
+                            rel: str = FAMILY_RULE_PATH,
+                            *,
+                            clis: Sequence[str] | None = None,
+                            prefixes: tuple[str, ...] | None = None,
+                            ) -> tuple[list[tuple[str, str]],
+                                       list[tuple[str, str, str]], str, str]:
+    """`(названные, находки, причина НЕ ИЗМЕРЕНО, причина «судить нечего»)`.
+
+    Названная дверь — `(имя, заголовок раздела)`. Находка —
+    `(имя, род, подробность)`, род ∈ `NO_SECTION` / `SECTION_UNDECLARED`.
+
+    **Исходов ЧЕТЫРЕ, и четвёртый не схлопывается в третий** (инв. #17):
+    названы ВСЕ · находки НАЗВАНЫ ПОИМЁННО · **НЕ ИЗМЕРЕНО** с причиной
+    (перечислителя нет либо он не ввозится · правило не прочитано · ни одного
+    гейта в поверхности при живом CLI — **fail-CLOSED**: «ноль дверей»
+    читалось бы как «ось чиста», а это ровно тот зелёный, против которого ось
+    написана) · **СУДИТЬ НЕЧЕГО** — в дереве замера нет НИ ОДНОГО CLI
+    доставки, то есть у вопроса нет ПРЕДМЕТА. Последнее есть измеренный ноль
+    ПОВЕРХНОСТИ, а не несработавшая мера, и кода возврата он не держит: иначе
+    любая одноразовая сцена соседней оси получала бы «не измерено» от чужого
+    вопроса.
+
+    Дверь судится ПО ИМЕНИ, найденному в ТЕЛЕ раздела, а не по порядковому
+    числительному: имя гейта однозначно, а числительные правила с порядком
+    рождения дверей УЖЕ разошлись (ADR-1126 назвала себя «14-й дверью», а
+    заголовок «четырнадцатая дверь» носит раздел ADR-1200).
+    """
+    prober, why = _import_door_prober()
+    if why:
+        return [], [], why, ""
+    names = tuple(clis) if clis else tuple(prober.DEFAULT_CLIS)
+    pref = prefixes if prefixes else tuple(prober.DEFAULT_DOOR_PREFIXES)
+    cli_paths = [root / n for n in names]
+    present = [p for p in cli_paths if p.is_file()]
+    if not present:
+        return [], [], "", (f"ни одного CLI доставки в дереве замера "
+                            f"({', '.join(names)}) — у вопроса нет ПРЕДМЕТА, "
+                            "и это ИЗМЕРЕННЫЙ ноль поверхности, а не "
+                            "несработавшая мера")
+    text, read_why = _read_rule_text(root, rel)
+    if read_why:
+        return [], [], read_why, ""
+    surface = prober.door_surface(present, pref)
+    doors = sorted(surface.get("doors") or {})
+    if not doors:
+        return [], [], (f"{rel}: перечислитель не нашёл НИ ОДНОГО гейта, "
+                        f"достижимого от `main()` (CLI: "
+                        f"{', '.join(p.name for p in present)}) — ось слепа"), ""
+    accounted, _unaccounted, why_sec = family_door_sections(root, rel, text=text)
+    if why_sec:
+        return [], [], why_sec, ""
+    declared_heads = {head for head, _num, _how in accounted}
+    sections = _rule_sections(text)
+    named: list[tuple[str, str]] = []
+    findings: list[tuple[str, str, str]] = []
+    for door in doors:
+        naming = [head for head, body in sections
+                  if re.search(rf"\b{re.escape(door)}\b", body)]
+        if not naming:
+            findings.append((door, NO_SECTION,
+                             "ни один раздел правила не называет её по имени"))
+            continue
+        if not any(head in declared_heads for head in naming):
+            findings.append((door, SECTION_UNDECLARED,
+                             "называет её " + "; ".join(naming)))
+            continue
+        named.append((door, next(h for h in naming if h in declared_heads)))
+    return named, findings, "", ""
 
 
 # ─────────────────────────── поверхность: роль вхождения ────────────────────
@@ -1325,6 +1477,35 @@ def render_verdicts(root: pathlib.Path, entries: list[Entry]) -> tuple[str, int]
                 f"     ✅ разделы-двери отчитались все {len(accounted)} "
                 f"(номер назван формулой {named} · объявлено «решения нет» с "
                 f"причиной {len(accounted) - named})")
+
+        # ЧЕТВЁРТАЯ ось: у КАЖДОЙ ли двери, которую зовёт КОД, есть раздел
+        # (ADR-1285). Три оси выше берут знаменатель у ПРАВИЛА и о двери, про
+        # которую правило не знает, молчат по построению. Замер 15.12 на
+        # вершине `2a94ff3fe`: гейтов, достижимых от `main()`, — 14, правилом
+        # НЕ НАЗВАНЫ 3, и ещё у одной раздел ЕСТЬ, а объявления НЕТ, при
+        # зелёном «отчитались все 16» у оси выше.
+        door_named, door_gaps, why_doors, no_subject = doors_without_a_section(root)
+        if why_doors:
+            lines.append(f"     ⚠️ {UNMEASURED} (двери КОДА): {why_doors}")
+            worst = max(worst, 2)
+        elif no_subject:
+            # Четвёртый исход, и он НЕ «не измерено»: предмета нет. Кода
+            # возврата он не держит намеренно — иначе одноразовая сцена
+            # соседней оси получала бы отказ от ЧУЖОГО вопроса.
+            lines.append(f"     ◻️ двери КОДА: судить нечего — {no_subject}")
+        elif door_gaps:
+            for door, kind, detail in door_gaps:
+                lines.append(f"     🚨 дверь доставки `{door}` — {kind}: {detail}")
+            lines.append(
+                f"        (гейтов, достижимых от `main()`, "
+                f"{len(door_named) + len(door_gaps)} · раздел НАЗВАЛ "
+                f"{len(door_named)}) — знаменатель взят у КОДА, а оси выше "
+                "берут его у ПРАВИЛА и об этих дверях молчат по построению")
+            worst = max(worst, 1)
+        else:
+            lines.append(
+                f"     ✅ двери КОДА названы разделами все {len(door_named)} "
+                f"(перечислитель — {DOOR_PROBER_REL}, ввезён, своей копии нет)")
     return "\n".join(lines), worst
 
 

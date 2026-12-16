@@ -27177,11 +27177,20 @@ def _probe_family_door_sections_are_accounted(
         rule = scene / rel
         rule.parent.mkdir(parents=True, exist_ok=True)
 
-        # (1) правила нет вовсе ⇒ третий исход с причиной
+        # (1) правила нет вовсе ⇒ третий исход, и причина — О ЧТЕНИИ.
+        # Усилено #1459: байты правила читает ОДНА дверь, и «ни одного раздела
+        # в объявленной форме» на ОТСУТСТВУЮЩЕМ файле — ЧУЖАЯ причина. Пока
+        # проверялась лишь НЕПУСТОТА, прибор с онемевшим читателем проходил
+        # пробу: ответ давала запасная fail-CLOSED ветка, и причина при
+        # «НЕ ИЗМЕРЕНО» переставала утверждать о том, что мера мерила.
         _a, _u, why_absent = mod.family_door_sections(scene)
         if not why_absent:
             return NOT_SATISFIED, ("правила семейства в дереве НЕТ, а ось не назвала "
                                    "причины — «не измерено» неотличимо от «чисто»")
+        if "раздела-двери" in why_absent or "FileNotFoundError" not in why_absent:
+            return NOT_SATISFIED, ("правила в дереве НЕТ, а причина говорит не о "
+                                   f"ЧТЕНИИ: {why_absent!r} — читатель байтов онемел, "
+                                   "и за него ответила запасная ветка")
 
         # (2) правило есть, ни одного раздела-двери ⇒ fail-CLOSED
         rule.write_text(head_plain + body_plain, encoding="utf-8")
@@ -27249,11 +27258,13 @@ def _probe_family_door_sections_are_accounted(
                                + f" (правило {rel}, отчитались {len(acc_live)}) — "
                                  "о них вопрос о членстве не задавался ВООБЩЕ, "
                                  "а соседняя ось отвечает о ФОРМУЛЕ")
-    if len(acc_live) < 16:
+    if len(acc_live) < 20:
         return NOT_SATISFIED, (f"разделов-дверей найдено {len(acc_live)} при "
-                               "шестнадцати, насчитанных замером 15.12 — у "
-                               "заголовка пропало порядковое числительное, и "
-                               "дверь стала осью НЕ ВИДНА")
+                               "ДВАДЦАТИ, насчитанных замером 15.12 (цикл "
+                               "#1459: было 16, три раздела дописаны и один "
+                               "получил объявление — ADR-1285) — у заголовка "
+                               "пропало порядковое числительное, и дверь "
+                               "стала осью НЕ ВИДНА")
     named = sum(1 for _h, n, _k in acc_live if n)
     return SATISFIED, (f"прибор {tool.name}: разделов-дверей {len(acc_live)}, "
                        f"номер решения назван формулой у {named}, объявлено "
@@ -27262,6 +27273,196 @@ def _probe_family_door_sections_are_accounted(
                        "формулы назван поимённо, объявление без причины отказано, "
                        "пересказ в теле разделом не считается; третий исход "
                        "различим дважды (правила нет · ни одного раздела)")
+
+
+def _probe_delivery_doors_have_a_rule_section(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: у КАЖДОЙ двери доставки, которую зовёт КОД, есть раздел правила.
+
+    Предмет — заказ G1241 п. 4 приказа владельца «Portfolio CIO», находка
+    ADR-1285. Три соседние оси берут знаменатель у ПРАВИЛА — заголовок реестра
+    (ADR-1113), формула самоназыва (ADR-1280), сами разделы (ADR-1281), — и у
+    всех трёх один предел: **дверь доставки живёт в КОДЕ**, и правило может не
+    знать о ней ВОВСЕ. Замер 15.12 на вершине `2a94ff3fe`: гейтов, достижимых
+    от `main()`, — **14**, правилом НЕ НАЗВАНЫ **3**
+    (`enforce_delivery_toolchain` · `enforce_delivery_ci_claim_identity` ·
+    `enforce_delivery_order_successor_exists`), и ещё у одной
+    (`enforce_delivery_no_prose_placeholder`) раздел ЕСТЬ, а объявления НЕТ —
+    при зелёном «разделы-двери отчитались все 16» у оси выше.
+
+    **Счёт разделов на этот вопрос не отвечает ПО ПОСТРОЕНИЮ:** «разделов 16»
+    и «дверей 14» суть утверждения о РАЗНЫХ населениях, и оба были ВЕРНЫ —
+    дословно урок ADR-1222 и ADR-1281 ещё уровнем выше.
+
+    **Меряется ИСХОД, а не структура:** проба зовёт `doors_without_a_section` и
+    спрашивает ЗНАЧЕНИЕ на одноразовых сценах; ни имени гейта, ни слова
+    «раздел» она в тексте прибора не ищет, подстрокой не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **ДВЕРЬ БЕЗ РАЗДЕЛА НАЗЫВАЕТСЯ ПОИМЁННО** — сцена даёт два гейта, из
+      которых правило называет один;
+    * **РОД «РАЗДЕЛ ЕСТЬ, ОБЪЯВЛЕНИЯ НЕТ» НЕ СХЛОПЫВАЕТСЯ В ПЕРВЫЙ** — это
+      дословная форма находки 15.12 про `enforce_delivery_no_prose_placeholder`,
+      и чинится она ДРУГИМ действием (дописать объявление, а не написать
+      раздел);
+    * **ОБРАТНАЯ ПОЛОВИНА, И ОНА ОБЯЗАНА ЧТО-ТО УВИДЕТЬ** — то же дерево, где
+      правило называет обе двери объявленными разделами, даёт пустой остаток И
+      НЕПУСТОЙ список названных: ось, не нашедшая ни одной двери, зелена по
+      построению;
+    * **ЧЕТВЁРТЫЙ ИСХОД — «СУДИТЬ НЕЧЕГО» — ОТДЕЛЁН ОТ «НЕ ИЗМЕРЕНО»**: дерево
+      без единого CLI доставки предмета не имеет, и кода возврата это не
+      держит; дерево с CLI, но без правила, — НЕ ИЗМЕРЕНО с причиной (инв. #17);
+    * **живое дерево:** находок НЕТ, а дверей не меньше четырнадцати — столько
+      их насчитано замером 15.12.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: живого `data/`, часов,
+    pid, сети и подпроцессов она не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «есть ли у двери КОДА раздел правила», пофайловой "
+                            "формы у него нет")
+
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "known_member_list_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора полноты нет: {tool} отсутствует — вопрос "
+                               "«есть ли у двери КОДА раздел» не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmlc_doors_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmlc_doors_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for door in ("doors_without_a_section", "NO_SECTION", "SECTION_UNDECLARED"):
+        if not hasattr(mod, door):
+            return NOT_SATISFIED, (f"у прибора нет двери `{door}` — ось «есть ли у "
+                                   "двери КОДА раздел правила» не проведена вовсе")
+
+    rel = str(mod.FAMILY_RULE_PATH)
+    cli_name = "push_to_github.py"
+    # Сцена — НАСТОЯЩИЙ перечислитель на игрушечном CLI: двери опознаются
+    # достижимостью от `main()`, поэтому обе обязаны быть позваны.
+    cli = ("def enforce_delivery_alpha(files):\n    return []\n\n"
+           "def enforce_delivery_beta(files):\n    return []\n\n"
+           "def main():\n    enforce_delivery_alpha([])\n"
+           "    enforce_delivery_beta([])\n")
+    head_a = "## ПЕРВАЯ СТЕНА — шестая дверь того же семейства"
+    head_b = "## ВТОРАЯ СТЕНА — седьмая дверь того же семейства"
+    body_a = ("\n\nПервая стоит у доставки: `enforce_delivery_alpha`, и до "
+              "`ADR-7001` её не охранял никто.\n\n")
+
+    def _scene(tmp: str, rule_text: str | None, with_cli: bool = True):
+        scene = _pathlib.Path(tmp)
+        if with_cli:
+            (scene / cli_name).write_text(cli, encoding="utf-8")
+        if rule_text is not None:
+            path = scene / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(rule_text, encoding="utf-8")
+        return scene
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_doors_a_") as tmp:
+        # (1) дерева без CLI доставки — «судить нечего», и это НЕ «не измерено»
+        scene = _scene(tmp, body_a and (head_a + body_a), with_cli=False)
+        _n, _f, why_ns, no_subject = mod.doors_without_a_section(
+            scene, clis=(cli_name,))
+        if why_ns or not no_subject:
+            return NOT_SATISFIED, ("дерево БЕЗ единого CLI доставки дало причину "
+                                   f"НЕ ИЗМЕРЕНО {why_ns!r} / «судить нечего» "
+                                   f"{no_subject!r} — четвёртый исход схлопнут в "
+                                   "третий, а предмета там нет вовсе")
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_doors_b_") as tmp:
+        # (2) CLI есть, правила НЕТ ⇒ НЕ ИЗМЕРЕНО с причиной
+        scene = _scene(tmp, None)
+        _n, _f, why_rule, ns_rule = mod.doors_without_a_section(
+            scene, clis=(cli_name,))
+        if not why_rule or ns_rule:
+            return NOT_SATISFIED, ("CLI доставки есть, правила НЕТ, а ось не "
+                                   f"назвала причины (причина {why_rule!r}, "
+                                   f"«нечего» {ns_rule!r}) — «не измерено» "
+                                   "неотличимо от «чисто»")
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_doors_c_") as tmp:
+        # (3) положительный контроль: дверь БЕЗ раздела названа поимённо
+        scene = _scene(tmp, head_a + body_a)
+        named, gaps, why, ns = mod.doors_without_a_section(scene, clis=(cli_name,))
+        if why or ns:
+            return UNMEASURED, (f"сцена положительного контроля не измерена: "
+                                f"{why or ns}")
+        if [(d, k) for d, k, _w in gaps] != [("enforce_delivery_beta",
+                                              mod.NO_SECTION)]:
+            return NOT_SATISFIED, (f"дверь БЕЗ раздела дала находки {gaps!r} "
+                                   "вместо одной `enforce_delivery_beta` с родом "
+                                   f"{mod.NO_SECTION!r} — ось не называет "
+                                   "поимённо того, о ком правило не знает")
+        if [d for d, _h in named] != ["enforce_delivery_alpha"]:
+            return NOT_SATISFIED, (f"названные на той же сцене {named!r} вместо "
+                                   "одной `enforce_delivery_alpha`")
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_doors_d_") as tmp:
+        # (4) РОД ВТОРОЙ: раздел есть, объявления нет — дословная находка 15.12
+        scene = _scene(tmp, head_a + body_a + "## ПРОСТО РАЗДЕЛ, НЕ ДВЕРЬ"
+                       + "\n\nЗдесь живёт `enforce_delivery_beta`, и это проза.\n\n")
+        _named, gaps, why, ns = mod.doors_without_a_section(scene, clis=(cli_name,))
+        if why or ns:
+            return UNMEASURED, f"сцена второго рода не измерена: {why or ns}"
+        if [(d, k) for d, k, _w in gaps] != [("enforce_delivery_beta",
+                                              mod.SECTION_UNDECLARED)]:
+            return NOT_SATISFIED, (f"раздел БЕЗ объявления дал находки {gaps!r} "
+                                   f"вместо рода {mod.SECTION_UNDECLARED!r} — два "
+                                   "рода схлопнуты, а чинятся они РАЗНЫМ "
+                                   "действием")
+
+    with _tempfile.TemporaryDirectory(prefix="spa_kmlc_doors_e_") as tmp:
+        # (5) обратная половина — и она ОБЯЗАНА что-то увидеть
+        scene = _scene(tmp, head_a + body_a + head_b
+                       + "\n\nВторая там же: `enforce_delivery_beta`, и до "
+                         "`ADR-7002` её не охранял никто.\n\n")
+        named, gaps, why, ns = mod.doors_without_a_section(scene, clis=(cli_name,))
+        if why or ns or gaps:
+            return NOT_SATISFIED, (f"полный отчёт дал находки {gaps!r} / причину "
+                                   f"{why or ns!r} вместо пустого")
+        if len(named) != 2:
+            return NOT_SATISFIED, (f"обратная половина увидела {len(named)} "
+                                   "дверь(и) вместо 2 — половина, ничего не "
+                                   "увидевшая, половиной не является")
+
+    # ── живое дерево ─────────────────────────────────────────────────────────
+    named_live, gaps_live, why_live, ns_live = mod.doors_without_a_section(root)
+    if why_live:
+        return UNMEASURED, f"живое дерево: {why_live}"
+    if ns_live:
+        return NOT_SATISFIED, (f"в дереве {root} нет ни одного CLI доставки: "
+                               f"{ns_live} — вопрос задавать нечему")
+    if gaps_live:
+        return NOT_SATISFIED, ("двери доставки, которых правило НЕ НАЗЫВАЕТ "
+                               "объявленным разделом: "
+                               + "; ".join(f"`{d}` — {k}" for d, k, _w in gaps_live)
+                               + f" (правило {rel}, названо {len(named_live)}) — "
+                                 "знаменатель взят у КОДА, а соседние оси берут "
+                                 "его у ПРАВИЛА и об этих дверях молчат по "
+                                 "построению")
+    if len(named_live) < 14:
+        return NOT_SATISFIED, (f"дверей доставки найдено {len(named_live)} при "
+                               "ЧЕТЫРНАДЦАТИ, насчитанных замером 15.12 — "
+                               "перечислитель перестал видеть гейт, достижимый "
+                               "от `main()`, и ось ослепла в сторону МЕНЬШЕГО "
+                               "числа дверей")
+    return SATISFIED, (f"прибор {tool.name}: гейтов доставки, достижимых от "
+                       f"`main()`, {len(named_live)}, и КАЖДЫЙ назван объявленным "
+                       f"разделом правила {rel}, находок 0; ось РАЗЛИЧАЕТ мир — "
+                       "дверь без раздела названа поимённо, раздел БЕЗ объявления "
+                       "отделён вторым родом, «судить нечего» отделено от «не "
+                       "измерено»; перечислитель ВВЕЗЁН, своей копии у оси нет")
 
 
 def _probe_step_0a_names_the_shadowed_announcement(
@@ -46167,6 +46368,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":
         _probe_family_door_sections_are_accounted,
+    "delivery_doors_have_a_rule_section":
+        _probe_delivery_doors_have_a_rule_section,
     "step_0a_names_the_shadowed_announcement":
         _probe_step_0a_names_the_shadowed_announcement,
     "step_0a_names_every_parsed_pair":
