@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-15T23:02:55Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-16T11:52:49Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (2a94ff3fe).
+> Сверено с `origin/main` (eb8961e48) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1815** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1816** · ждёт владельца: **22** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -53,9 +53,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1815 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1795 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1816 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1796 · НЕ ИЗМЕРЕНО 0.
 
-- **73.2% хроники** · 151910 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **73.2% хроники** · 152161 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -471,7 +471,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1097)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1098)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1222,6 +1222,7 @@
 - Храповик дат КРАСНЫЙ на origin/main: у test_decision_reproducibility.py нет пометки (причина injected-clock была бы ложной)  ·  `inbox-hrapovik-dat-krasnyi-na-origin-main-u-te.md` · 2026-09-06
 - Храповик инварианта #17 красен на чистом origin: новый член в reachability_of_the_rest.py:664  ·  `inbox-hrapovik-invarianta-17-krasen-na-chistom-2.md` · 2026-10-05
 - Храповик краткости STATE.md зелен, а файл стал в 2,7 раза больше архива, который заменили ради краткости  ·  `inbox-hrapovik-kratkosti-state-md-zelen-a-fail.md` · 2026-10-15
+- Храповик литеральных дат КРАСЕН на origin/main: два тест-файла семьи шага 0a вошли в закрытый класс (замер #1461, дифференциал)  ·  `inbox-hrapovik-literalnyh-dat-krasen-na-origin-2.md` · 2026-12-16
 - Храповик литеральных дат КРАСЕН на origin/main: два файла вошли в класс, база расти не может  ·  `inbox-hrapovik-literalnyh-dat-krasen-na-origin.md` · 2026-09-07
 - Храповик литеральных дат КРАСНЫЙ на main: test_act_day_recovery.py вошёл в закрытый класс (замер #602)  ·  `inbox-hrapovik-literalnyh-dat-krasnyi-na-main.md` · 2026-09-14
 - Храповик литеральных дат КРАСНЫЙ на origin/main — test_cockpit_dispatch.py вошёл в закрытый класс  ·  `inbox-hrapovik-literalnyh-dat-krasnyi-na-origi.md` · 2026-10-16
