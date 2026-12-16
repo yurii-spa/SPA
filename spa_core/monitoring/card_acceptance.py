@@ -28048,6 +28048,200 @@ def _probe_every_surface_candidate_is_sentenced(
         f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
 
 
+def _probe_the_one_hop_role_class_is_measured(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: населению класса «сверка за ОДИН ХОП» задан вопрос ПРИБОРОМ.
+
+    Предмет — карточка `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas`,
+    заказ G1243 п. 4 приказа владельца «Portfolio CIO». ADR-1287 сам назвал
+    долг: сведя трёх читателей в единственную дверь `surface_sentencing`, он
+    увёл второй операнд сверки в ПАРАМЕТР, роль `ADJUDICATED` сменилась
+    `positive_control` → `no_comparison`, и перечень МОЛЧА покинул поверхность
+    класса, который тот же прибор мерит. **Население такой формы за пределами
+    одного имени осталось НЕ ИЗМЕРЕННЫМ, и нулём это не считается** (инв. #17).
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в приборе ни слова «хоп»,
+    ни имени константы: она зовёт `classify_one_hop` и `control_verdict` и
+    спрашивает ВЕРДИКТ ЗНАЧЕНИЕМ. Подстрокой она не проходит (ADR-333).
+
+    Контроль в обе стороны, и ни одна сцена не выдумана:
+
+    * **ФОРМА НАСТОЯЩЕГО ЧЛЕНА** — `sentences = NAME if … else given`, дальше
+      `set(sentences) - keys`: дословно `ADJUDICATED` после ADR-1287. Роль
+      обязана восстановиться `positive_control`;
+    * **НАПРАВЛЕНИЕ СВЕРКИ СОХРАНЕНО** — та же форма с `keys - set(sentences)`
+      даёт `allowlist`. Без этой половины сцена выше была бы зелена и у
+      прибора, подставляющего `positive_control` всякому хопу;
+    * **ПРЯМАЯ СВЕРКА ПРЕДМЕТОМ НЕ ЯВЛЯЕТСЯ** — перечень поверхности не
+      покидал, и объявить его находкой значило бы красить ВЕРНОЕ состояние;
+    * **ВСТРОЕННЫЙ ПОТРЕБИТЕЛЬ — НЕ НЕИЗМЕРЕННЫЙ ХОП**: дефект ПЕРВОЙ редакции
+      прибора, найденный замером (потолок вилки 1090 при 23 разобранных, и 713
+      из 1067 «неизмеренных» были `dict`/`list`/`len`/`set`/`sorted`);
+    * **ОБРАТНАЯ ПОЛОВИНА ТОГО ЖЕ РАЗДЕЛЕНИЯ** — зов НЕ встроенного имени
+      обязан дать `hop_unmeasured` с причиной: иначе проверка выше зелена и на
+      приборе, объявляющем встроенным всё подряд;
+    * **ТРИ ВЕРДИКТА КОНТРОЛЯ РАЗЛИЧИМЫ** — `held` · `lost` (член потерян ⇒
+      число есть ответ о невиденной поверхности) · `not_applied` (носителя нет
+      в охвате; одноразовая сцена вправе соседа не нести);
+    * **ЖИВОЕ ДЕРЕВО** — известный член ВНУТРИ предмета, и предмет НЕ ПУСТ:
+      ось, не нашедшая ни одного члена, зелена по построению.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: мерку ролей не правит,
+    живого `data/`, часов, pid, сети и подпроцессов не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «измерено ли население класса одного хопа», "
+                            "пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+    import tempfile as _tempfile
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "role_one_hop_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора нет: {tool} отсутствует — вопрос о "
+                               "населении класса одного хопа не задаёт никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_role_hop_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_role_hop_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("classify_one_hop", "control_verdict", "measure", "import_door",
+                 "ROLE_ONE_HOP", "ROLE_DIRECT", "NO_HOP", "HOP_UNMEASURED",
+                 "KNOWN_MEMBERS", "_module_closed_lists"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у прибора нет двери `{name}` — ось «население "
+                                   "класса одного хопа» не проведена вовсе")
+
+    door, why = mod.import_door()
+    if door is None:
+        return UNMEASURED, f"единственная дверь разбора сверок не ввезена: {why}"
+
+    def _outcome(body: str, const: str = "KNOWN"):
+        tree = _ast.parse(body)
+        closed = mod._module_closed_lists(door, tree)
+        if const not in closed:
+            return None, f"сцена не дала закрытого перечня `{const}`: {sorted(closed)}"
+        return mod.classify_one_hop(door, tree, const, closed), ""
+
+    # (1) ФОРМА НАСТОЯЩЕГО ЧЛЕНА: псевдоним, обе стороны сверки
+    f, bad = _outcome(
+        "KNOWN = {'a': 'x', 'b': 'y'}\n"
+        "def gate(keys, given=None):\n"
+        "    sentences = KNOWN if given is None else given\n"
+        "    return sorted(set(sentences) - keys), sorted(keys - set(sentences))\n")
+    if f is None:
+        return UNMEASURED, bad
+    if f.outcome != mod.ROLE_ONE_HOP or f.hop_role != door.POSITIVE_CONTROL:
+        return NOT_SATISFIED, (f"форма настоящего члена дала исход {f.outcome!r} / "
+                               f"роль {f.hop_role!r} вместо "
+                               f"{mod.ROLE_ONE_HOP!r} / {door.POSITIVE_CONTROL!r} — "
+                               "перечень молча покидает поверхность и дальше")
+
+    # (2) НАПРАВЛЕНИЕ СВЕРКИ: та же форма, РОВНО одно отличие
+    f2, bad = _outcome(
+        "KNOWN = {'a': 'x', 'b': 'y'}\n"
+        "def gate(keys, given=None):\n"
+        "    sentences = KNOWN if given is None else given\n"
+        "    return sorted(keys - set(sentences))\n")
+    if f2 is None:
+        return UNMEASURED, bad
+    if f2.hop_role != door.ALLOWLIST:
+        return NOT_SATISFIED, (f"`computed - NAME` за хоп дало роль {f2.hop_role!r} "
+                               f"вместо {door.ALLOWLIST!r} — направление сверки "
+                               "потеряно, и белый список читается контролем")
+
+    # (3) ПРЯМАЯ СВЕРКА предметом НЕ является
+    f3, bad = _outcome(
+        "KNOWN = {'a': 'x', 'b': 'y'}\n"
+        "def lost(found):\n"
+        "    return sorted(set(KNOWN) - found)\n")
+    if f3 is None:
+        return UNMEASURED, bad
+    if f3.outcome != mod.ROLE_DIRECT:
+        return NOT_SATISFIED, (f"прямая сверка дала исход {f3.outcome!r} вместо "
+                               f"{mod.ROLE_DIRECT!r} — ось краснеет на ВЕРНОМ "
+                               "состоянии")
+
+    # (4) ВСТРОЕННЫЙ ПОТРЕБИТЕЛЬ — не неизмеренный хоп (дефект первой редакции)
+    f4, bad = _outcome(
+        "KNOWN = ('a', 'b')\n"
+        "def use():\n"
+        "    return len(KNOWN) + len(tuple(KNOWN))\n")
+    if f4 is None:
+        return UNMEASURED, bad
+    if f4.outcome != mod.NO_HOP:
+        return NOT_SATISFIED, (f"зов встроенного потребителя дал {f4.outcome!r} "
+                               f"вместо {mod.NO_HOP!r} — потолок вилки отвечает на "
+                               "вопрос «часто ли перечень передают в `len()`»")
+    # Исход и НАЗВАННАЯ причина — ДВА разных утверждения, и мутация, снявшая
+    # вторую, пережила первую редакцию этой сцены: род «встроенный потребитель»
+    # обязан быть НАЗВАН, иначе `no_hop` неотличим от «вопроса не задавали».
+    if "встроенн" not in f4.detail:
+        return NOT_SATISFIED, (f"исход {f4.outcome!r} верен, а род НЕ НАЗВАН "
+                               f"(причина {f4.detail!r}) — «перечень уходит только "
+                               "во встроенных потребителей» неотличимо от «про него "
+                               "ничего не сказано»")
+
+    # (5) ОБРАТНАЯ ПОЛОВИНА: зов НЕ встроенного имени ⇒ третий исход с причиной
+    f5, bad = _outcome(
+        "from helpers import judge\n"
+        "KNOWN = ('a', 'b')\n"
+        "def use():\n"
+        "    return judge(KNOWN)\n")
+    if f5 is None:
+        return UNMEASURED, bad
+    if f5.outcome != mod.HOP_UNMEASURED or "judge" not in f5.detail:
+        return NOT_SATISFIED, (f"зов чужого имени дал {f5.outcome!r} / причину "
+                               f"{f5.detail!r} вместо {mod.HOP_UNMEASURED!r} с "
+                               "названным получателем — «не измерено» неотличимо "
+                               "от «чисто»")
+
+    # (6) ТРИ ВЕРДИКТА КОНТРОЛЯ РАЗЛИЧИМЫ
+    key, want_role = sorted(mod.KNOWN_MEMBERS.items())[0]
+    carrier = key.split("::", 1)[0]
+    member = mod.Finding(carrier, key.split("::", 1)[1], 2, door.NO_COMPARISON,
+                         mod.ROLE_ONE_HOP, mod.ALIAS, "sentences", want_role, "сцена")
+    verdicts = (mod.control_verdict([member], {carrier})[0],
+                mod.control_verdict([], {carrier})[0],
+                mod.control_verdict([], set())[0])
+    if verdicts != ("held", "lost", "not_applied"):
+        return NOT_SATISFIED, (f"три вердикта контроля дали {verdicts!r} вместо "
+                               "('held', 'lost', 'not_applied') — потеря члена "
+                               "неотличима от неприменённого контроля")
+
+    # (7) ЖИВОЕ ДЕРЕВО — исход, а не сцена
+    try:
+        findings, unmeasured, files = mod.measure(root, door)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"живое дерево не измерено: {type(exc).__name__}: {exc}"
+    if files == 0:
+        return UNMEASURED, (f"в дереве {root} не прочитано ни одного `*.py` "
+                            f"({unmeasured}) — это НЕ ноль предмета")
+    control, lines = mod.control_verdict(findings, {f.path for f in findings})
+    if control != "held":
+        return NOT_SATISFIED, ("контроль живого дерева: " + " · ".join(lines))
+    subject = [f for f in findings if f.outcome == mod.ROLE_ONE_HOP]
+    if not subject:
+        return UNMEASURED, (f"в дереве {root} НИ ОДНОГО члена класса — обратная "
+                            "половина ничего не увидела, и зелёный вердикт здесь "
+                            "был бы зелен ПО ПОСТРОЕНИЮ")
+    ceiling = len(subject) + sum(1 for f in findings
+                                 if f.outcome == mod.HOP_UNMEASURED)
+    return SATISFIED, (
+        f"население класса ИЗМЕРЕНО: предмет {len(subject)}, ВИЛКА "
+        f"{len(subject)} … {ceiling} (сверху — неразобранные хопы), закрытых "
+        f"перечней {len(findings)} в {files} файл(ах); известный член "
+        f"`{key}` ВНУТРИ предмета с ролью {want_role}; второй хоп объявлен "
+        "НЕ ИЗМЕРЕННЫМ, а не выдан за ноль")
+
+
 def _probe_family_doors_are_adjudicated(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: о дверях СВОЕГО семейства вопрос о членстве ЗАДАН.
@@ -46522,6 +46716,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_known_member_list_completeness_is_asked,
     "every_surface_candidate_is_sentenced":
         _probe_every_surface_candidate_is_sentenced,
+    "the_one_hop_role_class_is_measured":
+        _probe_the_one_hop_role_class_is_measured,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":

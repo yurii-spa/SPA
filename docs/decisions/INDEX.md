@@ -416,6 +416,7 @@
 | ADR-1285 | Ось дверей семейства спрашивала ПРАВИЛО, а двери доставки живут в КОДЕ: у трёх гейтов, достижимых от main(), раздела нет вовсе, у четвёртого раздел без объявления | Accepted | [ADR-1285](ADR-1285-delivery-doors-live-in-code-not-in-the-rule.md) |
 | ADR-1286 | Словарь семнадцатой оси ослепляет её ТОЛЬКО на ней самой: отвод по УПОМИНАНИЮ в комментарии/докстринге измерен (4 из 255), все четыре ЛОЖНЫ ⇒ чинить словарь AST-ом ЗАПРЕЩЕНО | Accepted | [ADR-1286](ADR-1286-the-seventeenth-axis-vocabulary-blinds-only-on-itself.md) |
 | ADR-1287 | ТРИ читателя приговора отвечали ПО-РАЗНОМУ, и слепее всех была машинная половина | Accepted | [ADR-1287](ADR-1287-one-door-for-the-sentencing-of-surface-candidates.md) |
+| ADR-1288 | Население класса «сверка за ОДИН ХОП» ИЗМЕРЕНО: предмет 23, вилка 23 … 535 | Accepted | [ADR-1288](ADR-1288-the-population-of-the-one-hop-role-class-is-measured.md) |
 
 ## Соглашения
 
