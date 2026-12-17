@@ -28162,6 +28162,248 @@ def _probe_the_upper_bound_of_the_known_member_class_is_measured(
         f"{len(mod.KNOWN_UNREAD)}+{len(mod.KNOWN_BINDING_SEEN)}, ни один не потерян")
 
 
+#: Батареи, которые ввозят свой прибор ТОЛЬКО загрузчиком по пути. Набор
+#: вычитан РУКАМИ из карточки `inbox-storozh-proba-na-zhivom-dereve-ne-vidit`
+#: и замера ADR-1291, а НЕ взят из ответа детектора: член, названный ответом
+#: прибора, известным членом не является (заказ G1029 п. 2). У каждой пары
+#: назван и повод — ФОРМА ввоза, потому что формы ДВЕ и чинились они разным.
+_LOADER_ONLY_BATTERIES: tuple[tuple[str, str, str], ...] = (
+    ("scripts/known_member_list_census.py",
+     "spa_core/tests/test_known_member_list_census.py",
+     "прямая цепь: `_TOOL` → `spec_from_file_location` → `module_from_spec`, "
+     "и `kmlc = _load()` через фабрику без параметров"),
+    ("scripts/registry_runner_write_census.py",
+     "spa_core/tests/test_duration_population.py",
+     "фабрика `_load(path, name)`: путь назван ЖИВЫМ именем `CENSUS_PATH` у зова"),
+    ("scripts/rebuildable_declaration_census.py",
+     "spa_core/tests/test_rebuildable_declaration_census.py",
+     "фабрика `_load(name, rel)`: путь назван ГОЛЫМ литералом у зова, живым "
+     "его делает соединение `REPO / rel` ВНУТРИ фабрики"),
+    ("scripts/named_data_dir_census.py",
+     "spa_core/tests/test_named_data_dir_census.py",
+     "фабрика `_load_tool(path=_TOOL)`: путь приходит УМОЛЧАНИЕМ параметра"),
+)
+
+
+def _probe_the_loader_import_door_is_read_by_the_detector(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 ЧИТАЕТ дверь ввоза ЗАГРУЗЧИКОМ (ADR-1292).
+
+    Приборы `scripts/*.py` пакетом не являются, и батарея обязана ввозить их
+    ПО ПУТИ (`importlib.util.spec_from_file_location`). Пока дверь ввоза
+    читала только оператор `import`, ни одно имя такой батареи не пятналось
+    живым ответом, и вердикт `no_probe` о таком приборе был признанием «я не
+    смотрел» под видом «пробы нет» (инв. #17): замер ADR-1291 насчитал так 12
+    приборов класса при красном храповике на 21 имени.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в детекторе ни слова
+    «загрузчик», ни имени `loader_bindings` в тексте: она ЗОВЁТ дверь на живых
+    батареях и на сценах и сравнивает ПРИВЯЗКИ. Подстрокой не проходит
+    (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны своя сцена:
+
+    * **ПРЯМАЯ** — четыре ЖИВЫЕ батареи, вычитанные руками, ввозят свой прибор
+      ТОЛЬКО загрузчиком (оператора `import` для него в них нет ни одного), и
+      дверь обязана вернуть непустую привязку у КАЖДОЙ. Четыре, а не одна,
+      потому что форм ввоза ЧЕТЫРЕ и чинились они разным;
+    * **ОДНОРАЗОВАЯ КОПИЯ** — загрузчик по пути внутри tempfile-каталога
+      привязкой быть НЕ ДОЛЖЕН: сцена проверяет форму автора и опровергнуть её
+      не способна;
+    * **ОТВЕТ НЕ ЕСТЬ ПРИБОР** — помощник, отдающий `census.measure(...)`,
+      фабрикой не является: иначе в привязки приехали бы имена ОТВЕТОВ, то
+      есть мера поехала бы в сторону МЕНЬШЕГО населения;
+    * **СОСЕД НЕ ЕСТЬ ПРЕДМЕТ** — одна фабрика ввозит нескольких приборов, и
+      вопрос задаётся КАЖДОМУ зову отдельно;
+    * **ГОЛОЕ `self`** привязкой не является: `is_instrument_call` судит по
+      ГОЛОВЕ точечного имени, и зовом прибора стал бы каждый `self.assert…`.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «читает ли детектор ADR-1114 дверь загрузчика», "
+                            "пофайловой формы у него нет")
+
+    import ast as _ast
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    rel = "spa_core/monitoring/known_member_probe_census.py"
+    detector = root / rel
+    if not detector.is_file():
+        return UNMEASURED, f"детектора нет: {detector} отсутствует"
+    import importlib.util as _ilu
+    import sys as _sys
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_loader_probe", detector)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_loader_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("battery_bindings", "subject_keys", "subject_path_strs",
+                 "loader_bindings", "loader_path_factories", "live_root_names",
+                 "LOADER_SPEC_CALL", "LOADER_MODULE_CALL"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — дверь ввоза "
+                                   "загрузчиком не проведена вовсе")
+
+    def _bindings(source: str, subject: str) -> tuple[set, set]:
+        return mod.battery_bindings(_ast.parse(source), mod.subject_keys(subject))
+
+    # ── ПРЯМАЯ половина: ЖИВЫЕ батареи, ввозящие ТОЛЬКО загрузчиком ──────────
+    seen = 0
+    for subject, battery, form in _LOADER_ONLY_BATTERIES:
+        path = root / battery
+        if not path.is_file():
+            return UNMEASURED, (f"батареи известного члена нет: {battery} — "
+                                "прямую половину предъявить нечем")
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return UNMEASURED, f"{battery} не прочитана: {type(exc).__name__}: {exc}"
+        dotted = subject[:-3].replace("/", ".")
+        bare = dotted.rsplit(".", 1)[-1]
+        if f"import {dotted}" in source or f"import {bare}" in source:
+            return UNMEASURED, (f"{battery} ввозит {subject} и оператором `import` — "
+                                "про дверь ЗАГРУЗЧИКА такая пара не отвечает")
+        mods, funcs = _bindings(source, subject)
+        if not (mods or funcs):
+            return NOT_SATISFIED, (
+                f"дверь ввоза НЕ ВИДИТ привязки у живой батареи {battery} "
+                f"(прибор {subject}; форма — {form}): вердикт `no_probe` о нём "
+                "был бы признанием «я не смотрел» под видом «пробы нет»")
+        seen += 1
+    if seen != len(_LOADER_ONLY_BATTERIES):
+        return UNMEASURED, (f"предъявлено {seen} из {len(_LOADER_ONLY_BATTERIES)} "
+                            "известных членов — половина неполна")
+
+    # ── ОБРАТНАЯ: одноразовая копия привязкой НЕ является ────────────────────
+    disposable = """
+import importlib.util
+import pathlib
+import tempfile
+
+def test_a_planted_member_is_found():
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = pathlib.Path(tmp) / "scripts" / "thing_census.py"
+        spec = importlib.util.spec_from_file_location("tc_copy", copy)
+        box = importlib.util.module_from_spec(spec)
+        assert "spa_core/monitoring/watcher.py" in box.measure(tmp)["population"]
+"""
+    mods, funcs = _bindings(disposable, "scripts/thing_census.py")
+    if mods or funcs:
+        return NOT_SATISFIED, (
+            f"копия прибора в ОДНОРАЗОВОМ каталоге прочитана как привязка "
+            f"({sorted(mods | funcs)}) — сцена проверяет форму автора и "
+            "опровергнуть её не способна; так `has_probe` объявлялся бы там, "
+            "где живого дерева прибору не предъявляли ни разу")
+
+    # ── ОБРАТНАЯ: ОТВЕТ прибора прибором не является ────────────────────────
+    answer = """
+import importlib.util
+import pathlib
+
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_TOOL = _ROOT / "scripts" / "thing_census.py"
+_spec = importlib.util.spec_from_file_location("tc", _TOOL)
+_census = importlib.util.module_from_spec(_spec)
+
+def _answer():
+    return _census.measure(_ROOT)
+
+def test_a_known_member_is_found():
+    doc = _answer()
+    assert "spa_core/monitoring/watcher.py" in doc["population"]
+"""
+    mods, _funcs = _bindings(answer, "scripts/thing_census.py")
+    if "_census" not in mods:
+        return NOT_SATISFIED, ("прямая цепь загрузчика не прочитана на сцене: "
+                               f"привязок {sorted(mods)}")
+    leaked = {"doc", "_answer"} & mods
+    if leaked:
+        return NOT_SATISFIED, (
+            f"имя ОТВЕТА прибора прочитано как привязка ({sorted(leaked)}) — "
+            "помощник, отдающий `census.measure(...)`, фабрикой не является, и "
+            "мера поехала бы в сторону МЕНЬШЕГО населения")
+
+    # ── ОБРАТНАЯ: СОСЕД, ввезённый ТОЙ ЖЕ фабрикой, предметом не является ───
+    sibling = """
+import importlib.util
+import pathlib
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+
+def _load(name, rel):
+    path = REPO / rel
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+other = _load("other", "scripts/other_census.py")
+
+def test_a_known_member_is_found():
+    assert "spa_core/monitoring/watcher.py" in other.measure(REPO)["population"]
+"""
+    mods, funcs = _bindings(sibling, "scripts/thing_census.py")
+    if mods or funcs:
+        return NOT_SATISFIED, (
+            f"зов фабрики, ввозящий СОСЕДА, прочитан как привязка этого прибора "
+            f"({sorted(mods | funcs)}) — одна фабрика ввозит нескольких, и "
+            "вопрос обязан задаваться КАЖДОМУ зову отдельно")
+    # ПОЛОЖИТЕЛЬНАЯ половина той же сцены: ТОТ ЖЕ зов с путём ЭТОГО прибора
+    mine = sibling.replace("scripts/other_census.py", "scripts/thing_census.py")
+    mods, _funcs = _bindings(mine, "scripts/thing_census.py")
+    if "other" not in mods:
+        return NOT_SATISFIED, ("фабрика с путём-аргументом не прочитана вовсе: "
+                               f"привязок {sorted(mods)} — отсев соседа съел и "
+                               "настоящую привязку")
+
+    # ── ОБРАТНАЯ: ГОЛОЕ `self` привязкой не является ─────────────────────────
+    via_self = """
+import importlib.util
+import pathlib
+import unittest
+
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_TOOL = _ROOT / "scripts" / "thing_census.py"
+
+def _load_tool(path=_TOOL):
+    spec = importlib.util.spec_from_file_location("tc", str(path))
+    return importlib.util.module_from_spec(spec)
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.m = _load_tool()
+
+    def test_a_known_member_is_found(self):
+        self.assertIn("spa_core/monitoring/watcher.py",
+                      self.m.measure(_ROOT)["population"])
+"""
+    mods, _funcs = _bindings(via_self, "scripts/thing_census.py")
+    if "self" in mods:
+        return NOT_SATISFIED, ("голое `self` прочитано как привязка — "
+                               "`is_instrument_call` судит по ГОЛОВЕ точечного "
+                               "имени, и зовом прибора стал бы каждый "
+                               "`self.assertEqual(...)`, то есть проба нашлась бы "
+                               "у любой батареи")
+    if "self.m" not in mods:
+        return NOT_SATISFIED, ("привязка `self.m` потеряна вместе с отсевом "
+                               f"голого `self`: привязок {sorted(mods)}")
+
+    return SATISFIED, (
+        f"дверь ввоза ЗАГРУЗЧИКОМ читается: привязка найдена у всех "
+        f"{seen} живых батарей, ввозящих прибор ТОЛЬКО по пути (формы — прямая "
+        "цепь · путь живым именем у зова · путь литералом при живом соединении "
+        "внутри · путь умолчанием параметра); обратные половины держат: "
+        "одноразовая копия не привязка, ответ прибора не прибор, сосед той же "
+        "фабрики не предмет, голое `self` не привязка")
+
+
 def _probe_the_role_measure_walks_one_hop(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: мерка ролей ВИДИТ сверку, уехавшую за ОДИН ХОП (ADR-1289).
@@ -46989,6 +47231,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_measure_walks_one_hop,
     "the_upper_bound_of_the_known_member_class_is_measured":
         _probe_the_upper_bound_of_the_known_member_class_is_measured,
+    "the_loader_import_door_is_read_by_the_detector":
+        _probe_the_loader_import_door_is_read_by_the_detector,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":

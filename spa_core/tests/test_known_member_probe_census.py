@@ -582,6 +582,502 @@ class BothDoorsToTheInstrumentAreMeasured(unittest.TestCase):
             self.assertEqual(row.doors, (km.DOOR_PATH,))
 
 
+# ───────────────────── дверь ЗАГРУЗЧИКА, звено за звеном ─────────────────────
+
+
+class TheLoaderDoorIsMeasuredLinkByLink(unittest.TestCase):
+    """ADR-1292: ввоз `importlib.util.spec_from_file_location`.
+
+    Приборы `scripts/*.py` пакетом не являются, и батарея обязана ввозить их
+    ПО ПУТИ. Пока дверь ввоза читала только оператор `import`, ни одно имя
+    такой батареи не пятналось живым ответом, и вердикт `no_probe` о таком
+    приборе был признанием «я не смотрел» под видом «пробы нет» (инв. #17):
+    замер #1469 (ADR-1291) насчитал так 13 приборов класса.
+
+    Каждый тест — ОДНО звено, и у каждого есть ОБРАТНАЯ половина: звено,
+    видящее пробу там, где её нет, вернуло бы ошибку в сторону МЕНЬШЕГО
+    населения — ту единственную сторону, которой этой мере ошибаться нельзя.
+    """
+
+    _SCRIPT = "scripts/thing_census.py"
+    _SCRIPT_BATTERY = "scripts/tests/test_thing_census.py"
+
+    def _row(self, body: str) -> km.Row:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            return _outcome(root, subject=self._SCRIPT)
+
+    def test_a_loader_import_from_a_live_path_is_a_binding(self):
+        """Прямая цепь: путь → спецификация → модуль, всё на модульном уровне."""
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+        _spec = importlib.util.spec_from_file_location("tc_under_test", _TOOL)
+        census = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(census)
+
+        def test_a_known_member_is_found():
+            doc = census.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+        self.assertEqual(row.probes[0].item, "spa_core/monitoring/watcher.py")
+
+    def test_a_loader_import_through_a_factory_is_a_binding(self):
+        """ЖИВАЯ форма дома: `_load()` отдаёт модуль, `tc = _load()` его берёт.
+
+        Фабрика объявлена РАНЬШЕ своего зова, поэтому засев обязан идти ДО
+        НЕПОДВИЖНОЙ ТОЧКИ: за один проход имя `tc` не родилось бы.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+        import sys
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+
+        def _load():
+            spec = importlib.util.spec_from_file_location("tc_under_test", _TOOL)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["tc_under_test"] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+        tc = _load()
+
+        def test_a_known_member_is_found():
+            doc = tc.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+
+    def test_a_loader_called_by_keyword_is_the_same_door(self):
+        """Та же дверь, названная ИМЕНАМИ аргументов.
+
+        Без этой сцены мутация «читать только позиционные аргументы» выжила бы:
+        мутация, которой негде взять убийцу, есть ДЫРА СЦЕН, а не живучесть
+        кода.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+        _spec = importlib.util.spec_from_file_location(
+            name="tc_under_test", location=_TOOL)
+        census = importlib.util.module_from_spec(spec=_spec)
+
+        def test_a_known_member_is_found():
+            doc = census.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+
+    def test_a_loader_import_of_a_disposable_copy_is_not_a_binding(self):
+        """ОБРАТНАЯ половина: копия прибора в одноразовом каталоге — СЦЕНА.
+
+        Сцена проверяет ту форму, которую автор держал в голове, и потому
+        опровергнуть её не способна. Считать её привязкой значило бы объявить
+        `has_probe` там, где живого дерева прибору не предъявляли ни разу.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+        import tempfile
+
+        def test_a_planted_member_is_found():
+            with tempfile.TemporaryDirectory() as tmp:
+                copy = pathlib.Path(tmp) / "scripts" / "thing_census.py"
+                spec = importlib.util.spec_from_file_location("tc_copy", copy)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                doc = mod.measure(tmp)
+                assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.NO_PROBE, row)
+
+    def test_a_copy_under_a_fixture_dir_called_with_a_live_root_is_not_a_probe(self):
+        """РАЗЛИЧАЮЩАЯ сцена: прибор взят из КОПИИ, а зовут его о ЖИВОМ дереве.
+
+        Соседний отсев одноразовости живёт НИЖЕ — у ЗОВА (`is_live_call`
+        отказывает аргументу из `tempfile`). Эта сцена его обходит с двух
+        сторон сразу: каталог назван фикстурой `tmp_path` (слова `tempfile` в
+        ней нет), а корнем зова передан ЖИВОЙ `_ROOT`. Остаётся один
+        отвечающий — отсев в САМОЙ двери загрузчика, и без него привязка
+        пришлась бы на КОПИЮ прибора, то есть `has_probe` объявлялся бы о
+        батарее, которая живого прибора не звала ни разу.
+
+        Сцена дописана по ВЫЖИВШЕЙ мутации «живость пути не спрашивается»
+        (M02): первая редакция не различала этот случай ни одной сценой, а
+        сверка 18 живых субъектов дала 0 расхождений — то есть выжившая
+        мутация читалась бы как эквивалентная, не будучи ею.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+        def test_a_planted_member_is_found(tmp_path):
+            copy = tmp_path / "scripts" / "thing_census.py"
+            spec = importlib.util.spec_from_file_location("tc_copy", copy)
+            box = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(box)
+            doc = box.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.NO_PROBE, row)
+
+    def test_a_loader_binding_without_a_live_call_is_not_a_probe(self):
+        """ОБРАТНАЯ половина: привязка видна, живого зова нет НИ ОДНОГО."""
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+        _spec = importlib.util.spec_from_file_location("tc_under_test", _TOOL)
+        census = importlib.util.module_from_spec(_spec)
+
+        def test_the_labels_are_declared():
+            assert census.GOOD != census.BAD
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.NO_PROBE, row)
+
+    def test_a_helper_returning_an_answer_is_not_a_factory(self):
+        """ОБРАТНАЯ половина: `return census.measure(...)` отдаёт ОТВЕТ, не прибор.
+
+        Замерено на живой батарее `test_known_member_list_census.py`: без
+        этого различения в привязки приезжали имена ОТВЕТОВ (`gaps`, `named`,
+        `why`), то есть мера ехала в сторону МЕНЬШЕГО населения.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+        _spec = importlib.util.spec_from_file_location("tc_under_test", _TOOL)
+        _census = importlib.util.module_from_spec(_spec)
+
+        def _answer():
+            return _census.measure(_ROOT)
+
+        def test_a_known_member_is_found():
+            doc = _answer()
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            tree = ast.parse((root / self._SCRIPT_BATTERY)
+                             .read_text(encoding="utf-8"))
+            mods, _ = km.battery_bindings(tree, km.subject_keys(self._SCRIPT))
+        self.assertIn("_census", mods)
+        self.assertNotIn("doc", mods)
+        self.assertNotIn("_answer", mods)
+
+    def test_a_loader_naming_another_instrument_is_not_this_binding(self):
+        """ОБРАТНАЯ половина: загрузчик ввозит СОСЕДА, а не этот прибор."""
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _OTHER = _ROOT / "scripts" / "other_census.py"
+        _spec = importlib.util.spec_from_file_location("other", _OTHER)
+        other = importlib.util.module_from_spec(_spec)
+
+        def test_a_known_member_is_found():
+            doc = other.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            tree = ast.parse((root / self._SCRIPT_BATTERY)
+                             .read_text(encoding="utf-8"))
+            mods, funcs = km.battery_bindings(tree, km.subject_keys(self._SCRIPT))
+        self.assertEqual((mods, funcs), (set(), set()))
+
+    def test_a_factory_taking_the_path_as_an_argument_is_a_binding(self):
+        """ЖИВАЯ форма: путь назван ГОЛЫМ литералом у ЗОВА, а живым его делает
+        соединение `REPO / rel` ВНУТРИ фабрики."""
+        body = '''
+        import importlib.util
+        import pathlib
+
+        REPO = pathlib.Path(__file__).resolve().parents[2]
+
+        def _load(name, rel):
+            path = REPO / rel
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        tc = _load("tc_under_test", "scripts/thing_census.py")
+
+        def test_a_known_member_is_found():
+            doc = tc.measure(REPO)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+
+    def test_a_factory_taking_the_path_as_a_default_is_a_binding(self):
+        """ВТОРОЙ конец той же формы: внутри фабрики не соединяется ничего, а
+        живым путь приходит УМОЛЧАНИЕМ параметра."""
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+
+        def _load_tool(path=_TOOL):
+            spec = importlib.util.spec_from_file_location("tc", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        tc = _load_tool()
+
+        def test_a_known_member_is_found():
+            doc = tc.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+
+    def test_a_factory_called_by_keyword_names_the_same_path(self):
+        """Путь назван фабрике ИМЕНЕМ аргумента, а не местом.
+
+        Без этой сцены мутация «читать у зова фабрики только позиционные
+        аргументы» выжила бы: мутация, которой негде взять убийцу, есть ДЫРА
+        СЦЕН.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        REPO = pathlib.Path(__file__).resolve().parents[2]
+
+        def _load(name, rel):
+            path = REPO / rel
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        tc = _load("tc_under_test", rel="scripts/thing_census.py")
+
+        def test_a_known_member_is_found():
+            doc = tc.measure(REPO)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.HAS_PROBE, row)
+
+    def test_the_same_factory_loading_a_sibling_is_not_this_binding(self):
+        """ОБРАТНАЯ половина: одна фабрика ввозит НЕСКОЛЬКИХ приборов.
+
+        Связать имя фабрики с предметом «вообще» значило бы зачесть соседа за
+        этот прибор — ошибка в сторону МЕНЬШЕГО населения. Вопрос задаётся
+        КАЖДОМУ зову отдельно.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        REPO = pathlib.Path(__file__).resolve().parents[2]
+
+        def _load(name, rel):
+            path = REPO / rel
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        other = _load("other", "scripts/other_census.py")
+
+        def test_a_known_member_is_found():
+            doc = other.measure(REPO)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            tree = ast.parse((root / self._SCRIPT_BATTERY)
+                             .read_text(encoding="utf-8"))
+            mods, funcs = km.battery_bindings(tree, km.subject_keys(self._SCRIPT))
+        self.assertEqual((mods, funcs), (set(), set()))
+
+    def test_a_factory_joining_a_disposable_root_is_not_a_binding(self):
+        """ОБРАТНАЯ половина `joins_live`: фабрика соединяет путь с
+        ОДНОРАЗОВЫМ корнем, а литерал у зова живым не является."""
+        body = '''
+        import importlib.util
+        import pathlib
+        import tempfile
+
+        _BOX = tempfile.mkdtemp()
+
+        def _load(name, rel):
+            path = pathlib.Path(_BOX) / rel
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        tc = _load("tc_copy", "scripts/thing_census.py")
+
+        def test_a_planted_member_is_found():
+            doc = tc.measure(_BOX)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.NO_PROBE, row)
+
+    def test_a_factory_joining_a_fixture_dir_is_not_a_binding_even_live_called(self):
+        """РАЗЛИЧАЮЩАЯ сцена для `joins_live`: фабрика соединяет путь с
+        каталогом ФИКСТУРЫ, а зовут прибор о ЖИВОМ дереве.
+
+        Соседняя сцена (`..._joining_a_disposable_root_...`) этот случай НЕ
+        различает: там и корень соединения, и корень зова — один
+        `tempfile`-каталог, поэтому отказать успевает отсев НИЖЕ, у зова. Здесь
+        отвечающий один — сам `joins_live`, и без него привязка пришлась бы на
+        КОПИЮ прибора под фикстурой.
+
+        Сцена дописана по ВЫЖИВШЕЙ мутации «соединение с живым корнем
+        объявляется всегда» (M13).
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+        def _load(box, rel):
+            path = box / rel
+            spec = importlib.util.spec_from_file_location("tc_copy", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+
+        def test_a_planted_member_is_found(tmp_path):
+            tc = _load(tmp_path, "scripts/thing_census.py")
+            doc = tc.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+        '''
+        row = self._row(body)
+        self.assertEqual(row.outcome, km.NO_PROBE, row)
+
+    def test_the_factory_map_names_the_parameter_that_carries_the_path(self):
+        """Параметр доходит до загрузчика и ЧЕРЕЗ локальную привязку.
+
+        Без засева до неподвижной точки карта называла путём имя МОДУЛЯ
+        (`name`), а не путь (`rel`) — замерено на живой батарее
+        `test_rebuildable_declaration_census.py`.
+        """
+        body = '''
+        import importlib.util
+        import pathlib
+
+        REPO = pathlib.Path(__file__).resolve().parents[2]
+
+        def _load(name, rel):
+            path = REPO / rel
+            spec = importlib.util.spec_from_file_location(name, path)
+            mod = importlib.util.module_from_spec(spec)
+            return mod
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            tree = ast.parse((root / self._SCRIPT_BATTERY)
+                             .read_text(encoding="utf-8"))
+            factories = km.loader_path_factories(tree, km.live_root_names(tree))
+        self.assertIn("_load", factories)
+        self.assertEqual(factories["_load"][0], ["rel"])
+        self.assertTrue(factories["_load"][2], "соединение с живым корнем не замечено")
+
+    def test_the_bare_self_is_never_a_binding(self):
+        """`self.m = _load_tool()` отдаёт ДВА имени, и голое `self` —
+        не привязка: `is_instrument_call` судит по ГОЛОВЕ точечного имени, и
+        зовом прибора стал бы КАЖДЫЙ `self.assertEqual(…)`."""
+        body = '''
+        import importlib.util
+        import pathlib
+        import unittest
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+        _TOOL = _ROOT / "scripts" / "thing_census.py"
+
+        def _load_tool(path=_TOOL):
+            spec = importlib.util.spec_from_file_location("tc", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            return mod
+
+        class T(unittest.TestCase):
+            def setUp(self):
+                self.m = _load_tool()
+
+            def test_a_known_member_is_found(self):
+                doc = self.m.measure(_ROOT)
+                self.assertIn("spa_core/monitoring/watcher.py", doc["population"])
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject=self._SCRIPT,
+                          battery=self._SCRIPT_BATTERY)
+            tree = ast.parse((root / self._SCRIPT_BATTERY)
+                             .read_text(encoding="utf-8"))
+            mods, _ = km.battery_bindings(tree, km.subject_keys(self._SCRIPT))
+        self.assertIn("self.m", mods)
+        self.assertNotIn("self", mods)
+
+    def test_the_path_of_the_subject_is_derived_from_its_keys(self):
+        """ОДНО ИМЯ — ОДИН ОБЪЕКТ: путь выводится из ключей, не набран рядом."""
+        self.assertEqual(
+            km.subject_path_strs(km.subject_keys("scripts/thing_census.py")),
+            frozenset({"scripts/thing_census.py", "thing_census.py"}))
+        # ДОТОЧЕЧНЫЙ предмет: краткая форма приходит ТОЛЬКО от имени файла.
+        # У `scripts/*` она есть и без того (ключ там уже голый), поэтому
+        # проверка только на нём пропускала мутацию «не знать краткой формы» —
+        # измерено выжившей мутацией M07.
+        dotted = km.subject_path_strs(km.subject_keys(_SUBJECT))
+        self.assertIn("spa_core/monitoring/thing_census.py", dotted)
+        self.assertIn("thing_census.py", dotted)
+
+    def test_the_live_battery_of_the_loader_class_is_now_bound(self):
+        """ЖИВОЕ дерево + ИЗВЕСТНЫЙ член двери: батарея, ввозящая ЗАГРУЗЧИКОМ.
+
+        Член назван НЕ из ответа прибора, а из карточки
+        `inbox-storozh-proba-na-zhivom-dereve-ne-vidit` и вычитан руками:
+        `spa_core/tests/test_known_member_list_census.py` ввозит
+        `scripts/known_member_list_census.py` только загрузчиком — оператора
+        `import` для него в батарее нет ни одного.
+        """
+        rel = "scripts/known_member_list_census.py"
+        battery = "spa_core/tests/test_known_member_list_census.py"
+        source = (_REPO / battery).read_text(encoding="utf-8")
+        self.assertNotIn("import known_member_list_census", source)
+        mods, _ = km.battery_bindings(ast.parse(source), km.subject_keys(rel))
+        self.assertIn("kmlc", mods, "живая батарея известного члена не привязана")
+
+
 # ─────────────────────────── три исхода различимы ────────────────────────────
 
 

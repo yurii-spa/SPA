@@ -2,10 +2,14 @@
 trackerStatus:
   type: inbox
 title: Сторож «проба на живом дереве» не видит ввоз загрузчиком — 15 из 21 его находок не про пробу
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-17
 twin_key: "sha256:57f4087824b33e28217a6d0adb2ead65e8f72033de40ab15458f4a355e880380"
+acceptance_probe: the_loader_import_door_is_read_by_the_detector
+status_trail:
+  - "2026-12-17T08:40:36.600724+00:00 new -> in-progress · queue.set_status · cycle-18513"
+  - "2026-12-17T09:38:10.673676+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1470 (ADR-1292)/evidence:проба the_loader_import_door_is_read_by_the_detector = satisfied в дереве доставки и not_satisfied на чистой вершине; binding_not_seen 12 -> 0, население класса 63 -> 58, храповик 19 -> 15 имён (свой  · cycle-18513"
 ---
 
 ## Что случилось и почему это важно

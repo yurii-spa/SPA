@@ -370,8 +370,390 @@ def declared_loop_vars(fn: ast.AST) -> frozenset[str]:
 # ───────────────────────────── дверь к прибору ────────────────────────────────
 
 
+#: Зовы ЗАГРУЗЧИКА — ВТОРАЯ дверь ввоза. Имена свободны от точечной формы
+#: нарочно: батареи зовут их и как `importlib.util.spec_from_file_location`, и
+#: как `spec_from_file_location` после `from importlib.util import …`.
+LOADER_SPEC_CALL = "spec_from_file_location"
+LOADER_MODULE_CALL = "module_from_spec"
+
+
+def subject_path_strs(keys: frozenset[str]) -> frozenset[str]:
+    """Строки, которыми батарея называет ПУТЬ к прибору `keys`.
+
+    Дверь ОДНА с `subject_keys`: путь выводится из ключа, а не набирается
+    рядом второй копией. Разойдись они — загрузчик искали бы по одному имени,
+    а импорт по другому, то есть две двери ввоза отвечали бы о РАЗНЫХ приборах.
+    """
+    out: set[str] = set()
+    for key in keys:
+        rel = key.replace(".", "/") + ".py"
+        out.add(rel)
+        out.add(rel.rsplit("/", 1)[-1])
+    return frozenset(out)
+
+
+def _names_subject_path(value: ast.AST, paths: frozenset[str],
+                        live: frozenset[str], path_names: frozenset[str]) -> bool:
+    """Называет ли выражение ПУТЬ к прибору В ЖИВОМ дереве.
+
+    Живость спрашивается ЗДЕСЬ, а не оставляется на потом, и это выбор в
+    сторону БОЛЬШЕГО населения (та же причина, что у всей формы — см.
+    докстроку модуля): путь, собранный в одноразовом каталоге
+    (`tmp_path / "scripts" / "<прибор>.py"`), есть СЦЕНА, а сцена формой пробы
+    не является по построению. Считать её привязкой значило бы объявить
+    `has_probe` там, где живого дерева прибору не предъявляли ни разу.
+    """
+    if _names(value) & path_names:
+        return True
+    src = ast.unparse(value)
+    if not any(p in src for p in paths):
+        return False
+    return "__file__" in src or bool(_names(value) & live)
+
+
+def loader_bindings(tree: ast.AST, keys: frozenset[str]) -> set[str]:
+    """Имена, под которыми батарея держит прибор, ввезённый ЗАГРУЗЧИКОМ.
+
+    Приборы `scripts/*.py` пакетом не являются, и батарея обязана ввозить их
+    по ПУТИ (`importlib.util.spec_from_file_location`). Пока дверь ввоза
+    читала только оператор `import`, ни одно имя такой батареи не пятналось
+    живым ответом, и детектору не было видно НИ ОДНОГО её утверждения —
+    вердикт `no_probe` о таком приборе был признанием «я не смотрел» под видом
+    «пробы нет» (инв. #17). Замер цикла #1469 (ADR-1291): так терялось 13
+    приборов класса, 11 из них — среди красных имён храповика.
+
+    Цепь из трёх звеньев, и засев идёт ДО НЕПОДВИЖНОЙ ТОЧКИ, потому что
+    фабрика объявлена РАНЬШЕ своего зова:
+
+        `_TOOL = REPO / "scripts" / "<прибор>.py"`      → путь
+        `spec = spec_from_file_location("…", _TOOL)`    → спецификация
+        `mod  = module_from_spec(spec)`                 → модуль
+        `return mod` внутри `_load()` ⇒ `kmlc = _load()` → то же имя через фабрику
+    """
+    paths = subject_path_strs(keys)
+    live = live_root_names(tree)
+    path_names: set[str] = set()
+    specs: set[str] = set()
+    mods: set[str] = set()
+    factories: set[str] = set()
+    param_factories = loader_path_factories(tree, live)
+    param_defaults: dict[str, dict[str, ast.AST]] = {}
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and fn.name in param_factories:
+            param_defaults[fn.name] = _param_slots(fn)[1]
+
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) \
+                    and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            # Порядок ЗВЕНЬЕВ есть часть меры, и он обратен порядку цепи:
+            # зов загрузчика СПРАШИВАЕТСЯ РАНЬШЕ общего признака «называет
+            # путь». Спроси путь первым — и `spec = spec_from_file_location(…,
+            # _TOOL)` попало бы в путь (оно ссылается на `_TOOL`), звено
+            # «спецификация» не родилось бы ни разу, и цепь обрывалась бы молча
+            # (замерено на `test_known_member_list_census.py`: mods пусты).
+            bucket: Optional[set[str]] = None
+            if isinstance(value, ast.Call):
+                if _loader_call_names_subject(value, paths, live,
+                                              frozenset(path_names)):
+                    bucket = specs
+                elif _is_loader_module_call(value, frozenset(specs)):
+                    bucket = mods
+                elif _calls_name(value, factories):
+                    bucket = mods
+                elif isinstance(value.func, ast.Name) \
+                        and value.func.id in param_factories \
+                        and _factory_call_names_subject(
+                            value, param_factories[value.func.id],
+                            param_defaults.get(value.func.id, {}),
+                            paths, live, frozenset(path_names)):
+                    bucket = mods
+            if bucket is None and _names_subject_path(value, paths, live,
+                                                      frozenset(path_names)):
+                bucket = path_names
+            if bucket is None:
+                continue
+            for tgt in targets:
+                for name in _names(tgt):
+                    # Голое `self` привязкой НЕ является: `_names` отдаёт и
+                    # `self`, и `self.<имя>` у одного `self.m = …`, а
+                    # `is_instrument_call` судит по ГОЛОВЕ точечного имени —
+                    # запиши `self`, и зовом прибора стал бы КАЖДЫЙ
+                    # `self.assertEqual(…)`, то есть проба нашлась бы у любой
+                    # батареи (замерено на `test_named_data_dir_census.py`).
+                    if name == "self":
+                        continue
+                    if name not in bucket:
+                        bucket.add(name)
+                        changed = True
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if node.name in factories:
+                continue
+            # Фабрика отдаёт САМ МОДУЛЬ. `return kmlc.measure(...)` отдаёт
+            # ОТВЕТ прибора, а не прибор, и считать его фабрикой значило бы
+            # записать в привязки имена ответов (замерено: на
+            # `test_known_member_list_census.py` так пришли `gaps`, `named`,
+            # `why`, `v` — то есть мера поехала в сторону МЕНЬШЕГО населения,
+            # а это именно та сторона, которой ошибаться нельзя).
+            if _returns_the_module(node, mods, frozenset(specs)):
+                factories.add(node.name)
+                factories.add("self." + node.name)
+                changed = True
+    return mods
+
+
+def _returns_the_module(fn: ast.AST, locals_mod: set[str],
+                        specs: frozenset[str]) -> bool:
+    """Отдаёт ли фабрика САМ МОДУЛЬ — голым именем либо зовом загрузчика.
+
+    Форм возврата ДВЕ, и обе живые: `mod = module_from_spec(spec); return mod`
+    и `return module_from_spec(spec)` без промежуточного имени. `return
+    census.measure(...)` ни одной из них не является — это ОТВЕТ прибора, и
+    считать его модулем значило бы записать в привязки имена ответов.
+    """
+    for sub in ast.walk(fn):
+        if not isinstance(sub, ast.Return) or sub.value is None:
+            continue
+        if isinstance(sub.value, ast.Name) and sub.value.id in locals_mod:
+            return True
+        if isinstance(sub.value, ast.Call) and _is_loader_module_call(sub.value, specs):
+            return True
+    return False
+
+
+def _location_argument(call: ast.Call) -> Optional[ast.AST]:
+    """Аргумент-ПУТЬ у `spec_from_file_location(name, location)`.
+
+    Подпись закреплена stdlib: второй позиционный слот либо ключ `location`.
+    """
+    for kw in call.keywords:
+        if kw.arg == "location":
+            return kw.value
+    if len(call.args) >= 2:
+        return call.args[1]
+    return None
+
+
+def _param_slots(fn: ast.AST) -> tuple[list[str], dict[str, ast.AST]]:
+    """Параметры функции В ПОРЯДКЕ объявления и их умолчания."""
+    spec = getattr(fn, "args", None)
+    if spec is None:
+        return [], {}
+    positional = [a.arg for a in list(spec.posonlyargs) + list(spec.args)]
+    names = positional + [a.arg for a in spec.kwonlyargs]
+    defaults: dict[str, ast.AST] = {}
+    tail = [d for d in spec.defaults if d is not None]
+    for name, default in zip(positional[len(positional) - len(tail):], tail):
+        defaults[name] = default
+    for arg, default in zip(spec.kwonlyargs, spec.kw_defaults):
+        if default is not None:
+            defaults[arg.arg] = default
+    return names, defaults
+
+
+def loader_path_factories(tree: ast.AST,
+                          live: frozenset[str] = frozenset()) -> dict[str, tuple]:
+    """Фабрики, которым ПУТЬ прибора приходит АРГУМЕНТОМ, а не захватом.
+
+    Три живые батареи остались невидимыми и после того, как дверь загрузчика
+    научилась читать прямую цепь (замер этого цикла, 3 из 12): путь у них
+    назван НЕ внутри фабрики, а у её ВЫЗОВА —
+
+        `def _load(path, name): spec = spec_from_file_location(name, path)`
+        `rrwc = _load(CENSUS_PATH, "…")`
+
+    либо УМОЛЧАНИЕМ параметра (`def _load_tool(path = _TOOL)`).
+
+    Почему фабрика опознаётся отдельно от ЗОВА: одна и та же `_load` в одной
+    батарее ввозит НЕСКОЛЬКИХ приборов, и связать её имя с предметом «вообще»
+    значило бы зачесть соседа за этот прибор — то есть ошибиться в сторону
+    МЕНЬШЕГО населения. Поэтому здесь опознаётся только ФОРМА (какие параметры
+    несут путь), а предмет спрашивается у КАЖДОГО зова отдельно.
+
+    ЖИВОСТЬ у такой формы приходит с ЛЮБОГО из двух концов, и спрашивать надо
+    оба: `_load("…", "scripts/x.py")` передаёт ГОЛЫЙ литерал (живого в нём
+    нет ни одного имени), а живым путь делает соединение `REPO / rel` ВНУТРИ
+    фабрики; `_load_tool(path=_TOOL)`, наоборот, внутри ничего не соединяет, а
+    живым путь приходит УМОЛЧАНИЕМ. Спроси только один конец — и ровно
+    половина живых батарей осталась бы невидимой (замерено на обеих).
+
+    Возвращает: имя фабрики → (имена параметров-путей, все параметры по
+    порядку, соединяет ли фабрика путь с ЖИВЫМ корнем).
+    """
+    out: dict[str, tuple] = {}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params, _defaults = _param_slots(fn)
+        if not params:
+            continue
+        # Параметр доходит до загрузчика и ЧЕРЕЗ локальную привязку
+        # (`path = REPO / rel`), поэтому происхождение засевается до
+        # неподвижной точки — ровно как у живого корня. Без этого вопроса
+        # фабрика `_load(name, rel)` отдавала карту «несёт путь: name», то
+        # есть называла путём имя МОДУЛЯ (замерено на
+        # `test_rebuildable_declaration_census.py`).
+        from_param: dict[str, set[str]] = {p: {p} for p in params}
+        grew = True
+        while grew:
+            grew = False
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Assign):
+                    continue
+                origin: set[str] = set()
+                for name in _names(node.value):
+                    origin |= from_param.get(name, set())
+                if not origin:
+                    continue
+                for tgt in node.targets:
+                    for name in _names(tgt):
+                        if not origin <= from_param.get(name, set()):
+                            from_param[name] = from_param.get(name, set()) | origin
+                            grew = True
+        live_in_fn: set[str] = set(live)
+        grew = True
+        while grew:
+            grew = False
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Assign):
+                    continue
+                src = ast.unparse(node.value)
+                if not ("__file__" in src or (_names(node.value) & live_in_fn)):
+                    continue
+                for tgt in node.targets:
+                    for name in _names(tgt):
+                        if name not in live_in_fn:
+                            live_in_fn.add(name)
+                            grew = True
+        specs: dict[str, set[str]] = {}
+        joins_live = False
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+                continue
+            if _call_tail(node.value) != LOADER_SPEC_CALL:
+                continue
+            # Спрашивается СЛОТ ПУТИ, а не «любой аргумент»: у
+            # `spec_from_file_location(name, location)` подпись закреплена, и
+            # первый слот несёт ИМЯ МОДУЛЯ. Считать путём любой аргумент
+            # значило бы зачесть за путь имя — то есть пропустить зов, у
+            # которого в слоте пути стои́т сосед.
+            located = _location_argument(node.value)
+            if located is None:
+                continue
+            carried = set()
+            for name in _names(located):
+                carried |= from_param.get(name, set())
+            if _names(located) & live_in_fn:
+                joins_live = True
+            if not carried:
+                continue
+            for tgt in node.targets:
+                for name in _names(tgt):
+                    specs[name] = carried
+        if not specs:
+            continue
+        locals_mod: set[str] = set()
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+                continue
+            if _call_tail(node.value) != LOADER_MODULE_CALL:
+                continue
+            args = list(node.value.args) + [kw.value for kw in node.value.keywords]
+            if not any(_names(arg) & set(specs) for arg in args):
+                continue
+            for tgt in node.targets:
+                locals_mod |= _names(tgt)
+        if not locals_mod and not any(
+                isinstance(sub, ast.Return) and isinstance(sub.value, ast.Call)
+                and _is_loader_module_call(sub.value, frozenset(specs))
+                for sub in ast.walk(fn)):
+            continue
+        if not _returns_the_module(fn, locals_mod, frozenset(specs)):
+            continue
+        carried_params = sorted({p for carried in specs.values() for p in carried})
+        out[fn.name] = (carried_params, params, joins_live)
+    return out
+
+
+def _factory_call_names_subject(call: ast.Call, factory: tuple,
+                                defaults: dict[str, ast.AST],
+                                paths: frozenset[str], live: frozenset[str],
+                                path_names: frozenset[str]) -> bool:
+    """Назван ли ЭТОМУ зову фабрики путь ЭТОГО прибора В ЖИВОМ дереве.
+
+    Вопрос задаётся ЗОВУ, а не имени фабрики: та же `_load` в той же батарее
+    ввозит и соседей, и связать её имя с предметом «вообще» значило бы зачесть
+    соседа за этот прибор.
+    """
+    carried, params, joins_live = factory[0], factory[1], factory[2]
+    supplied: dict[str, ast.AST] = dict(defaults)
+    for name, arg in zip(params, call.args):
+        supplied[name] = arg
+    for kw in call.keywords:
+        if kw.arg:
+            supplied[kw.arg] = kw.value
+    for name in carried:
+        value = supplied.get(name)
+        if value is None:
+            continue
+        if _names_subject_path(value, paths, live, path_names):
+            return True
+        # Второй конец: путь назван ГОЛЫМ литералом, а живым его делает
+        # соединение внутри фабрики. Без `joins_live` здесь прошла бы и
+        # сцена в одноразовом каталоге, то есть мера поехала бы в сторону
+        # МЕНЬШЕГО населения.
+        if joins_live and any(p in ast.unparse(value) for p in paths):
+            return True
+    return False
+
+
+def _loader_call_names_subject(call: ast.Call, paths: frozenset[str],
+                               live: frozenset[str],
+                               path_names: frozenset[str]) -> bool:
+    """Зов `spec_from_file_location`, которому назван путь ЭТОГО прибора."""
+    if _call_tail(call) != LOADER_SPEC_CALL:
+        return False
+    located = _location_argument(call)
+    if located is None:
+        return False
+    return _names_subject_path(located, paths, live, path_names)
+
+
+def _is_loader_module_call(call: ast.Call, specs: frozenset[str]) -> bool:
+    """Зов `module_from_spec`, которому отдана спецификация ЭТОГО прибора."""
+    if _call_tail(call) != LOADER_MODULE_CALL:
+        return False
+    args = list(call.args) + [kw.value for kw in call.keywords]
+    return any(_names(arg) & specs for arg in args)
+
+
+def _call_tail(call: ast.Call) -> str:
+    """Последнее звено имени зова: `importlib.util.X` и `X` — один зов."""
+    func = call.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return ""
+
+
 def battery_bindings(tree: ast.AST, keys: frozenset[str]) -> tuple[set[str], set[str]]:
-    """Имена, через которые батарея зовёт прибор: модульные и поимённые."""
+    """Имена, через которые батарея зовёт прибор: модульные и поимённые.
+
+    Дверей ввоза ДВЕ — оператор `import` и ЗАГРУЗЧИК по пути, — и вторая
+    добавлена ADR-1292 по замеру #1469. Обе отдают МОДУЛЬНОЕ имя: загрузчик
+    по построению не умеет вносить в батарею отдельную функцию.
+    """
     mods: set[str] = set()
     funcs: set[str] = set()
     for node in ast.walk(tree):
@@ -387,6 +769,7 @@ def battery_bindings(tree: ast.AST, keys: frozenset[str]) -> tuple[set[str], set
             for alias in node.names:
                 if f"{base}.{alias.name}" in keys:
                     mods.add(alias.asname or alias.name)
+    mods |= loader_bindings(tree, keys)
     return mods, funcs
 
 

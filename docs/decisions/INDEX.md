@@ -420,6 +420,7 @@
 | ADR-1289 | Мерка ролей ходит за ОДИН ХОП — цена ADR-1287 заплачена | Accepted | [ADR-1289](ADR-1289-the-role-measure-walks-one-hop.md) |
 | ADR-1290 | У уборки ADR-551 ровно ДВЕ двери, и обе спрашивают НЕ диск: предмет — 38 каталогов на 10.5 ГБ, которых не видит ни реестр git, ни allow-list | Accepted | [ADR-1290](ADR-1290-worktree-hoard-no-door-sees.md) |
 | ADR-1291 | Верхняя граница класса ADR-1114 ИЗМЕРЕНА: 39 из 65 вердиктов `no_probe` утверждением о пробе не являются | Accepted | [ADR-1291](ADR-1291-the-upper-bound-of-the-known-member-class-is-measured.md) |
+| ADR-1292 | Дверь ввоза детектора ADR-1114 читает ЗАГРУЗЧИК по пути: `binding_not_seen` 12 → 0, население класса 63 → 58, храповик 19 → 15 имён | Accepted | [ADR-1292](ADR-1292-the-detector-reads-the-loader-import-door.md) |
 
 ## Соглашения
 
