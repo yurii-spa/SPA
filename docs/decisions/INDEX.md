@@ -419,6 +419,7 @@
 | ADR-1288 | Население класса «сверка за ОДИН ХОП» ИЗМЕРЕНО: предмет 23, вилка 23 … 535 | Accepted | [ADR-1288](ADR-1288-the-population-of-the-one-hop-role-class-is-measured.md) |
 | ADR-1289 | Мерка ролей ходит за ОДИН ХОП — цена ADR-1287 заплачена | Accepted | [ADR-1289](ADR-1289-the-role-measure-walks-one-hop.md) |
 | ADR-1290 | У уборки ADR-551 ровно ДВЕ двери, и обе спрашивают НЕ диск: предмет — 38 каталогов на 10.5 ГБ, которых не видит ни реестр git, ни allow-list | Accepted | [ADR-1290](ADR-1290-worktree-hoard-no-door-sees.md) |
+| ADR-1291 | Верхняя граница класса ADR-1114 ИЗМЕРЕНА: 39 из 65 вердиктов `no_probe` утверждением о пробе не являются | Accepted | [ADR-1291](ADR-1291-the-upper-bound-of-the-known-member-class-is-measured.md) |
 
 ## Соглашения
 

@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-17T04:24:43Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-17T06:40:14Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (fa9a9e9e0) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (7055dce06) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1818** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1819** · ждёт владельца: **22** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -53,9 +53,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1818 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1798 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1819 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1799 · НЕ ИЗМЕРЕНО 0.
 
-- **74.1% хроники** · 157593 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **74.6% хроники** · 160713 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -471,7 +471,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1100)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1101)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1495,6 +1495,7 @@
 - Сторож отсутствующего артефакта сравнивает не с тем файлом — карточки на исправную проводку  ·  `inbox-storozh-otsutstvuyuschego-artefakta-srav.md` · 2026-09-27
 - Сторож ответа владельца зовёт человека на не-спор: 1 и "1" — одно решение, а сравниваются байты  ·  `inbox-storozh-otveta-vladeltsa-zovet-cheloveka.md` · 2026-08-30 · 🔒 `cycle-84821`
 - Сторож переходов зовёт неатрибутированным переход, записанный ПОСЛЕДНЕЙ строкой следа  ·  `inbox-storozh-perehodov-zovet-neatributirovann.md` · 2026-10-24
+- Сторож «проба на живом дереве» не видит ввоз загрузчиком — 15 из 21 его находок не про пробу  ·  `inbox-storozh-proba-na-zhivom-dereve-ne-vidit.md` · 2026-12-17
 - Сторож публичной цепи ПОДСТАВЛЯЕТ фикстуру вместо настоящего журнала — оба исхода passed  ·  `inbox-storozh-publichnoi-tsepi-podstavlyaet-fi.md` · 2026-09-19
 - Сторож сети называет невиновного: urlopen выбивает ИМПОРТ чужого файла, а в отчёте стоит имя первого теста  ·  `inbox-storozh-seti-nazyvaet-nevinovnogo-urlope.md` · 2026-10-31
 - Сторож сети в тестах снимают ПРИСВОЕНИЕМ: уведомление называет пострадавшего, а не виновника, и размер окна не измерен  ·  `inbox-storozh-seti-v-testah-snimayut-prisvoeni.md` · 2026-10-24

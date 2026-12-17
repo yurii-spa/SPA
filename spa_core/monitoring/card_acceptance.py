@@ -28048,6 +28048,120 @@ def _probe_every_surface_candidate_is_sentenced(
         f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
 
 
+def _probe_the_upper_bound_of_the_known_member_class_is_measured(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ШИРИНА верхней границы класса ADR-1114 ИЗМЕРЕНА (ADR-1291).
+
+    Перепись ADR-1114 объявляет направление своей ошибки вслух («население
+    класса ≤ counts[no_probe]»), но ШИРИНУ этой границы не мерил никто, а на
+    ней стои́т красный храповик `test_the_declared_class_has_not_grown`.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева: двери на месте, оба
+    известных члена ПО ОБЕ СТОРОНЫ живы, порядок родов ставит ДВЕРЬ ВВОЗА
+    раньше ФОРМЫ ИМЕНИ, сообщение утверждения операндом не считается, а ключ,
+    которым ответ ЧИТАЮТ, не считается предъявлением члена. Число предмета
+    проба НЕ утверждает: оно меняется от любой починки, и сверять его здесь
+    значило бы краснеть на верном состоянии.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «измерена ли ширина верхней границы класса "
+                            "ADR-1114», пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "unread_probe_form_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора нет: {tool} отсутствует — ширину верхней "
+                               "границы класса ADR-1114 не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_upfc_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_upfc_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("detector_door", "classify_subject", "claim_genus",
+                 "compared_parts", "answer_subscript_keys", "loader_calls_in",
+                 "member_like", "collection_items", "hand_written_loop_items",
+                 "measure", "calibrate", "exit_code", "BINDING_NOT_SEEN",
+                 "ITEM_FORM_UNREAD", "SUBJECT_GENERA", "ALL_GENERA",
+                 "KNOWN_UNREAD", "KNOWN_BINDING_SEEN", "ASSERT_VALUE_ARITY"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у прибора нет двери `{name}` — ось «ширина "
+                                   "верхней границы» не проведена вовсе")
+
+    door, why = mod.detector_door(running_tree=root)
+    if door is None:
+        return UNMEASURED, f"единственная дверь разбора не ввезена: {why}"
+
+    # (1) ПОРЯДОК РОДОВ: дверь ввоза РАНЬШЕ формы имени. Переставь — и ранняя
+    # потеря пряталась бы за поздней.
+    genera = list(mod.SUBJECT_GENERA)
+    if genera.index(mod.BINDING_NOT_SEEN) > genera.index(mod.ITEM_FORM_UNREAD):
+        return NOT_SATISFIED, (f"порядок родов {genera} ставит форму имени раньше "
+                               "двери ввоза — прибор отвечал бы о форме там, где "
+                               "формы никто не спросил")
+
+    # (2) СООБЩЕНИЕ операндом НЕ является (находка обратной половины #1469)
+    node = _ast.parse(
+        "self.assertEqual(callers, {'a', 'b'}, 'правило ввоза спрашивают не те')"
+    ).body[0].value
+    claim = mod.compared_parts(node, door)
+    if claim is None:
+        return NOT_SATISFIED, "сравниваемая часть утверждения не распознана вовсе"
+    texts = [n.value for n in _ast.walk(claim)
+             if isinstance(n, _ast.Constant) and isinstance(n.value, str)]
+    if "правило ввоза спрашивают не те" in texts:
+        return NOT_SATISFIED, ("ПРОЗА сообщения читается как рукописный операнд — "
+                               "предметом становится любая батарея с пояснением")
+
+    # (3) КЛЮЧ, которым ответ ЧИТАЮТ, предъявлением члена НЕ является
+    read = _ast.parse("doc['calibration_blind'] == []").body[0].value
+    genus, _why = mod.claim_genus(read, door, frozenset({"doc"}), {}, {})
+    if genus is not None:
+        return NOT_SATISFIED, (f"ключ В ОТВЕТ дал род {genus!r} — предмет раздувается "
+                               "на каждой батарее, читающей свой ответ словарём")
+    # ОБРАТНАЯ половина: ТОТ ЖЕ литерал вне доступа к ответу — предъявление
+    shown = _ast.parse("got == {'calibration_blind': 1}").body[0].value
+    genus2, _w2 = mod.claim_genus(shown, door, frozenset({"got"}), {}, {})
+    if genus2 != mod.UNREAD_LITERAL:
+        return NOT_SATISFIED, (f"рукописный словарь дал род {genus2!r} вместо "
+                               f"{mod.UNREAD_LITERAL!r} — отсев ключей съел и "
+                               "настоящее предъявление")
+
+    # (4) ОБА известных члена ПО ОБЕ СТОРОНЫ живы на ЖИВОМ дереве
+    subjects = sorted(set(mod.KNOWN_UNREAD) | set(mod.KNOWN_BINDING_SEEN))
+    if not mod.KNOWN_UNREAD or not mod.KNOWN_BINDING_SEEN:
+        return NOT_SATISFIED, ("контроль односторонний: форму, потерявшую члена, "
+                               "опровергнуть нечем")
+    try:
+        report = mod.measure(repo_root=root, door=door, subjects=subjects)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"замер не состоялся: {type(exc).__name__}: {exc}"
+    control = mod.calibrate(report)
+    if control["lost"]:
+        return NOT_SATISFIED, ("форма ОПРОВЕРГНУТА собственным контролем: "
+                               + " · ".join(control["lost"])[:400])
+
+    counts = report["counts"]
+    return SATISFIED, (
+        f"ширина ИЗМЕРЕНА прибором {tool.name}: в охвате контроля "
+        f"{report['population']} член(ов), предмет {report['subject']}, "
+        f"НЕ ИЗМЕРЕНО {counts[mod.GENUS_UNMEASURED]}; родов "
+        f"{len(mod.ALL_GENERA)} и они различимы; дверь ввоза спрашивается "
+        f"раньше формы имени; известных членов по обе стороны "
+        f"{len(mod.KNOWN_UNREAD)}+{len(mod.KNOWN_BINDING_SEEN)}, ни один не потерян")
+
+
 def _probe_the_role_measure_walks_one_hop(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: мерка ролей ВИДИТ сверку, уехавшую за ОДИН ХОП (ADR-1289).
@@ -46873,6 +46987,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_one_hop_role_class_is_measured,
     "the_role_measure_walks_one_hop":
         _probe_the_role_measure_walks_one_hop,
+    "the_upper_bound_of_the_known_member_class_is_measured":
+        _probe_the_upper_bound_of_the_known_member_class_is_measured,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":
