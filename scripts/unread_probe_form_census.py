@@ -144,6 +144,40 @@ LOADER_CALLS: Tuple[str, ...] = ("spec_from_file_location", "module_from_spec",
                                  "exec_module")
 
 
+#: Имена, которыми батарея ввозит прибор ПО ИМЕНИ ИЗ РАНТАЙМА. Перечень
+#: ЗАМКНУТ. Такая привязка не читается статикой ПО ПОСТРОЕНИЮ — имя модуля
+#: тексту не дано вовсе, — и с 17.12 именно она держит род `binding_not_seen`
+#: достижимым: дверь загрузчика по пути детектор ЧИТАЕТ с ADR-1292, и условие
+#: «привязки не видно И загрузчик есть» стало НЕВЫПОЛНИМЫМ (замер: род 12 → 0,
+#: собственный положительный контроль прибора перестал его воспроизводить).
+#: Аргумент обязан быть НЕ ЛИТЕРАЛОМ: литеральное имя статике дано, и считать
+#: его невидимым значило бы раздувать род на ровном месте.
+DYNAMIC_BINDING_CALLS: Tuple[str, ...] = ("import_module", "__import__")
+
+
+def dynamic_binding_calls_in(tree: ast.AST) -> List[str]:
+    """Зовы ввоза ПО ИМЕНИ ИЗ РАНТАЙМА — привязка есть, статике её не видно.
+
+    Пустой перечень есть ЗАМЕР («таких зовов нет»), а не умолчание: род
+    `binding_not_seen` этим перечнем и держится, и молчаливое «нет» сделало бы
+    недостижимость рода неотличимой от его отсутствия в батарее (инв. #17).
+    """
+    found: List[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else (
+            func.id if isinstance(func, ast.Name) else None)
+        if name not in DYNAMIC_BINDING_CALLS or not node.args:
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            continue           # имя дано ТЕКСТОМ — статике оно читается
+        found.append(name)
+    return found
+
+
 class Refused(Exception):
     """Предпосылка замера не обеспечена — отказ с названной причиной."""
 
@@ -157,17 +191,48 @@ class Refused(Exception):
 # число.
 
 KNOWN_UNREAD: Dict[str, Tuple[str, str]] = {
-    "scripts/known_member_list_census.py": (
-        BINDING_NOT_SEEN,
-        "батарея spa_core/tests/test_known_member_list_census.py держит набор "
-        "`hand = {'scripts/cartographer/brief.py::REQUIRED_DIFF_KEYS': "
-        "kmlc.EXTERNAL_READ, …}` и утверждает о ЖИВОМ ответе "
-        "`measure_sources(REPO, entries)` по КАЖДОМУ его ключу — то есть проба "
-        "«живое дерево + известный член» в ней ЕСТЬ. Детектор не видит её не по "
-        "форме имени, а РАНЬШЕ: прибор ввозится `spec_from_file_location`, "
-        "`battery_bindings` даёт пустые `mods/funcs`, и НИ ОДНО утверждение "
-        "этой батареи детектору не видно вовсе"),
+    "scripts/delivery_door_probe_census.py": (
+        ITEM_FORM_UNREAD,
+        "батарея spa_core/tests/test_delivery_door_probe_census.py, класс "
+        "`TheLiveTreeKeepsTheFoundDefectClosed`: `setUp` зовёт "
+        "`CENSUS.census(ROOT, …)` на ЖИВОМ дереве (`ROOT` = parents[2] файла) и "
+        "ПАДАЕТ ГРОМКО, если живое дерево НЕ ИЗМЕРЕНО, а "
+        "`test_the_door_called_by_a_named_door_is_not_the_subject` утверждает о "
+        "ЖИВОМ ответе по РУКОПИСНОМУ члену "
+        "`enforce_delivery_parses_under_declared_python` — настоящей двери "
+        "`push_to_github.py:1452` (вычитано руками 17.12). Детектор молчит о ней "
+        "с причиной «батарея есть, живого зова с названным членом в ней нет», и "
+        "это ЛОЖЬ: зов есть, не читается ФОРМА имени — строчный литерал, "
+        "называющий `def`, вне закрытого набора `ITEM_FORMS` (ни пути с `/`, ни "
+        "ЗАГЛАВНОГО, ни переменной цикла по ОБЪЯВЛЕННОМУ перечню, ни точечного "
+        "модуля ADR-1293)"),
 }
+
+#: СНЯТЫЕ члены контроля — НИ ОДИН не удалён молча (карточка
+#: `inbox-kontrol-pribora-shiriny-ostalsya-s-pusto`, п. 3). Причина есть
+#: утверждение о СОСТОЯНИИ, и у каждой названа ДАТА замера: члена, ушедшего из
+#: класса, классифицировать нечем, и держать его в контроле значило бы держать
+#: сторону, которая НИЧЕГО не утверждает.
+RETIRED_CONTROL: Dict[str, str] = {
+    "scripts/known_member_list_census.py":
+        "был ЕДИНСТВЕННЫМ членом прямой стороны. Ушёл из класса ЧЕСТНО: замер "
+        "17.12 — `probes_in_battery` даёт ТРИ пробы его СОБСТВЕННОЙ батареи, "
+        "то есть исход детектора `has_probe`, и классифицировать его нечем. "
+        "Прежняя причина («`battery_bindings` даёт пустые `mods/funcs`») была "
+        "верна ДО ADR-1292 и 17.12 ЛОЖНА: дверь загрузчика детектор читает",
+}
+
+
+# ⚠️ ЧЛЕН КОНТРОЛЯ НЕ НАЗЫВАЕТСЯ ЛИТЕРАЛОМ-ПУТЁМ НИ В ОДНОЙ БАТАРЕЕ.
+# Замер 17.12 (цикл #1472): `batteries_of` привязывает батарею к прибору ПО
+# УПОМИНАНИЮ его пути, а `probes_in_battery` потом засчитывает субъекту ЛЮБУЮ
+# пробу этой батареи — поэтому строка `subjects=["spa_core/monitoring/
+# tier_data_name_leak.py"]`, стоявшая в СОБСТВЕННОЙ батарее ЭТОГО прибора,
+# одна выдала детектору исход `has_probe` и ВЫТОЛКНУЛА члена из класса, который
+# он был заведён контролировать: своя батарея даёт ему 0 проб, чужая — 1.
+# Контроль так УНИЧТОЖИЛ САМ СЕБЯ. Члена берут из `KNOWN_UNREAD` /
+# `KNOWN_BINDING_SEEN` ИМЕНЕМ СЛОВАРЯ, а не литералом; сторож —
+# `test_the_battery_names_no_control_member_by_literal`.
 
 #: ОБРАТНАЯ половина, и она утверждает РОВНО то, ради чего заведена: батарею
 #: этого прибора детектор ВИДИТ (она ввозит его оператором `import`, загрузчика
@@ -499,18 +564,21 @@ def classify_subject(door: Any, repo_root: pathlib.Path, rel: str,
         mods, funcs = door.battery_bindings(tree, keys)
         if mods or funcs:
             import_bound.append(battery)
-        elif loader_calls_in(tree):
+        elif loader_calls_in(tree) or dynamic_binding_calls_in(tree):
             loader_bound.append(battery)
     if not trees:
         return {"rel": rel, "genus": GENUS_UNMEASURED,
                 "why": "; ".join(unmeasured[:3]) or "ни одна батарея не прочитана",
                 "battery": None, "test": None, "evidence": None}
     if not import_bound and loader_bound:
+        forms = sorted({form for battery in loader_bound
+                        for form in (loader_calls_in(trees[battery])
+                                     + dynamic_binding_calls_in(trees[battery]))})
         return {"rel": rel, "genus": BINDING_NOT_SEEN,
                 "why": ("ни одна батарея не привязывает прибор `import`-ом; "
-                        f"ввоз загрузчиком по пути в {len(loader_bound)} батарее(ях)"),
+                        f"невидимая привязка в {len(loader_bound)} батарее(ях)"),
                 "battery": loader_bound[0], "test": None,
-                "evidence": f"загрузчик: {', '.join(LOADER_CALLS)}",
+                "evidence": f"невидимая привязка: {', '.join(forms)}",
                 "assertion": ""}
 
     saw_tainted = False
@@ -643,16 +711,44 @@ def measure(*, repo_root: pathlib.Path, subjects: Optional[Sequence[str]] = None
     }
 
 
+#: Имена СТОРОН контроля — их две, и вакуум меряется У КАЖДОЙ ОТДЕЛЬНО:
+#: сторона, у которой в охвате не осталось НИ ОДНОГО члена, не утверждает
+#: НИЧЕГО, и «вторая сторона цела» этого не возмещает.
+SIDE_UNREAD = "прямая (детектор НЕ читает пробу)"
+SIDE_BINDING_SEEN = "обратная (детектор ВИДИТ привязку)"
+CONTROL_SIDES: Tuple[str, ...] = (SIDE_UNREAD, SIDE_BINDING_SEEN)
+
+
 def calibrate(report: Dict[str, Any]) -> Dict[str, List[str]]:
-    """Известные члены ПО ОБЕ СТОРОНЫ — иначе число мерой класса не является."""
+    """Известные члены ПО ОБЕ СТОРОНЫ — иначе число мерой класса не является.
+
+    Исходов у КАЖДОЙ стороны ТРИ, и третий не схлопывается во второй (инв. #17):
+
+    * **подтверждена** — член в охвате и род тот, что объявлен;
+    * **ОПРОВЕРГНУТА** (`lost`) — член в охвате, а род не тот: форма потеряла
+      известного члена;
+    * **ВАКУУМНА** (`vacuous`) — в охвате не осталось НИ ОДНОГО члена стороны.
+      Это НЕ «опровергнута» и НЕ «чисто»: сторона просто перестала что-либо
+      утверждать, и печатать под ней ширину верхней границы значит печатать
+      число без контроля — ровно тот дефект, который мерит класс ADR-1114.
+
+    Почему ВАКУУМ отдельным родом, а не `lost`: член, ушедший из класса (исход
+    детектора `has_probe`), классифицировать НЕЧЕМ, и объявить это
+    опровержением формы значило бы краснеть на ВЕРНОМ состоянии — чужая
+    починка детектора читалась бы как поломка прибора (урок ADR-1073).
+    """
     by_rel = {row["rel"]: row for row in report["rows"]}
     lost: List[str] = []
     out_of_scope: List[str] = []
+    in_scope = {side: 0 for side in CONTROL_SIDES}
+    declared = {SIDE_UNREAD: len(KNOWN_UNREAD),
+                SIDE_BINDING_SEEN: len(KNOWN_BINDING_SEEN)}
     for rel, (genus, reason) in KNOWN_UNREAD.items():
         row = by_rel.get(rel)
         if row is None:
             out_of_scope.append(f"{rel}: в охвате замера его нет — {reason}")
             continue
+        in_scope[SIDE_UNREAD] += 1
         if row["genus"] != genus:
             lost.append(f"{rel}: ждали род {genus!r}, вышел {row['genus']!r} — {reason}")
     for rel, reason in KNOWN_BINDING_SEEN.items():
@@ -660,10 +756,41 @@ def calibrate(report: Dict[str, Any]) -> Dict[str, List[str]]:
         if row is None:
             out_of_scope.append(f"{rel}: в охвате замера его нет — {reason}")
             continue
+        in_scope[SIDE_BINDING_SEEN] += 1
         if row["genus"] == BINDING_NOT_SEEN:
             lost.append(f"{rel}: род вышел {BINDING_NOT_SEEN!r} у прибора, чью "
                         f"батарею детектор ВИДИТ — {reason}")
-    return {"lost": lost, "out_of_scope": out_of_scope}
+    vacuous: List[str] = []
+    for side in CONTROL_SIDES:
+        if declared[side] and not in_scope[side]:
+            vacuous.append(f"сторона {side}: объявлено членов {declared[side]}, "
+                           f"в охвате замера НЕ ОСТАЛОСЬ НИ ОДНОГО — она не "
+                           f"утверждает НИЧЕГО, и число ширины под ней не "
+                           f"является мерой класса")
+    return {"lost": lost, "out_of_scope": out_of_scope, "vacuous": vacuous}
+
+
+def control_verdict(control: Dict[str, List[str]]) -> Tuple[int, List[str]]:
+    """Код возврата ПО КОНТРОЛЮ и его причина — ЕДИНСТВЕННАЯ дверь решения.
+
+    Своей копии этого решения у `main()` нет НАМЕРЕННО: разойдись они — прибор
+    печатал бы число ровно в том случае, ради которого контроль и заведён.
+    Опровержение и вакуум дают ОДИН код (2 = НЕ ИЗМЕРЕНО), но РАЗНУЮ причину:
+    склей причины — и «форму опровергли» стало бы неотличимо от «контроля
+    больше нет».
+    """
+    lines: List[str] = []
+    if control["lost"]:
+        lines.append("⚠️  НЕ ИЗМЕРЕНО: форма ОПРОВЕРГНУТА — потерян известный член:")
+        lines += [f"    {line}" for line in control["lost"]]
+    if control["vacuous"]:
+        lines.append("⚠️  НЕ ИЗМЕРЕНО: контроль ВАКУУМЕН — сторона без единого "
+                     "члена в охвате:")
+        lines += [f"    {line}" for line in control["vacuous"]]
+        lines.append("    починка — ВЫЧИТАТЬ РУКАМИ нового члена этой стороны и "
+                     "объявить его вместе с ПРИЧИНОЙ; снятого НЕ удалять молча "
+                     "(`RETIRED_CONTROL`)")
+    return (2 if lines else 0), lines
 
 
 def exit_code(report: Dict[str, Any]) -> int:
@@ -680,6 +807,8 @@ def render(report: Dict[str, Any], control: Dict[str, List[str]]) -> str:
     out.append(f"охват: {report['subject_source']}")
     for line in control["out_of_scope"]:
         out.append(f"  ⚪ известный член ВНЕ охвата: {line}")
+    for rel, reason in RETIRED_CONTROL.items():
+        out.append(f"  ⬜ СНЯТ из контроля: {rel} — {reason}")
     out.append("")
     out.append(f"ЧЛЕНОВ КЛАССА ADR-1114 в охвате: {report['population']}")
     for genus in SUBJECT_GENERA:
@@ -730,11 +859,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"⚠️  {exc}")
         return 2
     control = calibrate(report)
-    if control["lost"]:
-        print("⚠️  НЕ ИЗМЕРЕНО: форма ОПРОВЕРГНУТА — потерян известный член:")
-        for line in control["lost"]:
-            print(f"    {line}")
-        return 2
+    code, lines = control_verdict(control)
+    if code:
+        for line in lines:
+            print(line)
+        for rel, reason in RETIRED_CONTROL.items():
+            print(f"    ⬜ СНЯТ РАНЕЕ {rel}: {reason}")
+        return code
     if args.json:
         print(json.dumps({**report, "control": control}, ensure_ascii=False, indent=1))
     else:

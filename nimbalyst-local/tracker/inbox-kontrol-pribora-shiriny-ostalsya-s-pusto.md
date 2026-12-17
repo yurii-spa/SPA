@@ -2,10 +2,19 @@
 trackerStatus:
   type: inbox
 title: Контроль прибора ширины остался с пустой прямой стороной — его единственный известный член вышел из класса
-status: new
+status: done
 source: nimbalyst
 created: 2026-12-17
 twin_key: "sha256:788ced2973839cf91a6154dc4c3f47dd1d27a4daca1f153adf94ced8988e88a1"
+acceptance_probe: the_width_probers_control_refuses_when_vacuous
+claimed_by: cycle-63509
+claimed_at: 2026-12-17T15:03:18Z
+claimed_run_id: orchestrator-63509-62BE822B7B504B249E85A223EE9B025C
+claimed_pid: 63509
+claimed_pid_start: Thu Dec 17 15:28:11 2026
+status_trail:
+  - "2026-12-17T15:03:17.673051+00:00 new -> in-progress · queue.set_status · cycle-63509"
+  - "2026-12-17T17:38:28.954334+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1473/evidence:ADR-1294; проба the_width_probers_control_refuses_when_vacuous = satisfied в дереве доставки и not_satisfied на чистой вершине a51efb0d9 (читано КРЕСТОМ: код ОДИН, деревья РАЗНЫЕ); дифференциал полног · cycle-6294"
 ---
 
 ## Что случилось и почему это важно

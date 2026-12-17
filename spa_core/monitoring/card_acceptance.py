@@ -28048,6 +28048,149 @@ def _probe_every_surface_candidate_is_sentenced(
         f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
 
 
+def _probe_the_width_probers_control_refuses_when_vacuous(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
+
+    Замер 17.12 на чистом `origin/main` (вершина a51efb0d9): охват детектора 57
+    членов, предмет 30, `control.lost` ПУСТ — и при этом `out_of_scope` нёс ОБА
+    объявленных члена прямой стороны и одного из двух обратной, то есть прямая
+    сторона контроля не утверждала НИЧЕГО, а прибор печатал ширину «30 из 57».
+    Отказ стоял ТОЛЬКО на `lost`, и «члена больше нет» было неотличимо от
+    «контроль подтверждён» (инв. #17).
+
+    Проба спрашивает ПРИБОР, а не состояние дерева: исходы СТОРОНЫ различимы
+    (подтверждена · ОПРОВЕРГНУТА · ВАКУУМНА), решение о коде возврата живёт в
+    ЕДИНСТВЕННОЙ двери `control_verdict`, причины опровержения и вакуума НЕ
+    СКЛЕЕНЫ, а снятый член НАЗВАН (`RETIRED_CONTROL`). Живого замера на 57
+    членов (~57 мин) проба НЕ делает: синтетический отчёт отвечает на вопрос о
+    ПРИБОРЕ точнее и за миллисекунды.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «вакуумный контроль есть третий исход», пофайловой "
+                            "формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "unread_probe_form_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"прибора нет: {tool} отсутствует — о вакууме "
+                               "контроля не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_upfc_vacuum", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_upfc_vacuum"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("calibrate", "control_verdict", "CONTROL_SIDES", "SIDE_UNREAD",
+                 "KNOWN_UNREAD", "KNOWN_BINDING_SEEN", "RETIRED_CONTROL",
+                 "SUBJECT_GENERA", "TRUE_NO_ASSERTION", "ITEM_FORM_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у прибора нет двери `{name}` — ось «вакуумный "
+                                   "контроль» не проведена вовсе")
+
+    if not mod.KNOWN_UNREAD or not mod.KNOWN_BINDING_SEEN:
+        return NOT_SATISFIED, ("контроль односторонний: сторону без единого "
+                               "объявленного члена опровергнуть нечем")
+
+    def _row(rel: str, genus: str) -> dict:
+        return {"rel": rel, "genus": genus, "why": "", "battery": None,
+                "test": None, "evidence": None}
+
+    def _report(rows: list) -> dict:
+        return {"repo_root": str(root), "detector": "", "subject_source": "сцена",
+                "population": len(rows), "counts": {}, "subject": 0,
+                "fork": (0, 0), "rows": rows, "unparsed_batteries": {}}
+
+    (unread_rel, (unread_genus, _why)), = mod.KNOWN_UNREAD.items()
+    seen_rel = sorted(mod.KNOWN_BINDING_SEEN)[0]
+
+    # (1) БАЗА ПЕРВОЙ: оба члена в охвате ⇒ ни опровержения, ни вакуума.
+    held = mod.calibrate(_report([_row(unread_rel, unread_genus),
+                                 _row(seen_rel, mod.ITEM_FORM_UNREAD)]))
+    if held["lost"] or held["vacuous"]:
+        return NOT_SATISFIED, ("контроль краснеет на ВЕРНОМ состоянии: оба члена в "
+                               f"охвате, а вердикт {held['lost']}{held['vacuous']}")
+    if mod.control_verdict(held) != (0, []):
+        return NOT_SATISFIED, ("полный контроль обязан пропускать: "
+                               f"{mod.control_verdict(held)}")
+
+    # (2) ВАКУУМ: ни одного члена в охвате ⇒ третий исход, код 2.
+    empty = mod.calibrate(_report([]))
+    if empty["lost"]:
+        return NOT_SATISFIED, ("член ВНЕ охвата объявлен ПОТЕРЕЙ формы — чужая "
+                               "починка детектора читалась бы как поломка прибора")
+    if len(empty["vacuous"]) != len(mod.CONTROL_SIDES):
+        return NOT_SATISFIED, ("вакуум назван не у каждой стороны: "
+                               f"{len(empty['vacuous'])} из {len(mod.CONTROL_SIDES)}")
+    code, lines = mod.control_verdict(empty)
+    if code != 2:
+        return NOT_SATISFIED, (f"вакуумный контроль дал код {code} вместо 2 — "
+                               "«контроля больше нет» выдано за «чисто»")
+
+    # (3) ОДНА сторона вакуумна, вторая цела ⇒ вакуум НАЗВАН, код 2.
+    half = mod.calibrate(_report([_row(seen_rel, mod.ITEM_FORM_UNREAD)]))
+    if len(half["vacuous"]) != 1 or mod.SIDE_UNREAD not in half["vacuous"][0]:
+        return NOT_SATISFIED, ("целая сторона ВОЗМЕЩАЕТ вакуум соседней: "
+                               f"{half['vacuous']}")
+
+    # (4) ПРИЧИНЫ НЕ СКЛЕЕНЫ: опровержение и вакуум дают один код, разный текст.
+    refuted = mod.control_verdict(mod.calibrate(_report(
+        [_row(unread_rel, mod.TRUE_NO_ASSERTION),
+         _row(seen_rel, mod.ITEM_FORM_UNREAD)])))[1]
+    if not any("ОПРОВЕРГНУТА" in line for line in refuted):
+        return NOT_SATISFIED, f"опровержение не названо своим словом: {refuted}"
+    if any("ВАКУУМЕН" in line for line in refuted):
+        return NOT_SATISFIED, ("причина опровержения несёт слово вакуума — роды "
+                               "склеены")
+    if not any("ВАКУУМЕН" in line for line in lines):
+        return NOT_SATISFIED, f"вакуум не назван своим словом: {lines}"
+
+    # (5) ПРОВОДКА: решение о коде живёт в ЕДИНСТВЕННОЙ двери, и `main` зовёт ЕЁ.
+    tree = _ast.parse(tool.read_text(encoding="utf-8"))
+    main_fn = next((n for n in _ast.walk(tree)
+                    if isinstance(n, _ast.FunctionDef) and n.name == "main"), None)
+    if main_fn is None:
+        return NOT_SATISFIED, "у прибора нет `main` — проводку спрашивать нечем"
+    calls = {n.func.id for n in _ast.walk(main_fn)
+             if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Name)}
+    if "control_verdict" not in calls:
+        return NOT_SATISFIED, ("`main` не зовёт `control_verdict` — своя копия "
+                               "решения печатала бы число ровно в том случае, ради "
+                               "которого контроль заведён")
+
+    # (6) СНЯТЫЙ член НАЗВАН, а не удалён молча.
+    if not mod.RETIRED_CONTROL:
+        return NOT_SATISFIED, ("снятых членов не названо ни одного: прямая сторона "
+                               "сменила члена 17.12, и молчание об этом есть потеря "
+                               "причины")
+    for rel, reason in mod.RETIRED_CONTROL.items():
+        if rel in mod.KNOWN_UNREAD or rel in mod.KNOWN_BINDING_SEEN:
+            return NOT_SATISFIED, f"снятый член {rel} остался в живом контроле"
+        if len(reason) < 80:
+            return NOT_SATISFIED, (f"причина снятия {rel} короче утверждения о "
+                                   "состоянии — устаревшая причина хуже отсутствующей")
+
+    return SATISFIED, (
+        f"исходы СТОРОНЫ различимы ({len(mod.CONTROL_SIDES)} стороны: подтверждена · "
+        f"ОПРОВЕРГНУТА · ВАКУУМНА); вакуумный контроль даёт код 2 и назван словом "
+        f"«ВАКУУМЕН», опровержение — словом «ОПРОВЕРГНУТА», и причины НЕ СКЛЕЕНЫ; "
+        f"целая сторона вакуума соседней НЕ возмещает; решение о коде живёт в "
+        f"ЕДИНСТВЕННОЙ двери `control_verdict`, и `main` зовёт ЕЁ; живых членов "
+        f"{len(mod.KNOWN_UNREAD)}+{len(mod.KNOWN_BINDING_SEEN)}, снятых НАЗВАНО "
+        f"{len(mod.RETIRED_CONTROL)}")
+
+
 def _probe_the_upper_bound_of_the_known_member_class_is_measured(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ШИРИНА верхней границы класса ADR-1114 ИЗМЕРЕНА (ADR-1291).
@@ -28094,7 +28237,9 @@ def _probe_the_upper_bound_of_the_known_member_class_is_measured(
                  "member_like", "collection_items", "hand_written_loop_items",
                  "measure", "calibrate", "exit_code", "BINDING_NOT_SEEN",
                  "ITEM_FORM_UNREAD", "SUBJECT_GENERA", "ALL_GENERA",
-                 "KNOWN_UNREAD", "KNOWN_BINDING_SEEN", "ASSERT_VALUE_ARITY"):
+                 "KNOWN_UNREAD", "KNOWN_BINDING_SEEN", "ASSERT_VALUE_ARITY",
+                 "control_verdict", "RETIRED_CONTROL", "CONTROL_SIDES",
+                 "dynamic_binding_calls_in"):
         if not hasattr(mod, name):
             return NOT_SATISFIED, (f"у прибора нет двери `{name}` — ось «ширина "
                                    "верхней границы» не проведена вовсе")
@@ -47396,6 +47541,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_measure_walks_one_hop,
     "the_upper_bound_of_the_known_member_class_is_measured":
         _probe_the_upper_bound_of_the_known_member_class_is_measured,
+    "the_width_probers_control_refuses_when_vacuous":
+        _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":
         _probe_the_loader_import_door_is_read_by_the_detector,
     "the_detector_reads_the_dotted_module_item_form":

@@ -22,10 +22,13 @@
 
 Ось «живое дерево + известный член» у САМОГО этого прибора закрыта пробой
 `test_the_live_tree_names_the_hand_verified_known_member`: она зовёт прибор на
-ЖИВОМ дереве и предъявляет ему `scripts/known_member_list_census.py`
-литералом-ПУТЁМ прямо в выражении утверждения — то есть в форме, которую
-детектор ADR-1114 читает. Без неё прибор был бы членом класса, который сам и
-мерит (урок ADR-620).
+ЖИВОМ дереве и предъявляет ему члена прямой стороны — но ИМЕНЕМ СЛОВАРЯ
+(`upfc.KNOWN_UNREAD`), а НЕ литералом-путём. Литерал здесь был дефектом, а не
+формой: `batteries_of` привязывает батарею к прибору ПО УПОМИНАНИЮ пути, и
+названный член получал от детектора исход `has_probe` — то есть контроль
+ВЫТАЛКИВАЛ из класса то, что заведён контролировать (замер #1472). Проба при
+этом остаётся: без неё прибор был бы членом класса, который сам и мерит (урок
+ADR-620), и предъявление живому ответу идёт через `_side_members()`.
 
 Ни одной двери к окружению тесты не открывают: ни часов, ни pid, ни git, ни
 сети, ни подпроцессов (`.claude/rules/deployment.md`, §§ про календарь,
@@ -51,6 +54,9 @@ _TOOL = REPO / "scripts" / "unread_probe_form_census.py"
 #: этим циклом: `no_probe`, род `battery_without_probe`).
 sys.path.insert(0, str(REPO / "scripts"))
 import unread_probe_form_census as upfc  # noqa: E402  (после sys.path — намеренно)
+
+
+dynamic_names = upfc.dynamic_binding_calls_in
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +92,21 @@ _LOADS = ("import importlib.util\n"
           "_s = importlib.util.spec_from_file_location('m_under_test', _T)\n"
           "m = importlib.util.module_from_spec(_s)\n"
           "_s.loader.exec_module(m)\n")
+
+
+#: Шапка батареи, ввозящей прибор ПО ИМЕНИ ИЗ ПЕРЕМЕННОЙ. Такой привязки
+#: статика не видит ПО ПОСТРОЕНИЮ — имя модуля не дано тексту вовсе, — и
+#: поэтому именно она, а не загрузчик по пути, есть положительный контроль рода
+#: `binding_not_seen` с 17.12: загрузчик по пути детектор ЧИТАЕТ с ADR-1292
+#: (`binding_not_seen` 12 → 0), и прежняя сцена перестала воспроизводить род,
+#: ради которого заведена. Вместе с ней жил и прежний красный: сцена ждала
+#: `binding_not_seen`, а получала `item_form_unread` — то есть мерила мир,
+#: которого уже нет.
+_DYNAMIC = ("import importlib\n"
+            "import pathlib\n"
+            "REPO = pathlib.Path(__file__).resolve().parents[2]\n"
+            "_NAME = 'm_under' + '_test'\n"
+            "m = importlib.import_module(_NAME)\n")
 
 
 def _scene(tmp_path: pathlib.Path, battery: str, subject: str = _SUBJECT):
@@ -141,19 +162,56 @@ def test_an_import_only_battery_has_no_loader_call(door):
     assert upfc.loader_calls_in(ast.parse(_IMPORTS)) == []
 
 
-def test_a_loader_bound_battery_loses_the_probe_at_the_door(tmp_path, door):
-    """Привязки не видно ⇒ НИ ОДНО утверждение батареи детектору не видно."""
-    root, subject, battery = _scene(
-        tmp_path,
-        _LOADS +
-        "def test_x():\n"
-        "    got = m.measure(REPO)\n"
-        "    hand = {'scripts/a.py': 'external_read'}\n"
-        "    for key, want in hand.items():\n"
-        "        assert got.get(key) == want\n")
+_PROBE_BODY = ("def test_x():\n"
+               "    got = m.measure(REPO)\n"
+               "    hand = {'scripts/a.py': 'external_read'}\n"
+               "    for key, want in hand.items():\n"
+               "        assert got.get(key) == want\n")
+
+
+def test_a_dynamic_binding_call_is_seen():
+    """Дверь перечня: зов ввоза ПО ИМЕНИ ИЗ РАНТАЙМА назван."""
+    tree = ast.parse(_DYNAMIC)
+    assert dynamic_names(tree) == ["import_module"]
+
+
+def test_a_literal_module_name_is_not_a_dynamic_binding():
+    """ОБРАТНАЯ половина — РОВНО одно отличие: имя дано ТЕКСТОМ.
+
+    Литеральное имя статике ЧИТАЕТСЯ, и считать его невидимым значило бы
+    раздувать род `binding_not_seen` на ровном месте.
+    """
+    literal = ("import importlib\n"
+               "m = importlib.import_module('m_under_test')\n")
+    assert dynamic_names(ast.parse(literal)) == []
+
+
+def test_a_dynamically_bound_battery_loses_the_probe_at_the_door(tmp_path, door):
+    """Привязки не видно ⇒ НИ ОДНО утверждение батареи детектору не видно.
+
+    Имя модуля собрано В РАНТАЙМЕ, поэтому статике оно не даётся ПО
+    ПОСТРОЕНИЮ — род `binding_not_seen` воспроизводится здесь не из-за пробела
+    в читателе, который завтра закроют, а из-за свойства самого текста.
+    """
+    root, subject, battery = _scene(tmp_path, _DYNAMIC + _PROBE_BODY)
     row = upfc.classify_subject(door, root, subject, [battery])
     assert row["genus"] == upfc.BINDING_NOT_SEEN, row
     assert "import" in row["why"]
+
+
+def test_a_loader_bound_battery_is_no_longer_lost_at_the_door(tmp_path, door):
+    """ЗАМЕР ADR-1292, записанный как ОБРАТНАЯ половина предыдущего.
+
+    Та же сцена с РОВНО одним отличием — прибор ввезён загрузчиком по пути, —
+    и род обязан быть УЖЕ НЕ `binding_not_seen`: детектор эту дверь читает.
+    Прежняя редакция теста ждала здесь `binding_not_seen` и была КРАСНОЙ на
+    чистом `origin/main` (замер 17.12: `item_form_unread` против ожидаемого
+    `binding_not_seen`) — чинится ожидание, а не проверка.
+    """
+    root, subject, battery = _scene(tmp_path, _LOADS + _PROBE_BODY)
+    row = upfc.classify_subject(door, root, subject, [battery])
+    assert row["genus"] != upfc.BINDING_NOT_SEEN, row
+    assert row["genus"] in upfc.SUBJECT_GENERA, row
 
 
 def test_an_import_bound_battery_is_not_lost_at_the_door(tmp_path, door):
@@ -514,26 +572,44 @@ def test_the_genus_order_puts_the_door_before_the_form():
 
 
 # ───────────────────── калибровка: известный член по обе стороны ─────────────
+def _row(rel: str, genus: str) -> dict:
+    """Строка отчёта о НАЗВАННОМ приборе. Имя приходит ПАРАМЕТРОМ, а не
+    литералом: литерал-путь в ЭТОЙ батарее вытолкнул бы названного из класса
+    (см. предупреждение у `KNOWN_BINDING_SEEN`)."""
+    return {"rel": rel, "genus": genus, "why": "", "battery": None,
+            "test": None, "evidence": None}
+
+
+def _side_members() -> tuple[str, str]:
+    """Пара «член прямой стороны · член обратной» — ИЗ САМИХ СЛОВАРЕЙ прибора."""
+    (unread_rel, (unread_genus, _why)), = upfc.KNOWN_UNREAD.items()
+    seen_rel = sorted(upfc.KNOWN_BINDING_SEEN)[0]
+    assert unread_genus in upfc.SUBJECT_GENERA, unread_genus
+    return unread_rel, seen_rel
+
+
 def test_a_lost_known_member_refutes_the_form():
+    unread_rel, _seen = _side_members()
     rep = _report({})
-    rep["rows"] = [{"rel": "scripts/known_member_list_census.py",
-                    "genus": upfc.TRUE_NO_ASSERTION, "why": "", "battery": None,
-                    "test": None, "evidence": None}]
+    rep["rows"] = [_row(unread_rel, upfc.TRUE_NO_ASSERTION),
+                   _row(_seen, upfc.ITEM_FORM_UNREAD)]
     control = upfc.calibrate(rep)
     assert control["lost"], "потерянный известный член обязан ОПРОВЕРГАТЬ форму"
-    assert "scripts/known_member_list_census.py" in control["lost"][0]
+    assert unread_rel in control["lost"][0]
+    assert control["vacuous"] == [], ("член В ОХВАТЕ, но с чужим родом — это "
+                                     "ОПРОВЕРЖЕНИЕ, а не вакуум")
 
 
 def test_a_seen_binding_called_lost_refutes_the_form():
     """ОБРАТНАЯ половина калибровки: прибор с видимой привязкой, объявленный
     потерянным на двери, тоже ОПРОВЕРГАЕТ форму."""
+    unread_rel, seen_rel = _side_members()
     rep = _report({})
-    rep["rows"] = [{"rel": "spa_core/monitoring/tier_data_name_leak.py",
-                    "genus": upfc.BINDING_NOT_SEEN, "why": "", "battery": None,
-                    "test": None, "evidence": None}]
+    rep["rows"] = [_row(seen_rel, upfc.BINDING_NOT_SEEN),
+                   _row(unread_rel, upfc.KNOWN_UNREAD[unread_rel][0])]
     control = upfc.calibrate(rep)
     assert control["lost"]
-    assert "tier_data_name_leak" in control["lost"][0]
+    assert seen_rel in control["lost"][0]
 
 
 def test_a_known_member_outside_the_scope_is_not_a_lost_member():
@@ -541,6 +617,144 @@ def test_a_known_member_outside_the_scope_is_not_a_lost_member():
     control = upfc.calibrate(_report({}))
     assert control["lost"] == []
     assert control["out_of_scope"], "член вне охвата обязан быть НАЗВАН"
+
+
+# ─────────── ВАКУУМ контроля: третий исход СТОРОНЫ, и он не «чисто» ──────────
+def test_a_side_without_a_single_member_in_scope_is_vacuous():
+    """НАХОДКА цикла #1472: обе стороны ушли в `out_of_scope`, а прибор печатал
+    ширину. Сторона без единого члена в охвате не утверждает НИЧЕГО."""
+    control = upfc.calibrate(_report({}))
+    assert control["vacuous"], "сторона без члена в охвате обязана быть НАЗВАНА"
+    assert len(control["vacuous"]) == len(upfc.CONTROL_SIDES), control["vacuous"]
+    code, lines = upfc.control_verdict(control)
+    assert code == 2, "вакуумный контроль есть НЕ ИЗМЕРЕНО, а не «чисто»"
+    assert any("ВАКУУМЕН" in line for line in lines), lines
+
+
+def test_a_side_with_a_member_in_scope_is_not_vacuous():
+    """ОБРАТНАЯ половина — РОВНО одно отличие: у КАЖДОЙ стороны член в охвате."""
+    unread_rel, seen_rel = _side_members()
+    rep = _report({})
+    rep["rows"] = [_row(unread_rel, upfc.KNOWN_UNREAD[unread_rel][0]),
+                   _row(seen_rel, upfc.ITEM_FORM_UNREAD)]
+    control = upfc.calibrate(rep)
+    assert control["vacuous"] == [], control["vacuous"]
+    assert control["lost"] == [], control["lost"]
+    assert upfc.control_verdict(control) == (0, [])
+
+
+def test_one_live_side_does_not_cover_for_the_other():
+    """Вакуум меряется У КАЖДОЙ стороны отдельно: целая вторая сторона
+    вакуума первой НЕ возмещает — иначе контроль был бы наполовину немым."""
+    unread_rel, seen_rel = _side_members()
+    rep = _report({})
+    rep["rows"] = [_row(seen_rel, upfc.ITEM_FORM_UNREAD)]
+    control = upfc.calibrate(rep)
+    assert len(control["vacuous"]) == 1, control["vacuous"]
+    assert upfc.SIDE_UNREAD in control["vacuous"][0]
+    assert upfc.control_verdict(control)[0] == 2
+
+
+def test_the_mirror_side_vacuum_is_named_for_its_own_side():
+    """ОБРАТНАЯ половина предыдущей сцены, и она нужна ОТДЕЛЬНО (замер #1473).
+
+    Предыдущая проба держит сцену «в охвате только ОБРАТНАЯ сторона». Пока она
+    стояла одна, мутация «засчитать члена прямой стороны стороне ОБРАТНОЙ»
+    (`in_scope[SIDE_UNREAD] += 1` → `in_scope[SIDE_BINDING_SEEN] += 1`)
+    ВЫЖИВАЛА: на той сцене мутируемая строка не исполняется вовсе — член
+    прямой стороны в охват не попадает. Здесь охват зеркальный, и вакуум
+    обязан быть назван у ЧУЖОЙ, обратной стороны; перепутай счётчики — и
+    прибор назовёт вакуумной ту сторону, член которой как раз в охвате ЕСТЬ.
+    """
+    unread_rel, _seen = _side_members()
+    rep = _report({})
+    rep["rows"] = [_row(unread_rel, upfc.KNOWN_UNREAD[unread_rel][0])]
+    control = upfc.calibrate(rep)
+    assert len(control["vacuous"]) == 1, control["vacuous"]
+    assert upfc.SIDE_BINDING_SEEN in control["vacuous"][0], control["vacuous"]
+    assert upfc.SIDE_UNREAD not in control["vacuous"][0], (
+        "вакуумной названа сторона, член которой В ОХВАТЕ — счётчики сторон "
+        "перепутаны")
+    assert control["lost"] == [], control["lost"]
+
+
+def test_the_refuted_and_the_vacuous_causes_are_not_glued():
+    """Код ОДИН (2), причины РАЗНЫЕ: склей их — и «форму опровергли» стало бы
+    неотличимо от «контроля больше нет»."""
+    unread_rel, seen_rel = _side_members()
+    rep = _report({})
+    rep["rows"] = [_row(unread_rel, upfc.TRUE_NO_ASSERTION),
+                   _row(seen_rel, upfc.ITEM_FORM_UNREAD)]
+    refuted = upfc.control_verdict(upfc.calibrate(rep))[1]
+    vacuous = upfc.control_verdict(upfc.calibrate(_report({})))[1]
+    assert any("ОПРОВЕРГНУТА" in line for line in refuted), refuted
+    assert not any("ВАКУУМЕН" in line for line in refuted), refuted
+    assert any("ВАКУУМЕН" in line for line in vacuous), vacuous
+    assert not any("ОПРОВЕРГНУТА" in line for line in vacuous), vacuous
+
+
+def test_a_retired_control_member_is_named_not_dropped():
+    """Снятый член НЕ исчезает молча: у каждого НАЗВАНА причина (карточка
+    `inbox-kontrol-pribora-shiriny-ostalsya-s-pusto`, п. 3)."""
+    assert upfc.RETIRED_CONTROL, "снятые члены обязаны быть НАЗВАНЫ"
+    for rel, reason in upfc.RETIRED_CONTROL.items():
+        assert rel not in upfc.KNOWN_UNREAD, rel
+        assert rel not in upfc.KNOWN_BINDING_SEEN, rel
+        assert len(reason) > 80, (rel, reason)
+        assert "замер" in reason or "17.12" in reason, (rel, reason)
+
+
+def test_main_refuses_a_vacuous_control_instead_of_printing_the_width(
+        tmp_path, capsys, door):
+    """ПРОВОДКА мерится ПОВЕДЕНИЕМ, а не словом в тексте (урок #1470).
+
+    Сцена: охват назван ВХОДОМ и НИ ОДНОГО члена контроля в нём нет — ровно то
+    состояние, в котором прибор 17.12 печатал ширину «30 из 57». `main()`
+    обязан вернуть 2 и число НЕ НАПЕЧАТАТЬ.
+    """
+    _scene(tmp_path, _IMPORTS + _PROBE_BODY)
+    code = upfc.main(["--repo-root", str(tmp_path), "--subjects", "scripts/m.py"])
+    text = capsys.readouterr().out
+    assert code == 2, text
+    assert "ВАКУУМЕН" in text, text
+    assert "ВИЛКА ширины" not in text, ("ширина напечатана под вакуумным "
+                                        "контролем — это и есть находка #1472")
+    assert "СНЯТ РАНЕЕ" in text, "снятый член обязан быть НАЗВАН и в отказе"
+
+
+def test_main_prints_the_width_when_the_control_holds(tmp_path, capsys, door):
+    """ОБРАТНАЯ половина — РОВНО одно отличие: члены контроля В ОХВАТЕ.
+
+    Без неё мутация «отказывать ВСЕГДА» прошла бы: отказ, не умеющий
+    пропускать, мерой контроля не является.
+    """
+    unread_rel, seen_rel = _side_members()
+    code = upfc.main(["--repo-root", str(REPO), "--subjects", unread_rel, seen_rel])
+    text = capsys.readouterr().out
+    assert "ВАКУУМЕН" not in text, text
+    assert "ВИЛКА ширины" in text, text
+    assert code in (0, 1), (code, text)
+
+
+def test_the_battery_names_no_control_member_by_literal():
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ самоуничтожения контроля (находка #1472).
+
+    Литерал-путь в ЭТОЙ батарее привязывает её к названному прибору
+    (`batteries_of` читает УПОМИНАНИЕ), и `probes_in_battery` засчитывает ему
+    ЛЮБУЮ пробу этой батареи — так член контроля получает исход `has_probe` и
+    ВЫХОДИТ из класса, который заведён контролировать. Замер 17.12:
+    `tier_data_name_leak.py` ушёл из класса РОВНО по этой причине — своя
+    батарея давала ему 0 проб, эта 1.
+    """
+    tree = ast.parse(pathlib.Path(__file__).read_text(encoding="utf-8"))
+    literals = {node.value for node in ast.walk(tree)
+                if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    guarded = set(upfc.KNOWN_UNREAD) | set(upfc.KNOWN_BINDING_SEEN)
+    named = sorted(rel for rel in guarded
+                   if rel in literals
+                   or pathlib.PurePath(rel).name in literals)
+    assert named == [], ("батарея называет члена контроля литералом и тем "
+                         f"выталкивает его из класса: {named}")
 
 
 def test_the_known_member_declaration_carries_a_reason():
@@ -564,23 +778,23 @@ def test_the_live_tree_names_the_hand_verified_known_member(door):
     голове, и потому опровергнуть саму форму не способна (ADR-1040). Эта проба
     зовёт прибор на ЖИВОМ дереве и предъявляет ему члена, вычитанного руками.
     """
-    report = upfc.measure(
-        repo_root=REPO, door=door,
-        subjects=["scripts/known_member_list_census.py",
-                  "spa_core/monitoring/tier_data_name_leak.py"])
+    unread_rel, seen_rel = _side_members()
+    report = upfc.measure(repo_root=REPO, door=door,
+                          subjects=[unread_rel, seen_rel])
     rows = {row["rel"]: row for row in report["rows"]}
-    assert "scripts/known_member_list_census.py" in rows
-    assert rows["scripts/known_member_list_census.py"]["genus"] == \
-        upfc.BINDING_NOT_SEEN, rows
-    assert rows["spa_core/monitoring/tier_data_name_leak.py"]["genus"] != \
-        upfc.BINDING_NOT_SEEN, rows
-    assert upfc.calibrate(report)["lost"] == []
+    assert unread_rel in rows
+    assert rows[unread_rel]["genus"] == upfc.KNOWN_UNREAD[unread_rel][0], rows
+    assert rows[seen_rel]["genus"] != upfc.BINDING_NOT_SEEN, rows
+    control = upfc.calibrate(report)
+    assert control["lost"] == []
+    assert control["vacuous"] == [], ("оба члена названы ВХОДОМ — вакуума быть "
+                                      "не может")
 
 
 def test_the_scope_is_an_input_and_the_default_is_printed(door):
     """Охват — ВХОД (ADR-1219), и выбор ПЕЧАТАЕТСЯ."""
-    report = upfc.measure(repo_root=REPO, door=door,
-                          subjects=["spa_core/monitoring/tier_data_name_leak.py"])
+    _unread, seen_rel = _side_members()
+    report = upfc.measure(repo_root=REPO, door=door, subjects=[seen_rel])
     assert "ВХОД" in report["subject_source"]
     text = upfc.render(report, upfc.calibrate(report))
     assert report["subject_source"] in text
