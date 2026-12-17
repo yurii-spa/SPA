@@ -206,10 +206,23 @@ def detector_door(running_tree: pathlib.Path = RUNNING_TREE,
         spec.loader.exec_module(mod)                     # type: ignore[union-attr]
     except BaseException as exc:                         # noqa: BLE001
         return None, f"детектор не импортируется: {type(exc).__name__}: {exc}"
-    missing = [name for name in DETECTOR_DOORS if not hasattr(mod, name)]
+    missing = missing_doors(mod)
     if missing:
         return None, f"у детектора нет дверей {missing} — форму спросить нечем"
     return mod, ""
+
+
+def missing_doors(door: Any) -> List[str]:
+    """Двери `DETECTOR_DOORS`, которых у объекта НЕТ. Вопрос ОДИН — читателя два.
+
+    Своей копии перечня ни у одного из читателей нет: разойдись они — один путь
+    отказывал бы с причиной, а второй падал бы на полпути `AttributeError`-ом,
+    то есть «не измерено» стало бы неотличимо от поломки (инв. #17). Дыру нашла
+    сцена `test_the_missing_door_is_unmeasured_and_not_a_clean_verdict`: до неё
+    перечень читал ТОЛЬКО `detector_door`, и ВВЕЗЁННАЯ вызовом дверь не
+    проверялась ничем.
+    """
+    return [name for name in DETECTOR_DOORS if not hasattr(door, name)]
 
 
 #: Двери детектора, которыми прибор пользуется. Перечень ОБЪЯВЛЕН: пропажа любой
@@ -220,7 +233,7 @@ DETECTOR_DOORS: Tuple[str, ...] = (
     "subject_live_default_funcs", "_helpers_reaching_instrument",
     "_class_fixture_seeds", "_test_scopes", "_tainted_by_live_answer",
     "_assertion_parts", "_item_form_outside_answer", "_names",
-    "declared_loop_vars", "_PATH_ITEM", "_UPPER_ITEM",
+    "declared_loop_vars", "_PATH_ITEM", "_UPPER_ITEM", "names_a_module",
 )
 
 
@@ -460,6 +473,14 @@ def classify_subject(door: Any, repo_root: pathlib.Path, rel: str,
     keys = door.subject_keys(rel)
     path_strs = frozenset({rel, pathlib.PurePath(rel).name})
 
+    def in_tree(literal: str) -> bool:
+        """Дверь провенанса формы `ITEM_DOTTED_MODULE` — ВВЕЗЁННАЯ, не своя.
+
+        Своей копии здесь нет ни одной: разойдись она с детектором — прибор
+        называл бы «неузнанной формой» ровно то, что детектор читает.
+        """
+        return door.names_a_module(repo_root, literal)
+
     # ── ПЕРВЫЙ вопрос — ДВЕРЬ ВВОЗА, и он задаётся РАНЬШЕ вопроса о форме.
     # Ранняя потеря переписывает позднюю: спроси форму там, где привязки не
     # видно вовсе, и ответ был бы о форме утверждений, которых детектор не
@@ -536,7 +557,7 @@ def classify_subject(door: Any, repo_root: pathlib.Path, rel: str,
                 if not (door._names(claim) & tainted):
                     continue
                 if door._item_form_outside_answer(seen_by_detector, tainted,
-                                                  declared_vars):
+                                                  declared_vars, in_tree):
                     # Детектор эту форму ЧИТАЕТ — предметом она не является.
                     continue
                 genus, evidence = claim_genus(claim, door, tainted, loop_items,
@@ -590,6 +611,10 @@ def measure(*, repo_root: pathlib.Path, subjects: Optional[Sequence[str]] = None
         door, why_door = detector_door()
     if door is None:
         raise Refused(f"НЕ ИЗМЕРЕНО: {why_door}")
+    absent = missing_doors(door)
+    if absent:
+        raise Refused(f"НЕ ИЗМЕРЕНО: у детектора нет дверей {absent} — "
+                      "форму спросить нечем")
 
     if subjects is None:
         subjects, subject_source = default_subjects(door, repo_root)

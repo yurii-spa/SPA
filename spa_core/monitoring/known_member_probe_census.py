@@ -142,13 +142,27 @@ ITEM_DECLARED = "declared_loop"  #: переменная цикла по ОБЪ�
 #: НЕТ литерала-имени: без этой формы терялся известный член
 #: `_population_verdict_surface` (замер этого цикла).
 ITEM_DECLARED_SLOT = "declared_slot"
+#: ТОЧЕЧНОЕ имя модуля — тот же член, что и `ITEM_PATH`, названный другой
+#: нотацией: `'spa_core.monitoring.findings_bridge'` против
+#: `'spa_core/monitoring/findings_bridge.py'`. Форма признаётся ТОЛЬКО по
+#: ПРОВЕНАНСУ: литерал обязан называть файл В СУДИМОМ ДЕРЕВЕ (`names_a_module`).
+#:
+#: Провенанс здесь не украшение, и его цена ИЗМЕРЕНА (замер #1471 на 31 литерале
+#: рода `item_form_unread`): по ОДНОЙ ЛИШЬ ФОРМЕ («точки и идентификаторы»)
+#: через дверь прошла бы `'self.data_dir'` — проза, называющая атрибут, а не
+#: член. Файла `self/data_dir.py` в дереве нет, и провенанс её отсекает, не
+#: отсекая `spa_core.monitoring.findings_bridge`, у которого файл ЕСТЬ.
+ITEM_DOTTED_MODULE = "dotted_module"
 ITEM_FORMS: tuple[str, ...] = (ITEM_PATH, ITEM_UPPER, ITEM_DECLARED,
-                               ITEM_DECLARED_SLOT)
+                               ITEM_DECLARED_SLOT, ITEM_DOTTED_MODULE)
 
 _PATH_ITEM = re.compile(
     r"^[\w./\-]+\.(py|json|jsonl|md|yml|yaml|sh|astro|js|ts|txt|plist)$")
 _UPPER_ITEM = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
 _DECLARED_SOURCE = re.compile(r"(KNOWN|DECLARED|EXPECTED|SCENES|MEMBERS)")
+#: Точечное имя: два и более сегмента-идентификатора. Это ТОЛЬКО форма записи —
+#: вердикт о ней выносит провенанс (`names_a_module`), а не этот шаблон.
+_DOTTED_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
 #: Имя ключа/атрибута, которым ПРИБОР называет ось известных членов.
 _DECLARED_SLOT = re.compile(r"(known|declared|expected|member)", re.IGNORECASE)
 
@@ -188,6 +202,34 @@ class Refused(Exception):
 
 
 # ───────────────────────────── элементарные формы ────────────────────────────
+
+
+def names_a_module(root: "pathlib.Path | str", dotted: str) -> bool:
+    """Называет ли ТОЧЕЧНЫЙ литерал модуль СУДИМОГО дерева.
+
+    Дверь ОДНА на всех читателей формы `ITEM_DOTTED_MODULE`: разойдись копии —
+    один читатель считал бы членом то, чего другой членом не считает.
+
+    Вопрос задаётся ДЕРЕВУ (`is_file`), а не форме записи, и ровно этим форма
+    отличается от шаблона `_DOTTED_NAME`: шаблон отвечает «похоже на точечное
+    имя», дверь — «такой модуль в судимом дереве ЕСТЬ». Шаблон без двери
+    пустил бы за имя члена `'self.data_dir'` (замер #1471).
+
+    Дерево — ВХОД: умолчания у него нет НАМЕРЕННО. Дверь, спросившая СВОЁ
+    дерево вместо судимого, ответила бы на свой вопрос (ADR-796).
+
+    ПАКЕТ членом НЕ признаётся, и это выбор НАПРАВЛЕНИЯ ошибки, а не недосмотр:
+    `has_probe` снимает прибор с населения класса, поэтому КАЖДОЕ расширение
+    формы двигает перепись в сторону МЕНЬШЕГО класса — ту самую, в которой
+    ошибаться нельзя. `'spa_core.monitoring'` называет в дереве настоящий
+    каталог, но членом поверхности является МОДУЛЬ, и зачесть пакет значило бы
+    расширить дверь на население, которого замер #1471 не видел НИ ОДНОГО.
+    """
+    if not _DOTTED_NAME.match(dotted):
+        return False
+    parts = dotted.split(".")
+    module = pathlib.Path(root).joinpath(*parts[:-1]) / (parts[-1] + ".py")
+    return module.is_file()
 
 
 def item_form(node: ast.AST, declared_vars: frozenset[str]) -> Optional[str]:
@@ -1048,13 +1090,24 @@ def _test_scopes(tree: ast.AST, mod_live: frozenset[str],
 
 
 def probes_in_battery(source: str, battery_rel: str, subject_rel: str,
-                      subject_source: str = "") -> list[Probe]:
+                      subject_source: str = "", *,
+                      root: "pathlib.Path | str") -> list[Probe]:
     """Пробы «ЖИВОЕ дерево + ИЗВЕСТНЫЙ член» в ОДНОЙ батарее.
 
     Поднимается SyntaxError/UnicodeDecodeError наружу — молча вернуть пустой
     список значило бы выдать НЕ ИЗМЕРЕНО за «пробы нет» (инв. #17).
+
+    `root` — СУДИМОЕ дерево, и умолчания у него нет НАМЕРЕННО: форма
+    `ITEM_DOTTED_MODULE` признаётся провенансом (`names_a_module`), а читатель
+    с молчаливым умолчанием спрашивал бы о модуле не то дерево, которое судит,
+    и о подмене никому бы не сказал (ADR-796).
     """
     tree = ast.parse(source)
+    base = pathlib.Path(root)
+
+    def in_tree(literal: str) -> bool:
+        return names_a_module(base, literal)
+
     keys = subject_keys(subject_rel)
     mods, funcs = battery_bindings(tree, keys)
     path_strs = frozenset({subject_rel, pathlib.PurePath(subject_rel).name})
@@ -1084,12 +1137,13 @@ def probes_in_battery(source: str, battery_rel: str, subject_rel: str,
                 continue
             if not (_names(claim) & tainted):
                 continue
-            form = _item_form_outside_answer(claim, tainted, declared_vars)
+            form = _item_form_outside_answer(claim, tainted, declared_vars,
+                                             in_tree)
             if form is None:
                 continue
             found.append(Probe(
                 battery=battery_rel, test=fn.name, item_form=form,
-                item=_first_item_text(claim, tainted, declared_vars),
+                item=_first_item_text(claim, tainted, declared_vars, in_tree),
                 assertion=ast.unparse(node)[:160]))
             break
     return found
@@ -1164,12 +1218,19 @@ def _assertion_parts(node: ast.AST) -> Optional[ast.AST]:
 
 
 def _item_form_outside_answer(claim: ast.AST, tainted: frozenset[str],
-                              declared_vars: frozenset[str]) -> Optional[str]:
+                              declared_vars: frozenset[str],
+                              in_tree) -> Optional[str]:
     """Форма имени члена, НЕ происходящего от ответа прибора.
 
     Условие «не из ответа» несущее: сверять ответ прибора с его же ответом —
     известный класс дефекта (ADR-913), и такая проба известного члена НЕ
     предъявляет.
+
+    `in_tree` — дверь провенанса для формы `ITEM_DOTTED_MODULE`: вызываемое,
+    отвечающее «называет ли этот литерал модуль СУДИМОГО дерева». Умолчания у
+    него нет НАМЕРЕННО (урок «два умолчания на один вопрос делают одно
+    МЁРТВЫМ»): читатель, не назвавший дерева, спросил бы о форме у чужого
+    графа и не узнал бы об этом.
     """
     for sub in ast.walk(claim):
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
@@ -1177,6 +1238,8 @@ def _item_form_outside_answer(claim: ast.AST, tainted: frozenset[str],
                 return ITEM_PATH
             if _UPPER_ITEM.match(sub.value):
                 return ITEM_UPPER
+            if in_tree(sub.value):
+                return ITEM_DOTTED_MODULE
     for sub in ast.walk(claim):
         if isinstance(sub, ast.Name) and sub.id in declared_vars \
                 and sub.id not in tainted:
@@ -1194,11 +1257,17 @@ def _item_form_outside_answer(claim: ast.AST, tainted: frozenset[str],
 
 
 def _first_item_text(claim: ast.AST, tainted: frozenset[str],
-                     declared_vars: frozenset[str]) -> str:
+                     declared_vars: frozenset[str], in_tree) -> str:
+    """ИМЯ члена, предъявленного утверждением — то же, о чём вынесен вердикт.
+
+    `in_tree` тот же, что у `_item_form_outside_answer`, и это не вежливость:
+    читатель, знающий формы шире вердикта, назвал бы ИМЕНЕМ ЧЛЕНА литерал, по
+    которому форма не признана, — то есть отчёт спорил бы с вердиктом.
+    """
     for sub in ast.walk(claim):
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and (
                 _PATH_ITEM.match(sub.value) or "/" in sub.value
-                or _UPPER_ITEM.match(sub.value)):
+                or _UPPER_ITEM.match(sub.value) or in_tree(sub.value)):
             return sub.value
     for sub in ast.walk(claim):
         if isinstance(sub, ast.Name) and sub.id in declared_vars:
@@ -1355,7 +1424,8 @@ def measure(repo_root, subjects: Iterable[str],
         for battery, _door in sorted(own.items()):
             try:
                 source = (root / battery).read_text(encoding="utf-8")
-                probes += probes_in_battery(source, battery, rel, subject_source)
+                probes += probes_in_battery(source, battery, rel, subject_source,
+                                            root=root)
             except (OSError, SyntaxError, UnicodeDecodeError) as exc:
                 bad.append(f"{battery}: {type(exc).__name__}: {exc}")
         if probes:

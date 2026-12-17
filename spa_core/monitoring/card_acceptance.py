@@ -46971,6 +46971,171 @@ def _probe_step_0a_summary_separates_the_genera(arg: str | None) -> tuple[str, s
         f"разделы тела ({counts_mixed}) сошлись со сводкой, а `render` своей копии "
         f"`foreign_only` не держит")
 
+#: ЖИВАЯ пара «прибор ↔ батарея», у которой известный член предъявлен ТОЧЕЧНЫМ
+#: именем модуля. Пара ОДНА, потому что замер #1471 нашёл в классе ровно её; врать
+#: о числе ради круглости — тот же дефект, что мерить пробой прозу.
+_DOTTED_ITEM_PAIR = ("spa_core/tests/_orphan_producer.py",
+                     "spa_core/tests/test_ci_control_verdict_wiring.py",
+                     "spa_core.monitoring.findings_bridge")
+
+
+def _probe_the_detector_reads_the_dotted_module_item_form(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 читает ТОЧЕЧНОЕ имя модуля (ADR-1293).
+
+    Путь члена (`'spa_core/monitoring/findings_bridge.py'`) детектор читал, а
+    ТОЧЕЧНОЕ имя ТОГО ЖЕ члена (`'spa_core.monitoring.findings_bridge'`) — нет,
+    и вердикт `no_probe` о таком приборе утверждением о пробе не являлся.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в детекторе ни слова
+    «точечный», ни имени формы в тексте: она ЗОВЁТ его дверь на ЖИВОЙ паре и на
+    сценах и сравнивает ВЕРДИКТЫ. Подстрокой не проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и каждая половина отвечает за своё:
+
+    * **ПРЯМАЯ** — живая пара `_DOTTED_ITEM_PAIR`: детектор обязан найти пробу и
+      назвать форму `ITEM_DOTTED_MODULE`;
+    * **ПРОВЕНАНС, а не ФОРМА** — ТА ЖЕ батарея, судимая деревом, в котором
+      названного модуля НЕТ: пробы быть не должно. Без этой половины дверь
+      отвечала бы «похоже на точечное имя», и за имя члена прошла бы
+      `'self.data_dir'` — ИЗМЕРЕННЫЙ ложный пропуск (#1471);
+    * **ПРОЗА** — `'self.data_dir'` в сцене на дереве, где настоящий модуль ЕСТЬ:
+      членом она не становится;
+    * **ПАКЕТ НЕ ЧЛЕН** — расширение формы двигает перепись в сторону МЕНЬШЕГО
+      класса, и пакет зачитывать нельзя;
+    * **ДВЕРЬ ОДНА** — у прибора ширины (`scripts/unread_probe_form_census.py`)
+      своей копии `names_a_module` нет ни одной.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «читает ли детектор ADR-1114 точечное имя "
+                            "модуля», пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    rel = "spa_core/monitoring/known_member_probe_census.py"
+    detector = root / rel
+    if not detector.is_file():
+        return UNMEASURED, f"детектора нет: {detector} отсутствует"
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_dotted_probe", detector)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_dotted_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("names_a_module", "probes_in_battery", "ITEM_DOTTED_MODULE",
+                 "ITEM_FORMS"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — форма "
+                                   "точечного имени не проведена вовсе")
+    if mod.ITEM_DOTTED_MODULE not in mod.ITEM_FORMS:
+        return NOT_SATISFIED, ("форма объявлена мимо закрытого перечня "
+                               "`ITEM_FORMS` — читатели перечня её не увидят")
+
+    subject_rel, battery_rel, item = _DOTTED_ITEM_PAIR
+    for needed in (subject_rel, battery_rel):
+        if not (root / needed).is_file():
+            return UNMEASURED, (f"живой пары нет: {needed} отсутствует — прямую "
+                                "половину предъявить нечем")
+    try:
+        battery_source = (root / battery_rel).read_text(encoding="utf-8")
+        subject_source = (root / subject_rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return UNMEASURED, f"пара не прочитана: {type(exc).__name__}: {exc}"
+    if item not in battery_source:
+        return UNMEASURED, (f"живая батарея {battery_rel} больше не предъявляет "
+                            f"{item!r} — о форме точечного имени эта пара не "
+                            "отвечает")
+
+    class _Unmeasured(Exception):
+        """Сцена не разобрана — НЕ ИЗМЕРЕНО с причиной, а не «пробы нет»."""
+
+    def _probes(tree_root, source: str = battery_source):
+        try:
+            return mod.probes_in_battery(source, battery_rel, subject_rel,
+                                         subject_source, root=tree_root)
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            raise _Unmeasured(f"{type(exc).__name__}: {exc}") from exc
+
+    # ── ПРЯМАЯ половина: живая пара на ЖИВОМ дереве ─────────────────────────
+    try:
+        live = _probes(root)
+    except _Unmeasured as exc:
+        return UNMEASURED, f"живая пара не разобрана: {exc}"
+    if not live:
+        return NOT_SATISFIED, (
+            f"детектор НЕ ВИДИТ пробы у живой пары {battery_rel} → {subject_rel}, "
+            f"хотя известный член предъявлен точечным именем {item!r}: вердикт "
+            "`no_probe` о нём был бы признанием «я не смотрел» под видом "
+            "«пробы нет» (инв. #17)")
+    forms = {probe.item_form for probe in live}
+    if mod.ITEM_DOTTED_MODULE not in forms:
+        return NOT_SATISFIED, (f"проба у живой пары найдена, но форма названа "
+                               f"{sorted(forms)} — точечное имя модуля формой "
+                               "не признано")
+
+    # ── ПРОВЕНАНС, а не ФОРМА: то же утверждение, дерево БЕЗ модуля ─────────
+    try:
+        elsewhere = _probes(root / "spa_core")
+    except _Unmeasured as exc:
+        return UNMEASURED, f"обратная половина не разобрана: {exc}"
+    if elsewhere:
+        return NOT_SATISFIED, (
+            "ТО ЖЕ утверждение признано пробой в дереве, где названного модуля "
+            "НЕТ: дверь отвечает о ФОРМЕ записи, а не о провенансе — так за имя "
+            "члена прошла бы проза вида 'self.data_dir'")
+
+    # ── ПРОЗА: точечная запись, не называющая в дереве ничего ──────────────
+    prose = battery_source.replace(item, "self.data_dir")
+    try:
+        prose_probes = _probes(root, prose)
+    except _Unmeasured as exc:
+        return UNMEASURED, f"сцена прозы не разобрана: {exc}"
+    if any(probe.item_form == mod.ITEM_DOTTED_MODULE for probe in prose_probes):
+        return NOT_SATISFIED, ("`'self.data_dir'` прочитана как имя известного "
+                               "члена — это ИЗМЕРЕННЫЙ ложный пропуск формы без "
+                               "провенанса (#1471)")
+
+    # ── ПАКЕТ членом поверхности не является ───────────────────────────────
+    if mod.names_a_module(root, "spa_core.monitoring"):
+        return NOT_SATISFIED, ("пакет зачтён за модуль: каждое расширение формы "
+                               "двигает перепись в сторону МЕНЬШЕГО класса, и "
+                               "ошибаться туда нельзя")
+
+    # ── ДВЕРЬ ОДНА: у прибора ширины своей копии нет ───────────────────────
+    width_rel = "scripts/unread_probe_form_census.py"
+    width = root / width_rel
+    if not width.is_file():
+        return UNMEASURED, f"прибора ширины нет: {width_rel} отсутствует"
+    try:
+        width_tree = _ast.parse(width.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return UNMEASURED, f"{width_rel} не разобран: {type(exc).__name__}: {exc}"
+    own = [node.name for node in _ast.walk(width_tree)
+           if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+           and node.name == "names_a_module"]
+    if own:
+        return NOT_SATISFIED, (f"у {width_rel} появилась СВОЯ копия двери "
+                               "`names_a_module` — разойдись она с детектором, "
+                               "прибор называл бы неузнанной формой ровно то, "
+                               "что детектор читает")
+
+    return SATISFIED, (
+        f"детектор читает точечное имя модуля: живая пара {battery_rel} → "
+        f"{subject_rel} даёт форму {mod.ITEM_DOTTED_MODULE!r} на члене {item!r}, "
+        "а ТО ЖЕ утверждение в дереве без этого модуля пробой НЕ признано "
+        "(провенанс, а не форма записи); проза 'self.data_dir' и пакет "
+        "`spa_core.monitoring` членами не стали; копии двери у прибора ширины нет")
+
+
 
 def _probe_step_0a_prompt_guards_are_green_on_base(arg: str | None) -> tuple[str, str]:
     """Критерий: сторожа промпта шага 0a ЗЕЛЕНЫ на базе, и зелены НЕ ценой снятия.
@@ -47233,6 +47398,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_upper_bound_of_the_known_member_class_is_measured,
     "the_loader_import_door_is_read_by_the_detector":
         _probe_the_loader_import_door_is_read_by_the_detector,
+    "the_detector_reads_the_dotted_module_item_form":
+        _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":

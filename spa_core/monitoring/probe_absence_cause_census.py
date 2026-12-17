@@ -343,7 +343,8 @@ def claim_trial(repo_root, subject_rel: str, battery_rel: str,
                          reason=f"ни один из {len(tests)} тестов не связывает имён "
                                 "— дописать утверждение некуда")
     try:
-        got = kmp.probes_in_battery(whole, battery_rel, subject_rel, subject_source)
+        got = kmp.probes_in_battery(whole, battery_rel, subject_rel, subject_source,
+                                    root=repo_root)
     except (SyntaxError, UnicodeDecodeError) as exc:
         return SeedTrial(battery=battery_rel, seed="claim_only", door=None,
                          flipped=None,
@@ -363,7 +364,7 @@ def claim_trial(repo_root, subject_rel: str, battery_rel: str,
             continue
         try:
             solo = kmp.probes_in_battery(one, battery_rel, subject_rel,
-                                         subject_source)
+                                         subject_source, root=repo_root)
         except (SyntaxError, UnicodeDecodeError):
             continue
         if solo:
@@ -412,7 +413,8 @@ def material(repo_root, subject_rel: str, battery_rel: str) -> Material:
                         f"батарея не разобрана: {type(exc).__name__}: {exc}")
     try:
         already = bool(kmp.probes_in_battery(battery_source, battery_rel,
-                                            subject_rel, subject_source))
+                                            subject_rel, subject_source,
+                                            root=repo_root))
     except (SyntaxError, UnicodeDecodeError) as exc:
         return Material(battery_source, subject_source, door, why, False,
                         f"батарея не разобрана: {type(exc).__name__}: {exc}")
@@ -450,7 +452,7 @@ def trial(repo_root, subject_rel: str, battery_rel: str, seed: str,
                                             mat.door, seed)
     try:
         after = kmp.probes_in_battery(seeded, battery_rel, subject_rel,
-                                      mat.subject_source)
+                                      mat.subject_source, root=repo_root)
     except (SyntaxError, UnicodeDecodeError) as exc:
         return SeedTrial(battery=battery_rel, seed=seed, door=mat.door, flipped=None,
                          reason=f"засеянная батарея не разобрана: "
