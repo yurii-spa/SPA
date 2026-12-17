@@ -10,8 +10,9 @@
 же дереве, тем же именем. Сверка, уехавшая за ОДИН ХОП (перечень связан с
 локальным псевдонимом либо передан аргументом в функцию того же модуля, и
 сверяется уже ПСЕВДОНИМ или ПАРАМЕТР), для неё не существует, и перечень
-получает роль `no_comparison` — то есть ПОКИДАЕТ поверхность класса,
-который тот же прибор и мерит.
+получала роль `no_comparison` — то есть ПОКИДАЛА поверхность класса,
+который тот же прибор и мерит. С ADR-1289 мерка за этот хоп ХОДИТ (раздел
+ниже); прибор остался мерой ФОРМЫ.
 
 **Член класса ИЗМЕРЕН, а не предположен.** 16.12 (ADR-1287) три читателя
 одного вопроса были сведены в единственную дверь `surface_sentencing`, и
@@ -27,12 +28,27 @@
 за пределами этого одного имени осталось НЕ ИЗМЕРЕННЫМ, и нулём это не
 считается** (инв. #17) — заказ G1243 п. 4. Этот прибор его мерит.
 
+ЧТО ИЗМЕНИЛ ADR-1289: МЕРКА ЗА ЭТОТ ХОП ТЕПЕРЬ ХОДИТ
+───────────────────────────────────────────────────────────────────────────────
+Первая редакция этого прибора мерку ролей НЕ чинила ни байтом — и это было
+верно: «учить сторожа разрешено только ПОСЛЕ замера класса»
+(`.claude/rules/deployment.md` § девятая дверь, п. 3). Замер есть (предмет 23
+поимённо, вилка 23 … 535), и ADR-1289 мерку научил: `classify_role` соседа
+спрашивает ЕДИНСТВЕННУЮ дверь `restore_role` НИЖЕ, то есть роль, уехавшая за
+один хоп, больше не теряется. Цена названа замером: `no_comparison` 3098 → 3075,
+`positive_control` 167 → 173, `allowlist` 895 → 912 (вершина 9ef45e38f).
+
+**Предмет прибора от этого НЕ схлопнулся, и это устроено нарочно.** Прямую роль
+перепись спрашивает `classify_role_direct` — дверью БЕЗ хопа; спроси она
+`classify_role`, её число стало бы ответом о собственной починке, а не о классе
+(дословный урок ADR-1074/#1218: мера, отвечающая на свой вопрос). Поэтому
+`role_direct` / `role_one_hop` по-прежнему делят ФОРМУ — ГДЕ живёт сверка, — а
+не «видит ли её мерка».
+
 ЧЕГО ЭТОТ ПРИБОР НЕ ДЕЛАЕТ
 ───────────────────────────────────────────────────────────────────────────────
-Он НЕ чинит мерку ролей и не трогает её ни байтом. Вопрос «как ДОЛЖНА считать
-`classify_role`» — следующий, и задавать его, не измерив населения, значило бы
-красить неизвестное число перечней (дословный урок `.claude/rules/deployment.md`
-§ девятая дверь, п. 3: «учить сторожа разрешено только ПОСЛЕ замера класса»).
+Он не судит ШИРИНУ совпадения и не чинит ВТОРОЙ хоп: его население
+по-прежнему НЕ ИЗМЕРЕНО, и нулём это не считается.
 
 ДВЕРЬ ОДНА, И ОНА ВВЕЗЕНА, А НЕ ПОВТОРЕНА
 ───────────────────────────────────────────────────────────────────────────────
@@ -152,6 +168,7 @@ def import_door(rel: str = DOOR_REL):
         return None, (f"дверь разбора сверок не импортируется: "
                       f"{type(exc).__name__}: {exc}")
     missing = [n for n in ("comparison_sites", "classify_role",
+                           "classify_role_direct",
                            "_is_closed_string_collection", "MIN_ENTRIES",
                            "NO_COMPARISON")
                if not hasattr(mod, n)]
@@ -321,46 +338,102 @@ def _argument_hops(tree: ast.AST, name: str,
     return hops, unmeasured, consumed
 
 
-def classify_one_hop(door, tree: ast.AST, name: str,
-                     closed: dict[str, int]) -> Finding:
-    """ИСХОД по оси одного хопа для перечня `name` в разобранном модуле."""
-    names = set(closed)
-    direct = door.classify_role(tree, name, names)
-    if direct != door.NO_COMPARISON:
-        return Finding("", name, closed[name], direct, ROLE_DIRECT)
+class HopRole:
+    """Роль, ВОССТАНОВЛЕННАЯ за один хоп, либо названная причина её отсутствия.
 
+    Отдельный тип, а не кортеж: у ответа ЧЕТЫРЕ различимых исхода (инв. #17),
+    и складывать «роль не восстановлена» с «хоп есть, а разобрать нечем» в одно
+    значение значило бы потерять ровно ту границу, ради которой прибор написан.
+    """
+
+    __slots__ = ("role", "kind", "via", "why", "unmeasured", "consumed",
+                 "reasons", "sites")
+
+    def __init__(self, role: str | None = None, kind: str = "", via: str = "",
+                 why: str = "", unmeasured: list[str] | None = None,
+                 consumed: list[str] | None = None,
+                 reasons: list[str] | None = None,
+                 sites: list[tuple[str, object]] | None = None) -> None:
+        self.role, self.kind, self.via, self.why = role, kind, via, why
+        self.unmeasured = unmeasured or []
+        self.consumed = consumed or []
+        self.reasons = reasons or []
+        #: САЙТЫ сверки, найденные за хопом, в форме двери `comparison_sites`.
+        #: Нужны ТРЕТЬЕЙ половине соседа (`measure_sources`): провенанс судится
+        #: у ОПЕРАНДА, и без узла она доложила бы «сверка роли не воспроизведена»
+        #: о перечне, чью роль сама же и восстановила — то есть «не измерено» у
+        #: ИЗМЕРЕННОГО. Узел живёт в том же дереве МОДУЛЯ, поэтому карта
+        #: родителей соседа его накрывает.
+        self.sites = sites or []
+
+
+def restore_role(door, tree: ast.AST, name: str, names: set[str]) -> HopRole:
+    """ЕДИНСТВЕННАЯ дверь восстановления роли за ОДИН ХОП.
+
+    Вызывается ДВУМЯ читателями: переписью (`classify_one_hop`, которая мерит
+    НАСЕЛЕНИЕ формы) и самой меркой ролей соседа (`classify_role`, которая по
+    ADR-1289 за этот хоп ходит). Своя копия у любого из них означала бы, что
+    перепись мерит население ОДНОЙ формы, а мерка ходит за ДРУГОЙ, — то есть
+    вернулся бы предмет ADR-1288 на новом месте.
+
+    Прямую роль функция НЕ спрашивает: это дело вызывающего, и спроси она её
+    сама у `door.classify_role`, которая с ADR-1289 ходит за хопом, вышла бы
+    бесконечная рекурсия.
+    """
     funcs = _functions(tree)
     reasons: list[str] = []
 
     for alias, scope in _alias_hops(tree, name):
-        votes = {v for v, _ in door.comparison_sites(scope, alias, names)}
-        role = _vote_role(door, votes)
+        sites = list(door.comparison_sites(scope, alias, names))
+        role = _vote_role(door, {v for v, _ in sites})
         if role is not None:
-            return Finding("", name, closed[name], direct, ROLE_ONE_HOP,
-                           ALIAS, alias, role,
+            return HopRole(role, ALIAS, alias,
                            f"псевдоним `{alias}` сверяется в области "
-                           f"`{_scope_label(scope)}`")
+                           f"`{_scope_label(scope)}`", sites=sites)
         reasons.append(f"псевдоним `{alias}` ни с чем не сверяется")
 
     arg_hops, arg_unmeasured, consumed = _argument_hops(tree, name, funcs)
     reasons.extend(arg_unmeasured)
     for param, func, how in arg_hops:
-        votes = {v for v, _ in door.comparison_sites(func, param, names)}
-        role = _vote_role(door, votes)
+        sites = list(door.comparison_sites(func, param, names))
+        role = _vote_role(door, {v for v, _ in sites})
         if role is not None:
-            return Finding("", name, closed[name], direct, ROLE_ONE_HOP,
-                           ARGUMENT, param, role,
+            return HopRole(role, ARGUMENT, param,
                            f"параметр `{param}` сверяется в теле "
-                           f"`{getattr(func, 'name', '?')}` — зов {how}")
+                           f"`{getattr(func, 'name', '?')}` — зов {how}",
+                           sites=sites)
         reasons.append(f"параметр `{param}` функции "
                        f"`{getattr(func, 'name', '?')}` ни с чем не сверяется")
 
-    if arg_unmeasured:
+    return HopRole(None, unmeasured=arg_unmeasured, consumed=consumed,
+                   reasons=reasons)
+
+
+def classify_one_hop(door, tree: ast.AST, name: str,
+                     closed: dict[str, int]) -> Finding:
+    """ИСХОД по оси одного хопа для перечня `name` в разобранном модуле.
+
+    Прямая роль спрашивается `classify_role_direct` — дверью БЕЗ хопа. С
+    ADR-1289 сама `classify_role` за хоп ходит, и спроси перепись её, предмет
+    схлопнулся бы в ноль ПО ПОСТРОЕНИЮ: она мерила бы не население формы, а
+    собственную починку.
+    """
+    names = set(closed)
+    direct = door.classify_role_direct(tree, name, names)
+    if direct != door.NO_COMPARISON:
+        return Finding("", name, closed[name], direct, ROLE_DIRECT)
+
+    hop = restore_role(door, tree, name, names)
+    if hop.role is not None:
+        return Finding("", name, closed[name], direct, ROLE_ONE_HOP,
+                       hop.kind, hop.via, hop.role, hop.why)
+    if hop.unmeasured:
         return Finding("", name, closed[name], direct, HOP_UNMEASURED,
-                       detail="; ".join(sorted(set(arg_unmeasured))))
-    if consumed:
+                       detail="; ".join(sorted(set(hop.unmeasured))))
+    reasons = list(hop.reasons)
+    if hop.consumed:
         reasons.append("перечень уходит только во встроенных потребителей: "
-                       + ", ".join(sorted(set(consumed))[:5]))
+                       + ", ".join(sorted(set(hop.consumed))[:5]))
     return Finding("", name, closed[name], direct, NO_HOP,
                    detail="; ".join(reasons[:3]))
 

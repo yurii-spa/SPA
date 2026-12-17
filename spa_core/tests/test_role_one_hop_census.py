@@ -420,7 +420,15 @@ def test_the_comparison_door_is_imported_not_copied():
     calls = {ast.unparse(n.func) for n in ast.walk(tree)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
     assert "door.comparison_sites" in calls
-    assert "door.classify_role" in calls
+    # ADR-1289: прямая роль спрашивается дверью БЕЗ хопа. Имя сменилось вместе
+    # с предметом утверждения: `classify_role` соседа с 17.12 за хоп ХОДИТ, и
+    # спроси её перепись — её предмет схлопнулся бы в ноль ПО ПОСТРОЕНИЮ, то
+    # есть она мерила бы починку, а не класс. Проверка НЕ ослаблена: вопрос
+    # «та ли это дверь» задаётся по-прежнему, и `in` на множестве ТОЧЕН —
+    # `door.classify_role` ему уже не подойдёт (имя есть ПРЕФИКС переименования,
+    # и подстрочная мерка зачла бы отнятое за живое).
+    assert "door.classify_role_direct" in calls
+    assert "door.classify_role" not in calls
 
 
 def test_the_role_scale_is_the_neighbours_not_its_own(door):
@@ -468,3 +476,69 @@ def test_the_live_tree_still_carries_the_known_member(door):
         f"известный член ПОТЕРЯН; предмет живого дерева: {sorted(subject)}"
     assert subject["scripts/known_member_list_census.py::ADJUDICATED"].hop_role \
         == door.POSITIVE_CONTROL
+
+
+# ──────── ADR-1289: ДВЕРЬ ХОПА ОДНА, И ЕЁ ЗОВУТ ОБА ЧИТАТЕЛЯ ────────
+def test_the_hop_door_is_a_named_function_both_readers_can_call(door):
+    """`restore_role` — ЕДИНСТВЕННАЯ дверь, и мерка ролей зовёт именно её.
+
+    До ADR-1289 разбор хопа жил внутри `classify_one_hop` и позвать его извне
+    было нечем: мерка ролей завела бы СВОЮ копию, и две половины судили бы о
+    РАЗНЫХ формах под одним словом — предмет ADR-1288 на новом месте.
+    """
+    assert callable(hop.restore_role)
+    tree = ast.parse('KNOWN = ("a", "b")\n'
+                     'def _missing(names, live):\n'
+                     '    return sorted(set(names) - live)\n'
+                     'def audit(live):\n'
+                     '    return _missing(KNOWN, live)\n')
+    got = hop.restore_role(door, tree, "KNOWN", {"KNOWN"})
+    assert got.role == door.POSITIVE_CONTROL
+    assert got.kind == hop.ARGUMENT and got.via == "names"
+
+
+def test_the_hop_door_says_not_restored_without_inventing_a_role(door):
+    """Обратная половина: хопа нет ⇒ `role is None`, а не выдуманная роль."""
+    tree = ast.parse('KNOWN = ("a", "b")\ndef audit():\n    return len(KNOWN)\n')
+    got = hop.restore_role(door, tree, "KNOWN", {"KNOWN"})
+    assert got.role is None
+    assert got.consumed and not got.unmeasured
+
+
+def test_the_census_asks_the_direct_door_so_its_subject_is_not_its_own_fix():
+    """Перепись обязана спрашивать ПРЯМУЮ роль, иначе мерит свою починку.
+
+    Положительный контроль самой переписи (`ADJUDICATED` обязан быть В
+    ПРЕДМЕТЕ) после ADR-1289 держится ровно на этом: спроси она хоп-мерку,
+    предмет стал бы нулём, и перепись ОТКАЗАЛА бы кодом 2 на ВЕРНОМ коде.
+    """
+    tree = ast.parse(_TOOL.read_text(encoding="utf-8"))
+    calls = {ast.unparse(n.func) for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert "door.classify_role_direct" in calls
+
+
+def test_the_door_import_requires_the_direct_role_measure(tmp_path):
+    """Сосед БЕЗ `classify_role_direct` дверью НЕ считается (ADR-1289).
+
+    Спроси `import_door` только прежние имена — и перепись позвала бы
+    `door.classify_role_direct` у модуля, где её нет: `AttributeError` вместо
+    названного «НЕ ИЗМЕРЕНО».
+    """
+    tool = tmp_path / "scripts" / "known_member_list_census.py"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("MIN_ENTRIES = 2\n"
+                    "NO_COMPARISON = 'no_comparison'\n"
+                    "def comparison_sites(t, n, c):\n    return []\n"
+                    "def classify_role(t, n, c):\n    return NO_COMPARISON\n"
+                    "def _is_closed_string_collection(v):\n    return None\n",
+                    encoding="utf-8")
+    import importlib.util as _iu
+    spec = _iu.spec_from_file_location("hop_probe_copy", _TOOL)
+    copy = _iu.module_from_spec(spec)
+    copy.__file__ = str(tmp_path / "scripts" / "role_one_hop_census.py")
+    spec.loader.exec_module(copy)
+    copy.__file__ = str(tmp_path / "scripts" / "role_one_hop_census.py")
+    door, why = copy.import_door()
+    assert door is None
+    assert "classify_role_direct" in why

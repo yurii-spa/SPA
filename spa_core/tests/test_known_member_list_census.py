@@ -2324,15 +2324,18 @@ def test_the_sentencing_probe_fails_without_the_instrument(tmp_path):
 def test_the_cost_of_the_one_door_is_named_not_hidden():
     """ЦЕНА единственной двери ИЗМЕРЕНА и ПРИКОЛОЧЕНА, а не замечена позже.
 
-    Переезд сверки в `surface_sentencing` сменил роль вхождения `ADJUDICATED` с
-    `positive_control` на `no_comparison`: операндом стал ПАРАМЕТР, а мерка
-    ролей видит ОДИН ХОП. Имя при этом НЕ ПОТЕРЯНО — тест требует, чтобы оно
-    по-прежнему было закрытым перечнем на поверхности прибора, а вопрос о его
-    полноте задавали дверь и проба, а не роль-прокси.
+    **Предмет утверждения переставлен ADR-1289, и это НЕ ослабление.** Переезд
+    сверки в `surface_sentencing` (ADR-1287) сменил роль вхождения
+    `ADJUDICATED` с `positive_control` на `no_comparison`: операндом стал
+    ПАРАМЕТР, а мерка ролей видела только сверку РЯДОМ С ИМЕНЕМ. Тест пинал
+    ровно эту цену, чтобы следующий читатель не прочёл смену как случайную
+    потерю члена класса. 17.12 цена ЗАПЛАЧЕНА: `classify_role` ходит за один
+    хоп (ADR-1289), роль вернулась, и прежний литерал `no_comparison` стал бы
+    утверждением о мире, которого больше нет, — красным на ВЕРНОМ коде.
 
-    Тест стои́т ровно затем, чтобы следующий читатель не прочёл эту смену как
-    случайную потерю члена класса (та же болезнь, что перепись, не видящая
-    собственного члена).
+    Сила теста та же: он по-прежнему краснеет на ЛЮБОЙ молчаливой смене роли
+    этого имени, и по-прежнему требует, чтобы имя не исчезало с поверхности
+    вовсе. Обоснование смены — инв. #16 (а) тело правки, (б) журнал W51.
     """
     entries, _ = kmlc.measure_surface(REPO)
     mine = {e.name: e.role for e in entries
@@ -2340,9 +2343,11 @@ def test_the_cost_of_the_one_door_is_named_not_hidden():
     assert "ADJUDICATED" in mine, (
         "перечень приговоров исчез с поверхности прибора ВОВСЕ — это уже не "
         "цена двери, а потеря имени")
-    assert mine["ADJUDICATED"] == kmlc.NO_COMPARISON, (
+    assert mine["ADJUDICATED"] == kmlc.POSITIVE_CONTROL, (
         f"роль `ADJUDICATED` = {mine['ADJUDICATED']!r}: цена двери изменилась, и "
-        "строка прибора о ней устарела в тот же миг — перемерь и перепиши её")
+        "строка прибора о ней устарела в тот же миг — перемерь и перепиши её. "
+        "Вернулось `no_comparison` ⇒ хоп перестал разбираться, и класс ADR-1288 "
+        "молча вернулся")
 
 
 def test_unmeasured_is_not_no_subject():
@@ -2460,3 +2465,320 @@ def test_the_probe_refuses_a_tree_with_an_unsentenced_candidate(tmp_path):
     assert status == ca.NOT_SATISFIED, detail
     assert kmlc.UNSENTENCED in detail and "scripts/m.py::KNOWN" in detail, detail
 
+
+
+import ast as _ast  # noqa: E402 — блок ADR-1289 ниже
+
+# ─────────── ADR-1289: МЕРКА РОЛЕЙ ХОДИТ ЗА ОДИН ХОП ───────────
+# Класс измерен ADR-1288 (предмет 23 поимённо, вилка 23 … 535), и только после
+# замера сторожа учат ходить дальше. Каждая сцена ниже несёт ОБЕ половины:
+# прямая дверь обязана остаться СЛЕПОЙ к хопу, иначе «мерка пошла за хопом» и
+# «мерка всегда так считала» были бы неразличимы.
+_ALIAS_SCENE = '''
+KNOWN = ("a", "b")
+def audit(live):
+    names = KNOWN
+    return sorted(set(names) - live)
+'''
+
+_ARGUMENT_SCENE = '''
+KNOWN = ("a", "b")
+def _missing(names, live):
+    return sorted(set(names) - live)
+def audit(live):
+    return _missing(KNOWN, live)
+'''
+
+_ALLOWLIST_SCENE = '''
+KNOWN = ("a", "b")
+def _ok(item, names):
+    return item in names
+def audit(item):
+    return _ok(item, KNOWN)
+'''
+
+
+@pytest.mark.parametrize("scene,expected", [
+    (_ALIAS_SCENE, "POSITIVE_CONTROL"),
+    (_ARGUMENT_SCENE, "POSITIVE_CONTROL"),
+    (_ALLOWLIST_SCENE, "ALLOWLIST"),
+])
+def test_the_role_measure_walks_one_hop(scene, expected):
+    """Роль, уехавшая за ОДИН хоп, мерке ВИДНА — и это та же шкала ролей."""
+    tree = _ast.parse(scene)
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) \
+        == getattr(kmlc, expected)
+
+
+@pytest.mark.parametrize("scene", [_ALIAS_SCENE, _ARGUMENT_SCENE,
+                                   _ALLOWLIST_SCENE])
+def test_the_direct_door_stays_blind_to_the_hop(scene):
+    """ОБРАТНАЯ половина КАЖДОЙ сцены: прямая дверь хопа НЕ видит.
+
+    Она нужна переписи населения формы (`scripts/role_one_hop_census.py`):
+    спроси та `classify_role`, её предмет схлопнулся бы в ноль ПО ПОСТРОЕНИЮ —
+    она мерила бы починку, а не класс.
+    """
+    tree = _ast.parse(scene)
+    assert kmlc.classify_role_direct(tree, "KNOWN", {"KNOWN"}) \
+        == kmlc.NO_COMPARISON
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}, follow_hop=False) \
+        == kmlc.NO_COMPARISON
+
+
+def test_a_list_with_no_hop_at_all_stays_no_comparison():
+    """ИЗМЕРЕННЫЙ ноль: хопа нет вовсе ⇒ роль прежняя, а не выдуманная."""
+    tree = _ast.parse('KNOWN = ("a", "b")\ndef audit():\n    return len(KNOWN)\n')
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.NO_COMPARISON
+
+
+def test_the_absent_hop_door_is_named_and_the_role_is_not_invented(monkeypatch):
+    """ТРЕТИЙ исход (инв. #17): двери нет ⇒ НЕ ИЗМЕРЕНО с названной причиной.
+
+    Роль при этом остаётся ПРЯМОЙ — выдумать её было бы хуже, чем не измерить,
+    а молчание сделало бы «не измерено» неотличимым от «измерено и равно нулю».
+    """
+    monkeypatch.setattr(kmlc, "hop_door",
+                        lambda *a, **k: (None, "сцена без соседа"))
+    tree = _ast.parse(_ARGUMENT_SCENE)
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.NO_COMPARISON
+    line = kmlc._hop_door_line()
+    assert "НЕ ИЗМЕРЕНЫ" in line and "сцена без соседа" in line
+
+
+def test_the_present_hop_door_is_named_too(monkeypatch):
+    """Обратная половина: дверь ЕСТЬ ⇒ сказано, что роли за хоп ВИДНЫ."""
+    monkeypatch.setattr(kmlc, "hop_door", lambda *a, **k: (object(), ""))
+    line = kmlc._hop_door_line()
+    assert "ВВЕЗЕНА" in line and "НЕ ИЗМЕРЕНЫ" not in line
+
+
+def test_the_real_history_adjudicated_regains_its_role():
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ — настоящая история, а не выдуманная сцена.
+
+    16.12 ADR-1287 свёл трёх читателей в единственную дверь `surface_sentencing`,
+    операнд сверки стал ПАРАМЕТРОМ, и роль `ADJUDICATED` молча сменилась
+    `positive_control` → `no_comparison`. Это ЕДИНСТВЕННЫЙ измеренный член
+    класса; не вернулась роль — починка не состоялась.
+    """
+    tree = _ast.parse(_TOOL.read_text(encoding="utf-8"))
+    closed = {"ADJUDICATED"}
+    assert kmlc.classify_role_direct(tree, "ADJUDICATED", closed) \
+        == kmlc.NO_COMPARISON
+    assert kmlc.classify_role(tree, "ADJUDICATED", closed) \
+        == kmlc.POSITIVE_CONTROL
+
+
+def test_the_hop_door_is_imported_not_copied():
+    """ДВЕРЬ ОДНА: своей копии разбора хопа у мерки нет, меряется AST.
+
+    Разойдись копии — мерка ходила бы за ОДНОЙ формой, а перепись мерила
+    население ДРУГОЙ, то есть вернулся бы предмет ADR-1288 на новом месте.
+    """
+    tree = _ast.parse(_TOOL.read_text(encoding="utf-8"))
+    own = {n.name for n in _ast.walk(tree)
+           if isinstance(n, (_ast.FunctionDef, _ast.AsyncFunctionDef))}
+    assert "restore_role" not in own
+    assert "_alias_hops" not in own
+    assert "_argument_hops" not in own
+    calls = {_ast.unparse(n.func) for n in _ast.walk(tree)
+             if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Attribute)}
+    assert "door.restore_role" in calls
+
+
+def test_the_view_handed_to_the_hop_door_cannot_recurse():
+    """Двери хопа отдаётся вид, чья `classify_role` хопа НЕ делает.
+
+    Отдай ей мерку, ходящую за хопом, — вышла бы бесконечная рекурсия, и
+    отличить её от «роль не восстановлена» было бы нечем.
+    """
+    view = kmlc._direct_view()
+    assert view.classify_role is kmlc.classify_role_direct
+    assert view.comparison_sites is kmlc.comparison_sites
+    assert view.NO_COMPARISON == kmlc.NO_COMPARISON
+
+
+def test_the_third_half_judges_a_provenance_found_one_hop_away():
+    """Третья половина судит провенанс ОПЕРАНДА, найденного за хопом.
+
+    Без этого она докладывала бы «сверка роли не воспроизведена» о перечне,
+    чью роль ПЕРВАЯ половина только что измерила, — то есть «не измерено» у
+    ИЗМЕРЕННОГО (замер 17.12: ровно 6 таких имён на живом дереве).
+    """
+    tree = _ast.parse(_ARGUMENT_SCENE)
+    got = kmlc._hop_operands(tree, "KNOWN", {"KNOWN"})
+    assert len(got) == 1
+    parents, imported = kmlc._parents(tree), kmlc._imported_names(tree)
+    bucket, detail = kmlc.operand_provenance(got[0], tree, parents, imported)
+    assert bucket == kmlc.PARAMETER, (bucket, detail)
+
+
+def test_the_third_half_invents_no_operand_without_the_hop_door(monkeypatch):
+    """Обратная половина: двери нет ⇒ операндов НОЛЬ, а не выдуманный узел."""
+    monkeypatch.setattr(kmlc, "hop_door", lambda *a, **k: (None, "нет соседа"))
+    tree = _ast.parse(_ARGUMENT_SCENE)
+    assert kmlc._hop_operands(tree, "KNOWN", {"KNOWN"}) == []
+
+
+def test_the_third_half_invents_no_operand_for_a_non_positive_role():
+    """И второй обратной половиной: роль не `positive_control` ⇒ операндов нет.
+
+    Белый список операнда положительного контроля не даёт ВОВСЕ, и вернуть
+    оттуда узел значило бы судить провенанс у другого класса.
+    """
+    tree = _ast.parse(_ALLOWLIST_SCENE)
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.ALLOWLIST
+    assert kmlc._hop_operands(tree, "KNOWN", {"KNOWN"}) == []
+
+
+def test_the_hop_door_without_the_restore_function_is_not_measured(tmp_path,
+                                                                   monkeypatch):
+    """Сосед ЕСТЬ, а двери `restore_role` у него НЕТ ⇒ НЕ ИЗМЕРЕНО с причиной.
+
+    Спроси прибор только «файл на месте?» — и он позвал бы `restore_role` у
+    модуля, где её нет, то есть упал бы `AttributeError` вместо названного
+    третьего исхода (инв. #17).
+    """
+    fake = tmp_path / "scripts" / "role_one_hop_census.py"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("X = 1\n", encoding="utf-8")
+    monkeypatch.setattr(kmlc, "_HOP_DOOR", None)
+    monkeypatch.setattr(kmlc, "__file__", str(tmp_path / "scripts" / "k.py"))
+    door, why = kmlc.hop_door()
+    assert door is None
+    assert "restore_role" in why
+
+
+def test_the_alias_hop_also_carries_its_operands():
+    """Операнды несёт КАЖДАЯ ветвь хопа, а не только `argument`.
+
+    Половина починки, оставившая второй сайт, — знакомая форма: ветвь
+    псевдонима молча возвращала бы роль БЕЗ узлов, и третья половина доложила
+    бы «не измерено» у измеренного ровно на ней.
+    """
+    tree = _ast.parse(_ALIAS_SCENE)
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.POSITIVE_CONTROL
+    got = kmlc._hop_operands(tree, "KNOWN", {"KNOWN"})
+    assert len(got) == 1
+
+
+# ─────────── ПРОБА ПРИЁМКИ ADR-1289: зарегистрирована и мерит ИСХОД ──────────
+def test_the_walks_one_hop_probe_is_registered_and_satisfied():
+    from spa_core.monitoring import card_acceptance as ca
+    name = "the_role_measure_walks_one_hop"
+    assert name in ca.PROBES
+    status, detail = ca.PROBES[name](None)
+    assert status == ca.SATISFIED, detail
+    assert "positive_control" in detail
+
+
+def test_the_walks_one_hop_probe_refuses_an_argument():
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca.PROBES["the_role_measure_walks_one_hop"]("x.md")
+    assert status == ca.UNMEASURED
+    assert detail.strip()
+
+
+def test_the_walks_one_hop_probe_fails_on_a_tree_without_the_measure(tmp_path):
+    """Контроль: порвано звено «мерка есть» ⇒ критерий НЕ ВЫПОЛНЕН."""
+    from spa_core.monitoring import card_acceptance as ca
+    status, detail = ca._probe_the_role_measure_walks_one_hop(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED
+    assert "known_member_list_census.py" in detail
+
+
+def test_the_walks_one_hop_probe_fails_on_a_measure_without_the_direct_door(
+        tmp_path):
+    """Контроль: мерка БЕЗ прямой двери ⇒ НЕ ВЫПОЛНЕН с НАЗВАННЫМ звеном.
+
+    Это дословно состояние чистой вершины `9ef45e38f` — проба обязана отличать
+    «ось не проведена» от «мерки нет вовсе», иначе два разных мира сошлись бы в
+    одном вердикте.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "known_member_list_census.py").write_text(
+        "def classify_role(t, n, c):\n    return 'no_comparison'\n",
+        encoding="utf-8")
+    status, detail = ca._probe_the_role_measure_walks_one_hop(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED
+    assert "classify_role_direct" in detail
+
+
+_MIXED_VOTE_SCENE = '''
+KNOWN = ("a", "b")
+def audit(live):
+    names = KNOWN
+    return (set(names) - {"a"}, set(names) - live)
+'''
+
+
+def test_the_third_half_takes_only_the_positive_control_operand():
+    """Фильтр по ГОЛОСУ значим там, где у ОДНОЙ ветви хопа голоса РАЗНЫЕ.
+
+    Сцена РАЗЛИЧАЮЩАЯ, и это ИЗМЕРЕНО: `set(names) - {"a"}` даёт
+    `unresolved_role` с операндом-узлом, `set(names) - live` — `positive_control`;
+    роль перечня при этом `positive_control` (шкала предпочитает его первым).
+    Возьми третья половина ОБА узла — провенанс выносился бы по неразобранной
+    привязке заодно с разобранной и схлопнулся бы в «разные привязки», то есть
+    ВЕРНЫЙ ответ подменился бы третьим исходом.
+
+    Первая редакция этой проверки сцену НЕ РАЗЛИЧАЛА (белый список даёт операнд
+    `None`, и фильтр по голосу был от него неотличим) — мутация фильтра ВЫЖИЛА,
+    и это была дыра СЦЕНЫ, а не эквивалентность.
+    """
+    tree = _ast.parse(_MIXED_VOTE_SCENE)
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.POSITIVE_CONTROL
+    got = kmlc._hop_operands(tree, "KNOWN", {"KNOWN"})
+    assert len(got) == 1, [_ast.unparse(o) for o in got]
+    assert _ast.unparse(got[0]) == "live"
+
+
+def test_the_third_half_is_empty_when_the_only_hop_vote_is_unresolved():
+    """Обратная половина той же сцены: голос ОДИН и он НЕ РАЗОБРАН ⇒ операндов 0.
+
+    Без неё проверка выше зелена и у половины, которая берёт просто ПЕРВЫЙ узел.
+    """
+    tree = _ast.parse('KNOWN = ("a", "b")\ndef audit():\n'
+                      '    names = KNOWN\n    return set(names) - {"a"}\n')
+    assert kmlc.classify_role(tree, "KNOWN", {"KNOWN"}) == kmlc.UNRESOLVED_ROLE
+    assert kmlc._hop_operands(tree, "KNOWN", {"KNOWN"}) == []
+
+
+def test_the_walks_one_hop_probe_fails_when_the_direct_door_is_not_blind(
+        tmp_path):
+    """Контроль: ОБЕ двери ходят за хоп ⇒ НЕ ВЫПОЛНЕН, и звено НАЗВАНО.
+
+    Это та половина, без которой проба зелена у мерки, «видевшей» хоп всегда:
+    сцены «хоп виден» прошли бы, а различить починку от её отсутствия было бы
+    нечем — и перепись населения формы схлопнулась бы в ноль ПО ПОСТРОЕНИЮ.
+    Сцена ВЫБРАНА ЗАМЕРОМ: прежний контроль («мерка без прямой двери») до этой
+    проверки не доходит ВОВСЕ — у него раньше срабатывает звено «двери нет», и
+    мутация, снявшая сравнение с прямой дверью, ВЫЖИЛА бы.
+    """
+    from spa_core.monitoring import card_acceptance as ca
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "known_member_list_census.py").write_text(
+        "import ast, pathlib\n"
+        "POSITIVE_CONTROL='positive_control'; ALLOWLIST='allowlist'\n"
+        "NO_COMPARISON='no_comparison'; UNRESOLVED_ROLE='unresolved_role'\n"
+        "PARAMETER='parameter'\n"
+        "def _roles(tree, name):\n"
+        "    src = ast.unparse(tree)\n"
+        "    return ALLOWLIST if ' in names' in src else POSITIVE_CONTROL\n"
+        "def classify_role(tree, name, closed, follow_hop=True):\n"
+        "    return _roles(tree, name)\n"
+        "def classify_role_direct(tree, name, closed):\n"
+        "    return _roles(tree, name)\n"          # ← НЕ СЛЕПА: та же мерка
+        "def hop_door(rel=None):\n    return object(), ''\n"
+        "def _hop_operands(tree, name, closed):\n    return []\n"
+        "def measure_surface(root):\n    return [], []\n"
+        "def operand_provenance(op, tree, parents, imported):\n"
+        "    return PARAMETER, ''\n",
+        encoding="utf-8")
+    status, detail = ca._probe_the_role_measure_walks_one_hop(
+        None, repo_root=str(tmp_path))
+    assert status == ca.NOT_SATISFIED, detail
+    assert "ПРЯМАЯ дверь" in detail

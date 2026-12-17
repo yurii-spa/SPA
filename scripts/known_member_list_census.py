@@ -100,6 +100,7 @@ import json
 import pathlib
 import re
 import sys
+import types
 from collections.abc import Sequence
 
 # ── объявленный ОХВАТ (граница, а не замер пустоты остального) ───────────────
@@ -687,13 +688,105 @@ def comparison_sites(tree: ast.AST, name: str, closed_names: set[str],
     return sites
 
 
-def classify_role(tree: ast.AST, name: str, closed_names: set[str]) -> str:
-    """Роль вхождения имени `name` — по НАПРАВЛЕНИЮ сверки."""
+def classify_role_direct(tree: ast.AST, name: str,
+                         closed_names: set[str]) -> str:
+    """Роль по сверке, стоящей РЯДОМ С ИМЕНЕМ — без хопа.
+
+    Это та мерка, какой `classify_role` была до ADR-1289, и она остаётся
+    отдельной дверью НАРОЧНО: перепись населения формы
+    (`scripts/role_one_hop_census.py`) обязана спрашивать прямую роль, иначе
+    её предмет схлопнулся бы в ноль ПО ПОСТРОЕНИЮ — она мерила бы собственную
+    починку, а не класс.
+    """
     votes = {vote for vote, _ in comparison_sites(tree, name, closed_names)}
     for role in (POSITIVE_CONTROL, UNRESOLVED_ROLE, ALLOWLIST):
         if role in votes:
             return role
     return NO_COMPARISON
+
+
+#: Сосед, у которого живёт ЕДИНСТВЕННАЯ дверь восстановления роли за один хоп.
+#: Направление ввоза здесь ОБРАТНОЕ переписи (она ввозит разбор сверок отсюда),
+#: и копии ни у одной из сторон нет: разойдись они — мерка ходила бы за ОДНОЙ
+#: формой, а перепись мерила население ДРУГОЙ.
+HOP_DOOR_REL = "scripts/role_one_hop_census.py"
+_HOP_DOOR: tuple[object | None, str] | None = None
+
+
+def hop_door(rel: str = HOP_DOOR_REL) -> tuple[object | None, str]:
+    """`(модуль | None, причина НЕ ИЗМЕРЕНО)` — дверь разбора ОДНОГО хопа.
+
+    Берётся из дерева ЗАПУЩЕННОГО файла (ADR-796), а НЕ из дерева замера:
+    одноразовая сцена несёт предмет, а не инструмент. Двери нет ⇒ роли за хоп
+    НЕ ИЗМЕРЕНЫ, и это НАЗЫВАЕТСЯ вслух; роль при этом остаётся прямой
+    (fail-CLOSED — выдумать её было бы хуже, чем не измерить).
+    """
+    global _HOP_DOOR
+    if _HOP_DOOR is not None:
+        return _HOP_DOOR
+    import importlib.util
+
+    tool = pathlib.Path(__file__).resolve().parent.parent / rel
+    if not tool.is_file():
+        _HOP_DOOR = (None, f"двери разбора хопа нет: {tool} отсутствует")
+        return _HOP_DOOR
+    try:
+        spec = importlib.util.spec_from_file_location("spa_kmlc_hop_door", tool)
+        mod = importlib.util.module_from_spec(spec)       # type: ignore[arg-type]
+        sys.modules["spa_kmlc_hop_door"] = mod
+        spec.loader.exec_module(mod)                      # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        _HOP_DOOR = (None, f"дверь разбора хопа не импортируется: "
+                           f"{type(exc).__name__}: {exc}")
+        return _HOP_DOOR
+    if not hasattr(mod, "restore_role"):
+        _HOP_DOOR = (None, f"у {rel} нет двери `restore_role` — разбор хопа "
+                           "брать неоткуда")
+        return _HOP_DOOR
+    _HOP_DOOR = (mod, "")
+    return _HOP_DOOR
+
+
+def _direct_view() -> types.SimpleNamespace:
+    """Вид ЭТОГО модуля, в котором `classify_role` хопа НЕ делает.
+
+    Именно он передаётся двери хопа: получи она мерку, ходящую за хопом, —
+    вышла бы бесконечная рекурсия. Шкала ролей при этом остаётся ОДНА, здешняя.
+    """
+    return types.SimpleNamespace(
+        comparison_sites=comparison_sites,
+        classify_role=classify_role_direct,
+        classify_role_direct=classify_role_direct,
+        POSITIVE_CONTROL=POSITIVE_CONTROL,
+        UNRESOLVED_ROLE=UNRESOLVED_ROLE,
+        ALLOWLIST=ALLOWLIST,
+        NO_COMPARISON=NO_COMPARISON,
+    )
+
+
+def classify_role(tree: ast.AST, name: str, closed_names: set[str], *,
+                  follow_hop: bool = True) -> str:
+    """Роль вхождения имени `name` — по НАПРАВЛЕНИЮ сверки, включая ОДИН ХОП.
+
+    До ADR-1289 спрашивалась только сверка РЯДОМ С ИМЕНЕМ, и перечень, чья
+    сверка уехала за один хоп (связан с локальным псевдонимом либо передан
+    аргументом в функцию того же модуля), получал `no_comparison` — то есть
+    МОЛЧА покидал поверхность класса, который этот же прибор и мерит. Население
+    формы ИЗМЕРЕНО ADR-1288 (предмет 23 поимённо при вилке 23 … 535), и только
+    после замера сторожа учат ходить дальше
+    (`.claude/rules/deployment.md` § девятая дверь, п. 3).
+
+    `follow_hop=False` возвращает прямую мерку дословно — она нужна тому, кто
+    мерит САМУ форму, а не судит роль.
+    """
+    direct = classify_role_direct(tree, name, closed_names)
+    if direct != NO_COMPARISON or not follow_hop:
+        return direct
+    door, _why = hop_door()
+    if door is None:
+        return direct
+    restored = door.restore_role(_direct_view(), tree, name, set(closed_names))
+    return restored.role if restored.role is not None else direct
 
 
 def _tests_in(node: ast.For | ast.AsyncFor) -> list[ast.expr]:
@@ -1105,6 +1198,28 @@ class SourceVerdict:
         self.provenance, self.detail, self.sites = provenance, detail, sites
 
 
+def _hop_operands(tree: ast.AST, name: str,
+                  closed: set[str]) -> list[ast.expr]:
+    """Операнды положительного контроля, найденные ЗА ОДИН ХОП (ADR-1289).
+
+    Двери нет ⇒ пустой список: это «не измерено», и вызывающий доложит его
+    своей причиной — выдумывать операнд было бы хуже (инв. #17).
+    """
+    door, _why = hop_door()
+    if door is None:
+        return []
+    hop = door.restore_role(_direct_view(), tree, name, closed)
+    # Гейта «роль не положительный контроль ⇒ операндов нет» здесь НЕТ, и это
+    # ЗАМЕР, а не недосмотр: `_vote_role` предпочитает `positive_control` первым,
+    # значит роль, НЕ равная ему, означает, что ни один сайт за него не голосовал,
+    # и фильтр ниже и так пуст. Равенство ИЗМЕРЕНО на шести сценах (обе формы
+    # хопа × оба направления сверки, «хопа нет», «хоп не разобран») — нарушений
+    # ноль. Два избыточных гейта на одно утверждение означают, что мутация
+    # ЛЮБОГО из них выживает, то есть мутационный счёт молча врёт.
+    return [op for vote, op in hop.sites
+            if vote == POSITIVE_CONTROL and op is not None]
+
+
 def measure_sources(root: pathlib.Path, entries: list["Entry"],
                     ) -> tuple[list[SourceVerdict], list[str]]:
     """Провенанс источника полноты у перечней ФОРМЫ. Второе — причины НЕ ИЗМЕРЕНО.
@@ -1142,6 +1257,15 @@ def measure_sources(root: pathlib.Path, entries: list["Entry"],
         for e in group:
             operands = [op for vote, op in comparison_sites(tree, e.name, closed)
                         if vote == POSITIVE_CONTROL and op is not None]
+            if not operands:
+                # Роль могла быть восстановлена ЗА ОДИН ХОП (ADR-1289) — тогда
+                # операнд живёт в теле вызванной функции или в области
+                # псевдонима, а не рядом с именем. Спроси сюда только прямую
+                # дверь — и третья половина доложила бы «сверка не
+                # воспроизведена» о перечне, чью роль ПЕРВАЯ половина только что
+                # измерила, то есть «не измерено» у ИЗМЕРЕННОГО. Узлы берутся
+                # ТОЙ ЖЕ дверью `restore_role`, своего обхода здесь нет.
+                operands = _hop_operands(tree, e.name, closed)
             if not operands:
                 unmeasured.append(f"{rel}::{e.name}: сверка роли не воспроизведена "
                                   f"при повторном разборе")
@@ -1261,6 +1385,22 @@ def _module_literals(tree: ast.AST) -> dict[str, object]:
 
 
 # ────────────────────────────────── печать ──────────────────────────────────
+def _hop_door_line() -> str:
+    """Строка о ТРЕТЬЕМ исходе: измерены ли роли за ОДИН ХОП вообще.
+
+    Код возврата переписи этот исход НАМЕРЕННО не держит: одноразовая сцена
+    вправе нести предмет без соседа, и краснеть на ней значило бы краснеть на
+    ВЕРНОМ состоянии (урок ADR-1073). Зато «не измерено» не выдаётся за
+    «измерено и равно нулю» — причина названа словами (инв. #17).
+    """
+    door, why = hop_door()
+    if door is not None:
+        return ("дверь ОДНОГО ХОПА ВВЕЗЕНА (ADR-1289): роль, уехавшая за "
+                f"псевдоним или параметр, ВИДНА — {HOP_DOOR_REL}")
+    return (f"дверь ОДНОГО ХОПА НЕ ВВЕЗЕНА ⇒ роли за хоп НЕ ИЗМЕРЕНЫ "
+            f"(роль остаётся прямой, не выдумывается): {why}")
+
+
 def render_surface(root: pathlib.Path, entries: list[Entry],
                    unparsed: list[str]) -> tuple[str, int]:
     counts = {r: sum(1 for e in entries if e.role == r) for r in ROLES}
@@ -1279,6 +1419,7 @@ def render_surface(root: pathlib.Path, entries: list[Entry],
         f"дерево: {root}  (ВЫБОР НАПЕЧАТАН, не угадан)",
         f"охват: {', '.join(SOURCE_DIRS)} — это ГРАНИЦА охвата, а не замер пустоты "
         "остальных каталогов",
+        _hop_door_line(),
         f"закрытых перечней ({MIN_ENTRIES}+ строковых элементов) найдено: {len(entries)}",
         "  по РОЛИ вхождения (направление сверки, не имя константы):",
     ]

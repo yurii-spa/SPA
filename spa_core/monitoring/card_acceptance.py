@@ -28048,6 +28048,159 @@ def _probe_every_surface_candidate_is_sentenced(
         f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
 
 
+def _probe_the_role_measure_walks_one_hop(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: мерка ролей ВИДИТ сверку, уехавшую за ОДИН ХОП (ADR-1289).
+
+    Соседняя проба `the_one_hop_role_class_is_measured` (ADR-1288) спрашивает,
+    ИЗМЕРЕНО ли население формы. Эта спрашивает следующее: ХОДИТ ли за этот хоп
+    сама мерка — то есть заплачена ли цена, которую ADR-1287 назвал вслух
+    (`ADJUDICATED`: `positive_control` → `no_comparison`). Два вопроса РАЗНЫЕ, и
+    складывать их было бы тем же дефектом, что мерить починку собственным
+    прибором.
+
+    **Меряется ИСХОД ЗНАЧЕНИЕМ, а не структура.** Проба не ищет в приборе ни
+    слова «хоп», ни имени `restore_role`: она зовёт мерку на сценах и
+    сравнивает РОЛИ. Подстрокой не проходит (ADR-333).
+
+    Контроль в обе стороны, и у КАЖДОЙ сцены своя обратная половина:
+
+    * **ХОП ВИДЕН** — `names = KNOWN`, дальше `set(names) - live` (псевдоним) и
+      `_missing(KNOWN, live)` (параметр): роль обязана быть `positive_control`;
+    * **ПРЯМАЯ ДВЕРЬ СЛЕПА** — та же сцена через `classify_role_direct` обязана
+      дать `no_comparison`. Без этой половины проба зелена и у мерки, которая
+      «видела» хоп всегда, — то есть не отличала бы починку от её отсутствия, и
+      перепись населения формы схлопнулась бы в ноль ПО ПОСТРОЕНИЮ;
+    * **НАПРАВЛЕНИЕ СВЕРКИ СОХРАНЕНО** — `item in KNOWN` за хопом даёт
+      `allowlist`, а не `positive_control`: иначе мерка штамповала бы роль
+      всякому хопу;
+    * **ХОПА НЕТ ВОВСЕ** — `len(KNOWN)` обязан остаться `no_comparison`
+      (ИЗМЕРЕННЫЙ ноль, а не выдуманная роль);
+    * **ТРЕТЬЯ ПОЛОВИНА СУДИТ ОПЕРАНД ХОПА** — провенанс операнда, найденного
+      за хопом, обязан быть назван (`PARAMETER` у параметра зовущего). Без неё
+      прибор докладывал бы «сверка роли не воспроизведена» о перечне, чью роль
+      сам же и измерил, то есть «не измерено» у ИЗМЕРЕННОГО (замер 17.12: ровно
+      шесть таких имён на живом дереве);
+    * **ЖИВОЕ ДЕРЕВО, ИЗВЕСТНЫЙ ЧЛЕН** — `scripts/known_member_list_census.py`
+      ::`ADJUDICATED`, единственный ИЗМЕРЕННЫЙ член класса, обязан нести роль
+      `positive_control` на поверхности живого дерева. Ось, не нашедшая ни
+      одного члена, зелена по построению.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: мерку ролей не правит,
+    живого `data/`, часов, pid, сети и подпроцессов не спрашивает.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «ходит ли мерка ролей за один хоп», пофайловой "
+                            "формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    tool = root / "scripts" / "known_member_list_census.py"
+    if not tool.is_file():
+        return NOT_SATISFIED, (f"мерки ролей нет: {tool} отсутствует — спрашивать "
+                               "о хопе не у кого")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmlc_hop_probe", tool)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmlc_hop_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"мерка ролей не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("classify_role", "classify_role_direct", "hop_door",
+                 "_hop_operands", "measure_surface", "operand_provenance",
+                 "POSITIVE_CONTROL", "ALLOWLIST", "NO_COMPARISON", "PARAMETER"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у мерки ролей нет двери `{name}` — ось «мерка "
+                                   "ходит за один хоп» не проведена вовсе")
+
+    door, why = mod.hop_door()
+    if door is None:
+        return UNMEASURED, f"дверь разбора одного хопа не ввезена: {why}"
+
+    alias = ('KNOWN = ("a", "b")\n'
+             'def audit(live):\n'
+             '    names = KNOWN\n'
+             '    return sorted(set(names) - live)\n')
+    param = ('KNOWN = ("a", "b")\n'
+             'def _missing(names, live):\n'
+             '    return sorted(set(names) - live)\n'
+             'def audit(live):\n'
+             '    return _missing(KNOWN, live)\n')
+    allow = ('KNOWN = ("a", "b")\n'
+             'def _ok(item, names):\n'
+             '    return item in names\n'
+             'def audit(item):\n'
+             '    return _ok(item, KNOWN)\n')
+    nohop = ('KNOWN = ("a", "b")\n'
+             'def audit():\n'
+             '    return len(KNOWN)\n')
+
+    def _roles(body: str) -> tuple[str, str]:
+        tree = _ast.parse(body)
+        return (mod.classify_role(tree, "KNOWN", {"KNOWN"}),
+                mod.classify_role_direct(tree, "KNOWN", {"KNOWN"}))
+
+    for label, body, want in (("псевдоним", alias, mod.POSITIVE_CONTROL),
+                              ("параметр", param, mod.POSITIVE_CONTROL),
+                              ("белый список за хопом", allow, mod.ALLOWLIST)):
+        got, direct = _roles(body)
+        if got != want:
+            return NOT_SATISFIED, (f"сцена «{label}»: мерка ролей ответила {got!r}, "
+                                   f"а сверка за один хоп обязана дать {want!r} — "
+                                   "перечень молча покидает поверхность класса")
+        if direct != mod.NO_COMPARISON:
+            return NOT_SATISFIED, (f"сцена «{label}»: ПРЯМАЯ дверь ответила "
+                                   f"{direct!r} вместо {mod.NO_COMPARISON!r} — "
+                                   "обратной половины нет, и «мерка пошла за хопом» "
+                                   "неотличимо от «она так считала всегда»; на такой "
+                                   "двери перепись населения формы схлопнулась бы в "
+                                   "ноль ПО ПОСТРОЕНИЮ")
+
+    got, _ = _roles(nohop)
+    if got != mod.NO_COMPARISON:
+        return NOT_SATISFIED, (f"сцена «хопа нет вовсе»: мерка ответила {got!r} — "
+                               "роль ВЫДУМАНА там, где сверки нет ни прямой, ни за "
+                               "хопом")
+
+    tree = _ast.parse(param)
+    operands = mod._hop_operands(tree, "KNOWN", {"KNOWN"})
+    if len(operands) != 1:
+        return NOT_SATISFIED, (f"третья половина получила {len(operands)} операнд(ов) "
+                               "за хопом вместо одного — провенанс судить не у чего, "
+                               "и «не измерено» встало бы на ИЗМЕРЕННОМ")
+    bucket, detail = mod.operand_provenance(operands[0], tree, mod._parents(tree),
+                                            mod._imported_names(tree))
+    if bucket != mod.PARAMETER:
+        return NOT_SATISFIED, (f"провенанс операнда за хопом назван {bucket!r} "
+                               f"({detail}), а операнд ЕСТЬ параметр зовущего")
+
+    entries, _unparsed = mod.measure_surface(root)
+    mine = {e.name: e.role for e in entries
+            if e.path == "scripts/known_member_list_census.py"}
+    if "ADJUDICATED" not in mine:
+        return NOT_SATISFIED, ("известного члена `ADJUDICATED` нет на поверхности "
+                               "живого дерева ВОВСЕ — это уже не роль, а потеря имени")
+    if mine["ADJUDICATED"] != mod.POSITIVE_CONTROL:
+        return NOT_SATISFIED, (f"на ЖИВОМ дереве роль `ADJUDICATED` = "
+                               f"{mine['ADJUDICATED']!r}: единственный ИЗМЕРЕННЫЙ член "
+                               "класса по-прежнему вне поверхности, цена ADR-1287 не "
+                               "заплачена")
+
+    return SATISFIED, ("мерка ролей ходит за ОДИН ХОП: псевдоним и параметр дают "
+                       f"{mod.POSITIVE_CONTROL}, прямая дверь на тех же сценах — "
+                       f"{mod.NO_COMPARISON} (обратная половина у КАЖДОЙ), "
+                       f"направление сверки сохранено ({mod.ALLOWLIST}), хопа нет ⇒ "
+                       "роль не выдумана, провенанс операнда за хопом назван "
+                       f"{mod.PARAMETER}; на живом дереве известный член "
+                       "`scripts/known_member_list_census.py::ADJUDICATED` снова "
+                       f"{mod.POSITIVE_CONTROL}")
+
+
 def _probe_the_one_hop_role_class_is_measured(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: населению класса «сверка за ОДИН ХОП» задан вопрос ПРИБОРОМ.
@@ -46718,6 +46871,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_every_surface_candidate_is_sentenced,
     "the_one_hop_role_class_is_measured":
         _probe_the_one_hop_role_class_is_measured,
+    "the_role_measure_walks_one_hop":
+        _probe_the_role_measure_walks_one_hop,
     "family_doors_are_adjudicated":
         _probe_family_doors_are_adjudicated,
     "family_door_sections_are_accounted":
