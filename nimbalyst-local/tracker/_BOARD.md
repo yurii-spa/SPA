@@ -2,15 +2,16 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-17T13:11:01Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-17T13:27:11Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (bf0c6aab2) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (5652bdba0).
 >
-> Всего карточек: **1821** · ждёт владельца: **22** · занято сессиями: **13**.
+> Всего карточек: **1822** · ждёт владельца: **23** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
 - **Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров** · _critical_  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md`
+- **Агент mission_tick объявлен работающим, но во флоте его нет — ответ ты дал 1 октября, а включение так и не состоялось**  ·  `owner-decision-agent-mission-tick-obyavlen-rabotayuschi.md`
 - **Деньги стоят под низкой ставкой не по ошибке, а из-за наших потолков — нужен твой выбор из трёх**  ·  `owner-decision-dengi-stoyat-pod-nizkoi-stavkoi-ne-po-os.md`
 - **Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается** · _high_  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md`
 - **Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое**  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md`
@@ -53,16 +54,17 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1821 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1801 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1822 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1802 · НЕ ИЗМЕРЕНО 0.
 
 - **74.9% хроники** · 162212 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (405)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (406)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
+- Агент mission_tick объявлен работающим, но во флоте его нет — ответ ты дал 1 октября, а включение так и не состоялось  ·  `owner-decision-agent-mission-tick-obyavlen-rabotayuschi.md` · 2026-12-17
 - Деньги стоят под низкой ставкой не по ошибке, а из-за наших потолков — нужен твой выбор из трёх  ·  `owner-decision-dengi-stoyat-pod-nizkoi-stavkoi-ne-po-os.md` · 2026-11-19
 - Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md` · 2026-12-02
 - Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md` · 2026-11-29
