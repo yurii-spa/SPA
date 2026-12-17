@@ -719,9 +719,23 @@ def reap_worktrees(apply: bool) -> dict:
     counts: dict = {}
     for t in data.get("trees") or []:
         counts[t.get("verdict", "?")] = counts.get(t.get("verdict", "?"), 0) + 1
-    return {"state": OK if r.returncode in (0, 1) else UNMEASURED, "rc": r.returncode,
-            "counts": counts, "base_read": data.get("base_read"),
-            "unmeasured_reasons": data.get("unmeasured_reasons")}
+    # ADR-1290: the hoard verdict travels OUT of the reaper, not just into its text report. The
+    # daily agent reads JSON, so a render-only block would never reach the log that is the only
+    # reader this verdict has. Only the counts and the reason are forwarded — the per-directory
+    # list belongs to the prober's own run, and copying it into the fleet log would make the log
+    # the second place the state lives. Absent key stays absent: «not asked» and «measured and
+    # empty» must stay distinguishable (invariant #17).
+    hoard = data.get("hoard")
+    out = {"state": OK if r.returncode in (0, 1) else UNMEASURED, "rc": r.returncode,
+           "counts": counts, "base_read": data.get("base_read"),
+           "unmeasured_reasons": data.get("unmeasured_reasons")}
+    if isinstance(hoard, dict):
+        census = hoard.get("census") or {}
+        out["hoard"] = {"state": hoard.get("state"), "reason": hoard.get("reason"),
+                        "subject": len(census.get("subject") or []),
+                        "subject_kb": census.get("subject_kb"),
+                        "counts": census.get("counts")}
+    return out
 
 
 # ── report ──────────────────────────────────────────────────────────────────

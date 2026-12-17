@@ -418,6 +418,7 @@
 | ADR-1287 | ТРИ читателя приговора отвечали ПО-РАЗНОМУ, и слепее всех была машинная половина | Accepted | [ADR-1287](ADR-1287-one-door-for-the-sentencing-of-surface-candidates.md) |
 | ADR-1288 | Население класса «сверка за ОДИН ХОП» ИЗМЕРЕНО: предмет 23, вилка 23 … 535 | Accepted | [ADR-1288](ADR-1288-the-population-of-the-one-hop-role-class-is-measured.md) |
 | ADR-1289 | Мерка ролей ходит за ОДИН ХОП — цена ADR-1287 заплачена | Accepted | [ADR-1289](ADR-1289-the-role-measure-walks-one-hop.md) |
+| ADR-1290 | У уборки ADR-551 ровно ДВЕ двери, и обе спрашивают НЕ диск: предмет — 38 каталогов на 10.5 ГБ, которых не видит ни реестр git, ни allow-list | Accepted | [ADR-1290](ADR-1290-worktree-hoard-no-door-sees.md) |
 
 ## Соглашения
 

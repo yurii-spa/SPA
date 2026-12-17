@@ -34,7 +34,11 @@ def run(*, data_dir: Path, policy: Optional[dict] = None, reap: bool = True, orp
            "unmeasured_roots": unmeasured}
     if reap:
         wt = rg.reap_worktrees(apply=True)
-        out["worktrees"] = {k: wt.get(k) for k in ("state", "rc", "counts", "base_read", "reason")}
+        # `hoard` (ADR-1290) входит в выборку намеренно: он и есть ЕДИНСТВЕННЫЙ читатель
+        # вердикта о каталогах, которых реестр git не называет. Отрежь его здесь — и прибор
+        # остался бы прибором без читателя, то есть тишиной (тот же класс, что лечит ADR-1290).
+        out["worktrees"] = {k: wt.get(k) for k in ("state", "rc", "counts", "base_read",
+                                                  "reason", "hoard")}
     if orphans:
         try:
             from spa_core.studio_os import orphans as _orph

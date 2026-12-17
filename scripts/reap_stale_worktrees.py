@@ -1507,6 +1507,58 @@ def build_self_report(root, base_ref, target, log_path, grace_hours, git=_git, n
     return report
 
 
+#: Ключ отчёта, под которым живёт вердикт о СКЛАДЕ (ADR-1290). Ключ есть ВСЕГДА, когда
+#: отчёт прошёл через :func:`attach_hoard`: «ключа нет» и «измерено и пусто» читатель обязан
+#: различать (инв. #17), и на этом различии стои́т вывод «склада нет» против «склад НЕ
+#: СПРАШИВАЛИ».
+HOARD_KEY = "hoard"
+
+
+def hoard_door(script_dir=None):
+    """Дверь СКЛАДА — `worktree_hoard_census`, ЕДИНСТВЕННАЯ, из каталога ЗАПУЩЕННОГО скрипта.
+
+    Уборщик спрашивает РЕЕСТР git, то есть отвечает на вопрос «что знает реестр». Каталог,
+    которого реестр не назвал, он не видит ПО ПОСТРОЕНИЮ, и его `keep/reap/prunable` читается
+    как полный счёт склада, не являясь им (ADR-1290). Прибор склада — отдельный файл, и
+    своей копии разбора `.git`-файла здесь нет: разойдись она — уборщик называл бы
+    невидимым ровно то, что сам видит.
+    """
+    import importlib.util as _ilu
+    path = Path(script_dir or Path(__file__).resolve().parent) / "worktree_hoard_census.py"
+    spec = _ilu.spec_from_file_location("_reaper_hoard_door", path)
+    mod = _ilu.module_from_spec(spec)            # type: ignore[arg-type]
+    spec.loader.exec_module(mod)                 # type: ignore[union-attr]
+    for name in ("measure", "render", "SUBJECT_KINDS"):
+        if not hasattr(mod, name):
+            raise RuntimeError(f"у двери склада {path} нет `{name}` — версия двери не та")
+    return mod
+
+
+def attach_hoard(report, *, script_dir=None, door=hoard_door, sizes=True):
+    """Привязать к отчёту вердикт о складе. ТРИ исхода различимы (инв. #17).
+
+    **Отказ двери уборку НЕ останавливает, и это НАЗВАННЫЙ выбор** — тот же, что у
+    десятой…семнадцатой двери доставки. Уборщик работает на живом флоте с `--apply`;
+    громкий отказ из-за отсутствующего соседнего файла остановил бы ЕЖЕДНЕВНУЮ уборку,
+    ничего при этом не измерив, то есть лечил бы тишину тишиной подороже. Причина
+    печатается строкой, и `НЕ ИЗМЕРЕНО` никогда не выдаётся за «склада нет».
+
+    Код возврата уборщика ЭТОТ вердикт не трогает ни в одну сторону — тоже названный
+    выбор: починка склада есть СНОС каталога, предмет №3 ADR-285, и держать ежедневного
+    агента в коде 1 на состоянии, которое он не вправе чинить, значило бы завести
+    красноту на ВЕРНОМ состоянии (урок ADR-1073).
+    """
+    try:
+        mod = door(script_dir)
+        measured = mod.measure(repo_root=Path(report["root"]), sizes=sizes)
+    except Exception as exc:  # noqa: BLE001
+        report[HOARD_KEY] = {"state": UNMEASURED,
+                             "reason": f"{type(exc).__name__}: {exc}"}
+        return report
+    report[HOARD_KEY] = {"state": "measured", "reason": None, "census": measured}
+    return report
+
+
 def render(report) -> str:
     if report.get("explicit_target"):
         lines = [f"Явное снятие своего дерева {report['explicit_target']} "
@@ -1542,7 +1594,33 @@ def render(report) -> str:
 
     for r in report["unmeasured_reasons"]:
         lines.append(f"❓ {r}")
+
+    # СКЛАД (ADR-1290): блоки выше считают РЕГИСТРАЦИИ, а на диске рядом лежат каталоги,
+    # которых реестр не называет. Без этой строки `keep/reap/prunable` читается как полный
+    # счёт склада и им не является.
+    hoard = report.get(HOARD_KEY)
+    if hoard is None:
+        lines.append("")
+        lines.append("❓ СКЛАД НЕ СПРОШЕН: вердикт о каталогах, которых реестр git не "
+                     "называет, к отчёту не привязан (`attach_hoard`) — это НЕ «склада нет»")
+    elif hoard.get("state") == UNMEASURED:
+        lines.append("")
+        lines.append(f"❓ СКЛАД НЕ ИЗМЕРЕН: {hoard.get('reason') or 'причина не названа'} — "
+                     "уборка от этого не останавливается (названный выбор ADR-1290), "
+                     "но «не измерено» за «склада нет» не выдаётся")
+    else:
+        lines.append("")
+        lines.append(mod_render_hoard(hoard["census"]))
     return "\n".join(lines)
+
+
+def mod_render_hoard(census):
+    """Печать вердикта о складе — ЕДИНСТВЕННОЙ дверью прибора, своей копии текста нет."""
+    try:
+        return hoard_door().render(census)
+    except Exception as exc:  # noqa: BLE001
+        return (f"❓ СКЛАД ИЗМЕРЕН, НО НЕ НАПЕЧАТАН: дверь печати не поднялась "
+                f"({type(exc).__name__}: {exc})")
 
 
 def exit_code(report) -> int:
@@ -1618,6 +1696,12 @@ def main(argv=None) -> int:
                               mirrors=mirrors)
     if root_note:
         report["unmeasured_reasons"].append(root_note)
+
+    # Склад спрашивается ДО `--apply`: вопрос «чего мой вердикт НЕ покрывает» задаётся о ТОМ
+    # ЖЕ состоянии, о котором вердикт вынесен. После снятия регистрация исчезает, и копия
+    # (`registration_elsewhere`) молча переехала бы в род «регистрации нет» — ответ был бы
+    # о последствии прогона, а не о состоянии, которое прогон застал.
+    attach_hoard(report)
 
     if args.apply:
         for t in report["trees"]:
