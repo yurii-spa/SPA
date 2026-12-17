@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-17T17:38:37Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-17T23:54:26Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (a51efb0d9) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (83b0b6648) · у **2** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1823** · ждёт владельца: **23** · занято сессиями: **13**.
+> Всего карточек: **1824** · ждёт владельца: **23** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -54,9 +54,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1823 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1803 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1824 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1804 · НЕ ИЗМЕРЕНО 0.
 
-- **75.1% хроники** · 163405 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **75.7% хроники** · 167614 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -473,7 +473,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1104)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1105)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -617,6 +617,7 @@
 - Десять карточек закрыты дверью, которая их пропустить не должна была — судьба десяти НЕ разобрана (ADR-1049)  ·  `inbox-desyat-kartochek-zakryty-dveryu-kotoraya.md` · 2026-11-18
 - Десять тестов наследников (heir_all_rows_price) красны на чистом main — классификатор спорит со своими же контролями  ·  `inbox-desyat-testov-naslednikov-heir-all-rows.md` · 2026-09-18
 - Детектор ADR-1114 теряет члена, названного точечным именем модуля — и 17 из 31 «неузнанных форм» формой не являются вовсе  ·  `inbox-detektor-adr-1114-teryaet-chlena-nazvann.md` · 2026-12-17
+- Детектор ADR-1114 засчитывает прибору пробу ПО УПОМИНАНИЮ его пути: путь-данное неотличим от пути-инструмента  ·  `inbox-detektor-adr-1114-zaschityvaet-priboru-p.md` · 2026-12-17
 - Детерминированный разбор входящих меряет ПРОД-дерево: 33 против 318 на origin, и печатает это числом без третьего исхода  ·  `inbox-determinirovannyi-razbor-vhodyaschih-mer.md` · 2026-10-28
 - Девять читателей журнала: «судить нечем» — их ответ несёт поля-возрасты, а прежнее «схлопывает» было артефактом  ·  `inbox-devyat-chitatelei-zhurnala-sudit-nechem.md` · 2026-09-16
 - Девять ступеней с тактом не называют ЗВАВШЕГО — класс измерен прозой и читателя не имеет  ·  `inbox-devyat-stupenei-s-taktom-ne-nazyvayut-zv.md` · 2026-10-25
@@ -1187,7 +1188,6 @@
 - Дерево прогона несло сломанный card_acceptance.py — форма аварии ADR-886, причина НЕ установлена  ·  `inbox-derevo-progona-neslo-slomannyi-card-acce.md` · 2026-11-07
 - Десять критериев приёмки «Portfolio CIO» измерены ОДНАЖДЫ И ПРОЗОЙ — машины, способной перемерить их сегодня, нет  ·  `inbox-desyat-kriteriev-priemki-portfolio-cio-i.md` · 2026-09-29
 - Десять противоядий переписи перечней направлены не в ту сторону (проходят на пустом)  ·  `inbox-desyat-protivoyadii-perepisi-perechnei-n.md` · 2026-11-07
-- Детектор ADR-1114 засчитывает прибору пробу ПО УПОМИНАНИЮ его пути: путь-данное неотличим от пути-инструмента  ·  `inbox-detektor-adr-1114-zaschityvaet-priboru-p.md` · 2026-12-17
 - Детектор голодающих приказов не отличает «не начато» от «готово, но не доставлено»  ·  `inbox-detektor-golodayuschih-prikazov-ne-otlic.md` · 2026-09-23
 - Девять красных в CI с разными причинами: разобрать поимённо, числа в базы не дописывать  ·  `inbox-devyat-krasnyh-v-ci-s-raznymi-prichinami.md` · 2026-09-26
 - Девять мутантов в печати сводки §49 выжили: тесты проверяют наличие строки, а не её значение  ·  `inbox-devyat-mutantov-v-pechati-svodki-49-vyzh.md` · 2026-10-04
@@ -1576,6 +1576,7 @@
 - Вторая запись о деньгах из worktree печатает ЛОЖНУЮ дыру: журнал обрезан до 7 ходов из 34, а вывод выглядит находкой  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-pecha.md` · 2026-09-28
 - Вторая запись о деньгах из worktree судит о ЗАМОРОЖЕННОМ каноне git, и код возврата тот же  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-sudit.md` · 2026-10-24
 - Второй артефакт: писатели из запрещённой папки и рукописные списки-исключения в двух отчётах  ·  `inbox-vtoroi-artefakt-pisateli-iz-zapreschenno.md` · 2026-10-12
+- Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе  ·  `inbox-vtoroi-sait-togo-zhe-klassa-is-instrumen.md` · 2026-12-17
 - Вторую половину формы пробы удовлетворяет НЕ ЧЛЕН: текст сообщения утверждения и ярлык в верхнем регистре  ·  `inbox-vtoruyu-polovinu-formy-proby-udovletvory.md` · 2026-11-18
 - Ярлык захвата карточки пишется в одно дерево, а тело карточки доставляется из другого — на origin держателем числится прошлый цикл  ·  `inbox-yarlyk-zahvata-kartochki-pishetsya-v-odn.md` · 2026-10-18
 - Захват карточки живёт в ТРЁХ местах и даёт три разных ответа  ·  `inbox-zahvat-kartochki-zhivet-v-treh-mestah-i.md` · 2026-11-18

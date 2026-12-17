@@ -28048,6 +28048,168 @@ def _probe_every_surface_candidate_is_sentenced(
         f"{len(mod.SENTENCING_GENERA)} и они различимы на одноразовых сценах")
 
 
+
+def _probe_the_path_door_tells_a_tool_from_a_mention(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 отличает путь-ИНСТРУМЕНТ от пути-ДАННОГО.
+
+    Замер 17.12 (цикл #1474) на чистой вершине `83b0b6648`: `batteries_of`
+    привязывал батарею к прибору по ЛЮБОМУ совпадению строкового литерала
+    (`rel in literals or basenames[rel] in literals`), а `probes_in_battery`
+    потом засчитывал субъекту ЛЮБУЮ пробу этой батареи. Путь, лежащий
+    ДАННЫМ (элемент `subjects=[…]`, ключ подстрочного обращения, аргумент
+    утверждения), читался так же, как путь, который и ЕСТЬ инструмент (argv
+    подпроцесса, аргумент загрузчика). Цена измерена на живом носителе
+    (ADR-1294): `tier_data_name_leak.py` получил `has_probe` от ЧУЖОГО
+    упоминания и вытолкнул сам себя из класса, который контролировал.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны:
+    честный зов подпроцессом и загрузчиком по-прежнему засчитывается,
+    упоминание-данное — нет, а неразобранная позиция есть ТРЕТИЙ ИСХОД
+    (инв. #17), который привязку НЕ СНИМАЕТ. Сцены синтетические —
+    живого замера на 121 прибор (~57 мин) проба не делает.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «инструмент против данного», пофайловой формы у "
+                            "него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о роли "
+                               "литерала не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_path_role", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_path_role"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD", "PATH_ROLES",
+                 "path_literal_role", "battery_path_role", "batteries_of"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — ось «путь-"
+                                   "инструмент против пути-данного» не проведена "
+                                   "вовсе")
+    if len(set(mod.PATH_ROLES)) != 3:
+        return NOT_SATISFIED, ("ролей объявлено "
+                               f"{len(set(mod.PATH_ROLES))} вместо трёх — "
+                               "«не разобрано» склеено с ответом (инв. #17)")
+
+    rel = "scripts/demo_prober.py"
+    paths = frozenset({rel, "demo_prober.py"})
+
+    def role_of(source: str) -> str:
+        return mod.battery_path_role(_ast.parse(source), paths)[0]
+
+    tools = {
+        "argv подпроцесса":
+            f'import subprocess, sys\nsubprocess.run([sys.executable, "{rel}"])\n',
+        "argv через ИМЯ":
+            f'import subprocess, sys\nTOOL = "{rel}"\n'
+            f'subprocess.run([sys.executable, TOOL])\n',
+        "аргумент загрузчика":
+            f'import importlib.util, pathlib\nroot = pathlib.Path(".")\n'
+            f'importlib.util.spec_from_file_location("d", root / "{rel}")\n',
+    }
+    for why, source in tools.items():
+        got = role_of(source)
+        if got != mod.ROLE_TOOL:
+            return NOT_SATISFIED, (f"ЧЕСТНЫЙ путь перестал засчитываться ({why}): "
+                                   f"роль {got!r} вместо {mod.ROLE_TOOL!r}")
+
+    mentions = {
+        "элемент коллекции в аргументе":
+            f'import kmp\nkmp.measure(".", subjects=["{rel}"])\n',
+        "аргумент утверждения":
+            f'self.assertIn("{rel}", rows)\n',
+        "ключ подстрочного обращения":
+            f'assert rows["{rel}"]["genus"] != "x"\n',
+        "имя держит КОНТЕЙНЕР, а не путь":
+            f'rep = {{}}\nrep["rows"] = [{{"rel": "{rel}"}}]\n',
+    }
+    for why, source in mentions.items():
+        got = role_of(source)
+        if got != mod.ROLE_MENTION:
+            return NOT_SATISFIED, (f"УПОМИНАНИЕ засчитано как инструмент ({why}): "
+                                   f"роль {got!r} вместо {mod.ROLE_MENTION!r}")
+
+    unread = role_of(f'helper(something("{rel}"))\n')
+    if unread != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("неразобранная позиция не объявлена третьим исходом: "
+                               f"роль {unread!r} вместо {mod.ROLE_UNREAD!r}")
+
+    # ПРОВОДКА: привязку решает роль, и решает её ЕДИНСТВЕННАЯ дверь.
+    import tempfile as _tempfile
+    with _tempfile.TemporaryDirectory() as tmp:
+        scene = _pathlib.Path(tmp)
+        (scene / "scripts").mkdir(parents=True)
+        (scene / "scripts" / "demo_prober.py").write_text("x = 1\n", encoding="utf-8")
+        (scene / "spa_core" / "tests").mkdir(parents=True)
+        (scene / "spa_core" / "tests" / "test_mention_only.py").write_text(
+            f'import kmp\n\n\ndef test_m():\n'
+            f'    kmp.measure(".", subjects=["{rel}"])\n', encoding="utf-8")
+        (scene / "spa_core" / "tests" / "test_honest_tool.py").write_text(
+            f'import subprocess, sys\n\n\ndef test_t():\n'
+            f'    subprocess.run([sys.executable, "{rel}"])\n', encoding="utf-8")
+        roles: dict = {}
+        found, unparsed = mod.batteries_of(scene, [rel], roles=roles)
+        bound = set(found.get(rel, {}))
+        if unparsed:
+            return UNMEASURED, f"сцена не разобрана: {unparsed}"
+        if "spa_core/tests/test_mention_only.py" in bound:
+            return NOT_SATISFIED, ("батарея, называющая прибор ТОЛЬКО упоминанием, "
+                                   "по-прежнему привязана — упоминание читается "
+                                   "как инструмент")
+        if "spa_core/tests/test_honest_tool.py" not in bound:
+            return NOT_SATISFIED, ("честная батарея (зов подпроцессом по пути) "
+                                   "потеряла привязку — починка сломала верный путь")
+        dropped = [key for key, (role, _why) in roles.items()
+                   if role == mod.ROLE_MENTION]
+        if not dropped:
+            return NOT_SATISFIED, ("снятая привязка НЕ НАЗВАНА: перечень ролей пуст, "
+                                   "и «упоминание сняли» неотличимо от «его не было»")
+
+    tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    binder = next((node for node in _ast.walk(tree)
+                   if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                   and node.name == "batteries_of"), None)
+    if binder is None:
+        return UNMEASURED, "в детекторе не нашлось определения `batteries_of`"
+    def _callee(call: "_ast.Call") -> str:
+        chain: list[str] = []
+        node: "_ast.AST" = call.func
+        while isinstance(node, _ast.Attribute):
+            chain.append(node.attr)
+            node = node.value
+        if isinstance(node, _ast.Name):
+            chain.append(node.id)
+        return ".".join(reversed(chain))
+
+    callees = {_callee(node) for node in _ast.walk(binder)
+               if isinstance(node, _ast.Call)}
+    if "battery_path_role" not in callees:
+        return NOT_SATISFIED, ("`batteries_of` не зовёт дверь роли — своя копия "
+                               "разбора означала бы, что привязку решают ДВА "
+                               "разных ответа на один вопрос")
+
+    return SATISFIED, ("детектор различает путь-инструмент и путь-данное: честный "
+                       "зов (подпроцесс · имя · загрузчик) засчитан, упоминание "
+                       "(коллекция · утверждение · ключ · контейнер) привязку не "
+                       "даёт, неразобранная позиция — третий исход и привязку не "
+                       "снимает; привязку решает ЕДИНСТВЕННАЯ дверь "
+                       "`battery_path_role`, её зовёт `batteries_of`")
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -47541,6 +47703,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_measure_walks_one_hop,
     "the_upper_bound_of_the_known_member_class_is_measured":
         _probe_the_upper_bound_of_the_known_member_class_is_measured,
+    "the_path_door_tells_a_tool_from_a_mention":
+        _probe_the_path_door_tells_a_tool_from_a_mention,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

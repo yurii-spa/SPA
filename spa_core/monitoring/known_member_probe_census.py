@@ -130,6 +130,49 @@ DOOR_IMPORT = "import"   #: привязка импорта — сильная �
 DOOR_PATH = "path"       #: путь прибора строкой (CLI-прибор) — слабее
 DOORS: tuple[str, ...] = (DOOR_IMPORT, DOOR_PATH)
 
+#: РОЛЬ вхождения литерала-пути. Дверь `DOOR_PATH` до ADR-1295 выдавалась по
+#: ЛЮБОМУ совпадению строки, и путь, лежащий ДАННЫМ (элемент `subjects=[…]`,
+#: ключ подстрочного обращения, аргумент утверждения), читался так же, как
+#: путь, который и ЕСТЬ инструмент (argv подпроцесса, аргумент загрузчика).
+#: Цена измерена на живом носителе (ADR-1294): `tier_data_name_leak.py` получил
+#: `has_probe` от ЧУЖОГО упоминания своего пути и вытолкнул сам себя из класса,
+#: который был заведён контролировать.
+#:
+#: Ролей ТРИ, и третья не склеена с ответом (инв. #17): позиция, которую
+#: разобрать не вышло, привязку НЕ СНИМАЕТ — она держит ВЕРХ вилки. Снимать
+#: привязку по неразобранной позиции значило бы выдать «не измерено» за
+#: «упоминание», то есть занизить население в ОБРАТНУЮ сторону.
+ROLE_TOOL = "tool"          #: путь ЕСТЬ инструмент: его запускают либо грузят
+ROLE_MENTION = "mention"    #: путь лежит ДАННЫМ: элемент коллекции, ключ, иск
+ROLE_UNREAD = "role_unread" #: позиция НЕ РАЗОБРАНА — третий исход
+PATH_ROLES: tuple[str, ...] = (ROLE_TOOL, ROLE_MENTION, ROLE_UNREAD)
+
+#: Зовы, ЗАПУСКАЮЩИЕ либо ГРУЗЯЩИЕ файл по пути. Перечень ЗАКРЫТ и назван:
+#: редакция, пропускающая `subprocess.run([sys.executable, rel, …])`, сломала бы
+#: честный путь — предупреждение карточки, проверенное замером.
+RUNNER_CALLS: frozenset[str] = frozenset({
+    "run", "Popen", "check_output", "check_call", "call",
+    "run_path", "run_module",
+    "spec_from_file_location", "SourceFileLoader", "exec_module",
+})
+#: Головы, при которых короткое имя бегуна (`run`, `call`) есть именно бегун.
+#: Без головы `run` — слишком частое имя, чтобы читать его бегуном вслепую.
+RUNNER_HEADS: frozenset[str] = frozenset({
+    "subprocess", "runpy", "importlib", "util", "ilu", "sp", "sub",
+})
+#: Зовы, СТРОЯЩИЕ или ЧИТАЮЩИЕ путь. Роли сами по себе не несут: значение течёт
+#: дальше, и вердикт выносит то, куда оно пришло.
+BUILDER_CALLS: frozenset[str] = frozenset({
+    "join", "Path", "PurePath", "PurePosixPath", "str", "fspath", "abspath",
+    "realpath", "resolve", "relative_to", "normpath", "expanduser", "format",
+    "read_text", "read_bytes", "write_text", "write_bytes", "open", "parse",
+    "copy", "copy2", "copyfile", "copytree", "mkdir", "unlink", "remove",
+    "exists", "is_file", "is_dir", "with_suffix", "as_posix", "encode", "decode",
+})
+_ROLE_CONTAINERS = (ast.List, ast.Tuple, ast.Set, ast.Dict)
+#: Предел подъёма по цепи родителей. Длиннее — НЕ РАЗОБРАНО, а не «данное».
+_ROLE_MAX_HOPS = 24
+
 #: Форма ИМЕНИ известного члена. Перечень ЗАКРЫТ, и каждая форма названа:
 #: лишняя форма пустила бы ярлык состояния (`"measured"`, `"ci"`) за имя
 #: члена, а это ровно та подмена, против которой прибор написан.
@@ -1302,13 +1345,178 @@ def battery_files(repo_root: pathlib.Path) -> list[str]:
     return out
 
 
+def _role_call_kind(call: ast.Call) -> str:
+    """Род зова: бегун · утверждение · строитель пути · чужой."""
+    dotted = _dotted(call.func)
+    tail = dotted.rsplit(".", 1)[-1] if dotted else ""
+    head = dotted.split(".", 1)[0] if dotted else ""
+    if tail in RUNNER_CALLS and (
+            head in RUNNER_HEADS
+            or "." not in dotted
+            or tail in {"spec_from_file_location", "SourceFileLoader", "run_path"}):
+        return "runner"
+    if tail in _ASSERT_METHODS:
+        return "assert"
+    if tail in BUILDER_CALLS:
+        return "builder"
+    return "foreign"
+
+
+def _role_parents(tree: ast.AST) -> dict:
+    """Родитель каждого узла. Цепь родителей — единственный способ спросить
+    ПОЗИЦИЮ литерала: сам по себе литерал о своей роли не говорит ничего."""
+    out: dict = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            out[child] = node
+    return out
+
+
+def _role_of_name(tree: ast.AST, par: dict, name: str) -> Optional[str]:
+    """Куда приходит ИМЯ, которому путь привязан. `None` — не разобрано.
+
+    Один хоп, и это названо: имя, попавшее в бегуна через ОБЩЕГО помощника,
+    этой мерой не судится и остаётся третьим исходом.
+    """
+    saw_claim = False
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Name) and node.id == name
+                and isinstance(node.ctx, ast.Load)):
+            continue
+        cur: ast.AST = node
+        for _ in range(_ROLE_MAX_HOPS):
+            up = par.get(cur)
+            if up is None:
+                break
+            if isinstance(up, ast.Call):
+                kind = _role_call_kind(up)
+                if kind == "runner":
+                    return ROLE_TOOL
+                if kind == "assert":
+                    saw_claim = True
+                    break
+                if kind == "builder":
+                    cur = up
+                    continue
+                break
+            if isinstance(up, (ast.Assert, ast.Compare)):
+                saw_claim = True
+                break
+            cur = up
+    return ROLE_MENTION if saw_claim else None
+
+
+def path_literal_role(tree: ast.AST, par: dict,
+                      literal: ast.Constant) -> tuple[str, str]:
+    """РОЛЬ одного вхождения литерала-пути: инструмент · данное · НЕ РАЗОБРАНО.
+
+    Дверь ОДНА на всех читателей роли: разойдись копии — привязку решали бы ДВА
+    разных ответа на один вопрос, и батарея проходила бы через ту из них, чьё
+    имя короче набрать (урок цикла #274).
+
+    **КОНТЕЙНЕР ПРИВЯЗКОЙ НЕ ЯВЛЯЕТСЯ** — то же правило, что у сторожа
+    претензии `injected-clock`: `rep["rows"] = [{"rel": <путь>}]` привязывает
+    имя к СПИСКУ, а не к пути, и считать такое вхождение инструментом значило
+    бы оправдать ровно носителя ADR-1294. Зато `subprocess.run([sys.executable,
+    <путь>])` контейнер ТОЖЕ пересекает — и остаётся инструментом, потому что
+    над контейнером стои́т бегун. Решает не контейнер, а то, КУДА цепь пришла.
+    """
+    crossed = False
+    cur: ast.AST = literal
+    for _ in range(_ROLE_MAX_HOPS):
+        up = par.get(cur)
+        if up is None:
+            return ((ROLE_MENTION, "лежит в контейнере, зова над ним нет") if crossed
+                    else (ROLE_UNREAD, "над вхождением нет ни зова, ни привязки"))
+        if isinstance(up, ast.Call):
+            kind = _role_call_kind(up)
+            dotted = _dotted(up.func) or "?"
+            if kind == "runner":
+                return ROLE_TOOL, f"аргумент бегуна/загрузчика {dotted}"
+            if kind == "assert":
+                return ROLE_MENTION, f"аргумент утверждения {dotted}"
+            if kind == "builder":
+                cur = up
+                continue
+            return ((ROLE_MENTION, f"элемент коллекции в аргументе {dotted}")
+                    if crossed else
+                    (ROLE_UNREAD, f"аргумент чужого зова {dotted}"))
+        if isinstance(up, _ROLE_CONTAINERS):
+            crossed = True
+            cur = up
+            continue
+        if isinstance(up, ast.Subscript) and cur is getattr(up, "slice", None):
+            return ROLE_MENTION, "ключ подстрочного обращения"
+        if isinstance(up, (ast.Assert, ast.Compare)):
+            return ROLE_MENTION, "член утверждения"
+        if isinstance(up, (ast.Assign, ast.AnnAssign)):
+            if crossed:
+                return ROLE_MENTION, "имя держит КОНТЕЙНЕР, а не путь"
+            targets = list(getattr(up, "targets", ()) or ())
+            target = getattr(up, "target", None)
+            if target is not None:
+                targets.append(target)
+            for tgt in targets:
+                if not isinstance(tgt, ast.Name):
+                    continue
+                verdict = _role_of_name(tree, par, tgt.id)
+                if verdict == ROLE_TOOL:
+                    return ROLE_TOOL, f"имя {tgt.id} доходит до бегуна/загрузчика"
+                if verdict == ROLE_MENTION:
+                    return ROLE_MENTION, f"имя {tgt.id} идёт только в утверждение"
+            return ROLE_UNREAD, "имя привязано, путь его использования не разобран"
+        if isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                           ast.Module, ast.Return)):
+            return ((ROLE_MENTION, "лежит в контейнере внутри тела") if crossed
+                    else (ROLE_UNREAD, f"вхождение внутри {type(up).__name__}"))
+        cur = up
+    return ROLE_UNREAD, "цепь родителей длиннее предела"
+
+
+def battery_path_role(tree: ast.AST,
+                      paths: Iterable[str]) -> tuple[str, list[tuple]]:
+    """Вердикт БАТАРЕИ о пути прибора и перечень вхождений с ролями.
+
+    Инструмент, если ХОТЬ ОДНО вхождение — инструмент: батарея, которая прибор
+    и зовёт, и упоминает, прибор всё-таки зовёт. Упоминание — только когда
+    инструментом не является НИ ОДНО вхождение и ни одно не осталось
+    неразобранным: иначе это третий исход, и он привязку не снимает.
+    """
+    wanted = frozenset(paths)
+    par = _role_parents(tree)
+    rows: list[tuple] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) \
+                and node.value in wanted:
+            role, why = path_literal_role(tree, par, node)
+            rows.append((getattr(node, "lineno", -1), node.value, role, why))
+    if not rows:
+        return ROLE_UNREAD, rows
+    roles = {role for _ln, _val, role, _why in rows}
+    if ROLE_TOOL in roles:
+        return ROLE_TOOL, rows
+    if roles == {ROLE_MENTION}:
+        return ROLE_MENTION, rows
+    return ROLE_UNREAD, rows
+
+
 def batteries_of(repo_root: pathlib.Path, subjects: Iterable[str],
-                 battery_rels: Optional[Iterable[str]] = None
+                 battery_rels: Optional[Iterable[str]] = None,
+                 *, roles: Optional[dict] = None
                  ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Для каждого прибора — его батареи и ДВЕРЬ каждой.
 
     Возвращает также перечень НЕ РАЗОБРАННЫХ батарей с причиной: батарея,
     которую не прочитали, не есть батарея, которой нет.
+
+    Дверь `DOOR_PATH` выдаётся по РОЛИ вхождения, а не по совпадению строки
+    (ADR-1295): путь-ДАННОЕ привязки не даёт, путь-ИНСТРУМЕНТ даёт, а
+    неразобранная позиция даёт её ПО-ПРЕЖНЕМУ и держит верх вилки (инв. #17).
+
+    `roles` — необязательный приёмник замера: словарь
+    `(прибор, батарея) -> (роль, причина)`. Арность возврата НЕ тронута
+    намеренно — её читают четыре сторонних читателя, и смена сигнатуры
+    покрасила бы их по причине, не имеющей отношения к предмету.
     """
     subjects = list(subjects)
     rels = list(battery_rels) if battery_rels is not None else battery_files(repo_root)
@@ -1345,9 +1553,30 @@ def batteries_of(repo_root: pathlib.Path, subjects: Iterable[str],
         for rel in subjects:
             if battery in found[rel]:
                 continue
-            if rel in literals or basenames[rel] in literals:
-                found[rel][battery] = DOOR_PATH
+            if not (rel in literals or basenames[rel] in literals):
+                continue
+            role, _rows = battery_path_role(tree, (rel, basenames[rel]))
+            if roles is not None:
+                roles[(rel, battery)] = (role, _role_reason(_rows, role))
+            if role == ROLE_MENTION:
+                # Путь лежит ДАННЫМ: батарея прибор НЕ достаёт. Привязать её
+                # значило бы засчитать субъекту ЛЮБУЮ её пробу — ровно носитель
+                # ADR-1294.
+                continue
+            found[rel][battery] = DOOR_PATH
     return found, unparsed
+
+
+def _role_reason(rows: list[tuple], role: str) -> str:
+    """Причина вердикта роли — ПЕРВОЕ вхождение, его обосновавшее.
+
+    Причина печатается всегда: «привязки нет» без названной позиции
+    неотличимо от «литерала не было вовсе».
+    """
+    for _ln, _val, got, why in rows:
+        if got == role:
+            return f"строка {_ln}: {why}"
+    return "вхождений литерала не найдено"
 
 
 # ───────────────────────────── перепись ──────────────────────────────────────
@@ -1373,6 +1602,16 @@ class Census:
     unparsed_batteries: dict[str, str] = field(default_factory=dict)
     surface_source: str = ""
     item_forms: dict[str, int] = field(default_factory=dict)
+    #: Роли вхождений литерала-пути по ПРИВЯЗКАМ (ADR-1295). Предмет —
+    #: `ROLE_MENTION` (привязка снята), верх вилки — `ROLE_UNREAD` (привязка
+    #: осталась, позиция не разобрана). Одно число вместо вилки выдало бы
+    #: неизвестное за ноль.
+    path_roles: dict[str, int] = field(default_factory=dict)
+    #: Снятые привязки поимённо: «упоминание сняли» обязано быть отличимо от
+    #: «упоминания не было» (инв. #17).
+    mention_bindings: tuple[tuple[str, str, str], ...] = ()
+    #: Привязки, уцелевшие ТОЛЬКО на неразобранной позиции — верх вилки.
+    unread_bindings: tuple[tuple[str, str, str], ...] = ()
 
 
 def measure(repo_root, subjects: Iterable[str],
@@ -1389,9 +1628,18 @@ def measure(repo_root, subjects: Iterable[str],
         raise Refused(
             "перечень приборов ПУСТ: о населении класса «прибор без пробы» нечем "
             "ответить, а ноль здесь был бы свойством входа, а не дерева")
-    batteries, unparsed = batteries_of(root, subjects)
+    roles: dict = {}
+    batteries, unparsed = batteries_of(root, subjects, roles=roles)
     census = Census(population=len(subjects), surface_source=surface_source,
                     unparsed_batteries=dict(unparsed))
+    census.path_roles = {role: sum(1 for got, _why in roles.values() if got == role)
+                         for role in PATH_ROLES}
+    census.mention_bindings = tuple(
+        (rel, battery, why) for (rel, battery), (got, why) in sorted(roles.items())
+        if got == ROLE_MENTION)
+    census.unread_bindings = tuple(
+        (rel, battery, why) for (rel, battery), (got, why) in sorted(roles.items())
+        if got == ROLE_UNREAD)
     for rel in subjects:
         own = batteries.get(rel, {})
         if not (root / rel).exists():
@@ -1635,6 +1883,13 @@ def as_json(census: Census) -> dict:
         "counts": dict(census.counts),
         "rods": dict(census.rods),
         "item_forms": dict(census.item_forms),
+        "path_roles": dict(census.path_roles),
+        "mention_bindings": [
+            {"rel": rel, "battery": battery, "why": why}
+            for rel, battery, why in census.mention_bindings],
+        "unread_bindings": [
+            {"rel": rel, "battery": battery, "why": why}
+            for rel, battery, why in census.unread_bindings],
         "surface_source": census.surface_source,
         "unparsed_batteries": dict(census.unparsed_batteries),
         "rows": [
@@ -1669,7 +1924,19 @@ def format_report(census: Census, limit: int = 20) -> str:
         + " · ".join(f"{form} {census.item_forms.get(form, 0)}" for form in ITEM_FORMS),
         "  ⚠️ ответ есть ВЕРХНЯЯ граница класса: форма пробы закрыта перечнями, "
         "и настоящая проба в неузнанной форме попадает в «пробы нет»",
+        f"  роль литерала-пути у привязок (ADR-1295): инструмент "
+        f"{census.path_roles.get(ROLE_TOOL, 0)} · УПОМИНАНИЕ (привязка снята) "
+        f"{census.path_roles.get(ROLE_MENTION, 0)} · НЕ РАЗОБРАНО (привязка "
+        f"ОСТАВЛЕНА, верх вилки) {census.path_roles.get(ROLE_UNREAD, 0)}",
     ]
+    if census.mention_bindings:
+        lines.append(f"  снятые привязки-УПОМИНАНИЯ поимённо "
+                     f"({len(census.mention_bindings)}):")
+        for rel, battery, why in census.mention_bindings[:limit]:
+            lines.append(f"     {rel} ← {battery} ({why})")
+        if len(census.mention_bindings) > limit:
+            lines.append(f"     … и ещё {len(census.mention_bindings) - limit} "
+                         "поимённо в `mention_bindings`")
     if census.unparsed_batteries:
         lines.append(f"  НЕ ИЗМЕРЕНО (батарей не разобрано): "
                      f"{len(census.unparsed_batteries)}")

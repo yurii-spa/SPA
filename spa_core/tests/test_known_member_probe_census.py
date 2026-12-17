@@ -582,6 +582,373 @@ class BothDoorsToTheInstrumentAreMeasured(unittest.TestCase):
             self.assertEqual(row.doors, (km.DOOR_PATH,))
 
 
+# ──────────── путь-ИНСТРУМЕНТ против пути-ДАННОГО (ADR-1295) ────────────────
+
+
+class APathLyingAsDatumIsNotAnInstrument(unittest.TestCase):
+    """Дверь `DOOR_PATH` выдавалась по СОВПАДЕНИЮ строки, а не по позиции.
+
+    Носитель ИЗМЕРЕН (ADR-1294): строка `subjects=["spa_core/monitoring/
+    tier_data_name_leak.py"]` в ЧУЖОЙ батарее одна выдала детектору исход
+    `has_probe` и вытолкнула члена из класса, который он контролировал — своя
+    батарея давала ему ноль проб, чужое упоминание одну.
+
+    У каждого звена ОБЕ половины: звено, читающее упоминание инструментом,
+    ЗАНИЖАЕТ класс `no_probe` (ошибка в ОПАСНУЮ сторону — верхняя граница
+    меньше истины); звено, читающее честный зов упоминанием, сломало бы верный
+    путь и ЗАВЫСИЛО бы класс. Обе стороны предъявлены сценами.
+    """
+
+    def _role(self, source: str, subject: str = "scripts/thing_census.py") -> str:
+        paths = (subject, pathlib.PurePath(subject).name)
+        return km.battery_path_role(ast.parse(textwrap.dedent(source)), paths)[0]
+
+    # ── половина ПЕРВАЯ: честный зов по-прежнему засчитывается ──────────────
+
+    def test_argv_of_a_subprocess_is_a_tool(self):
+        self.assertEqual(self._role(
+            'import subprocess, sys\n'
+            'subprocess.run([sys.executable, "scripts/thing_census.py"])\n'
+        ), km.ROLE_TOOL)
+
+    def test_a_name_holding_the_path_and_reaching_a_runner_is_a_tool(self):
+        """Путь, привязанный к ИМЕНИ, и имя, дошедшее до бегуна. Контейнер
+        между ними есть (`argv` — список), и он роли не меняет."""
+        self.assertEqual(self._role(
+            'import subprocess, sys\n'
+            'TOOL = "scripts/thing_census.py"\n'
+            'subprocess.run([sys.executable, TOOL], capture_output=True)\n'
+        ), km.ROLE_TOOL)
+
+    def test_the_location_argument_of_a_loader_is_a_tool(self):
+        self.assertEqual(self._role(
+            'import importlib.util, pathlib\n'
+            'root = pathlib.Path(".")\n'
+            'importlib.util.spec_from_file_location("t", root / "thing_census.py")\n'
+        ), km.ROLE_TOOL)
+
+    def test_a_battery_that_both_mentions_and_runs_the_tool_keeps_its_binding(self):
+        """ОБРАТНАЯ половина звена «хоть одно вхождение — инструмент»:
+        батарея, которая прибор и зовёт, и упоминает, прибор всё-таки ЗОВЁТ."""
+        self.assertEqual(self._role(
+            'import subprocess, sys\n'
+            'def test_a():\n'
+            '    assert "scripts/thing_census.py" in listing\n'
+            'def test_b():\n'
+            '    subprocess.run([sys.executable, "scripts/thing_census.py"])\n'
+        ), km.ROLE_TOOL)
+
+    # ── половина ВТОРАЯ: упоминание инструментом не является ────────────────
+
+    def test_an_element_of_a_collection_passed_as_an_argument_is_a_mention(self):
+        """ДОСЛОВНАЯ форма измеренного носителя (ADR-1294)."""
+        self.assertEqual(self._role(
+            'import upfc\n'
+            'upfc.measure(".", subjects=["scripts/thing_census.py"])\n'
+        ), km.ROLE_MENTION)
+
+    def test_an_argument_of_an_assertion_is_a_mention(self):
+        self.assertEqual(self._role(
+            'def test_a(self):\n'
+            '    self.assertIn("scripts/thing_census.py", rows)\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_subscript_key_is_a_mention(self):
+        self.assertEqual(self._role(
+            'def test_a():\n'
+            '    assert rows["scripts/thing_census.py"]["genus"] != "x"\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_name_bound_to_a_container_is_a_mention(self):
+        """КОНТЕЙНЕР ПРИВЯЗКОЙ НЕ ЯВЛЯЕТСЯ — то же правило, что у сторожа
+        претензии `injected-clock`: имя держит СПИСОК, а не путь."""
+        self.assertEqual(self._role(
+            'rep = {}\n'
+            'rep["rows"] = [{"rel": "scripts/thing_census.py"}]\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_name_going_only_into_an_assertion_is_a_mention(self):
+        self.assertEqual(self._role(
+            'import os\n'
+            'def test_a(self):\n'
+            '    path = os.path.join(_REPO, "scripts", "thing_census.py")\n'
+            '    self.assertTrue(path in listing)\n'
+        ), km.ROLE_MENTION)
+
+    # ── исход ТРЕТИЙ: позиция не разобрана, и привязку это НЕ СНИМАЕТ ───────
+
+    def test_an_unresolved_position_is_the_third_outcome(self):
+        self.assertEqual(self._role(
+            'helper(something("scripts/thing_census.py"))\n'
+        ), km.ROLE_UNREAD)
+
+    def test_an_unresolved_position_keeps_the_binding(self):
+        """Снять привязку по НЕРАЗОБРАННОЙ позиции значило бы выдать «не
+        измерено» за «упоминание» и занизить класс в ОБРАТНУЮ сторону."""
+        body = '''
+        def test_a():
+            helper(something("thing_census.py"))
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject="scripts/thing_census.py",
+                          battery="scripts/tests/test_thing_census.py")
+            roles: dict = {}
+            found, unparsed = km.batteries_of(root, ["scripts/thing_census.py"],
+                                              roles=roles)
+            self.assertEqual(unparsed, {})
+            self.assertEqual(
+                found["scripts/thing_census.py"],
+                {"scripts/tests/test_thing_census.py": km.DOOR_PATH})
+            self.assertEqual(
+                roles[("scripts/thing_census.py",
+                       "scripts/tests/test_thing_census.py")][0],
+                km.ROLE_UNREAD)
+
+    # ── проводка: привязку решает роль, и роль печатается ───────────────────
+
+    def test_a_mention_only_battery_grants_no_binding(self):
+        body = '''
+        import upfc
+
+        def test_a():
+            upfc.measure(".", subjects=["scripts/thing_census.py"])
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject="scripts/thing_census.py",
+                          battery="scripts/tests/test_thing_census.py")
+            roles: dict = {}
+            found, unparsed = km.batteries_of(root, ["scripts/thing_census.py"],
+                                              roles=roles)
+            self.assertEqual(unparsed, {})
+            self.assertEqual(found["scripts/thing_census.py"], {})
+            role, why = roles[("scripts/thing_census.py",
+                               "scripts/tests/test_thing_census.py")]
+            self.assertEqual(role, km.ROLE_MENTION)
+            self.assertIn("строка", why)
+
+    def test_the_subject_of_a_mention_only_battery_falls_back_to_no_probe(self):
+        """ИСХОД, а не форма: прибор, которому пробу давало ЧУЖОЕ упоминание,
+        возвращается в класс."""
+        body = '''
+        import upfc
+
+        _ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+        def test_a():
+            doc = upfc.measure(_ROOT)
+            assert "spa_core/monitoring/watcher.py" in doc["population"]
+            upfc.measure(_ROOT, subjects=["scripts/thing_census.py"])
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject="scripts/thing_census.py",
+                          battery="scripts/tests/test_other_census.py")
+            row = _outcome(root, subject="scripts/thing_census.py")
+            self.assertEqual(row.outcome, km.NO_PROBE, row)
+            self.assertEqual(row.rod, km.BATTERY_ABSENT, row)
+
+    def test_the_census_names_the_role_axis_with_a_fork(self):
+        """Предмет и ВИЛКА названы РАЗДЕЛЬНО: одно число вместо вилки выдало бы
+        неизвестное за ноль (инв. #17)."""
+        body = '''
+        import upfc
+
+        def test_a():
+            upfc.measure(".", subjects=["scripts/thing_census.py"])
+        '''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp, body, subject="scripts/thing_census.py",
+                          battery="scripts/tests/test_other_census.py")
+            census = km.measure(root, ["scripts/thing_census.py"])
+            self.assertEqual(sorted(census.path_roles), sorted(km.PATH_ROLES))
+            self.assertEqual(census.path_roles[km.ROLE_MENTION], 1)
+            self.assertEqual(len(census.mention_bindings), 1)
+            self.assertIn("mention_bindings", km.as_json(census))
+            self.assertIn("УПОМИНАНИЕ (привязка снята) 1",
+                          km.format_report(census))
+
+    def test_the_binder_asks_the_single_role_door(self):
+        """Своя копия разбора означала бы ДВА ответа на один вопрос, и батарея
+        проходила бы через ту из них, чьё имя короче набрать (урок #274)."""
+        tree = ast.parse((_REPO / "spa_core" / "monitoring"
+                          / "known_member_probe_census.py").read_text(
+                              encoding="utf-8"))
+        binder = next(node for node in ast.walk(tree)
+                      if isinstance(node, ast.FunctionDef)
+                      and node.name == "batteries_of")
+        called = {node.func.id for node in ast.walk(binder)
+                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
+        self.assertIn("battery_path_role", called)
+
+    def test_a_mention_beside_an_unresolved_position_keeps_the_binding(self):
+        """РАЗЛИЧАЮЩАЯ сцена: упоминание и неразобранная позиция ВМЕСТЕ. Если
+        роль батареи решать по «есть ли упоминание», а не по «ВСЕ ли упоминания»,
+        привязка снялась бы по НЕИЗМЕРЕННОЙ половине."""
+        self.assertEqual(self._role(
+            'import upfc\n'
+            'def test_a():\n'
+            '    upfc.measure(".", subjects=["scripts/thing_census.py"])\n'
+            'def test_b():\n'
+            '    helper(something("scripts/thing_census.py"))\n'
+        ), km.ROLE_UNREAD)
+
+    def test_a_member_of_a_bare_comparison_is_a_mention(self):
+        """Сравнение БЕЗ подстрочного обращения: ветка `Compare` своя, и без неё
+        исход стал бы третьим там, где роль разобрана."""
+        self.assertEqual(self._role(
+            'def test_a():\n'
+            '    assert rel == "scripts/thing_census.py"\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_run_on_a_foreign_head_is_not_a_runner(self):
+        """`run` — слишком частое имя, чтобы читать его бегуном вслепую: голова
+        зова названа перечнем, и чужая голова инструментом не делает."""
+        self.assertEqual(self._role(
+            'def test_a():\n'
+            '    self.harness.run("scripts/thing_census.py")\n'
+        ), km.ROLE_UNREAD)
+
+    def test_a_subscript_key_outside_an_assertion_is_a_mention(self):
+        """РАЗЛИЧАЮЩАЯ сцена ветки ключа: в сцене выше ключ лежит ВНУТРИ
+        `assert`, и вердикт подхватывала СЛЕДУЮЩАЯ проверка — с ДРУГОЙ
+        причиной. Снаружи утверждения подхватить его нечем (урок #1473 (в))."""
+        role, rows = km.battery_path_role(ast.parse(textwrap.dedent('''
+            def test_a():
+                x = rows["scripts/thing_census.py"]
+                use(x)
+        ''')), ("scripts/thing_census.py", "thing_census.py"))
+        self.assertEqual(role, km.ROLE_MENTION)
+        self.assertEqual(rows[0][3], "ключ подстрочного обращения")
+
+    def test_a_name_passed_straight_to_an_assertion_is_a_mention(self):
+        """РАЗЛИЧАЮЩАЯ сцена ветки «зов-утверждение» внутри `_role_of_name`: в
+        сцене выше имя стои́т в `in`-сравнении, и его ловила ветка `Compare`."""
+        self.assertEqual(self._role(
+            'import os\n'
+            'def test_a(self):\n'
+            '    path = os.path.join(_REPO, "thing_census.py")\n'
+            '    self.assertIn(path, listing)\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_name_bound_to_a_dict_alone_is_a_mention(self):
+        """РАЗЛИЧАЮЩАЯ сцена перечня контейнеров: в сцене выше словарь лежит
+        ВНУТРИ списка, и урезанный до `(ast.List,)` перечень отвечал бы верно
+        по соседнему контейнеру."""
+        self.assertEqual(self._role(
+            'rep = {"rel": "scripts/thing_census.py"}\n'
+        ), km.ROLE_MENTION)
+
+    def test_a_battery_without_the_literal_is_the_third_outcome(self):
+        """Ни одного вхождения — НЕ «упоминание»: о роли отсутствующего
+        литерала утверждать нечего."""
+        self.assertEqual(self._role(
+            'def test_a():\n'
+            '    assert 1 == 1\n'
+        ), km.ROLE_UNREAD)
+
+
+class TheAcceptanceProbeOfTheRoleDoorHasBothHalves(unittest.TestCase):
+    """Проба приёмки `the_path_door_tells_a_tool_from_a_mention` — сторож оси.
+
+    Половина ПРЯМАЯ: на ЖИВОМ дереве, где дверь стоит, проба `satisfied`.
+    Половина ОБРАТНАЯ: на дереве, где двери НЕТ, проба `not_satisfied` — и
+    именно этой половины у пробы, подогнанной под ответ, не бывает.
+    """
+
+    @staticmethod
+    def _probe():
+        from spa_core.monitoring.card_acceptance import PROBES
+        return PROBES["the_path_door_tells_a_tool_from_a_mention"]
+
+    def test_the_probe_is_registered(self):
+        from spa_core.monitoring.card_acceptance import PROBES
+        self.assertIn("the_path_door_tells_a_tool_from_a_mention", PROBES)
+
+    def test_the_live_tree_satisfies_the_probe(self):
+        status, why = self._probe()(None, repo_root=str(_REPO))
+        self.assertEqual(status, "satisfied", why)
+
+    def test_a_tree_without_the_door_does_not_satisfy_the_probe(self):
+        """ОБРАТНАЯ половина: детектор без двери роли обязан давать отказ с
+        НАЗВАННОЙ причиной, а не «нечего мерить»."""
+        source = (_REPO / "spa_core" / "monitoring"
+                  / "known_member_probe_census.py").read_text(encoding="utf-8")
+        stripped = source.replace("def battery_path_role(", "def _was_role_door(")
+        self.assertNotEqual(stripped, source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "spa_core" / "monitoring").mkdir(parents=True)
+            (root / "spa_core" / "monitoring"
+             / "known_member_probe_census.py").write_text(stripped,
+                                                          encoding="utf-8")
+            status, why = self._probe()(None, repo_root=str(root))
+        self.assertEqual(status, "not_satisfied", why)
+        self.assertIn("battery_path_role", why)
+
+    def test_a_tree_where_a_mention_still_binds_does_not_satisfy_the_probe(self):
+        """ВТОРАЯ обратная половина, и она про ПОВЕДЕНИЕ, а не про наличие
+        двери: дверь на месте, но упоминание по-прежнему привязывает — проба
+        обязана отказать, иначе она сторожит ИМЯ двери, а не её работу."""
+        source = (_REPO / "spa_core" / "monitoring"
+                  / "known_member_probe_census.py").read_text(encoding="utf-8")
+        broken = source.replace("            if role == ROLE_MENTION:\n",
+                                "            if False:\n")
+        self.assertNotEqual(broken, source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "spa_core" / "monitoring").mkdir(parents=True)
+            (root / "spa_core" / "monitoring"
+             / "known_member_probe_census.py").write_text(broken, encoding="utf-8")
+            status, why = self._probe()(None, repo_root=str(root))
+        self.assertEqual(status, "not_satisfied", why)
+        self.assertIn("упоминанием", why)
+
+    def test_a_tree_where_the_honest_call_lost_its_binding_does_not_satisfy(self):
+        """ТРЕТЬЯ обратная половина — в ДРУГУЮ сторону: починка, снявшая
+        привязку у ЧЕСТНОГО зова, тоже обязана краснить пробу."""
+        source = (_REPO / "spa_core" / "monitoring"
+                  / "known_member_probe_census.py").read_text(encoding="utf-8")
+        broken = source.replace('    if ROLE_TOOL in roles:\n'
+                                '        return ROLE_TOOL, rows\n', "")
+        self.assertNotEqual(broken, source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "spa_core" / "monitoring").mkdir(parents=True)
+            (root / "spa_core" / "monitoring"
+             / "known_member_probe_census.py").write_text(broken, encoding="utf-8")
+            status, why = self._probe()(None, repo_root=str(root))
+        self.assertEqual(status, "not_satisfied", why)
+
+    def test_a_tree_whose_binder_keeps_its_own_copy_does_not_satisfy(self):
+        """РАЗЛИЧАЮЩАЯ сцена проводки: дверь роли ЕСТЬ и работает ВЕРНО, но
+        `batteries_of` зовёт СВОЮ копию. Сцена «двери нет вовсе» эту проверку
+        подменяла — отказ приходил раньше, на `hasattr` (урок #1473 (в))."""
+        source = (_REPO / "spa_core" / "monitoring"
+                  / "known_member_probe_census.py").read_text(encoding="utf-8")
+        call = "            role, _rows = battery_path_role(tree, "
+        self.assertEqual(source.count(call), 1)
+        aliased = source.replace(
+            call, "            role, _rows = _binders_own_copy(tree, ", 1
+        ).replace("def batteries_of(repo_root",
+                  "_binders_own_copy = battery_path_role\n\n\n"
+                  "def batteries_of(repo_root", 1)
+        self.assertNotEqual(aliased, source)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "spa_core" / "monitoring").mkdir(parents=True)
+            (root / "spa_core" / "monitoring"
+             / "known_member_probe_census.py").write_text(aliased,
+                                                           encoding="utf-8")
+            status, why = self._probe()(None, repo_root=str(root))
+        self.assertEqual(status, "not_satisfied", why)
+        self.assertIn("не зовёт дверь роли", why)
+
+    def test_the_probe_refuses_an_argument(self):
+        status, why = self._probe()("some/file.py", repo_root=str(_REPO))
+        self.assertEqual(status, "unmeasured", why)
+
+
+
+
 # ───────────────────── дверь ЗАГРУЗЧИКА, звено за звеном ─────────────────────
 
 
