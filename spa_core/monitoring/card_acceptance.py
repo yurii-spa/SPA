@@ -29753,6 +29753,187 @@ _LOADER_ONLY_BATTERIES: tuple[tuple[str, str, str], ...] = (
 )
 
 
+#: Известные члены ТРЕТЬЕЙ двери ввоза (ADR-1303): батарея ввозит прибор
+#: ДИНАМИЧЕСКИ, точечной строкой. Перечень назван КАРТОЧКОЙ и замером
+#: `scripts/dynamic_import_battery_census.py`, а НЕ выводом детектора: член,
+#: взятый из ответа прибора, подтверждает прибор сам собой (ADR-1040).
+_DYNAMIC_IMPORT_ONLY_BATTERIES: tuple[tuple[str, str, str], ...] = (
+    ("spa_core/monitoring/rule_second_copy_census.py",
+     "spa_core/tests/test_literal_neighbour_row_control.py",
+     'форма `__import__("<точечное имя>", fromlist=["x"])` — член, у которого '
+     "ADR-1302 снял живую привязку, сняв маскировку третьим исходом по позиции"),
+    ("scripts/consume_office_reports.py",
+     "spa_core/tests/test_trim_optimum.py",
+     'форма `importlib.import_module("scripts.consume_office_reports")` — одна '
+     "из семи пар той же формы, которых не видел никто до замера 18.12"),
+)
+
+
+def _probe_the_dynamic_import_door_is_read_by_the_detector(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 ЧИТАЕТ ТРЕТЬЮ дверь ввоза (ADR-1303).
+
+    Дверей ввоза было ДВЕ — оператор `import` и загрузчик по пути (ADR-1292).
+    Батарея, ввозящая прибор точечной СТРОКОЙ, не спрашивалась ни одним
+    читателем, и такая пара для меры класса не существовала вовсе. Замер 18.12:
+    пар в форме **10**, из них НЕ ПРИВЯЗАНО **8**, а карточка называла
+    известным членом РОВНО ОДИН.
+
+    **Меряется ИСХОД, а не структура.** Проба не ищет в детекторе ни слова
+    «динамический», ни имени `dynamic_import_sites` в тексте: она ЗОВЁТ дверь
+    на ЖИВЫХ батареях и на сценах и сравнивает ПРИВЯЗКИ. Подстрокой не
+    проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны своя сцена:
+
+    * **ПРЯМАЯ** — ЖИВЫЕ батареи, ввозящие свой прибор ТОЛЬКО динамически
+      (оператора `import` для него в них нет ни одного), и дверь обязана
+      вернуть непустую привязку у КАЖДОЙ;
+    * **`fromlist` ЕСТЬ ПРЕДМЕТ** — `__import__` без него отдаёт ВЕРХНИЙ
+      пакет: имя зова прибором не является, и записать его в модульные значило
+      бы объявить зовом прибора каждый зов по верхнему пакету;
+    * **`find_spec` ввозом НЕ является** — он спрашивает СУЩЕСТВОВАНИЕ и не
+      исполняет модуль;
+    * **ЧУЖОЙ МОДУЛЬ** той же формы к прибору отношения не имеет: совпадение
+      формы не есть совпадение предмета (урок ADR-1074);
+    * **ИМЯ НЕ ЛИТЕРАЛ** — третий исход с названной причиной, а не «ввоза
+      нет» (инв. #17).
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «читает ли детектор ADR-1114 ТРЕТЬЮ дверь ввоза», "
+                            "пофайловой формы у него нет")
+
+    import ast as _ast
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    rel = "spa_core/monitoring/known_member_probe_census.py"
+    detector = root / rel
+    if not detector.is_file():
+        return UNMEASURED, f"детектора нет: {detector} отсутствует"
+    import importlib.util as _ilu
+    import sys as _sys
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_dynimport_probe", detector)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_dynimport_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("battery_bindings", "subject_keys", "dynamic_import_sites",
+                 "dynamic_import_bindings", "DYN_BINDS", "DYN_EXECUTES",
+                 "DYN_PROBE_ONLY", "DYN_UNMEASURED"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — третья дверь "
+                                   "ввоза не проведена вовсе")
+
+    def _bindings(source: str, subject: str) -> tuple[set, set]:
+        return mod.battery_bindings(_ast.parse(source), mod.subject_keys(subject))
+
+    _SCENE_SUBJECT = "spa_core/monitoring/thing_census.py"
+
+    # ── ПРЯМАЯ половина: ЖИВЫЕ батареи, ввозящие ТОЛЬКО динамически ──────────
+    seen = 0
+    for subject, battery, form in _DYNAMIC_IMPORT_ONLY_BATTERIES:
+        path = root / battery
+        if not path.is_file():
+            return UNMEASURED, (f"батареи известного члена нет: {battery} — "
+                                "прямую половину предъявить нечем")
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return UNMEASURED, f"{battery} не прочитана: {type(exc).__name__}: {exc}"
+        dotted = subject[:-3].replace("/", ".")
+        bare = dotted.rsplit(".", 1)[-1]
+        if f"import {dotted}" in source or f"import {bare}" in source:
+            return UNMEASURED, (f"{battery} ввозит {subject} и оператором `import` — "
+                                "про ТРЕТЬЮ дверь такая пара не отвечает")
+        mods, funcs = _bindings(source, subject)
+        if not (mods or funcs):
+            return NOT_SATISFIED, (
+                f"третья дверь ввоза НЕ ВИДИТ привязки у живой батареи {battery} "
+                f"(прибор {subject}; {form}): такая пара для меры класса не "
+                "существует вовсе — ни улучшить вердикт, ни ухудшить его")
+        seen += 1
+    if seen != len(_DYNAMIC_IMPORT_ONLY_BATTERIES):
+        return UNMEASURED, (f"предъявлено {seen} из "
+                            f"{len(_DYNAMIC_IMPORT_ONLY_BATTERIES)} известных членов "
+                            "— половина неполна")
+
+    # ── ОБРАТНАЯ: `fromlist` ЕСТЬ ПРЕДМЕТ вопроса ───────────────────────────
+    top_package = 'census = __import__("spa_core.monitoring.thing_census")' + chr(10)
+    mods, funcs = _bindings(top_package, _SCENE_SUBJECT)
+    if mods or funcs:
+        return NOT_SATISFIED, (
+            "`__import__` БЕЗ `fromlist` прочитан как модульная привязка "
+            f"({sorted(mods | funcs)}) — он отдаёт ВЕРХНИЙ пакет, и зовом прибора "
+            "стал бы каждый зов по нему")
+    got = [s.outcome for s in mod.dynamic_import_sites(_ast.parse(top_package))]
+    if got != [mod.DYN_EXECUTES]:
+        return NOT_SATISFIED, (
+            "исход `__import__` без `fromlist` не отличён от ввоза самого модуля: "
+            f"{got} — «прибор исполнен» и «под каким он именем» суть РАЗНЫЕ "
+            "утверждения")
+
+    # ── ОБРАТНАЯ: `find_spec` ввозом НЕ является ────────────────────────────
+    probe_only = (
+        "import importlib.util" + chr(10)
+        + 'spec = importlib.util.find_spec("spa_core.monitoring.thing_census")'
+        + chr(10))
+    mods, funcs = _bindings(probe_only, _SCENE_SUBJECT)
+    if mods or funcs:
+        return NOT_SATISFIED, (
+            f"`find_spec` прочитан как ввоз ({sorted(mods | funcs)}) — он "
+            "спрашивает СУЩЕСТВОВАНИЕ и модуль не исполняет; так батарее "
+            "засчитался бы прибор, которого она не запускала")
+    # Модульных имён `DYN_EXECUTES` не даёт ТОЖЕ, поэтому предыдущая проверка
+    # о `find_spec` одна НЕ ОТВЕЧАЕТ: спутай его с ним — и пара всё равно
+    # привязалась бы в `batteries_of`, где привязку даёт ЛЮБОЙ исполняющий
+    # исход. Спрашивается ЯРЛЫК (найдено мутацией моей же пробы, цикл #1484).
+    got = [s.outcome for s in mod.dynamic_import_sites(_ast.parse(probe_only))]
+    if got != [mod.DYN_PROBE_ONLY]:
+        return NOT_SATISFIED, (
+            f"`find_spec` не отличён от ИСПОЛНЯЮЩЕГО ввоза: {got} — в "
+            "`batteries_of` привязку даёт любой исполняющий исход, и пара "
+            "засчиталась бы батарее, которая прибор не запускала")
+
+    # ── ОБРАТНАЯ: ЧУЖОЙ модуль той же формы ─────────────────────────────────
+    foreign = ('tmp = __import__("tempfile")' + chr(10)
+               + 'box = __import__("ast")' + chr(10))
+    mods, funcs = _bindings(foreign, _SCENE_SUBJECT)
+    if mods or funcs:
+        return NOT_SATISFIED, (
+            f"чужой модуль прочитан как привязка прибора ({sorted(mods | funcs)}) — "
+            "совпадение ФОРМЫ не есть совпадение предмета, и перечисление по имени "
+            "зова дало бы ложную поверхность (урок ADR-1074)")
+
+    # ── ОБРАТНАЯ: имя НЕ ЛИТЕРАЛ — третий исход, а не «ввоза нет» ───────────
+    not_literal = ("import importlib" + chr(10)
+                   + "def f(name):" + chr(10)
+                   + "    return importlib.import_module(name)" + chr(10))
+    sites = mod.dynamic_import_sites(_ast.parse(not_literal))
+    if [s.outcome for s in sites] != [mod.DYN_UNMEASURED]:
+        return NOT_SATISFIED, (
+            "ввоз по НЕ-ЛИТЕРАЛЬНОМУ имени не объявлен третьим исходом: "
+            f"{[s.outcome for s in sites]} — молчание выдало бы «не измерено» за "
+            "«ввоза нет» (инв. #17)")
+    if sites[0].dotted is not None or "НЕ ЛИТЕРАЛ" not in sites[0].why:
+        return NOT_SATISFIED, (
+            "третий исход назван без причины: какой модуль ввезён, сказать нечем, "
+            "и это обязано быть напечатано")
+
+    return SATISFIED, (
+        f"третья дверь ввоза проведена: привязка найдена у {seen} ЖИВЫХ батарей, "
+        "ввозящих прибор ТОЛЬКО динамически; `fromlist` отличён от его отсутствия, "
+        "`find_spec` ввозом не считается, чужой модуль привязки не даёт, "
+        "не-литеральное имя объявлено третьим исходом с причиной")
+
+
 def _probe_the_loader_import_door_is_read_by_the_detector(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: детектор ADR-1114 ЧИТАЕТ дверь ввоза ЗАГРУЗЧИКОМ (ADR-1292).
@@ -48982,6 +49163,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":
         _probe_the_loader_import_door_is_read_by_the_detector,
+    "the_dynamic_import_door_is_read_by_the_detector":
+        _probe_the_dynamic_import_door_is_read_by_the_detector,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":

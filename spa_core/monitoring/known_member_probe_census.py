@@ -996,12 +996,127 @@ def _call_tail(call: ast.Call) -> str:
     return ""
 
 
+#: Исходы ДИНАМИЧЕСКОГО ввоза — их ЧЕТЫРЕ, и они различимы (инв. #17).
+DYN_BINDS = "binds_module"      #: имя зова ЕСТЬ прибор
+DYN_EXECUTES = "top_package"    #: прибор ИСПОЛНЕН, имя денотирует ВЕРХНИЙ пакет
+DYN_PROBE_ONLY = "probe_only"   #: спецификация запрошена, модуль НЕ ИСПОЛНЕН
+DYN_UNMEASURED = "unmeasured"   #: точечное имя НЕ ЛИТЕРАЛ — «ввоза нет» отсюда не следует
+
+#: Зовы динамического ввоза. Ключ — ПОСЛЕДНЕЕ звено имени (`_call_tail`):
+#: `importlib.import_module` и ввезённый `import_module` суть один зов.
+DYN_IMPORT_CALLS = frozenset({"__import__", "import_module", "find_spec"})
+
+
+@dataclass(frozen=True)
+class DynImport:
+    """Один зов динамического ввоза: ЧТО ввезено и ЧЕМ стало имя зова."""
+
+    dotted: Optional[str]
+    outcome: str
+    lineno: int
+    why: str
+
+
+def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
+    """ЕДИНСТВЕННАЯ дверь ТРЕТЬЕЙ формы ввоза: точечное имя СТРОКОЙ.
+
+    Дверей ввоза было ДВЕ — оператор `import` и загрузчик по пути (ADR-1292).
+    Третья — `__import__("a.b.c", fromlist=…)` / `importlib.import_module(…)` —
+    до ADR-1303 не спрашивалась НИ ОДНИМ читателем: `battery_bindings` ищет
+    оператор `import`, дверь роли пути — литерал ПУТИ, и батарея, ввозящая свой
+    прибор точечной СТРОКОЙ, для меры класса не существовала вовсе. До ADR-1302
+    такую пару держал СЛУЧАЙНЫЙ третий исход по позиции; правка слепоту не
+    создала — она сняла с неё маскировку.
+
+    **`fromlist` — не деталь, а ПРЕДМЕТ вопроса.** `__import__("a.b.c")` без
+    него возвращает ВЕРХНИЙ пакет `a`, а не `a.b.c`: прибор при этом ИСПОЛНЕН
+    (привязка батареи есть), но имя зова денотирует чужой объект, и записать
+    его в модульные имена значило бы объявить зовом прибора каждый зов по
+    верхнему пакету. Поэтому исхода два разных, а не один.
+
+    `find_spec` отделён от обоих: он спрашивает о СУЩЕСТВОВАНИИ модуля и НЕ
+    исполняет его — привязки он не даёт, и считать его ввозом значило бы
+    засчитать батарее прибор, которого она не запускала.
+
+    Точечное имя НЕ ЛИТЕРАЛ (`f"spa_core.adapters.{name}"`, имя-переменная) ⇒
+    `DYN_UNMEASURED` с названной причиной: «ввоза нет» отсюда не следует, и
+    молчание сделало бы «не измерено» неотличимым от «формы нет».
+    """
+    out: list[DynImport] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        tail = _call_tail(node)
+        if tail not in DYN_IMPORT_CALLS or not node.args:
+            continue
+        first = node.args[0]
+        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            out.append(DynImport(
+                None, DYN_UNMEASURED, node.lineno,
+                f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
+                f"({type(first).__name__}) — какой модуль ввезён, не сказано"))
+            continue
+        dotted = first.value
+        if tail == "find_spec":
+            out.append(DynImport(
+                dotted, DYN_PROBE_ONLY, node.lineno,
+                f"`find_spec({dotted!r})` спрашивает СУЩЕСТВОВАНИЕ — "
+                "модуль не исполнен, привязки нет"))
+            continue
+        # `fromlist` у `__import__` идёт ТРЕТЬИМ позиционным после globals и
+        # locals, то есть четвёртым аргументом; у `import_module` его нет вовсе.
+        has_fromlist = (any(kw.arg == "fromlist" for kw in node.keywords)
+                        or len(node.args) >= 4)
+        if tail == "import_module" or has_fromlist or "." not in dotted:
+            out.append(DynImport(
+                dotted, DYN_BINDS, node.lineno,
+                f"`{tail}({dotted!r}…)` отдаёт САМ модуль — имя зова есть прибор"))
+        else:
+            out.append(DynImport(
+                dotted, DYN_EXECUTES, node.lineno,
+                f"`{tail}({dotted!r})` без `fromlist` отдаёт ВЕРХНИЙ пакет "
+                f"`{dotted.split('.', 1)[0]}` — прибор исполнен, имя чужое"))
+    return out
+
+
+def dynamic_import_bindings(tree: ast.AST, keys: frozenset[str]) -> set[str]:
+    """Модульные имена, под которыми батарея держит ДИНАМИЧЕСКИ ввезённый прибор.
+
+    Исход `DYN_EXECUTES` сюда НЕ идёт намеренно: прибор им исполнен, но имя
+    денотирует верхний пакет (см. `dynamic_import_sites`). Привязку батареи он
+    тем не менее даёт — её выдаёт `batteries_of`, и это РАЗНЫЕ утверждения.
+    """
+    sites = {site.lineno for site in dynamic_import_sites(tree)
+             if site.outcome == DYN_BINDS and site.dotted in keys}
+    if not sites:
+        return set()
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if not (isinstance(value, ast.Call) and value.lineno in sites):
+            continue
+        for tgt in targets:
+            for name in _names(tgt):
+                # Голое `self` привязкой НЕ является — та же причина, что у
+                # загрузчика: `is_instrument_call` судит по ГОЛОВЕ точечного
+                # имени, и зовом прибора стал бы каждый `self.assertEqual`.
+                if name != "self":
+                    out.add(name)
+    return out
+
+
 def battery_bindings(tree: ast.AST, keys: frozenset[str]) -> tuple[set[str], set[str]]:
     """Имена, через которые батарея зовёт прибор: модульные и поимённые.
 
-    Дверей ввоза ДВЕ — оператор `import` и ЗАГРУЗЧИК по пути, — и вторая
-    добавлена ADR-1292 по замеру #1469. Обе отдают МОДУЛЬНОЕ имя: загрузчик
-    по построению не умеет вносить в батарею отдельную функцию.
+    Дверей ввоза ТРИ — оператор `import`, ЗАГРУЗЧИК по пути (ADR-1292) и
+    ДИНАМИЧЕСКИЙ ввоз точечной строкой (ADR-1303). Все три отдают МОДУЛЬНОЕ
+    имя: ни загрузчик, ни `__import__` по построению не умеют внести в батарею
+    отдельную функцию.
     """
     mods: set[str] = set()
     funcs: set[str] = set()
@@ -1019,6 +1134,7 @@ def battery_bindings(tree: ast.AST, keys: frozenset[str]) -> tuple[set[str], set
                 if f"{base}.{alias.name}" in keys:
                     mods.add(alias.asname or alias.name)
     mods |= loader_bindings(tree, keys)
+    mods |= dynamic_import_bindings(tree, keys)
     return mods, funcs
 
 
@@ -2383,7 +2499,8 @@ def battery_path_role(tree: ast.AST,
 
 def batteries_of(repo_root: pathlib.Path, subjects: Iterable[str],
                  battery_rels: Optional[Iterable[str]] = None,
-                 *, roles: Optional[dict] = None
+                 *, roles: Optional[dict] = None,
+                 dyn_unmeasured: Optional[list] = None
                  ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Для каждого прибора — его батареи и ДВЕРЬ каждой.
 
@@ -2398,6 +2515,11 @@ def batteries_of(repo_root: pathlib.Path, subjects: Iterable[str],
     `(прибор, батарея) -> (роль, причина)`. Арность возврата НЕ тронута
     намеренно — её читают четыре сторонних читателя, и смена сигнатуры
     покрасила бы их по причине, не имеющей отношения к предмету.
+
+    `dyn_unmeasured` — такой же приёмник ТРЕТЬЕГО исхода третьей двери ввоза
+    (ADR-1303): батарея, ввозящая модуль по НЕ-ЛИТЕРАЛЬНОМУ точечному имени,
+    не говорит, какой это модуль, и пропустить её молча значило бы выдать
+    «не измерено» за «ввоза нет» (инв. #17).
     """
     subjects = list(subjects)
     rels = list(battery_rels) if battery_rels is not None else battery_files(repo_root)
@@ -2431,6 +2553,20 @@ def batteries_of(repo_root: pathlib.Path, subjects: Iterable[str],
                 for alias in node.names:
                     for rel in keymap.get(f"{base}.{alias.name}", ()):
                         found[rel][battery] = DOOR_IMPORT
+        # ТРЕТЬЯ дверь ввоза (ADR-1303) — ТА ЖЕ, что у `battery_bindings`: своя
+        # копия разбора здесь означала бы, что один вопрос получает ДВА ответа,
+        # и привязку давал бы тот читатель, чьё имя короче набрать (урок #274).
+        # Исполняют прибор ОБА исхода, `DYN_BINDS` и `DYN_EXECUTES`: привязка
+        # батареи есть вопрос «прибор запущен», а не «под каким он именем».
+        for site in dynamic_import_sites(tree):
+            if site.outcome == DYN_UNMEASURED:
+                if dyn_unmeasured is not None:
+                    dyn_unmeasured.append((battery, site.lineno, site.why))
+                continue
+            if site.outcome == DYN_PROBE_ONLY:
+                continue
+            for rel in keymap.get(site.dotted or "", ()):
+                found[rel][battery] = DOOR_IMPORT
         for rel in subjects:
             if battery in found[rel]:
                 continue
