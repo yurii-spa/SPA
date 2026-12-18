@@ -246,6 +246,31 @@ CONTENT_AT_RUNNER = (
 #: идёт САМ ПУТЬ, здесь — его байты.
 CONTENT_IN_CLAIM = "СОДЕРЖИМОЕ пути идёт в утверждение"
 
+#: Хопов ПОТОКА ПАРАМЕТРА — РОВНО ОДИН (ADR-1300). Путь, уехавший аргументом в
+#: помощника, ОПРЕДЕЛЁННОГО в дереве батареи, судится по тому, куда приходит
+#: ПАРАМЕТР этого помощника. Второй хоп НЕ открыт намеренно: его население
+#: НЕ ИЗМЕРЕНО, а предел, исчерпание которого есть названный третий исход,
+#: честнее открытой глубины, у которой нет замера (инв. #17).
+_ROLE_MAX_PARAM_HOPS = 1
+#: Адресата зова в дереве разбора НЕТ — ни функции модуля, ни метода объемлющего
+#: класса. Это «не измерено», а НЕ «значение никуда не пришло»: помощник может
+#: жить в другом модуле, и его параметр оттуда не виден ПО ПОСТРОЕНИЮ.
+PARAM_HOP_NO_DEF = (
+    "адресат зова в дереве батареи НЕ ОПРЕДЕЛЁН — поток параметра НЕ ИЗМЕРЕН")
+#: Аргумент не ложится в НАЗВАННЫЙ параметр: `*args`/`**kwargs`, звёздочка перед
+#: позицией, индекс за пределами перечня. Угадать слот значило бы отвечать о
+#: параметре, которого зов не называл.
+PARAM_HOP_NO_SLOT = (
+    "аргумент не ложится в НАЗВАННЫЙ параметр — поток параметра НЕ ИЗМЕРЕН")
+#: Хопы потока параметра исчерпаны ПРЕДЕЛОМ. Отдельная причина от «параметр
+#: никуда не пришёл»: склей их — и починка «а куда же всё-таки пришло» искалась
+#: бы не там (дословно урок `NAME_CHAIN_EXHAUSTED`).
+PARAM_HOP_EXHAUSTED = (
+    "хопы потока ПАРАМЕТРА исчерпаны ПРЕДЕЛОМ — куда пришло значение, НЕ ИЗМЕРЕНО")
+#: Параметр помощника разобран до конца и никуда не пришёл.
+PARAM_HOP_NOWHERE = (
+    "параметр помощника привязан, путь его использования не разобран")
+
 #: Форма ИМЕНИ известного члена. Перечень ЗАКРЫТ, и каждая форма названа:
 #: лишняя форма пустила бы ярлык состояния (`"measured"`, `"ci"`) за имя
 #: члена, а это ровно та подмена, против которой прибор написан.
@@ -1664,9 +1689,225 @@ def _role_scope(par: dict, node: ast.AST, limit: ast.AST) -> ast.AST:
     return cur
 
 
+def _role_holder_chain(par: dict, node: ast.AST) -> list[ast.AST]:
+    """Цепь ОБЛАСТЕЙ, в которых разрешается короткое имя, от ближней к дальней.
+
+    Правило языка, а не удобство: `_load(<путь>)` внутри теста зовёт либо
+    вложенную функцию объемлющего кадра, либо функцию модуля, и спрашивать о
+    ней во ВСЁМ дереве значило бы вернуть ровно предмет ADR-1299 — трал ШИРЕ
+    своего предмета, только для адресата вместо имени.
+    """
+    scopes = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef)
+    out: list[ast.AST] = []
+    cur: ast.AST = node
+    for _ in range(_ROLE_MAX_HOPS * 2):
+        up = par.get(cur)
+        if up is None:
+            # КОРЕНЬ горизонта — тоже область, и пропустить его значило бы не
+            # найти функцию модуля ни разу: у корня родителя нет по построению.
+            if isinstance(cur, scopes):
+                out.append(cur)
+            break
+        if isinstance(up, scopes):
+            out.append(up)
+        cur = up
+    return out
+
+
+def _role_enclosing_class(par: dict, node: ast.AST) -> Optional[ast.ClassDef]:
+    """Класс, ОБЪЕМЛЮЩИЙ сам зов. Не «класс с таким методом где-нибудь в файле».
+
+    Различие ИЗМЕРЕНО на себе (цикл #1481): первая редакция ЗАМЕРА населения
+    этой формы признавала методом батареи любой хвост, совпавший с именем метода
+    ЛЮБОГО класса файла, и зачла `self.scene.path` методом — приёмник там
+    `self.scene`, а не `self`. Населения вышло 17 вместо 14, то есть дословно
+    урок ADR-1074: число, снятое СОВПАДЕНИЕМ ПО ИМЕНИ, отвечает на другой вопрос.
+    """
+    cur: ast.AST = node
+    for _ in range(_ROLE_MAX_HOPS * 2):
+        up = par.get(cur)
+        if up is None:
+            return None
+        if isinstance(up, ast.ClassDef):
+            return up
+        cur = up
+    return None
+
+
+def _role_class_chain(par: dict, cls: ast.ClassDef) -> list[ast.AST]:
+    """Класс и его БАЗЫ, объявленные в том же дереве (миксины сцен).
+
+    Базу ищем в дереве разбора: класс из чужого модуля сюда не попадает, и это
+    третий исход, а не «метода нет» — тело чужого класса отсюда не видно ПО
+    ПОСТРОЕНИЮ.
+    """
+    root = _role_holder_chain(par, cls)
+    top = root[-1] if root else cls
+    by_name = {node.name: node for node in ast.walk(top)
+               if isinstance(node, ast.ClassDef)}
+    out: list[ast.AST] = []
+    queue = [cls]
+    seen: set[int] = set()
+    for _ in range(_ROLE_MAX_HOPS):
+        if not queue:
+            break
+        cur = queue.pop(0)
+        if id(cur) in seen:
+            continue
+        seen.add(id(cur))
+        out.append(cur)
+        for base in cur.bases:
+            if isinstance(base, ast.Name) and base.id in by_name:
+                queue.append(by_name[base.id])
+    return out
+
+
+def _role_callee_def(par: dict, call: ast.Call
+                     ) -> Optional[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """ОПРЕДЕЛЕНИЕ адресата зова в дереве разбора — либо `None` (не измерено).
+
+    Две формы, и обе названы: короткое имя (`_load(…)`) разрешается по цепи
+    кадров, `self.<имя>(…)` — в классе, ОБЪЕМЛЮЩЕМ зов, и в его базах того же
+    дерева. Цепь атрибутов длиннее одного сегмента (`self.scene.path(…)`,
+    `kmlc._declaration_of(…)`) адресатом в дереве НЕ является: приёмник там
+    чужой объект либо чужой модуль, и его параметры отсюда не видны.
+    """
+    func = call.func
+    if isinstance(func, ast.Name):
+        wanted = func.id
+        holders = _role_holder_chain(par, call)
+    elif (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+            and func.value.id == "self"):
+        wanted = func.attr
+        cls = _role_enclosing_class(par, call)
+        if cls is None:
+            return None
+        holders = _role_class_chain(par, cls)
+    else:
+        return None
+    for holder in holders:
+        for child in ast.iter_child_nodes(holder):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and child.name == wanted:
+                return child
+    return None
+
+
+def _role_binds_receiver(fn: ast.AST, call: ast.Call) -> bool:
+    """Съедает ли зов ПЕРВЫЙ параметр адресата приёмником (`self`/`cls`).
+
+    Декораторы СПРАШИВАЮТСЯ, а не предполагаются: `@staticmethod` первого
+    параметра не съедает, и смещение на единицу отправило бы путь в СОСЕДНИЙ
+    параметр — ответ о слоте, которого зов не называл. Замер #1481: из восьми
+    позиций формы `self.<имя>` шесть зовут именно `@staticmethod`.
+    """
+    if not (isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == "self"):
+        return False
+    for dec in getattr(fn, "decorator_list", ()) or ():
+        name = dec.id if isinstance(dec, ast.Name) else (
+            dec.attr if isinstance(dec, ast.Attribute) else "")
+        if name == "staticmethod":
+            return False
+    return True
+
+
+def _role_contains(node: ast.AST, needle: ast.AST) -> bool:
+    """Лежит ли `needle` в поддереве `node`. Тождество, а не равенство."""
+    return any(sub is needle for sub in ast.walk(node))
+
+
+def _role_param_slot(fn: "ast.FunctionDef | ast.AsyncFunctionDef",
+                     call: ast.Call, node: ast.AST) -> Optional[str]:
+    """ИМЯ параметра, в который ложится аргумент, СОДЕРЖАЩИЙ узел.
+
+    `None` — слот НЕ НАЗВАН (третий исход): `**kwargs`, звёздочка перед нашей
+    позицией, индекс за пределами перечня, keyword, которого у адресата нет.
+    Каждый из них есть «не измерено», а не «параметр такой-то».
+    """
+    args = list(call.args)
+    idx: Optional[int] = None
+    for i, arg in enumerate(args):
+        if _role_contains(arg, node):
+            idx = i
+            break
+    kwname: Optional[str] = None
+    if idx is None:
+        for kw in call.keywords:
+            if _role_contains(kw.value, node):
+                if kw.arg is None:
+                    return None
+                kwname = kw.arg
+                break
+        if kwname is None:
+            return None
+    slots = list(getattr(fn.args, "posonlyargs", ()) or ()) + list(fn.args.args)
+    if kwname is not None:
+        named = {a.arg for a in slots} | {a.arg for a in fn.args.kwonlyargs}
+        return kwname if kwname in named else None
+    assert idx is not None
+    if any(isinstance(a, ast.Starred) for a in args[:idx]):
+        return None
+    pos = idx + (1 if _role_binds_receiver(fn, call) else 0)
+    return slots[pos].arg if pos < len(slots) else None
+
+
+def _role_param_hop(par: dict, call: ast.Call, node: ast.AST, *,
+                    through_content: bool,
+                    hops: int) -> tuple[Optional[str], str]:
+    """ПОТОК ПАРАМЕТРА: куда приходит путь, уехавший аргументом ЧУЖОГО зова.
+
+    ADR-1300. Остаток верха вилки ADR-1299 назвал эту форму первым кандидатом и
+    сказал прямо: «настоящий ВТОРОЙ ХОП закроет только мера потока ПАРАМЕТРА,
+    её НЕТ». Замер #1481 на живом дереве: из 26 позиций рода «аргумент чужого
+    зова» у **14** адресат ОПРЕДЕЛЁН в дереве батареи (8 методов объемлющего
+    класса + 6 функций модуля), у 12 — нет (цепь атрибутов 9, короткое имя вне
+    модуля 3), и это ВЕРХНЯЯ граница того, что мера способна разрешить.
+
+    **Дверь ОДНА на оба сайта** (`path_literal_role` — путь АРГУМЕНТ зова;
+    `_role_of_name` — ИМЯ, которому путь привязан, уехало аргументом). Своя
+    копия у второго означала бы ровно «половину починки, оставившую второй
+    сайт» — класс, пойманный циклом #1217 и записанный в правило.
+
+    **Без НАЗВАННОГО горизонта хоп ИНЕРТЕН ПО ПОСТРОЕНИЮ, и это свойство, а не
+    совпадение:** `par` есть карта горизонта, а при горизонте-зове (ADR-1297)
+    в ней нет ни одного `FunctionDef` выше зова, поэтому адресат не находится и
+    ответ остаётся `PARAM_HOP_NO_DEF`. Молчаливое расширение карты до дерева
+    вернуло бы предмет ADR-1297: поведение названного горизонта под вывеской
+    неназванного.
+
+    Исходы различимы (инв. #17): `ROLE_TOOL` · `ROLE_MENTION` · `None` с
+    НАЗВАННОЙ причиной — адресата нет · слот не назван · хопы исчерпаны ·
+    параметр никуда не пришёл.
+    """
+    if hops <= 0:
+        return None, PARAM_HOP_EXHAUSTED
+    fn = _role_callee_def(par, call)
+    if fn is None:
+        return None, PARAM_HOP_NO_DEF
+    param = _role_param_slot(fn, call, node)
+    if param is None:
+        return None, PARAM_HOP_NO_SLOT
+    verdict, why = _role_of_name(fn, par, param,
+                                 through_content=through_content,
+                                 _param_hops=hops - 1)
+    if verdict == ROLE_TOOL:
+        return ROLE_TOOL, (f"параметр {param} помощника {fn.name} доходит "
+                           "до бегуна/загрузчика")
+    if verdict == ROLE_MENTION:
+        return ROLE_MENTION, (
+            f"{CONTENT_IN_CLAIM}: параметр {param} помощника {fn.name}"
+            if through_content else
+            f"параметр {param} помощника {fn.name} идёт только в утверждение")
+    return None, why or PARAM_HOP_NOWHERE
+
+
 def _role_of_name(tree: ast.AST, par: dict, name: str,
                   _seen: frozenset = frozenset(), *,
-                  through_content: bool = False) -> tuple[Optional[str], str]:
+                  through_content: bool = False,
+                  _param_hops: int = _ROLE_MAX_PARAM_HOPS
+                  ) -> tuple[Optional[str], str]:
     """Куда приходит ИМЯ, которому путь привязан. `None` — не разобрано.
 
     **`tree` здесь есть ОБЛАСТЬ, а не модуль (ADR-1299).** До #1480 трал искал
@@ -1689,9 +1930,11 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
     **Замыкание цепи безвредно и молчаливо:** `x = f(x)` вернёт `None` в своём
     кадре, ответ приходит из внешнего — поэтому своей причины у него нет.
 
-    ХОП ЧЕРЕЗ ОБЩЕГО ПОМОЩНИКА (путь уехал в бегуна аргументом ЧУЖОЙ функции)
-    этой мерой по-прежнему НЕ судится и остаётся третьим исходом: для него
-    нужна мера потока ПАРАМЕТРА, и её нет.
+    ХОП ЧЕРЕЗ ОБЩЕГО ПОМОЩНИКА (имя уехало аргументом ЧУЖОЙ функции) судится с
+    ADR-1300 — ОДИН хоп, дверью `_role_param_hop`, и это ВТОРОЙ её сайт. Своей
+    копии разбора здесь нет: разойдись она с первым сайтом, один вопрос получил
+    бы два ответа. Помощник ВНЕ дерева разбора остаётся третьим исходом
+    (`PARAM_HOP_NO_DEF`): его параметров отсюда не видно ПО ПОСТРОЕНИЮ.
 
     `through_content` наследуется от привязки: байты, пришедшие к бегуну, —
     это НЕ запуск пути (`CONTENT_AT_RUNNER`), и трал обязан нести этот признак
@@ -1706,6 +1949,7 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
     seen = _seen | {name}
     saw_claim = False
     cut_by_limit = False
+    param_cut = False
     content_at_runner = False
     heirs: list[tuple[str, bool]] = []
     #: ОБЛАСТЬ каждого наследника — та, где он ПРИВЯЗАН, а не та, где спрошен
@@ -1741,6 +1985,24 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
                     content = content or kind == "content"
                     cur = up
                     continue
+                # ВТОРОЙ САЙТ потока параметра (ADR-1300): имя уехало аргументом
+                # ЧУЖОГО зова. Дверь ТА ЖЕ, что у первого сайта: своя копия
+                # означала бы «половину починки, оставившую второй сайт».
+                hop_role, hop_why = _role_param_hop(
+                    par, up, node, through_content=content, hops=_param_hops)
+                if hop_role == ROLE_TOOL:
+                    return ROLE_TOOL, ""
+                if hop_role == ROLE_MENTION:
+                    saw_claim = True
+                elif hop_why == PARAM_HOP_EXHAUSTED:
+                    # ПРЕДЕЛ ХОПОВ ПАРАМЕТРА и предел ЦЕПИ ИМЁН — РАЗНЫЕ пределы,
+                    # и склеить их значило бы послать починку не туда: поднимать
+                    # пришлось бы не тот предел, который на самом деле сработал.
+                    param_cut = True
+                elif hop_why == NAME_CHAIN_EXHAUSTED:
+                    cut_by_limit = True
+                elif hop_why == CONTENT_AT_RUNNER:
+                    content_at_runner = True
                 break
             if isinstance(up, (ast.Assert, ast.Compare)):
                 saw_claim = True
@@ -1756,20 +2018,28 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
         if len(seen) >= _ROLE_MAX_NAME_HOPS:
             cut_by_limit = True
             continue
+        # Бюджет хопов ПАРАМЕТРА наследуется, а не обновляется: обнови его — и
+        # цепь `помощник → наследник → помощник` уходила бы вглубь без предела,
+        # а «исчерпано» никогда не печаталось бы (ADR-1300).
         verdict, why = _role_of_name(scopes.get(heir, tree), par, heir, seen,
-                                     through_content=content)
+                                     through_content=content,
+                                     _param_hops=_param_hops)
         if verdict == ROLE_TOOL:
             return ROLE_TOOL, ""
         if verdict == ROLE_MENTION:
             saw_claim = True
         elif why == NAME_CHAIN_EXHAUSTED:
             cut_by_limit = True
+        elif why == PARAM_HOP_EXHAUSTED:
+            param_cut = True
         elif why == CONTENT_AT_RUNNER:
             content_at_runner = True
     if saw_claim:
         return ROLE_MENTION, ""
     if cut_by_limit:
         return None, NAME_CHAIN_EXHAUSTED
+    if param_cut:
+        return None, PARAM_HOP_EXHAUSTED
     return None, CONTENT_AT_RUNNER if content_at_runner else ""
 
 
@@ -1820,9 +2090,22 @@ def path_literal_role(tree: ast.AST, par: dict,
                 through_content = through_content or kind == "content"
                 cur = up
                 continue
-            return ((ROLE_MENTION, f"элемент коллекции в аргументе {dotted}")
-                    if crossed else
-                    (ROLE_UNREAD, f"аргумент чужого зова {dotted}"))
+            if crossed:
+                return ROLE_MENTION, f"элемент коллекции в аргументе {dotted}"
+            # ПЕРВЫЙ САЙТ потока параметра (ADR-1300): путь лежит АРГУМЕНТОМ
+            # чужого зова. Текст причины третьего исхода СОХРАНЁН ПРЕФИКСОМ —
+            # по нему считают род отчёты приборов класса, и подменить его
+            # значило бы обнулить ряд, который сам же и мерил предмет.
+            # Узлом слота идёт САМ ЛИТЕРАЛ, а не `cur`: вхождение в
+            # keyword-аргумент поднимает цепь через узел `ast.keyword`, и
+            # поиск «какой аргумент СОДЕРЖИТ узел» по нему не нашёл бы ничего —
+            # молчаливое «слот не назван» там, где слот назван.
+            hop_role, hop_why = _role_param_hop(
+                par, up, literal, through_content=through_content,
+                hops=_ROLE_MAX_PARAM_HOPS)
+            if hop_role is not None:
+                return hop_role, hop_why
+            return ROLE_UNREAD, f"аргумент чужого зова {dotted} — {hop_why}"
         if isinstance(up, _ROLE_CONTAINERS):
             crossed = True
             cur = up

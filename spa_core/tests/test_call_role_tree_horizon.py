@@ -320,8 +320,22 @@ class ThePopulationIsTheDifferenceOfTwoHorizons(unittest.TestCase):
         self.assertLess(r["horizon"]["resolved_total"], r["calls"])
 
     def test_every_resolved_row_names_its_blind_reason(self):
+        """Выигрыш названного горизонта обязан быть ПРИПИСАН горизонту.
+
+        ⚠️ ПРАВКА ТЕСТА НАМЕРЕННАЯ (инв. #16, цикл #1481, ADR-1300), и она
+        РАСШИРЯЕТ перечень причин, а не снимает проверку. До ADR-1300 у горизонта
+        было РОВНО ОДНО действие — подъём по цепи родителей выше зова, — и
+        слепая причина любой разрешённой строки несла `HORIZON_UNNAMED`. С
+        ADR-1300 у него появилось ВТОРОЕ: карта горизонта есть единственное, чем
+        видно ТЕЛО помощника, поэтому без названного горизонта поток параметра
+        слеп по СВОЕЙ причине (`PARAM_HOP_NO_DEF`) — замер #1481: 8 строк из 34
+        разрешены именно так. Перечень ЗАКРЫТ: строка, разрешённая горизонтом по
+        причине ВНЕ его, по-прежнему краснит контроль.
+        """
+        supplied = (kmp.HORIZON_UNNAMED, kmp.PARAM_HOP_NO_DEF)
         for row in self.report["horizon_rows"]:
-            self.assertIn(kmp.HORIZON_UNNAMED, row["blind_why"], row)
+            self.assertTrue(any(why in row["blind_why"] for why in supplied),
+                            row)
             self.assertNotEqual(kmp.ROLE_UNREAD, row["role"], row)
 
 

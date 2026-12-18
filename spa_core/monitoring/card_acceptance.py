@@ -29038,6 +29038,226 @@ def _probe_the_role_doors_name_has_a_scope(
                        "ОДНА дверь `_ROLE_BINDINGS`, меряно AST")
 
 
+def _probe_the_role_doors_parameter_flow_hop(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ПОТОК ПАРАМЕТРА у двери роли — ОДИН хоп (ADR-1300).
+
+    Остаток верха вилки ADR-1299 назвал эту форму первым кандидатом прямым
+    текстом: «настоящий ВТОРОЙ ХОП (путь, уехавший в бегуна через ОБЩЕГО
+    помощника ПО АРГУМЕНТУ) закроет только мера потока ПАРАМЕТРА, её НЕТ, и
+    население этой формы НЕ ИЗМЕРЕНО». Замер #1481 на вершине `ed72937b3`: из 26
+    позиций рода «аргумент чужого зова» у **14** адресат ОПРЕДЕЛЁН в дереве
+    батареи (8 методов объемлющего класса + 6 функций модуля), у 12 — нет.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны
+    каждой оси:
+
+    1. параметр помощника доходит до бегуна ⇒ ИНСТРУМЕНТ;
+    2. ОБРАТНАЯ ПОЛОВИНА: тот же помощник, чей параметр идёт только в
+       утверждение ⇒ УПОМИНАНИЕ (хоп не красит всё подряд инструментом);
+    3. ТРЕТЬЯ сторона: параметр разобран и никуда не пришёл ⇒ третий исход со
+       СВОЕЙ причиной;
+    4. помощник ВНЕ дерева разбора ⇒ третий исход `PARAM_HOP_NO_DEF`, и текст
+       рода «аргумент чужого зова» СОХРАНЁН ПРЕФИКСОМ — по нему считают род
+       отчёты приборов класса;
+    5. `@staticmethod` первого параметра НЕ съедает, обычный метод — съедает
+       (замер #1481: шесть из восьми позиций формы `self.<имя>` — статические);
+    6. ОБРАТНАЯ ПОЛОВИНА пятой: у статического метода, где к бегуну идёт ВТОРОЙ
+       параметр, ответ обязан остаться третьим исходом — иначе сдвиг на единицу
+       отвечал бы о слоте, которого зов не называл;
+    7. `self.<имя>` берётся у ОБЪЕМЛЮЩЕГО класса, а не по совпадению имени
+       метода в файле (дословно урок ADR-1074, пойманный на СВОЁМ замере);
+    8. ПРЕДЕЛ хопов — свой, и его исчерпание отличимо от предела ЦЕПИ ИМЁН;
+    9. ПРОВОДКА: дверь ОДНА (`_role_param_hop`) и её зовут ОБА сайта —
+       `path_literal_role` и `_role_of_name`; «та же ли реализация» отвечает
+       только тождество объекта, поэтому меряется AST самого детектора.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «поток параметра у двери роли», пофайловой формы "
+                            "у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о потоке "
+                               "параметра не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_param_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_param_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("path_literal_role", "_role_parents", "_role_param_hop",
+                 "_role_callee_def", "_role_param_slot", "_role_binds_receiver",
+                 "PARAM_HOP_NO_DEF", "PARAM_HOP_NO_SLOT", "PARAM_HOP_NOWHERE",
+                 "PARAM_HOP_EXHAUSTED", "NAME_CHAIN_EXHAUSTED",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет имени `{name}` — ось «поток "
+                                   "параметра у двери роли» не проведена вовсе")
+
+    rel = "scripts/demo_prober.py"
+
+    def _role(source: str) -> tuple[str, str]:
+        tree = _ast.parse(source)
+        par = mod._role_parents(tree)
+        lits = [node for node in _ast.walk(tree)
+                if isinstance(node, _ast.Constant) and node.value == rel]
+        if len(lits) != 1:
+            raise LookupError(f"сцена не собрана: литералов пути {len(lits)}, нужен 1")
+        return mod.path_literal_role(tree, par, lits[0])
+
+    try:
+        # ── СЦЕНА 1. Параметр помощника доходит до бегуна. ───────────────────
+        runs, runs_why = _role(
+            f'import subprocess, sys\n'
+            f'def _load(rel):\n'
+            f'    subprocess.run([sys.executable, rel])\n'
+            f'def test():\n'
+            f'    _load("{rel}")\n')
+        # ── СЦЕНА 2. ОБРАТНАЯ ПОЛОВИНА: параметр идёт только в утверждение. ─
+        claims, claims_why = _role(
+            f'def _load(rel):\n'
+            f'    assert rel in ROWS\n'
+            f'def test():\n'
+            f'    _load("{rel}")\n')
+        # ── СЦЕНА 3. ТРЕТЬЯ сторона: параметр никуда не пришёл. ─────────────
+        nowhere, nowhere_why = _role(
+            f'def _load(rel):\n'
+            f'    pass\n'
+            f'def test():\n'
+            f'    _load("{rel}")\n')
+        # ── СЦЕНА 4. Помощник ВНЕ дерева разбора. ───────────────────────────
+        foreign, foreign_why = _role(
+            f'def test():\n'
+            f'    kmlc._declaration_of("{rel}")\n')
+        # ── СЦЕНА 5. `@staticmethod` первого параметра НЕ съедает. ──────────
+        static, static_why = _role(
+            f'import subprocess, sys\n'
+            f'class T:\n'
+            f'    @staticmethod\n'
+            f'    def _h(path, name):\n'
+            f'        subprocess.run([sys.executable, path])\n'
+            f'    def test(self):\n'
+            f'        self._h("{rel}", "x")\n')
+        # ── СЦЕНА 6. ОБРАТНАЯ ПОЛОВИНА пятой: к бегуну идёт ВТОРОЙ параметр.
+        shifted, shifted_why = _role(
+            f'import subprocess, sys\n'
+            f'class T:\n'
+            f'    @staticmethod\n'
+            f'    def _h(path, name):\n'
+            f'        subprocess.run([sys.executable, name])\n'
+            f'    def test(self):\n'
+            f'        self._h("{rel}", "x")\n')
+        # ── СЦЕНА 7. Метод берётся у ОБЪЕМЛЮЩЕГО класса, не по имени. ───────
+        alien, alien_why = _role(
+            f'import subprocess, sys\n'
+            f'class Scene:\n'
+            f'    def path(self, rel):\n'
+            f'        subprocess.run([sys.executable, rel])\n'
+            f'class T:\n'
+            f'    def test(self):\n'
+            f'        self.scene.path("{rel}")\n')
+        # ── СЦЕНА 8. ПРЕДЕЛ хопов — свой, и он назван. ──────────────────────
+        deep, deep_why = _role(
+            f'def _inner(rel):\n'
+            f'    _deeper(rel)\n'
+            f'def _deeper(rel):\n'
+            f'    import subprocess, sys\n'
+            f'    subprocess.run([sys.executable, rel])\n'
+            f'def test():\n'
+            f'    _inner("{rel}")\n')
+    except LookupError as exc:
+        return UNMEASURED, f"сцена не собрана: {exc}"
+
+    if runs != mod.ROLE_TOOL:
+        return NOT_SATISFIED, ("поток параметра НЕ проведён: путь, уехавший в бегуна "
+                               f"аргументом помощника, дал {runs!r} ({runs_why}) "
+                               f"вместо {mod.ROLE_TOOL!r} — ровно тот остаток верха "
+                               "вилки ADR-1299, ради которого ось написана")
+    if claims != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("ОБРАТНАЯ ПОЛОВИНА опровергнута: помощник, чей "
+                               f"параметр идёт только в утверждение, дал {claims!r} "
+                               f"({claims_why}) вместо {mod.ROLE_MENTION!r} — хоп "
+                               "красит инструментом всё, до чего дотянулся")
+    if nowhere != mod.ROLE_UNREAD or mod.PARAM_HOP_NOWHERE not in nowhere_why:
+        return NOT_SATISFIED, ("третий исход склеен с ответом: параметр, никуда не "
+                               f"пришедший, дал {nowhere!r} ({nowhere_why}) — "
+                               "«не измерено» обязано быть отличимо от «данное» "
+                               "(инв. #17)")
+    if foreign != mod.ROLE_UNREAD or mod.PARAM_HOP_NO_DEF not in foreign_why:
+        return NOT_SATISFIED, ("помощник ВНЕ дерева разбора получил вердикт: "
+                               f"{foreign!r} ({foreign_why}) — его параметров отсюда "
+                               "не видно ПО ПОСТРОЕНИЮ, и это третий исход")
+    if not foreign_why.startswith("аргумент чужого зова"):
+        return NOT_SATISFIED, ("текст рода «аргумент чужого зова» потерян: "
+                               f"{foreign_why!r} — по нему считают род отчёты "
+                               "приборов класса, и подмена обнулила бы ряд, "
+                               "которым предмет и мерился")
+    if static != mod.ROLE_TOOL:
+        return NOT_SATISFIED, ("приёмник съеден у `@staticmethod`: {} ({}) вместо {} "
+                               "— декоратор СПРАШИВАЕТСЯ, а не предполагается"
+                               .format(static, static_why, mod.ROLE_TOOL))
+    if shifted != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("слот СДВИНУТ: у статического метода, где к бегуну "
+                               f"идёт ВТОРОЙ параметр, ответ {shifted!r} "
+                               f"({shifted_why}) вместо {mod.ROLE_UNREAD!r} — "
+                               "ответ о слоте, которого зов не называл")
+    if alien != mod.ROLE_UNREAD or mod.PARAM_HOP_NO_DEF not in alien_why:
+        return NOT_SATISFIED, ("адресат взят СОВПАДЕНИЕМ ПО ИМЕНИ: `self.scene.path` "
+                               f"дал {alien!r} ({alien_why}) при методе `path` в "
+                               "ЧУЖОМ классе того же файла — дословно урок ADR-1074")
+    if deep != mod.ROLE_UNREAD or mod.PARAM_HOP_EXHAUSTED not in deep_why:
+        return NOT_SATISFIED, ("предел хопов не назван: второй хоп дал "
+                               f"{deep!r} ({deep_why}) вместо третьего исхода с "
+                               f"причиной {mod.PARAM_HOP_EXHAUSTED!r}")
+    if mod.NAME_CHAIN_EXHAUSTED in deep_why:
+        return NOT_SATISFIED, ("предел ХОПОВ склеен с пределом ЦЕПИ ИМЁН: "
+                               f"{deep_why!r} — починка поднимала бы не тот предел")
+
+    # ── ПРОВОДКА. Дверь ОДНА, и её зовут ОБА сайта (меряно AST). ───────────
+    door_tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    defs = [node for node in _ast.walk(door_tree)
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+            and node.name == "_role_param_hop"]
+    if len(defs) != 1:
+        return NOT_SATISFIED, (f"определений двери потока параметра {len(defs)}, а "
+                               "обязано быть ОДНО: две копии дали бы одному вопросу "
+                               "два ответа (урок цикла #274)")
+    callers: set[str] = set()
+    for node in _ast.walk(door_tree):
+        if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        for inner in _ast.walk(node):
+            if isinstance(inner, _ast.Call) and isinstance(inner.func, _ast.Name) \
+                    and inner.func.id == "_role_param_hop":
+                callers.add(node.name)
+    missing = {"path_literal_role", "_role_of_name"} - callers
+    if missing:
+        return NOT_SATISFIED, (f"сайт без двери: {sorted(missing)} не зовёт "
+                               "`_role_param_hop` — ровно «половина починки, "
+                               "оставившая второй сайт» (урок цикла #1217)")
+
+    return SATISFIED, ("ПОТОК ПАРАМЕТРА проведён ОДНИМ хопом: параметр до бегуна — "
+                       "инструмент, параметр в утверждение — упоминание, параметр "
+                       "никуда — третий исход со своей причиной; помощник вне "
+                       "дерева разбора НЕ ИЗМЕРЕН и род «аргумент чужого зова» "
+                       "сохранён префиксом; `@staticmethod` приёмника не съедает, "
+                       "а сдвиг слота краснеет; метод берётся у ОБЪЕМЛЮЩЕГО класса; "
+                       "предел хопов свой и отличим от предела цепи имён; дверь "
+                       "ОДНА и её зовут ОБА сайта — меряно AST")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -48541,6 +48761,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_doors_value_chain_is_followed,
     "the_role_doors_name_has_a_scope":
         _probe_the_role_doors_name_has_a_scope,
+    "the_role_doors_parameter_flow_hop":
+        _probe_the_role_doors_parameter_flow_hop,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":
