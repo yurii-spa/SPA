@@ -89,6 +89,20 @@ _MENTION_BATTERY = (
     '        rows = {}\n'
     '        self.assertIn("scripts/thing_census.py", rows)\n'
 )
+#: Батарея, дающая ОБА конца вилки сразу: упоминание (предмет) И строитель
+#: пути (третий исход, верх вилки). Нужна там, где мера различает КОНЦЫ вилки,
+#: а не только её наличие.
+_FORKED_BATTERY = (
+    'import os, subprocess, sys, unittest\n\n\n'
+    'class Scene(unittest.TestCase):\n'
+    '    def test_it_runs(self):\n'
+    '        subprocess.run([sys.executable, "scripts/thing_census.py"])\n\n'
+    '    def test_the_listing_names_it(self):\n'
+    '        rows = {}\n'
+    '        self.assertIn("scripts/thing_census.py", rows)\n\n'
+    '    def test_it_builds_a_path(self):\n'
+    '        os.path.join("x", "scripts/thing_census.py")\n'
+)
 _TOOL_BATTERY = (
     'import subprocess, sys\n\n\n'
     'def test_it_runs():\n'
@@ -127,9 +141,23 @@ class TheProberNamesThePopulationOfTheSecondSite(unittest.TestCase):
         self.assertGreater(got["fork_top"], got["subject_count"])
 
     def test_the_fork_is_never_collapsed_into_one_number(self):
+        """⚠️ Сцена ОБЯЗАНА нести и упоминание, и неразобранную позицию сразу.
+
+        Первая редакция брала `_MENTION_BATTERY`, где `role_unread` = 0, —
+        мутация `fork_top = mention` там НИЧЕГО не меняла и ПЕРЕЖИЛА сцену
+        (мутация M15 цикла #1477). Это была ДЫРА СЦЕНЫ, а не дефект кода:
+        вилка, у которой концы совпали, не различает схлопнутую вилку.
+        """
         with tempfile.TemporaryDirectory() as tmp:
-            root = _scene(tmp, _MENTION_BATTERY)
+            root = _scene(tmp, _FORKED_BATTERY)
             got = self.tool.measure(root, subjects=[_SUBJECT_REL])
+            names = got["role_names"]
+        self.assertGreater(got["roles"][names["mention"]], 0, got["rows"])
+        self.assertGreater(got["roles"][names["unread"]], 0, got["rows"])
+        self.assertEqual(got["fork_top"],
+                         got["roles"][names["mention"]]
+                         + got["roles"][names["unread"]], got["rows"])
+        self.assertGreater(got["fork_top"], got["subject_count"], got["rows"])
         text = self.tool.format_report(got)
         self.assertIn("ВИЛКА населения", text)
         self.assertIn(f"{got['subject_count']} … {got['fork_top']}", text)

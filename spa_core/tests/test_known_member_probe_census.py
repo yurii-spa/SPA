@@ -1817,12 +1817,27 @@ class TheCallDoorTellsAToolFromAMention(unittest.TestCase):
         self.assertIn("instrument_call_role", called)
 
     def test_the_occurrence_door_ignores_the_head_of_the_call(self):
-        """Голова зова вхождением В АРГУМЕНТЕ не является: смешай их — и
-        `tc.measure(...)` отвечал бы о пути там, где отвечает имя."""
+        """Голова зова вхождением В АРГУМЕНТЕ не является: смешай их — и один
+        вопрос («чем путь является для зова») ответил бы о другом («как зов
+        назван»).
+
+        ⚠️ Сцена здесь ОБЯЗАНА нести литерал пути ИМЕННО В ГОЛОВЕ. Первая
+        редакция брала `tc.measure(".")`, где в голове литерала НЕТ ВОВСЕ, —
+        мутация «искать и в голове» ничего там не меняла и ПЕРЕЖИЛА сцену
+        (мутация M8 цикла #1477). Это была ДЫРА СЦЕНЫ, а не дефект кода:
+        различающую сцену строят руками.
+        """
         paths = frozenset({self._SUBJECT_PATH,
                            pathlib.PurePath(self._SUBJECT_PATH).name})
-        call = self._call(
-            'import tc\ntc.measure(".")\n', "measure")
+        # зов берётся НАПРЯМУЮ: его голова — `ast.Subscript`, и помощник
+        # `_call`, опознающий зов по имени головы, такую форму не находит.
+        call = next(node for node in ast.walk(ast.parse(
+            'PROBERS["scripts/thing_census.py"](root)\n'))
+            if isinstance(node, ast.Call))
+        self.assertEqual(
+            [node.value for node in ast.walk(call.func)
+             if isinstance(node, ast.Constant)], [self._SUBJECT_PATH],
+            "сцена не различает: литерала пути в ГОЛОВЕ зова нет")
         self.assertEqual(km.path_occurrences_in_call(call, paths), [])
 
     def test_a_path_in_a_keyword_argument_is_seen_too(self):

@@ -102,6 +102,14 @@ def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
                     trees[battery] = ast.parse(
                         (root / battery).read_text(encoding="utf-8"))
                 except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+                    # ⚠️ Ветка НЕДОСТИЖИМА для `SyntaxError`, и это ИЗМЕРЕНО
+                    # (мутация M22 цикла #1477 ВЫЖИЛА, причина названа): батарею,
+                    # чей `ast.parse` падает, `batteries_of` тем же парсером уже
+                    # не разобрал — она НЕ ПРИВЯЗАНА и лежит в `unparsed`, которым
+                    # `bad` ЗАСЕВАЕТСЯ. Остаётся гонка ввода-вывода между двумя
+                    # чтениями ОДНОГО файла, и сцены на неё нет. Ветка оставлена
+                    # НАМЕРЕННО: снять её значило бы превратить гонку в молчаливый
+                    # пропуск, то есть выдать НЕ ИЗМЕРЕНО за «судить нечего».
                     bad[battery] = f"{type(exc).__name__}: {exc}"
                     trees[battery] = None            # type: ignore[assignment]
             tree = trees[battery]
