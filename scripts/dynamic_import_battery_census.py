@@ -126,12 +126,12 @@ def measure(repo_root: pathlib.Path) -> dict:
         for site in kmp.dynamic_import_sites(tree):
             if site.outcome == kmp.DYN_UNMEASURED:
                 third.append({"battery": battery, "line": site.lineno,
-                              "why": site.why})
+                              "why": site.why, "form": _third_form(site.why)})
                 continue
             for rel in sorted(keymap.get(site.dotted or "", ())):
                 rows.append({
                     "prober": rel, "battery": battery, "line": site.lineno,
-                    "outcome": site.outcome, "why": site.why,
+                    "outcome": site.outcome, "why": site.why, "via": site.via,
                     "door_today": bound.get(rel, {}).get(battery) or "НЕ ПРИВЯЗАНА",
                 })
     pairs = {(r["prober"], r["battery"]) for r in rows}
@@ -145,6 +145,26 @@ def measure(repo_root: pathlib.Path) -> dict:
     }
 
 
+#: Роды ОСТАТКА третьего исхода — чтобы долг был НАЗВАН, а не был одним числом.
+_THIRD_FORMS = (
+    ("не связано строковым литералом", "имя БЕЗ модульного литерала"),
+    ("связывается и ВНУТРИ функции", "имя ЗАТЕНЕНО вложенной областью"),
+    ("`JoinedStr`", "f-строка: префикс литерал, лист — нет"),
+    ("`BinOp`", "склейка: префикс литерал, хвост — нет"),
+    ("`Attribute`", "атрибут: хоп ЧЕРЕЗ чужой модуль или класс"),
+    ("`Subscript`", "данное из структуры"),
+    ("НЕ РАЗОБРАН", "файл НЕ РАЗОБРАН"),
+)
+
+
+def _third_form(why: str) -> str:
+    """Род остатка по НАЗВАННОЙ причине двери, а не по пересказу о ней."""
+    for needle, label in _THIRD_FORMS:
+        if needle in why:
+            return label
+    return "род НЕ РАЗОБРАН прибором"
+
+
 def report(census: dict) -> list[str]:
     out = [
         f"Батареи, ввозящие прибор ДИНАМИЧЕСКИ (дерево {census['repo_root']}):",
@@ -155,6 +175,9 @@ def report(census: dict) -> list[str]:
         "  (ноль здесь — следствие ТРЕТЬЕЙ двери, ADR-1303, а не отсутствие "
         "долга: цена слепоты мерена ДИФФЕРЕНЦИАЛЬНО против чистой вершины и "
         "названа в решении — 8 пар)",
+        f"  из них имя добыто ОДНИМ ХОПОМ (ADR-1304): "
+        f"{sum(1 for r in census['rows'] if r.get('via') == kmp.VIA_HOP)} зов(ов) — "
+        "литерал лежал в МОДУЛЬНОЙ КОНСТАНТЕ, и «какой модуль ввезён» есть чем сказать",
     ]
     for row in sorted(census["rows"], key=lambda r: (r["prober"], r["battery"], r["line"])):
         mark = "🚨" if row["door_today"] == "НЕ ПРИВЯЗАНА" else "✅"
@@ -163,6 +186,14 @@ def report(census: dict) -> list[str]:
     out.append(f"  [НЕ ИЗМЕРЕНО] {len(census['third'])} зов(ов) в "
                f"{len({t['battery'] for t in census['third']})} файл(ах): точечное имя "
                "НЕ ЛИТЕРАЛ — «ввоза нет» отсюда НЕ следует")
+    forms: dict[str, int] = {}
+    for item in census["third"]:
+        forms[item.get("form", "род НЕ РАЗОБРАН прибором")] = 1 + forms.get(
+            item.get("form", "род НЕ РАЗОБРАН прибором"), 0)
+    for label, count in sorted(forms.items(), key=lambda kv: (-kv[1], kv[0])):
+        out.append(f"      · {count} — {label}")
+    out.append("      (долг НАЗВАН по родам, а не одним числом: ОДНО число "
+               "неотличимо от «формы нет» и чинить его нечем)")
     if not census["pairs"]:
         out.append("  ✅ ЗАМЕР НУЛЯ: формы нет ни у одной пары поверхности")
     out.append("— прибор только ЧИТАЕТ: ни дерева, ни карточек, ни data/ —")

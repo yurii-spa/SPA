@@ -279,13 +279,25 @@ class AcceptanceProbeTest(unittest.TestCase):
     def _scene(self, mutate=None) -> pathlib.Path:
         """Копия ЖИВОГО дерева по ссылкам: детектор и две живые батареи."""
         tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        touched = False
         for rel in ("spa_core/monitoring/known_member_probe_census.py",
                     "spa_core/tests/test_literal_neighbour_row_control.py",
                     "spa_core/tests/test_trim_optimum.py"):
             dst = tmp / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             src = (self.repo / rel).read_text(encoding="utf-8")
-            dst.write_text(mutate(rel, src) if mutate else src, encoding="utf-8")
+            out = mutate(rel, src) if mutate else src
+            touched = touched or out != src
+            dst.write_text(out, encoding="utf-8")
+        # «НЕ ПРИМЕНЕНА» и «убита» — РАЗНЫЕ утверждения, и до ADR-1304 они были
+        # неотличимы: `str.replace` по стухшему якорю молчит, сцена получает
+        # ЦЕЛУЮ дверь, и контроль зеленеет на неразорванном звене. Ровно это
+        # и случилось, когда ADR-1304 вложил ветку третьего исхода в `else:`
+        # и отступ якоря съехал на четыре пробела.
+        if mutate is not None:
+            self.assertTrue(touched,
+                            "мутация не изменила НИ ОДНОГО файла сцены — якорь "
+                            "стух, и звено осталось ЦЕЛЫМ: это НЕ «убита»")
         return tmp
 
     def test_the_probe_is_green_on_the_whole_contour(self):
@@ -330,10 +342,11 @@ class AcceptanceProbeTest(unittest.TestCase):
         def mutate(rel, src):
             if rel.endswith("known_member_probe_census.py"):
                 return src.replace(
-                    "            out.append(DynImport(\n"
-                    "                None, DYN_UNMEASURED, node.lineno,", "            continue\n"
-                    "            out.append(DynImport(\n"
-                    "                None, DYN_UNMEASURED, node.lineno,", 1)
+                    "                out.append(DynImport(\n"
+                    "                    None, DYN_UNMEASURED, node.lineno,",
+                    "                continue\n"
+                    "                out.append(DynImport(\n"
+                    "                    None, DYN_UNMEASURED, node.lineno,", 1)
             return src
         outcome, why = self.probe(None, repo_root=str(self._scene(mutate)))
         self.assertEqual(self.ca.NOT_SATISFIED, outcome, why)

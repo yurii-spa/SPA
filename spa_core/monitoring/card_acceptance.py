@@ -29769,6 +29769,202 @@ _DYNAMIC_IMPORT_ONLY_BATTERIES: tuple[tuple[str, str, str], ...] = (
 )
 
 
+#: Известный член ОДНОГО ХОПА (ADR-1304): батарея достаёт прибор зовом по
+#: МОДУЛЬНОЙ КОНСТАНТЕ, статического ввоза у неё нет ни одного. Перечень назван
+#: ЗАМЕРОМ #1485 и дифференциалом привязок (764 -> 765, УШЛО 0), а НЕ выводом
+#: детектора: член, взятый из ответа прибора, подтверждает прибор сам собой
+#: (ADR-1040).
+_MODULE_LITERAL_HOP_BATTERIES: tuple[tuple[str, str, str], ...] = (
+    ("spa_core/monitoring/subject_population_census.py",
+     "spa_core/tests/test_recall_road_probe.py",
+     'форма `_MODNAME = "<точечное имя>"` + `import_module(_MODNAME)` — пара, '
+     "у которой дверь сегодня НЕ НАЗВАНА НИ ОДНА: её не видел никто"),
+)
+
+
+def _probe_the_module_literal_hop_is_read_by_the_detector(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 разрешает ОДИН ХОП точечного имени (ADR-1304).
+
+    Третий исход ADR-1303 объявляет честное «НЕ ИЗМЕРЕНО», когда имя зова не
+    литерал, и предел этот назвал он сам. Замер #1485 разобрал его население:
+    из **52** зовов **10** держат имя в МОДУЛЬНОЙ КОНСТАНТЕ, то есть литерал
+    лежит в ОДНОМ ХОПЕ; пар за ними три, и у ОДНОЙ дверь сегодня не названа НИ
+    ОДНА. Остаток НАЗВАН по родам (20 затенённых · 14 f-строк · 4 атрибута ·
+    2 склейки · 1 данное · 1 без литерала), а не одним числом.
+
+    **Меряется ИСХОД, а не структура**: проба ЗОВЁТ дверь на ЖИВОЙ батарее и на
+    сценах и сравнивает вердикты. Подстрокой не проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны СВОЯ сцена:
+
+    * **ПРЯМАЯ** — ЖИВАЯ батарея, достающая прибор ТОЛЬКО хопом;
+    * **ЗАТЕНЕНИЕ** — имя, связанное и ВНУТРИ функции, хопом не разрешается:
+      трал ШИРЕ предмета ВЫДУМАЛ БЫ находку (урок ADR-1299), и ошибаться эта
+      мера обязана в сторону «НЕ ИЗМЕРЕНО»;
+    * **ДВУСМЫСЛЕННОСТЬ** — имя, переприсвоенное РАЗНЫМИ литералами, не
+      разрешается, а РАВНЫМИ — разрешается: схлопни эти два рода, и починка
+      читалась бы как нерешённая (урок ADR-1220 п. 5);
+    * **СОСЕДНИЕ ВОПРОСЫ** — хоп добывает ИМЯ и НЕ отвечает ни за `fromlist`,
+      ни за `find_spec`: реши он их заодно, `__import__(ИМЯ)` снова читался бы
+      привязкой ВЕРХНЕГО пакета;
+    * **РОД ДОБЫЧИ** — родов ТРИ и они различимы (инв. #17): склей любые два, и
+      «починен хоп» стало бы неотличимо от находки о литерале.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «разрешает ли детектор ОДИН ХОП точечного имени», "
+                            "пофайловой формы у него нет")
+
+    import ast as _ast
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    detector = root / "spa_core/monitoring/known_member_probe_census.py"
+    if not detector.is_file():
+        return UNMEASURED, f"детектора нет: {detector} отсутствует"
+    import importlib.util as _ilu
+    import sys as _sys
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_hop_probe", detector)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_hop_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("dynamic_import_sites", "subject_keys", "module_literal_names",
+                 "names_bound_in_nested_scopes", "VIA_LITERAL", "VIA_HOP",
+                 "VIA_UNRESOLVED", "DYN_BINDS", "DYN_EXECUTES", "DYN_PROBE_ONLY",
+                 "DYN_UNMEASURED"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — хоп точечного "
+                                   "имени не проведён вовсе")
+
+    def _sites(source: str) -> list:
+        return mod.dynamic_import_sites(_ast.parse(source))
+
+    dotted = "spa_core.monitoring.thing_census"
+
+    # ── ПРЯМАЯ половина: ЖИВАЯ батарея, достающая прибор ТОЛЬКО хопом ────────
+    seen = 0
+    for subject, battery, form in _MODULE_LITERAL_HOP_BATTERIES:
+        path = root / battery
+        if not path.is_file():
+            return UNMEASURED, f"известного члена нет в дереве: {battery}"
+        try:
+            tree = _ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+            return UNMEASURED, f"{battery} НЕ РАЗОБРАН: {type(exc).__name__}: {exc}"
+        keys = mod.subject_keys(subject)
+        hops = [s for s in mod.dynamic_import_sites(tree)
+                if s.dotted in keys and s.via == mod.VIA_HOP
+                and s.outcome in (mod.DYN_BINDS, mod.DYN_EXECUTES)]
+        if not hops:
+            return NOT_SATISFIED, (
+                f"ЖИВОЙ член хопа не привязан: {battery} достаёт прибор "
+                f"{subject} ТОЛЬКО через модульную константу ({form}), и дверь "
+                "его не разрешила — такой пары для меры класса не существует "
+                "вовсе: ни улучшить вердикт, ни ухудшить его")
+        seen += 1
+    if seen != len(_MODULE_LITERAL_HOP_BATTERIES):
+        return UNMEASURED, (f"предъявлено {seen} из "
+                            f"{len(_MODULE_LITERAL_HOP_BATTERIES)} известных членов "
+                            "— половина неполна")
+
+    # ── ОБРАТНАЯ: ЗАТЕНЕНИЕ вложенной областью ──────────────────────────────
+    shadowed = ("import importlib" + chr(10) + 'name = "' + dotted + '"' + chr(10)
+                + "def f(name):" + chr(10)
+                + "    return importlib.import_module(name)" + chr(10))
+    got = _sites(shadowed)
+    if [s.outcome for s in got] != [mod.DYN_UNMEASURED]:
+        return NOT_SATISFIED, (
+            "имя, затенённое ПАРАМЕТРОМ, разрешено хопом: "
+            f"{[s.outcome for s in got]} — зов внутри функции говорит о "
+            "ПАРАМЕТРЕ, и такая мера приписала бы батарее прибор, которого та "
+            "не ввозит, то есть ВЫДУМАЛА бы находку (урок ADR-1299)")
+    if got[0].via != mod.VIA_UNRESOLVED:
+        return NOT_SATISFIED, (
+            f"затенённое имя помечено родом {got[0].via!r}, а не "
+            "`VIA_UNRESOLVED` — «не измерено» стало неотличимо от «измерено»")
+
+    # ── ОБРАТНАЯ половина ТОЙ ЖЕ сцены: затенение СНЯТО ─────────────────────
+    free = ("import importlib" + chr(10) + 'name = "' + dotted + '"' + chr(10)
+            + "m = importlib.import_module(name)" + chr(10))
+    got = _sites(free)
+    if [s.outcome for s in got] != [mod.DYN_BINDS] or got[0].dotted != dotted:
+        return NOT_SATISFIED, (
+            "тот же зов БЕЗ затенения хопом не разрешён: "
+            f"{[(s.outcome, s.dotted) for s in got]} — без этой половины сцена "
+            "выше не отличает «затенение замечено» от «хоп не работает никогда»")
+    if got[0].via != mod.VIA_HOP:
+        return NOT_SATISFIED, (
+            f"разрешённый хоп помечен родом {got[0].via!r}, а не `VIA_HOP` — "
+            "«измерено хопом» и «литерал в зове» суть РАЗНЫЕ утверждения")
+
+    # ── ОБРАТНАЯ: ДВУСМЫСЛЕННОЕ переприсвоение ──────────────────────────────
+    two = ('_M = "' + dotted + '"' + chr(10) + '_M = "spa_core.monitoring.other"'
+           + chr(10))
+    if mod.module_literal_names(_ast.parse(two)):
+        return NOT_SATISFIED, (
+            "имя, переприсвоенное РАЗНЫМИ литералами, объявлено однозначным — "
+            "взять первое значило бы ответить о зове, которого мера не видела")
+    same = ('_M = "' + dotted + '"' + chr(10) + '_M = "' + dotted + '"' + chr(10))
+    if mod.module_literal_names(_ast.parse(same)) != {"_M": dotted}:
+        return NOT_SATISFIED, (
+            "повтор РАВНОГО литерала прочитан как двусмысленность — схлопни эти "
+            "два рода, и починка «сделать значения равными» читалась бы как "
+            "нерешённая (урок ADR-1220 п. 5)")
+
+    # ── ОБРАТНАЯ: НЕ-СТРОКОВАЯ константа модулем не является ────────────────
+    if mod.module_literal_names(_ast.parse("_M = 42" + chr(10))):
+        return NOT_SATISFIED, ("число прочитано как точечное имя модуля — хоп "
+                               "обязан разрешать СТРОКУ, а не любое значение")
+
+    # ── ОБРАТНАЯ: хоп НЕ отвечает за `fromlist` ─────────────────────────────
+    top = ('_M = "' + dotted + '"' + chr(10) + "m = __import__(_M)" + chr(10))
+    got = _sites(top)
+    if [s.outcome for s in got] != [mod.DYN_EXECUTES]:
+        return NOT_SATISFIED, (
+            f"`__import__` по хопу БЕЗ `fromlist` прочитан как {[s.outcome for s in got]} "
+            "— он отдаёт ВЕРХНИЙ пакет, и реши хоп этот вопрос заодно, зовом "
+            "прибора стал бы каждый зов по верхнему пакету")
+    withlist = ('_M = "' + dotted + '"' + chr(10)
+                + 'm = __import__(_M, None, None, ["x"])' + chr(10))
+    if [s.outcome for s in _sites(withlist)] != [mod.DYN_BINDS]:
+        return NOT_SATISFIED, ("`fromlist` у хопа предметом не остался — обратная "
+                               "половина вопроса о верхнем пакете не держится")
+
+    # ── ОБРАТНАЯ: хоп НЕ отвечает за `find_spec` ────────────────────────────
+    probe_only = ("import importlib.util" + chr(10) + '_M = "' + dotted + '"'
+                  + chr(10) + "spec = importlib.util.find_spec(_M)" + chr(10))
+    if [s.outcome for s in _sites(probe_only)] != [mod.DYN_PROBE_ONLY]:
+        return NOT_SATISFIED, (
+            "`find_spec` по хопу прочитан как ИСПОЛНЯЮЩИЙ ввоз — он спрашивает "
+            "СУЩЕСТВОВАНИЕ, и батарее засчитался бы прибор, которого она не "
+            "запускала")
+
+    # ── ОБРАТНАЯ: родов добычи ТРИ, и они РАЗНЫЕ ────────────────────────────
+    if len({mod.VIA_LITERAL, mod.VIA_HOP, mod.VIA_UNRESOLVED}) != 3:
+        return NOT_SATISFIED, (
+            "роды добычи имени склеены: «литерал в зове», «один хоп» и «не "
+            "добыть» обязаны быть различимы (инв. #17), иначе починка одного "
+            "рода читается как находка о другом")
+    literal = 'm = __import__("' + dotted + '", fromlist=["x"])' + chr(10)
+    if _sites(literal)[0].via != mod.VIA_LITERAL:
+        return NOT_SATISFIED, ("литерал В ЗОВЕ помечен как хоп — род добычи "
+                               "назван неверно в обратную сторону")
+
+    return SATISFIED, (
+        f"один хоп точечного имени проведён: привязка найдена у {seen} ЖИВОЙ "
+        "батареи, достающей прибор ТОЛЬКО через модульную константу; затенение "
+        "вложенной областью хоп НЕ разрешает, двусмысленное переприсвоение "
+        "отличено от повтора равного литерала, `fromlist` и `find_spec` остались "
+        "ОТДЕЛЬНЫМИ вопросами, а род добычи имени различим в три стороны")
+
+
 def _probe_the_dynamic_import_door_is_read_by_the_detector(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: детектор ADR-1114 ЧИТАЕТ ТРЕТЬЮ дверь ввоза (ADR-1303).
@@ -49165,6 +49361,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_loader_import_door_is_read_by_the_detector,
     "the_dynamic_import_door_is_read_by_the_detector":
         _probe_the_dynamic_import_door_is_read_by_the_detector,
+    "the_module_literal_hop_is_read_by_the_detector":
+        _probe_the_module_literal_hop_is_read_by_the_detector,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":

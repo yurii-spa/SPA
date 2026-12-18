@@ -432,6 +432,7 @@
 | ADR-1301 | Имя, которое проба зовёт, а разрешает ничто: инертная проба читается как исправный сторож | Accepted | [ADR-1301](ADR-1301-a-probe-name-that-resolves-to-nothing.md) |
 | ADR-1302 | НАПРАВЛЕНИЕ вхождения у ФАЙЛОВОЙ двери: источник байтов прибора против места для заглушки | Accepted | [ADR-1302](ADR-1302-the-file-door-direction-at-the-role-door.md) |
 | ADR-1303 | ТРЕТЬЯ ДВЕРЬ ВВОЗА: батарея ввозит прибор ДИНАМИЧЕСКИ, точечной строкой | Accepted | [ADR-1303](ADR-1303-dynamic-import-battery-door.md) |
+| ADR-1304 | ОДИН ХОП точечного имени: третий исход был «имени нет В ЗОВЕ», а не «имени нет» | Accepted | [ADR-1304](ADR-1304-the-module-literal-hop-of-a-dotted-name.md) |
 
 ## Соглашения
 

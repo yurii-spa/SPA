@@ -1007,6 +1007,91 @@ DYN_UNMEASURED = "unmeasured"   #: точечное имя НЕ ЛИТЕРАЛ �
 DYN_IMPORT_CALLS = frozenset({"__import__", "import_module", "find_spec"})
 
 
+#: Как добыто ТОЧЕЧНОЕ ИМЯ зова — рода ТРИ, и они различимы (инв. #17).
+VIA_LITERAL = "literal"        #: литерал СТОИТ в самом зове
+VIA_HOP = "module_literal"     #: имя добыто ОДНИМ ХОПОМ через модульную константу
+VIA_UNRESOLVED = "unresolved"  #: имени не добыть ни одной дверью
+
+
+def module_literal_names(tree: ast.AST) -> dict[str, str]:
+    """ЕДИНСТВЕННАЯ дверь ОДНОГО ХОПА: модульное имя → строковый литерал.
+
+    Третий исход `dynamic_import_sites` объявляет честное «НЕ ИЗМЕРЕНО», когда
+    точечное имя не литерал. Замер #1485 разобрал это население: из **52** зовов
+    **10** держат имя в МОДУЛЬНОЙ КОНСТАНТЕ, то есть литерал лежит в ОДНОМ ХОПЕ
+    (`_MODNAME = "spa_core.monitoring.subject_population_census"`), и «какой
+    модуль ввезён» сказать ЕСТЬ ЧЕМ. Пар за ними три, и у ОДНОЙ дверь сегодня
+    НЕ НАЗВАНА НИ ОДНА: `test_recall_road_probe.py` достаёт свой прибор ТОЛЬКО
+    этим зовом, статического ввоза у неё нет — для меры класса такой пары не
+    существует вовсе.
+
+    **Имя, переприсвоенное РАЗНЫМИ литералами, однозначным НЕ является** и
+    сюда не идёт: взять первое значило бы ответить о зове, которого мера не
+    видела.
+    """
+    bound: dict[str, list[str]] = {}
+    for node in getattr(tree, "body", ()):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+            continue
+        for tgt in targets:
+            if isinstance(tgt, ast.Name):
+                bound.setdefault(tgt.id, []).append(value.value)
+    return {name: vals[0] for name, vals in bound.items() if len(set(vals)) == 1}
+
+
+def names_bound_in_nested_scopes(tree: ast.AST) -> frozenset[str]:
+    """Имена, связываемые ВНУТРИ функций и классов модуля.
+
+    Урок ADR-1299 дословно: **трал, который ШИРЕ предмета, отрицает вердикт,
+    которого никто не мерил.** Модульная константа `name` и ПАРАМЕТР `name`
+    у функции — разные значения, и зов внутри функции говорит о ПАРАМЕТРЕ;
+    разреши такое имя по модулю — и мера приписала бы батарее прибор, которого
+    та не ввозит, то есть ВЫДУМАЛА бы находку. Ровно эту форму и держит
+    обратная половина ADR-1303 (`def f(name): import_module(name)`).
+
+    Мера НАМЕРЕННО грубая и ошибается в сторону **НЕ ИЗМЕРЕНО**: имя,
+    связанное хоть в одной вложенной области, хопом не разрешается нигде в
+    модуле. Ложная находка здесь дороже названного долга.
+    """
+    out: set[str] = set()
+    scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+    for node in ast.walk(tree):
+        if not isinstance(node, scopes):
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.arg):
+                out.add(inner.arg)
+            elif isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Store):
+                out.add(inner.id)
+            elif isinstance(inner, ast.ExceptHandler) and inner.name:
+                out.add(inner.name)
+            elif isinstance(inner, ast.alias):
+                out.add((inner.asname or inner.name).split(".", 1)[0])
+            elif isinstance(inner, (ast.Global, ast.Nonlocal)):
+                out.update(inner.names)
+    return frozenset(out)
+
+
+def _hop_dotted(first: ast.expr, hops: dict[str, str],
+                shadowed: frozenset[str]) -> tuple[Optional[str], str]:
+    """Точечное имя, добытое ОДНИМ ХОПОМ, и причина, когда добыть нечем."""
+    if not isinstance(first, ast.Name):
+        return None, (f"форма `{type(first).__name__}` — хоп к модульной "
+                      "константе её не разрешает")
+    if first.id in shadowed:
+        return None, (f"`{first.id}` связывается и ВНУТРИ функции или класса — "
+                      "какое значение у зова, по модулю не видно")
+    if first.id in hops:
+        return hops[first.id], ""
+    return None, (f"`{first.id}` не связано строковым литералом на уровне модуля")
+
+
 @dataclass(frozen=True)
 class DynImport:
     """Один зов динамического ввоза: ЧТО ввезено и ЧЕМ стало имя зова."""
@@ -1015,6 +1100,7 @@ class DynImport:
     outcome: str
     lineno: int
     why: str
+    via: str = VIA_LITERAL
 
 
 def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
@@ -1041,8 +1127,23 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
     Точечное имя НЕ ЛИТЕРАЛ (`f"spa_core.adapters.{name}"`, имя-переменная) ⇒
     `DYN_UNMEASURED` с названной причиной: «ввоза нет» отсюда не следует, и
     молчание сделало бы «не измерено» неотличимым от «формы нет».
+
+    **ОДИН ХОП (ADR-1304).** Третий исход — не «имени нет», а «имени нет В ЗОВЕ»,
+    и замер #1485 разобрал его население: из **52** зовов **10** держат имя в
+    МОДУЛЬНОЙ КОНСТАНТЕ, то есть литерал лежит в одном хопе. Его разрешает
+    ЕДИНСТВЕННАЯ дверь `module_literal_names`, и разрешённое имя идёт в ТУ ЖЕ
+    логику исходов: хоп добывает ИМЯ, а `fromlist` и `find_spec` остаются
+    отдельными вопросами — реши их хоп заодно, и `__import__(ИМЯ)` без
+    `fromlist` снова читался бы привязкой верхнего пакета.
+
+    **Как добыто имя — отдельный род, и родов ТРИ** (`via`: `VIA_LITERAL` ·
+    `VIA_HOP` · `VIA_UNRESOLVED`): «измерено на месте», «измерено хопом» и «не
+    измерено» обязаны быть различимы (инв. #17), иначе починка одного рода
+    читалась бы как находка о другом.
     """
     out: list[DynImport] = []
+    hops = module_literal_names(tree)
+    shadowed = names_bound_in_nested_scopes(tree)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -1050,32 +1151,40 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
         if tail not in DYN_IMPORT_CALLS or not node.args:
             continue
         first = node.args[0]
-        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
-            out.append(DynImport(
-                None, DYN_UNMEASURED, node.lineno,
-                f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
-                f"({type(first).__name__}) — какой модуль ввезён, не сказано"))
-            continue
-        dotted = first.value
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            dotted, via = first.value, VIA_LITERAL
+        else:
+            dotted, hop_why = _hop_dotted(first, hops, shadowed)
+            via = VIA_HOP
+            if dotted is None:
+                out.append(DynImport(
+                    None, DYN_UNMEASURED, node.lineno,
+                    f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
+                    f"({type(first).__name__}) — какой модуль ввезён, не "
+                    f"сказано: {hop_why}", via=VIA_UNRESOLVED))
+                continue
         if tail == "find_spec":
             out.append(DynImport(
                 dotted, DYN_PROBE_ONLY, node.lineno,
                 f"`find_spec({dotted!r})` спрашивает СУЩЕСТВОВАНИЕ — "
-                "модуль не исполнен, привязки нет"))
+                "модуль не исполнен, привязки нет", via=via))
             continue
         # `fromlist` у `__import__` идёт ТРЕТЬИМ позиционным после globals и
         # locals, то есть четвёртым аргументом; у `import_module` его нет вовсе.
         has_fromlist = (any(kw.arg == "fromlist" for kw in node.keywords)
                         or len(node.args) >= 4)
+        hop_note = "" if via == VIA_LITERAL else " (имя добыто ОДНИМ ХОПОМ)"
         if tail == "import_module" or has_fromlist or "." not in dotted:
             out.append(DynImport(
                 dotted, DYN_BINDS, node.lineno,
-                f"`{tail}({dotted!r}…)` отдаёт САМ модуль — имя зова есть прибор"))
+                f"`{tail}({dotted!r}…)` отдаёт САМ модуль — имя зова есть "
+                f"прибор{hop_note}", via=via))
         else:
             out.append(DynImport(
                 dotted, DYN_EXECUTES, node.lineno,
                 f"`{tail}({dotted!r})` без `fromlist` отдаёт ВЕРХНИЙ пакет "
-                f"`{dotted.split('.', 1)[0]}` — прибор исполнен, имя чужое"))
+                f"`{dotted.split('.', 1)[0]}` — прибор исполнен, имя "
+                f"чужое{hop_note}", via=via))
     return out
 
 
@@ -1085,6 +1194,11 @@ def dynamic_import_bindings(tree: ast.AST, keys: frozenset[str]) -> set[str]:
     Исход `DYN_EXECUTES` сюда НЕ идёт намеренно: прибор им исполнен, но имя
     денотирует верхний пакет (см. `dynamic_import_sites`). Привязку батареи он
     тем не менее даёт — её выдаёт `batteries_of`, и это РАЗНЫЕ утверждения.
+
+    Имя, добытое ОДНИМ ХОПОМ (`via == VIA_HOP`), сюда идёт наравне с литералом:
+    `mod = import_module(_MODNAME)` держит прибор под именем `mod` ровно так же,
+    как держал бы его литерал. Род добычи печатается, но привязку он не судит —
+    судит её ИСХОД (ADR-1304).
     """
     sites = {site.lineno for site in dynamic_import_sites(tree)
              if site.outcome == DYN_BINDS and site.dotted in keys}
