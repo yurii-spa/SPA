@@ -113,6 +113,7 @@ def measure(repo_root: pathlib.Path) -> dict:
         raise Unmeasured(str(exc)) from exc
 
     bound, unparsed = kmp.batteries_of(repo_root, subjects)
+    labels, labels_why = _form_labels()
     rows: list[dict] = []
     third: list[dict] = []
     for battery in batteries:
@@ -121,12 +122,15 @@ def measure(repo_root: pathlib.Path) -> dict:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             third.append({"battery": battery, "line": 0,
-                          "why": f"НЕ РАЗОБРАН: {type(exc).__name__}: {exc}"})
+                          "why": f"НЕ РАЗОБРАН: {type(exc).__name__}: {exc}",
+                          "form": _third_form(FORM_UNPARSED, labels, labels_why)})
             continue
         for site in kmp.dynamic_import_sites(tree):
             if site.outcome == kmp.DYN_UNMEASURED:
-                third.append({"battery": battery, "line": site.lineno,
-                              "why": site.why, "form": _third_form(site.why)})
+                third.append({
+                    "battery": battery, "line": site.lineno, "why": site.why,
+                    "form": _third_form(getattr(site, "form", None), labels,
+                                        labels_why)})
                 continue
             for rel in sorted(keymap.get(site.dotted or "", ())):
                 rows.append({
@@ -142,27 +146,60 @@ def measure(repo_root: pathlib.Path) -> dict:
         "subjects": len(subjects), "batteries": len(batteries),
         "rows": rows, "pairs": sorted(pairs), "unbound": sorted(unbound),
         "third": third, "unparsed_batteries": unparsed,
+        # Ось РОДА названа отдельным значением: «ярлыки прочитаны у двери» и
+        # «ярлыков нет» обязаны быть различимы у самого прибора, а не только в
+        # каждой строке остатка.
+        "form_axis": labels_why or "род ЧИТАЕТСЯ у двери (ADR-1305)",
+        "form_axis_measured": not labels_why,
     }
 
 
-#: Роды ОСТАТКА третьего исхода — чтобы долг был НАЗВАН, а не был одним числом.
-_THIRD_FORMS = (
-    ("не связано строковым литералом", "имя БЕЗ модульного литерала"),
-    ("связывается и ВНУТРИ функции", "имя ЗАТЕНЕНО вложенной областью"),
-    ("`JoinedStr`", "f-строка: префикс литерал, лист — нет"),
-    ("`BinOp`", "склейка: префикс литерал, хвост — нет"),
-    ("`Attribute`", "атрибут: хоп ЧЕРЕЗ чужой модуль или класс"),
-    ("`Subscript`", "данное из структуры"),
-    ("НЕ РАЗОБРАН", "файл НЕ РАЗОБРАН"),
-)
+#: Род ОСТАТКА, который производит САМ прибор, а не дверь: файл не разобран —
+#: зова нет вовсе, и спрашивать о его форме нечего.
+FORM_UNPARSED = "unparsed_file"
+
+#: Ярлык этого рода живёт здесь по той же причине, по какой остальные живут у
+#: двери: его производит тот, кто его ЗНАЕТ.
+_UNPARSED_LABEL = "файл НЕ РАЗОБРАН"
 
 
-def _third_form(why: str) -> str:
-    """Род остатка по НАЗВАННОЙ причине двери, а не по пересказу о ней."""
-    for needle, label in _THIRD_FORMS:
-        if needle in why:
-            return label
-    return "род НЕ РАЗОБРАН прибором"
+def _form_labels() -> tuple[dict[str, str], str]:
+    """Ярлыки родов — У ДВЕРИ, и её отсутствие есть ТРЕТИЙ ИСХОД (ADR-1305).
+
+    Прежде род остатка добывался ПОДСТРОКОЙ из текста причины, и иглы таблицы
+    были набраны под написание, которое правка цикла #1485 сняла как избыточный
+    повтор: 21 зов из 42 стал «род НЕ РАЗОБРАН прибором» МОЛЧА. Поэтому ярлыки
+    читаются у двери, а «у двери нет поля рода» называется вслух — это НЕ
+    «родов нет» и НЕ «род разобран».
+    """
+    labels = getattr(kmp, "FORM_LABELS", None)
+    if not isinstance(labels, dict) or not labels:
+        return {}, ("род НЕ ИЗМЕРЕН: у двери нет словаря `FORM_LABELS` — "
+                    "выводить род подстрокой из причины значило бы вернуть "
+                    "предмет ADR-1305")
+    return dict(labels), ""
+
+
+def _third_form(site_form: str | None, labels: dict[str, str],
+                why_unmeasured: str) -> str:
+    """Род остатка — ЧИТАЕТСЯ у двери как ЗНАЧЕНИЕ, а не выводится из прозы.
+
+    Исходов ТРИ, и они различимы (инв. #17): род НАЗВАН · род НЕ ИЗМЕРЕН с
+    названной причиной (у двери нет поля либо нет ярлыка) · род производит САМ
+    прибор (`FORM_UNPARSED`: зова нет вовсе, спрашивать о его форме нечего).
+    """
+    if site_form == FORM_UNPARSED:
+        return _UNPARSED_LABEL
+    if why_unmeasured:
+        return why_unmeasured
+    if site_form is None:
+        return ("род НЕ ИЗМЕРЕН: у зова двери нет поля `form` — выводить род "
+                "подстрокой из причины значило бы вернуть предмет ADR-1305")
+    label = labels.get(site_form)
+    if label is None:
+        return (f"род НЕ ИЗМЕРЕН: дверь назвала род {site_form!r}, а ярлыка у "
+                "неё для него нет")
+    return label
 
 
 def report(census: dict) -> list[str]:
@@ -194,6 +231,7 @@ def report(census: dict) -> list[str]:
         out.append(f"      · {count} — {label}")
     out.append("      (долг НАЗВАН по родам, а не одним числом: ОДНО число "
                "неотличимо от «формы нет» и чинить его нечем)")
+    out.append(f"      ось РОДА: {census['form_axis']}")
     if not census["pairs"]:
         out.append("  ✅ ЗАМЕР НУЛЯ: формы нет ни у одной пары поверхности")
     out.append("— прибор только ЧИТАЕТ: ни дерева, ни карточек, ни data/ —")

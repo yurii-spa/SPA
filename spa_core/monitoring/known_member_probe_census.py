@@ -1013,6 +1013,64 @@ VIA_HOP = "module_literal"     #: имя добыто ОДНИМ ХОПОМ че
 VIA_UNRESOLVED = "unresolved"  #: имени не добыть ни одной дверью
 
 
+#: РОД ОСТАТКА третьего исхода — ПОЛЕ двери, а не подстрока её прозы (ADR-1305).
+FORM_RESOLVED = "resolved"             #: имя добыто — остатка нет вовсе
+FORM_SHADOWED = "shadowed"             #: имя ЗАТЕНЕНО вложенной областью
+FORM_NO_LITERAL = "no_module_literal"  #: имя БЕЗ модульного литерала
+FORM_FSTRING = "fstring"               #: f-строка: префикс литерал, лист — нет
+FORM_CONCAT = "concat"                 #: склейка: префикс литерал, хвост — нет
+FORM_ATTRIBUTE = "attribute"           #: атрибут: ВТОРОЙ хоп через чужой модуль
+FORM_SUBSCRIPT = "subscript"           #: данное из структуры
+FORM_UNMEASURED = "form_unmeasured"    #: форма двери НЕ ИЗВЕСТНА — третий исход
+
+#: Форма УЗЛА → род остатка. Узел, которого здесь нет, даёт `FORM_UNMEASURED`:
+#: «я такой формы не знаю» обязано быть отличимо от «разобрано», иначе новая
+#: форма молча уехала бы в чужой род (инв. #17).
+_NODE_FORMS: dict[type, str] = {
+    ast.JoinedStr: FORM_FSTRING,
+    ast.BinOp: FORM_CONCAT,
+    ast.Attribute: FORM_ATTRIBUTE,
+    ast.Subscript: FORM_SUBSCRIPT,
+}
+
+#: Ярлыки родов — ЗДЕСЬ, у двери, а не у каждого читателя порознь. Своя копия
+#: ярлыков стареет отдельно от источника, и читатель хвалил бы род, которого
+#: больше нет (дословно предмет ADR-1305).
+FORM_LABELS: dict[str, str] = {
+    FORM_RESOLVED: "имя ДОБЫТО — остатка нет",
+    FORM_SHADOWED: "имя ЗАТЕНЕНО вложенной областью",
+    FORM_NO_LITERAL: "имя БЕЗ модульного литерала",
+    FORM_FSTRING: "f-строка: префикс литерал, лист — нет",
+    FORM_CONCAT: "склейка: префикс литерал, хвост — нет",
+    FORM_ATTRIBUTE: "атрибут: хоп ЧЕРЕЗ чужой модуль или класс",
+    FORM_SUBSCRIPT: "данное из структуры",
+    FORM_UNMEASURED: "форма узла двери НЕ ИЗВЕСТНА — род НЕ ИЗМЕРЕН",
+}
+
+
+def remainder_form(first: ast.expr, shadowed: frozenset[str]) -> str:
+    """ЕДИНСТВЕННАЯ дверь РОДА ОСТАТКА: что именно стои́т в зове вместо литерала.
+
+    **Предмет ADR-1305.** Род остатка знала дверь — и отдавала его ПРОЗОЙ, в
+    тексте причины. Читатель (`scripts/dynamic_import_battery_census.py`)
+    доставал его обратно ПОДСТРОКОЙ, и иглы его таблицы были набраны под
+    написание ``форма `JoinedStr```, которое правка M10 цикла #1485 сняла как
+    избыточный повтор. Равенство того мутанта было ИЗМЕРЕНО на байтах СООБЩЕНИЯ
+    внешней двери — и мимо: сообщение действительно не изменилось ни на байт, а
+    у ЧИТАТЕЛЯ пропала игла, на которой стоял весь разбор. Замер 18.12 на
+    `407a339e0`: **21 из 42** зовов остатка прибор назвал «род НЕ РАЗОБРАН
+    прибором», то есть долг, объявленный в решении «НАЗВАННЫМ по родам»,
+    перестал быть названным МОЛЧА и ни один сторож этого не сказал.
+
+    Поэтому род есть ПОЛЕ, а не пересказ: читатель его ЧИТАЕТ, а не выводит
+    заново. Форма узла, которой в `_NODE_FORMS` нет, даёт `FORM_UNMEASURED` —
+    третий исход с названной причиной, а не ближайший похожий род.
+    """
+    if isinstance(first, ast.Name):
+        return FORM_SHADOWED if first.id in shadowed else FORM_NO_LITERAL
+    return _NODE_FORMS.get(type(first), FORM_UNMEASURED)
+
+
 def module_literal_names(tree: ast.AST) -> dict[str, str]:
     """ЕДИНСТВЕННАЯ дверь ОДНОГО ХОПА: модульное имя → строковый литерал.
 
@@ -1102,6 +1160,9 @@ class DynImport:
     lineno: int
     why: str
     via: str = VIA_LITERAL
+    #: РОД ОСТАТКА (ADR-1305) — значение, а не пересказ причины. Ярлык читается
+    #: у `FORM_LABELS` той же двери; добытому имени здесь стои́т `FORM_RESOLVED`.
+    form: str = FORM_RESOLVED
 
 
 def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
@@ -1141,6 +1202,13 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
     `VIA_HOP` · `VIA_UNRESOLVED`): «измерено на месте», «измерено хопом» и «не
     измерено» обязаны быть различимы (инв. #17), иначе починка одного рода
     читалась бы как находка о другом.
+
+    **РОД ОСТАТКА — ПОЛЕ `form` (ADR-1305), а не подстрока причины.** Что
+    именно стои́т в зове вместо литерала, знает дверь, и отдаёт она это
+    ЗНАЧЕНИЕМ (`remainder_form`, ярлыки — `FORM_LABELS`). Прежде читатель
+    доставал род обратно подстрокой из `why`, и правка формулировки сняла
+    разбор у 21 зова из 42 МОЛЧА: «род НАЗВАН» и «род есть в тексте, который
+    кто-то ещё распарсит» — РАЗНЫЕ утверждения.
     """
     out: list[DynImport] = []
     hops = module_literal_names(tree)
@@ -1162,7 +1230,8 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
                     None, DYN_UNMEASURED, node.lineno,
                     f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
                     f"({type(first).__name__}) — какой модуль ввезён, не "
-                    f"сказано: {hop_why}", via=VIA_UNRESOLVED))
+                    f"сказано: {hop_why}", via=VIA_UNRESOLVED,
+                    form=remainder_form(first, shadowed)))
                 continue
         if tail == "find_spec":
             out.append(DynImport(

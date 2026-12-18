@@ -29965,6 +29965,201 @@ def _probe_the_module_literal_hop_is_read_by_the_detector(
         "ОТДЕЛЬНЫМИ вопросами, а род добычи имени различим в три стороны")
 
 
+#: ЖИВОЙ член класса: батарея, чей зов держит род `f-строка`. Имя и строка
+#: взяты ЗАМЕРОМ 18.12, а не из головы (`scripts/dynamic_import_battery_census.py`).
+_REMAINDER_FORM_LIVE = ("spa_core/tests/test_adapter_data_dir_isolation.py",
+                        "f-строка")
+
+
+def _probe_the_remainder_form_is_a_door_field(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: РОД ОСТАТКА — ПОЛЕ двери, а не подстрока её прозы (ADR-1305).
+
+    Третий исход двери ввоза (ADR-1303/1304) объявлен «НАЗВАННЫМ ПО РОДАМ», но
+    род доставался читателем ОБРАТНО ИЗ ТЕКСТА причины: иглы были набраны под
+    написание ``форма `JoinedStr```, которое правка M10 цикла #1485 сняла как
+    избыточный повтор. Равенство того мутанта ИЗМЕРИЛИ на байтах СООБЩЕНИЯ
+    внешней двери — и байты не изменились ни на один; пропала игла у ЧИТАТЕЛЯ.
+    Замер 18.12 на `407a339e0`: **21 зов из 42** назван «род НЕ РАЗОБРАН
+    прибором», то есть названный долг перестал быть названным МОЛЧА.
+
+    **Меряется ИСХОД, а не структура**: проба ЗОВЁТ дверь и читателя на ЖИВОМ
+    члене и на сценах и сравнивает ВЕРДИКТЫ. Подстрокой не проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны СВОЯ сцена:
+
+    * **ПРЯМАЯ** — ЖИВАЯ батарея, чей зов несёт f-строку: род НАЗВАН;
+    * **НЕЗАВИСИМОСТЬ ОТ ПРОЗЫ** — переписанная причина род НЕ МЕНЯЕТ. Это и
+      есть предмет: в декабре 2026 ровно такая переписка и сняла разбор;
+    * **ПОЛЯ НЕТ** — «род НЕ ИЗМЕРЕН» с названной причиной, а не ближайший
+      ярлык: молчание сделало бы «не измерено» неотличимым от ответа (инв. #17);
+    * **ФОРМА НЕ ЗНАКОМА** — узел, которого в словаре двери нет, даёт третий
+      исход, а не похожий род: иначе новая форма уехала бы в чужой счёт;
+    * **ДОБЫТОЕ ИМЯ** — остатка нет вовсе, и поле это говорит;
+    * **ДВА РОДА ИМЕНИ** — затенено ≠ литерала нет: схлопни их, и починка
+      затенения читалась бы находкой о модульной константе.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «род остатка есть ПОЛЕ двери», пофайловой формы "
+                            "у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    detector = root / "spa_core/monitoring/known_member_probe_census.py"
+    reader = root / "scripts/dynamic_import_battery_census.py"
+    for path in (detector, reader):
+        if not path.is_file():
+            return UNMEASURED, f"в дереве нет файла {path}"
+
+    def _load(name: str, path: _pathlib.Path):
+        spec = _ilu.spec_from_file_location(name, path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules[name] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+        return mod
+
+    try:
+        door = _load("spa_kmpc_form_probe", detector)
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("dynamic_import_sites", "remainder_form", "FORM_LABELS",
+                 "FORM_RESOLVED", "FORM_SHADOWED", "FORM_NO_LITERAL",
+                 "FORM_FSTRING", "FORM_CONCAT", "FORM_ATTRIBUTE",
+                 "FORM_SUBSCRIPT", "FORM_UNMEASURED", "DYN_UNMEASURED"):
+        if not hasattr(door, name):
+            return NOT_SATISFIED, (f"у двери нет `{name}` — род остатка полем не "
+                                   "является, и читателю придётся выводить его из "
+                                   "прозы, как до ADR-1305")
+    try:
+        census = _load("spa_dyn_census_form_probe", reader)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("_third_form", "_form_labels", "FORM_UNPARSED"):
+        if not hasattr(census, name):
+            return NOT_SATISFIED, (f"у читателя нет `{name}` — ось рода у него не "
+                                   "проведена вовсе")
+
+    nl = chr(10)
+
+    def _unresolved(source: str):
+        got = [s for s in door.dynamic_import_sites(_ast.parse(source))
+               if s.outcome == door.DYN_UNMEASURED]
+        return got
+
+    # ── ПРЯМАЯ: ЖИВОЙ член класса ───────────────────────────────────────────
+    battery, want_label = _REMAINDER_FORM_LIVE
+    live = root / battery
+    if not live.is_file():
+        return UNMEASURED, f"известного члена нет в дереве: {battery}"
+    try:
+        tree = _ast.parse(live.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return UNMEASURED, f"{battery} НЕ РАЗОБРАН: {type(exc).__name__}: {exc}"
+    labels, axis_why = census._form_labels()
+    if axis_why:
+        return NOT_SATISFIED, (f"ось рода у читателя НЕ ИЗМЕРЕНА: {axis_why}")
+    live_forms = {census._third_form(getattr(s, "form", None), labels, axis_why)
+                  for s in door.dynamic_import_sites(tree)
+                  if s.outcome == door.DYN_UNMEASURED}
+    if not live_forms:
+        return UNMEASURED, (f"у известного члена {battery} зовов остатка нет — "
+                            "сцена своей предпосылки не обеспечила")
+    unnamed = {f for f in live_forms if "НЕ ИЗМЕРЕН" in f or "НЕ РАЗОБРАН" in f}
+    if unnamed:
+        return NOT_SATISFIED, (
+            f"у ЖИВОГО члена {battery} род остатка НЕ НАЗВАН: {sorted(unnamed)} — "
+            "ровно то состояние, в котором 21 зов из 42 молча перестал быть "
+            "названным")
+    if not any(want_label in f for f in live_forms):
+        return NOT_SATISFIED, (
+            f"у ЖИВОГО члена {battery} род `{want_label}` не назван: "
+            f"{sorted(live_forms)} — замер 18.12 нашёл его там зовом f-строки")
+
+    # ── НЕЗАВИСИМОСТЬ ОТ ПРОЗЫ: предмет решения ─────────────────────────────
+    scene = ("import importlib" + nl
+             + 'm = importlib.import_module(f"spa_core.adapters.{n}")' + nl)
+    got = _unresolved(scene)
+    if len(got) != 1:
+        return UNMEASURED, f"сцена f-строки дала {len(got)} зов(ов) остатка вместо 1"
+    before = census._third_form(got[0].form, labels, axis_why)
+    import dataclasses as _dc
+    reworded = _dc.replace(got[0], why="причина переписана, формы в ней больше нет")
+    if census._third_form(reworded.form, labels, axis_why) != before:
+        return NOT_SATISFIED, ("переписанная ПРОЗА двери изменила род — значит род "
+                               "по-прежнему выводится из текста причины, и "
+                               "следующая её правка снимет разбор молча")
+    if before != door.FORM_LABELS[door.FORM_FSTRING]:
+        return NOT_SATISFIED, (f"род f-строки назван {before!r}, а ярлык двери — "
+                               f"{door.FORM_LABELS[door.FORM_FSTRING]!r}: у читателя "
+                               "своя копия ярлыков, и стареет она отдельно")
+
+    # ── ОБРАТНАЯ: ПОЛЯ НЕТ ⇒ «род НЕ ИЗМЕРЕН», а не ярлык ───────────────────
+    absent = census._third_form(None, labels, axis_why)
+    if "НЕ ИЗМЕРЕН" not in absent or absent in set(door.FORM_LABELS.values()):
+        return NOT_SATISFIED, (f"зов БЕЗ поля рода назван {absent!r} — «не измерено», "
+                               "выданное за ответ, и есть предмет инв. #17")
+
+    # ── ОБРАТНАЯ: ось НЕ ИЗМЕРЕНА ⇒ ярлык НЕ ВЫДАЁТСЯ ───────────────────────
+    blind = census._third_form(door.FORM_FSTRING, {}, "род НЕ ИЗМЕРЕН: сцена")
+    if blind != "род НЕ ИЗМЕРЕН: сцена":
+        return NOT_SATISFIED, ("при неизмеренной оси читатель всё равно выдал ярлык "
+                               f"({blind!r}) — причина обязана ДОХОДИТЬ до строки")
+
+    # ── ОБРАТНАЯ: форма, которой дверь НЕ ЗНАЕТ ─────────────────────────────
+    unknown = _unresolved("import importlib" + nl
+                          + "m = importlib.import_module(make_name())" + nl)
+    if not unknown or unknown[0].form != door.FORM_UNMEASURED:
+        return NOT_SATISFIED, (
+            "незнакомая форма узла получила род "
+            f"{(unknown[0].form if unknown else None)!r} вместо `FORM_UNMEASURED` — "
+            "ближайший похожий род увёз бы новую форму в чужой счёт")
+
+    # ── ОБРАТНАЯ: добытое имя остатка НЕ ИМЕЕТ ──────────────────────────────
+    dotted = "spa_core.monitoring.thing_census"
+    resolved = door.dynamic_import_sites(_ast.parse(
+        "import importlib" + nl + f'm = importlib.import_module("{dotted}")' + nl))
+    if not resolved or resolved[0].form != door.FORM_RESOLVED:
+        return NOT_SATISFIED, ("у ДОБЫТОГО имени род остатка не `FORM_RESOLVED` — "
+                               "«остатка нет» и «род не назван» слиплись")
+
+    # ── ОБРАТНАЯ: два рода ИМЕНИ различимы ──────────────────────────────────
+    shadow = _unresolved("import importlib" + nl + f'name = "{dotted}"' + nl
+                         + "def f(name):" + nl
+                         + "    return importlib.import_module(name)" + nl)
+    free = _unresolved("import importlib" + nl
+                       + "m = importlib.import_module(name)" + nl)
+    if not shadow or not free:
+        return UNMEASURED, "сцены двух родов имени предпосылки не обеспечили"
+    if shadow[0].form != door.FORM_SHADOWED or free[0].form != door.FORM_NO_LITERAL:
+        return NOT_SATISFIED, (
+            f"роды имени названы {shadow[0].form!r} и {free[0].form!r} — «затенено» "
+            "и «литерала нет вовсе» суть РАЗНЫЕ утверждения, и починка первого "
+            "читалась бы находкой о втором")
+
+    # ── ОБРАТНАЯ: у КАЖДОГО объявленного рода есть ярлык ────────────────────
+    declared = {v for k, v in vars(door).items()
+                if k.startswith("FORM_") and isinstance(v, str)}
+    missing = declared - set(door.FORM_LABELS)
+    if missing:
+        return NOT_SATISFIED, (f"у рода(ов) {sorted(missing)} нет ярлыка у двери — "
+                               "тот же немой долг, только с другой стороны")
+
+    return SATISFIED, (
+        f"род остатка ЧИТАЕТСЯ у двери как ЗНАЧЕНИЕ: у ЖИВОГО члена {battery} он "
+        f"назван ({sorted(live_forms)}), переписанная проза причины его НЕ МЕНЯЕТ, "
+        "отсутствие поля и неизмеренная ось называются вслух, незнакомая форма "
+        "даёт третий исход, у добытого имени остатка нет, а «затенено» и "
+        "«литерала нет» различимы")
+
+
 def _probe_the_dynamic_import_door_is_read_by_the_detector(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: детектор ADR-1114 ЧИТАЕТ ТРЕТЬЮ дверь ввоза (ADR-1303).
@@ -49363,6 +49558,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_dynamic_import_door_is_read_by_the_detector,
     "the_module_literal_hop_is_read_by_the_detector":
         _probe_the_module_literal_hop_is_read_by_the_detector,
+    "the_remainder_form_is_a_door_field":
+        _probe_the_remainder_form_is_a_door_field,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":
