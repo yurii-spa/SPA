@@ -18,6 +18,8 @@
 from __future__ import annotations
 
 import ast
+import pathlib
+import tempfile
 import unittest
 
 from spa_core.monitoring import known_member_probe_census as kmp
@@ -214,6 +216,114 @@ class HopReachesBothReadersTest(unittest.TestCase):
                      "_hop_dotted"):
             self.assertEqual(1, defs.count(door),
                              f"вторая `def {door}` и есть ВТОРОЙ ответ на один вопрос")
+
+
+class AcceptanceProbeSceneTest(unittest.TestCase):
+    """Проба реестра: зелена на ЦЕЛОМ контуре, красна на КАЖДОМ рваном звене.
+
+    Требование `.claude/rules/acceptance.md` п. 3. Обе сцены здесь ЗАКРЫВАЮТ
+    выживших первого мутационного прогона #1485 — и дефектом КОДА не был ни
+    один из них: это были ДЫРЫ СЦЕН (урок #1202/#1217/#1385/#1407, шестнадцатый
+    раз подряд). Сцена, которой нет, не отличает «гейт нужен» от «гейт
+    избыточен».
+    """
+
+    MEMBER = "spa_core/tests/test_recall_road_probe.py"
+    SUBJECT_KEY = "spa_core.monitoring.subject_population_census"
+    DETECTOR = "spa_core/monitoring/known_member_probe_census.py"
+
+    def setUp(self):
+        from spa_core.monitoring import card_acceptance as ca
+        self.ca = ca
+        self.repo = pathlib.Path(__file__).resolve().parents[2]
+        self.probe = ca.PROBES["the_module_literal_hop_is_read_by_the_detector"]
+
+    def _scene(self, *, detector_mutate=None, member_source=None) -> pathlib.Path:
+        """Копия ЖИВОГО контура: детектор и ЖИВОЙ член хопа."""
+        tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        touched = False
+        for rel in (self.DETECTOR, self.MEMBER):
+            dst = tmp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            src = (self.repo / rel).read_text(encoding="utf-8")
+            out = src
+            if rel == self.DETECTOR and detector_mutate is not None:
+                out = detector_mutate(src)
+            if rel == self.MEMBER and member_source is not None:
+                out = member_source
+            touched = touched or out != src
+            dst.write_text(out, encoding="utf-8")
+        if detector_mutate is not None or member_source is not None:
+            self.assertTrue(touched, "сцена ничего не изменила — якорь стух, и "
+                                     "звено осталось ЦЕЛЫМ: это НЕ «убита»")
+        return tmp
+
+    def test_the_probe_is_green_on_the_whole_contour(self):
+        outcome, why = self.probe(None, repo_root=str(self._scene()))
+        self.assertEqual(self.ca.SATISFIED, outcome, why)
+
+    def test_a_detector_without_the_hop_door_is_refused_BY_NAME(self):
+        """РВАНОЕ ЗВЕНО: двери `module_literal_names` в детекторе нет.
+
+        Без этой сцены ранний перечень `hasattr` неотличим от избыточного
+        гейта: при ЦЕЛОЙ двери он не меняет ничего, и мутация, снявшая его,
+        ВЫЖИВАЛА (M11 первого прогона #1485). Его работа — превратить
+        отсутствие двери в НАЗВАННЫЙ отказ вместо падения `AttributeError`,
+        и спросить это можно только сценой БЕЗ двери.
+        """
+        outcome, why = self.probe(None, repo_root=str(self._scene(
+            detector_mutate=lambda src: src.replace(
+                "def module_literal_names(", "def _was_the_hop_door(", 1))))
+        self.assertEqual(self.ca.NOT_SATISFIED, outcome, why)
+        self.assertIn("module_literal_names", why,
+                      "отказ обязан НАЗВАТЬ пропавшую дверь: «не удовлетворено» "
+                      "без имени чинить нечем")
+
+    def test_a_member_reached_only_by_find_spec_does_not_count(self):
+        """РВАНОЕ ЗВЕНО: прибор НАЗВАН, но батарея его НЕ ЗАПУСКАЛА.
+
+        `find_spec(_MODNAME)` даёт точечное имя прибора и НЕ исполняет его.
+        Спроси проба только `s.dotted in keys` — такой член зачёлся бы, и
+        батарее достался бы прибор, которого она не запускала; мутация,
+        снявшая фильтр по исходу и роду, ВЫЖИВАЛА на ЖИВОМ члене, потому что
+        тот разрешается хопом честно (M12 первого прогона #1485).
+        """
+        source = ("import importlib.util" + _NL
+                  + f'_MODNAME = "{self.SUBJECT_KEY}"' + _NL
+                  + "spec = importlib.util.find_spec(_MODNAME)" + _NL)
+        outcome, why = self.probe(None, repo_root=str(
+            self._scene(member_source=source)))
+        self.assertEqual(self.ca.NOT_SATISFIED, outcome, why)
+        self.assertIn("ТОЛЬКО через модульную константу", why)
+
+    def test_a_member_reached_by_import_module_does_count(self):
+        """ОБРАТНАЯ половина ТОЙ ЖЕ сцены: тот же хоп, но ВВОЗЯЩИМ зовом.
+
+        Без неё сцена выше не отличает «`find_spec` отвергнут» от «проба
+        отвергает любой синтетический член».
+        """
+        source = ("import importlib" + _NL
+                  + f'_MODNAME = "{self.SUBJECT_KEY}"' + _NL
+                  + "mod = importlib.import_module(_MODNAME)" + _NL)
+        outcome, why = self.probe(None, repo_root=str(
+            self._scene(member_source=source)))
+        self.assertEqual(self.ca.SATISFIED, outcome, why)
+
+    def test_a_missing_member_is_unmeasured_not_a_verdict(self):
+        """РВАНОЕ ЗВЕНО: известного члена нет в дереве ⇒ НЕ ИЗМЕРЕНО, не отказ."""
+        tmp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (tmp / self.DETECTOR).parent.mkdir(parents=True)
+        (tmp / self.DETECTOR).write_text(
+            (self.repo / self.DETECTOR).read_text(encoding="utf-8"),
+            encoding="utf-8")
+        outcome, why = self.probe(None, repo_root=str(tmp))
+        self.assertEqual(self.ca.UNMEASURED, outcome, why)
+        self.assertIn("известного члена", why)
+
+    def test_the_probe_takes_no_argument(self):
+        """ОБРАТНАЯ половина входа: аргумент — НЕ ИЗМЕРЕНО с причиной."""
+        outcome, why = self.probe("spa_core/x.py", repo_root=str(self.repo))
+        self.assertEqual(self.ca.UNMEASURED, outcome, why)
 
 
 if __name__ == "__main__":

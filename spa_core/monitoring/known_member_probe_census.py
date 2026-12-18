@@ -1082,8 +1082,9 @@ def _hop_dotted(first: ast.expr, hops: dict[str, str],
                 shadowed: frozenset[str]) -> tuple[Optional[str], str]:
     """Точечное имя, добытое ОДНИМ ХОПОМ, и причина, когда добыть нечем."""
     if not isinstance(first, ast.Name):
-        return None, (f"форма `{type(first).__name__}` — хоп к модульной "
-                      "константе её не разрешает")
+        return None, ("хоп к модульной константе разрешает только ИМЯ, "
+                      "и форма названа выше — повторять её значило бы завести "
+                      "ВТОРОЙ ответ на один вопрос")
     if first.id in shadowed:
         return None, (f"`{first.id}` связывается и ВНУТРИ функции или класса — "
                       "какое значение у зова, по модулю не видно")
