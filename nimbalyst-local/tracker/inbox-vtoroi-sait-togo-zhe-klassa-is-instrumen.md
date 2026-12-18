@@ -2,9 +2,12 @@
 trackerStatus:
   type: inbox
 title: "Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе"
-status: new
+status: in-progress
 created: 2026-12-17
 twin_key: "sha256:a4f1fd8c1942ef03edb1234a97b4b189b3b9f3a7121ac43446698c20be6c6446"
+acceptance_probe: the_call_door_tells_a_tool_from_a_mention
+status_trail:
+  - "2026-12-18T01:20:56.244388+00:00 new -> in-progress · queue.set_status · cycle-24636"
 ---
 
 ## Что случилось и почему это важно

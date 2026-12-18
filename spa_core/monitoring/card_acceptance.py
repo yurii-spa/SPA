@@ -28210,6 +28210,191 @@ def _probe_the_path_door_tells_a_tool_from_a_mention(
                        "снимает; привязку решает ЕДИНСТВЕННАЯ дверь "
                        "`battery_path_role`, её зовёт `batteries_of`")
 
+
+def _probe_the_call_door_tells_a_tool_from_a_mention(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: детектор ADR-1114 отличает ЗОВ прибора от упоминания его пути.
+
+    ВТОРОЙ САЙТ класса ADR-1295 (ADR-1296). Первая дверь судит ПРИВЯЗКУ батареи
+    и стои́т РАНЬШЕ; внутри уже привязанной батареи вопрос о роли ЗОВА не
+    задавался ни разу — `is_instrument_call` объявлял зов «зовом прибора» по
+    ВХОЖДЕНИЮ литерала пути в subtree ЛЮБОГО аргумента. Замер #1474: таких
+    зовов 177 у 34 адресатов, среди них `self.assertIn` 13 · `self.assertEqual`
+    11 · `self.assertNotIn` 8, то есть утверждение О ПУТИ читалось так же, как
+    `subprocess.run` ПО ПУТИ.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны:
+    честный зов (подпроцесс · загрузчик · ввезённое имя прибора в голове) по-
+    прежнему засчитывается, упоминание-данное (утверждение · ключ) — нет, а
+    СЕРЕДИНА (строитель пути, чья позиция не разобрана) остаётся третьим исходом
+    и зов прибором считаться ПРОДОЛЖАЕТ (инв. #17): снять её значило бы порвать
+    честную цепь `tool = root / rel; subprocess.run([…, tool])`. Отдельно
+    утверждается, что роль решает ЕДИНСТВЕННАЯ дверь — `is_instrument_call`
+    обязан ЗВАТЬ `instrument_call_role`, а не держать свою копию разбора.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «зов прибора против упоминания пути», пофайловой "
+                            "формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о роли "
+                               "ЗОВА не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_call_role_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_call_role_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("instrument_call_role", "path_occurrences_in_call",
+                 "is_instrument_call", "CALL_NAMES_NOTHING",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет двери `{name}` — ось «зов "
+                                   "прибора против упоминания пути» не проведена "
+                                   "вовсе")
+
+    rel = "scripts/demo_prober.py"
+    paths = frozenset({rel, "demo_prober.py"})
+
+    def _first_call(source: str, callee_tail: str) -> "_ast.Call | None":
+        for node in _ast.walk(_ast.parse(source)):
+            if isinstance(node, _ast.Call):
+                func = node.func
+                tail = func.attr if isinstance(func, _ast.Attribute) else (
+                    func.id if isinstance(func, _ast.Name) else "")
+                if tail == callee_tail:
+                    return node
+        return None
+
+    def role_of(source: str, callee_tail: str,
+                mods: set | None = None) -> tuple[str, str]:
+        call = _first_call(source, callee_tail)
+        if call is None:
+            return "СЦЕНА-НЕ-СОБРАНА", f"зова `{callee_tail}` в сцене нет"
+        return mod.instrument_call_role(call, set(mods or ()), set(), paths)
+
+    tools = {
+        "argv подпроцесса":
+            (f'import subprocess, sys\nsubprocess.run([sys.executable, "{rel}"])\n',
+             "run", None),
+        "аргумент загрузчика":
+            (f'import importlib.util\n'
+             f'importlib.util.spec_from_file_location("d", "{rel}")\n',
+             "spec_from_file_location", None),
+        "ввезённое имя прибора в голове зова":
+            (f'import kmp\nkmp.measure(".", subjects=["{rel}"])\n',
+             "measure", {"kmp"}),
+    }
+    for why, (source, tail, mods) in tools.items():
+        got, reason = role_of(source, tail, mods)
+        if got != mod.ROLE_TOOL:
+            return NOT_SATISFIED, (f"ЧЕСТНЫЙ зов перестал засчитываться ({why}): "
+                                   f"роль {got!r} ({reason}) вместо "
+                                   f"{mod.ROLE_TOOL!r}")
+
+    mentions = {
+        "аргумент утверждения":
+            (f'self.assertIn("{rel}", rows)\n', "assertIn"),
+        "аргумент обратного утверждения":
+            (f'self.assertNotIn("{rel}", rows)\n', "assertNotIn"),
+        "ключ подстрочного обращения":
+            (f'self.assertEqual(rows["{rel}"], 1)\n', "assertEqual"),
+        "элемент коллекции в аргументе ЧУЖОГО прибора":
+            (f'other.measure(".", subjects=["{rel}"])\n', "measure"),
+    }
+    for why, (source, tail) in mentions.items():
+        got, reason = role_of(source, tail)
+        if got != mod.ROLE_MENTION:
+            return NOT_SATISFIED, (f"УПОМИНАНИЕ засчитано как зов прибора ({why}): "
+                                   f"роль {got!r} ({reason}) вместо "
+                                   f"{mod.ROLE_MENTION!r}")
+
+    # СЕРЕДИНА: строитель пути. Позиция НЕ РАЗОБРАНА ⇒ третий исход, и зов
+    # прибором СЧИТАТЬСЯ ПРОДОЛЖАЕТ — иначе рвётся честная цепь через имя.
+    middle, middle_why = role_of(
+        f'import os\nos.path.join(root, "{rel}")\n', "join")
+    if middle != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("СЕРЕДИНА (строитель пути) не объявлена третьим "
+                               f"исходом: роль {middle!r} ({middle_why}) вместо "
+                               f"{mod.ROLE_UNREAD!r} — «не измерено» склеено с "
+                               "ответом (инв. #17)")
+    builder_call = _first_call(f'import os\nos.path.join(root, "{rel}")\n', "join")
+    if builder_call is None or not mod.is_instrument_call(
+            builder_call, set(), set(), paths):
+        return NOT_SATISFIED, ("третий исход СНЯЛ привязку: строитель пути перестал "
+                               "считаться зовом прибора, и честная цепь "
+                               "`tool = root / rel; subprocess.run([…, tool])` "
+                               "порвана")
+
+    # «пути тут нет» обязано быть отличимо от «путь тут лежит данным» (инв. #17).
+    empty, empty_why = role_of('self.assertIn("other/path.py", rows)\n', "assertIn")
+    if empty != mod.ROLE_MENTION or empty_why != mod.CALL_NAMES_NOTHING:
+        return NOT_SATISFIED, ("«зов пути не называет вовсе» не отличимо от "
+                               f"«путь лежит данным»: причина {empty_why!r} вместо "
+                               f"{mod.CALL_NAMES_NOTHING!r}")
+
+    # ОБЁРТКА: `is_instrument_call` обязан различать ровно по роли.
+    assert_call = _first_call(f'self.assertIn("{rel}", rows)\n', "assertIn")
+    runner_call = _first_call(
+        f'import subprocess, sys\nsubprocess.run([sys.executable, "{rel}"])\n', "run")
+    if assert_call is None or runner_call is None:
+        return UNMEASURED, "сцена обёртки не собрана"
+    if mod.is_instrument_call(assert_call, set(), set(), paths):
+        return NOT_SATISFIED, ("обёртка `is_instrument_call` по-прежнему считает "
+                               "утверждение о пути зовом прибора — роль посчитана, "
+                               "но на ответ не влияет")
+    if not mod.is_instrument_call(runner_call, set(), set(), paths):
+        return NOT_SATISFIED, ("обёртка `is_instrument_call` перестала засчитывать "
+                               "честный зов подпроцессом")
+
+    # ПРОВОДКА: дверь ОДНА, своей копии разбора у обёртки нет.
+    tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    wrapper = next((node for node in _ast.walk(tree)
+                    if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                    and node.name == "is_instrument_call"), None)
+    if wrapper is None:
+        return UNMEASURED, "в детекторе не нашлось определения `is_instrument_call`"
+
+    def _callee(call: "_ast.Call") -> str:
+        chain: list[str] = []
+        node: "_ast.AST" = call.func
+        while isinstance(node, _ast.Attribute):
+            chain.append(node.attr)
+            node = node.value
+        if isinstance(node, _ast.Name):
+            chain.append(node.id)
+        return ".".join(reversed(chain))
+
+    callees = {_callee(node) for node in _ast.walk(wrapper)
+               if isinstance(node, _ast.Call)}
+    if "instrument_call_role" not in callees:
+        return NOT_SATISFIED, ("`is_instrument_call` не зовёт дверь роли — своя "
+                               "копия разбора означала бы, что один вопрос решают "
+                               "ДВА разных ответа (урок цикла #274)")
+
+    return SATISFIED, ("детектор отличает ЗОВ прибора от упоминания его пути: "
+                       "честный зов (подпроцесс · загрузчик · ввезённое имя) "
+                       "засчитан, упоминание (утверждение · обратное утверждение · "
+                       "ключ · коллекция чужого прибора) — нет, СЕРЕДИНА "
+                       "(строитель пути) есть третий исход и привязку НЕ СНИМАЕТ, "
+                       "«пути нет вовсе» отличимо от «путь лежит данным»; роль "
+                       "решает ЕДИНСТВЕННАЯ дверь `instrument_call_role`, её зовёт "
+                       "обёртка `is_instrument_call`")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -47705,6 +47890,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_upper_bound_of_the_known_member_class_is_measured,
     "the_path_door_tells_a_tool_from_a_mention":
         _probe_the_path_door_tells_a_tool_from_a_mention,
+    "the_call_door_tells_a_tool_from_a_mention":
+        _probe_the_call_door_tells_a_tool_from_a_mention,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

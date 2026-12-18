@@ -146,6 +146,11 @@ ROLE_TOOL = "tool"          #: путь ЕСТЬ инструмент: его з
 ROLE_MENTION = "mention"    #: путь лежит ДАННЫМ: элемент коллекции, ключ, иск
 ROLE_UNREAD = "role_unread" #: позиция НЕ РАЗОБРАНА — третий исход
 PATH_ROLES: tuple[str, ...] = (ROLE_TOOL, ROLE_MENTION, ROLE_UNREAD)
+#: Причина роли `ROLE_MENTION` у зова, который прибор НЕ НАЗЫВАЕТ вовсе — ни
+#: ввезённым именем в голове, ни литералом пути в аргументе. Отдельная строка, а
+#: не общее «упоминание»: «пути тут нет» и «путь тут лежит данным» — РАЗНЫЕ
+#: наблюдения, и склеить их значило бы потерять ось замера (инв. #17).
+CALL_NAMES_NOTHING = "зов не называет прибор ни именем, ни путём"
 
 #: Зовы, ЗАПУСКАЮЩИЕ либо ГРУЗЯЩИЕ файл по пути. Перечень ЗАКРЫТ и назван:
 #: редакция, пропускающая `subprocess.run([sys.executable, rel, …])`, сломала бы
@@ -869,23 +874,82 @@ def _dotted(func: ast.AST) -> str:
     return ".".join(reversed(chain))
 
 
-def is_instrument_call(call: ast.Call, mods: set[str], funcs: set[str],
-                       path_strs: frozenset[str]) -> bool:
-    """Зовёт ли `call` прибор — любой из двух дверей."""
+def path_occurrences_in_call(call: ast.Call,
+                             path_strs: frozenset[str]) -> list[ast.Constant]:
+    """Вхождения литерала-пути В АРГУМЕНТАХ зова.
+
+    Голова зова — ДРУГОЙ вопрос (ввезённое имя прибора), и смешивать их нельзя:
+    имя в голове говорит «это и есть прибор», а литерал в аргументе сам о своей
+    роли не говорит ничего — её решает ПОЗИЦИЯ.
+    """
+    out: list[ast.Constant] = []
+    for arg in list(call.args) + [kw.value for kw in call.keywords]:
+        for sub in ast.walk(arg):
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str) \
+                    and sub.value in path_strs:
+                out.append(sub)
+    return out
+
+
+def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
+                         path_strs: frozenset[str]) -> tuple[str, str]:
+    """РОЛЬ ЗОВА: зовёт ли он прибор — и ЧЕМ для этого зова является путь.
+
+    ВТОРОЙ САЙТ класса ADR-1295 (ADR-1296). Первая дверь (`battery_path_role`)
+    стои́т РАНЬШЕ и судит ПРИВЯЗКУ батареи целиком; внутри уже привязанной
+    батареи вопрос о роли ЗОВА до ADR-1296 не задавался ни разу, и зов
+    объявлялся зовом прибора по ВХОЖДЕНИЮ литерала пути в subtree ЛЮБОГО
+    аргумента. Замер #1474: таких зовов 177 у 34 адресатов, и среди них
+    `self.assertIn` 13 · `self.assertEqual` 11 · `self.assertNotIn` 8 — то есть
+    утверждение О ПУТИ читалось так же, как `subprocess.run` ПО ПУТИ.
+
+    Роль решает ЕДИНСТВЕННАЯ дверь `path_literal_role` — та же, что у привязки:
+    разойдись копии, один вопрос получил бы ДВА ответа, и зов проходил бы через
+    тот, чьё имя короче набрать (урок цикла #274). Цепь родителей строится от
+    САМОГО ЗОВА: вопрос «чем путь является ДЛЯ ЭТОГО ЗОВА» целиком живёт внутри
+    его поддерева, а привязка к имени (`ast.Assign`) внутри выражения зова
+    невозможна по грамматике.
+
+    Исходов ТРИ, и третий не склеен с ответом (инв. #17): `ROLE_TOOL` —
+    инструмент · `ROLE_MENTION` — путь лежит ДАННЫМ · `ROLE_UNREAD` — позиция
+    НЕ РАЗОБРАНА, и она зов прибором СЧИТАТЬ ПРОДОЛЖАЕТ, держа ВЕРХ вилки.
+    Снять её значило бы выдать «не измерено» за «упоминание» и потерять
+    СЕРЕДИНУ — строителей пути (`os.path.join` 40 в замере #1474), через
+    которых идёт честная цепь `tool = root / rel; subprocess.run([…, tool])`.
+    """
     func = call.func
     if isinstance(func, ast.Attribute):
         dotted = _dotted(func)
         head = dotted.split(".")[0]
         if dotted in mods or head in mods or ".".join(dotted.split(".")[:-1]) in mods:
-            return True
+            return ROLE_TOOL, f"ввезённое имя прибора в голове зова {dotted}"
     if isinstance(func, ast.Name) and func.id in funcs:
-        return True
-    for arg in list(call.args) + [kw.value for kw in call.keywords]:
-        for sub in ast.walk(arg):
-            if isinstance(sub, ast.Constant) and isinstance(sub.value, str) \
-                    and sub.value in path_strs:
-                return True
-    return False
+        return ROLE_TOOL, f"ввезённая функция прибора в голове зова {func.id}"
+    hits = path_occurrences_in_call(call, path_strs)
+    if not hits:
+        return ROLE_MENTION, CALL_NAMES_NOTHING
+    par = _role_parents(call)
+    roles = [path_literal_role(call, par, lit) for lit in hits]
+    for role, why in roles:
+        if role == ROLE_TOOL:
+            return ROLE_TOOL, why
+    for role, why in roles:
+        if role == ROLE_UNREAD:
+            return ROLE_UNREAD, why
+    return ROLE_MENTION, roles[0][1]
+
+
+def is_instrument_call(call: ast.Call, mods: set[str], funcs: set[str],
+                       path_strs: frozenset[str]) -> bool:
+    """Зовёт ли `call` прибор. Тонкая обёртка над ЕДИНСТВЕННОЙ дверью роли.
+
+    Арность и форма ответа НЕ ТРОНУТЫ: у имени два внешних читателя
+    (`spa_core/monitoring/probe_candidate_root_census.py`,
+    `spa_core/tests/test_probe_candidate_root_census.py`), и они получают
+    починку тем же зовом, не меняя ни строки. `ROLE_UNREAD` остаётся «да» —
+    третий исход привязку НЕ СНИМАЕТ (инв. #17).
+    """
+    return instrument_call_role(call, mods, funcs, path_strs)[0] != ROLE_MENTION
 
 
 def subject_live_default_funcs(subject_source: str) -> frozenset[str]:

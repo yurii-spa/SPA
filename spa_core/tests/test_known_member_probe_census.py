@@ -1656,6 +1656,192 @@ class TheLiveTreeIsMeasuredAndKnownMembersAreShown(unittest.TestCase):
         self.assertEqual(missing, [], f"объявление ссылается на исчезнувшее: {missing}")
 
 
+class TheCallDoorTellsAToolFromAMention(unittest.TestCase):
+    """ВТОРОЙ САЙТ класса (ADR-1296): роль ОДНОГО ЗОВА, а не привязки батареи.
+
+    Первая дверь (`battery_path_role`, ADR-1295) стои́т РАНЬШЕ и отсекает
+    батарею целиком; внутри УЖЕ ПРИВЯЗАННОЙ батареи вопрос о роли зова не
+    задавался ни разу — `is_instrument_call` объявлял зов «зовом прибора» по
+    ВХОЖДЕНИЮ литерала пути в subtree ЛЮБОГО аргумента.
+
+    У каждого звена ОБЕ половины, и ошибаются они в РАЗНЫЕ стороны: звено,
+    читающее упоминание зовом, ЗАНИЖАЕТ класс `no_probe` (ошибка в ОПАСНУЮ
+    сторону — верх вилки меньше истины); звено, читающее честный зов
+    упоминанием, ЗАВЫСИЛО бы класс и порвало верный путь. Третья половина —
+    СЕРЕДИНА: строитель пути, чья позиция не разобрана, обязан остаться
+    ТРЕТЬИМ исходом и привязку НЕ СНИМАТЬ (инв. #17).
+    """
+
+    _SUBJECT_PATH = "scripts/thing_census.py"
+
+    def _call(self, source: str, callee_tail: str) -> ast.Call:
+        for node in ast.walk(ast.parse(textwrap.dedent(source))):
+            if isinstance(node, ast.Call):
+                func = node.func
+                tail = func.attr if isinstance(func, ast.Attribute) else (
+                    func.id if isinstance(func, ast.Name) else "")
+                if tail == callee_tail:
+                    return node
+        raise AssertionError(f"сцена не собрана: зова `{callee_tail}` в ней нет")
+
+    def _role(self, source: str, callee_tail: str, mods=(), funcs=()) -> str:
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        return km.instrument_call_role(
+            self._call(source, callee_tail), set(mods), set(funcs), paths)[0]
+
+    def _why(self, source: str, callee_tail: str, mods=(), funcs=()) -> str:
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        return km.instrument_call_role(
+            self._call(source, callee_tail), set(mods), set(funcs), paths)[1]
+
+    # ── половина ПЕРВАЯ: честный зов по-прежнему засчитывается ──────────────
+
+    def test_argv_of_a_subprocess_is_a_tool_call(self):
+        self.assertEqual(self._role(
+            'import subprocess, sys\n'
+            'subprocess.run([sys.executable, "scripts/thing_census.py"])\n',
+            "run"), km.ROLE_TOOL)
+
+    def test_the_location_argument_of_a_loader_is_a_tool_call(self):
+        self.assertEqual(self._role(
+            'import importlib.util\n'
+            'importlib.util.spec_from_file_location("t", "scripts/thing_census.py")\n',
+            "spec_from_file_location"), km.ROLE_TOOL)
+
+    def test_an_imported_instrument_name_in_the_head_is_a_tool_call(self):
+        """ГОЛОВА зова — отдельный вопрос, и она отвечает раньше пути."""
+        self.assertEqual(self._role(
+            'import tc\ntc.measure(".", subjects=["scripts/thing_census.py"])\n',
+            "measure", mods={"tc"}), km.ROLE_TOOL)
+
+    def test_an_imported_instrument_function_in_the_head_is_a_tool_call(self):
+        self.assertEqual(self._role(
+            'from tc import measure\n'
+            'measure(".", subjects=["scripts/thing_census.py"])\n',
+            "measure", funcs={"measure"}), km.ROLE_TOOL)
+
+    def test_a_runner_reached_through_a_path_builder_is_still_a_tool_call(self):
+        """Честная цепь `subprocess.run([…, os.path.join(root, rel)])`: строитель
+        между бегуном и литералом роли НЕ МЕНЯЕТ."""
+        self.assertEqual(self._role(
+            'import os, subprocess, sys\n'
+            'subprocess.run([sys.executable,\n'
+            '                os.path.join(root, "scripts/thing_census.py")])\n',
+            "run"), km.ROLE_TOOL)
+
+    # ── половина ВТОРАЯ: упоминание зовом прибора не является ───────────────
+
+    def test_an_argument_of_an_assertion_is_a_mention_not_a_call(self):
+        """ДОСЛОВНО самый населённый адресат замера #1474 (`assertIn` 13)."""
+        self.assertEqual(self._role(
+            'self.assertIn("scripts/thing_census.py", rows)\n',
+            "assertIn"), km.ROLE_MENTION)
+
+    def test_an_argument_of_a_negative_assertion_is_a_mention_not_a_call(self):
+        self.assertEqual(self._role(
+            'self.assertNotIn("scripts/thing_census.py", rows)\n',
+            "assertNotIn"), km.ROLE_MENTION)
+
+    def test_a_subscript_key_is_a_mention_not_a_call(self):
+        self.assertEqual(self._role(
+            'self.assertEqual(rows["scripts/thing_census.py"]["rod"], "x")\n',
+            "assertEqual"), km.ROLE_MENTION)
+
+    def test_an_element_in_a_foreign_instruments_argument_is_a_mention(self):
+        """Чужой прибор, которому наш путь передан ДАННЫМ: форма носителя
+        ADR-1294, но этажом ниже — на уровне ЗОВА."""
+        self.assertEqual(self._role(
+            'other.measure(".", subjects=["scripts/thing_census.py"])\n',
+            "measure"), km.ROLE_MENTION)
+
+    def test_a_call_that_names_the_instrument_nowhere_has_its_own_reason(self):
+        """«Пути тут нет» и «путь тут лежит данным» — РАЗНЫЕ наблюдения, и
+        склеить их значило бы потерять ось замера (инв. #17)."""
+        self.assertEqual(self._why(
+            'self.assertIn("other/path.py", rows)\n', "assertIn"),
+            km.CALL_NAMES_NOTHING)
+        # и РОД при этой причине, а не только сама причина: мутация, вернувшая
+        # тут третий исход, сохранила бы причину и пережила бы сцену.
+        self.assertEqual(self._role(
+            'self.assertIn("other/path.py", rows)\n', "assertIn"),
+            km.ROLE_MENTION)
+        self.assertNotEqual(self._why(
+            'self.assertIn("scripts/thing_census.py", rows)\n', "assertIn"),
+            km.CALL_NAMES_NOTHING)
+
+    # ── половина ТРЕТЬЯ: СЕРЕДИНА остаётся третьим исходом ──────────────────
+
+    def test_a_bare_path_builder_is_the_third_outcome_not_a_mention(self):
+        """`os.path.join` 40 в замере #1474. Снять его вслепую значило бы
+        порвать цепь `tool = root / rel; subprocess.run([…, tool])`."""
+        self.assertEqual(self._role(
+            'import os\nos.path.join(root, "scripts/thing_census.py")\n',
+            "join"), km.ROLE_UNREAD)
+
+    def test_the_third_outcome_does_not_remove_the_call(self):
+        """ОБРАТНАЯ половина: третий исход зов прибором считать ПРОДОЛЖАЕТ."""
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        call = self._call(
+            'import os\nos.path.join(root, "scripts/thing_census.py")\n', "join")
+        self.assertTrue(km.is_instrument_call(call, set(), set(), paths))
+
+    # ── ОБЁРТКА и ПРОВОДКА ──────────────────────────────────────────────────
+
+    def test_the_wrapper_answers_exactly_by_the_role(self):
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        mention = self._call(
+            'self.assertIn("scripts/thing_census.py", rows)\n', "assertIn")
+        tool = self._call(
+            'import subprocess, sys\n'
+            'subprocess.run([sys.executable, "scripts/thing_census.py"])\n', "run")
+        self.assertFalse(km.is_instrument_call(mention, set(), set(), paths))
+        self.assertTrue(km.is_instrument_call(tool, set(), set(), paths))
+
+    def test_the_wrapper_calls_the_single_role_door(self):
+        """Своя копия разбора означала бы, что один вопрос решают ДВА разных
+        ответа, и зов проходил бы через тот, чьё имя короче набрать (#274)."""
+        source = pathlib.Path(km.__file__).read_text(encoding="utf-8")
+        wrapper = next(node for node in ast.walk(ast.parse(source))
+                       if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and node.name == "is_instrument_call")
+        called = set()
+        for node in ast.walk(wrapper):
+            if isinstance(node, ast.Call):
+                func = node.func
+                called.add(func.attr if isinstance(func, ast.Attribute) else
+                           getattr(func, "id", ""))
+        self.assertIn("instrument_call_role", called)
+
+    def test_the_occurrence_door_ignores_the_head_of_the_call(self):
+        """Голова зова вхождением В АРГУМЕНТЕ не является: смешай их — и
+        `tc.measure(...)` отвечал бы о пути там, где отвечает имя."""
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        call = self._call(
+            'import tc\ntc.measure(".")\n', "measure")
+        self.assertEqual(km.path_occurrences_in_call(call, paths), [])
+
+    def test_a_path_in_a_keyword_argument_is_seen_too(self):
+        paths = frozenset({self._SUBJECT_PATH,
+                           pathlib.PurePath(self._SUBJECT_PATH).name})
+        call = self._call(
+            'run(cmd, tool="scripts/thing_census.py")\n', "run")
+        self.assertEqual(len(km.path_occurrences_in_call(call, paths)), 1)
+
+    def test_a_call_that_both_mentions_and_runs_keeps_the_tool_role(self):
+        """Внутри ОДНОГО зова инструмент перевешивает упоминание — то же
+        правило, что у привязки батареи."""
+        self.assertEqual(self._role(
+            'import subprocess, sys\n'
+            'subprocess.run([sys.executable, "scripts/thing_census.py"],\n'
+            '               cwd="scripts/thing_census.py")\n',
+            "run"), km.ROLE_TOOL)
+
+
 class TheInstrumentDoesNotExemptItself(unittest.TestCase):
     """Прибор живёт в населении, которое мерит (урок ADR-620)."""
 

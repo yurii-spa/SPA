@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-17T23:54:26Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-18T01:33:39Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (83b0b6648) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (baa1daaab) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1824** · ждёт владельца: **23** · занято сессиями: **13**.
 
@@ -511,6 +511,7 @@
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
 - Внешний owner-gate сайта не меряет НИ ОДНА проба — сломай его, и 19 проб промолчат  ·  `inbox-vneshnii-owner-gate-saita-ne-meryaet-ni.md` · 2026-12-12
+- Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе  ·  `inbox-vtoroi-sait-togo-zhe-klassa-is-instrumen.md` · 2026-12-17
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -1576,7 +1577,6 @@
 - Вторая запись о деньгах из worktree печатает ЛОЖНУЮ дыру: журнал обрезан до 7 ходов из 34, а вывод выглядит находкой  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-pecha.md` · 2026-09-28
 - Вторая запись о деньгах из worktree судит о ЗАМОРОЖЕННОМ каноне git, и код возврата тот же  ·  `inbox-vtoraya-zapis-o-dengah-iz-worktree-sudit.md` · 2026-10-24
 - Второй артефакт: писатели из запрещённой папки и рукописные списки-исключения в двух отчётах  ·  `inbox-vtoroi-artefakt-pisateli-iz-zapreschenno.md` · 2026-10-12
-- Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе  ·  `inbox-vtoroi-sait-togo-zhe-klassa-is-instrumen.md` · 2026-12-17
 - Вторую половину формы пробы удовлетворяет НЕ ЧЛЕН: текст сообщения утверждения и ярлык в верхнем регистре  ·  `inbox-vtoruyu-polovinu-formy-proby-udovletvory.md` · 2026-11-18
 - Ярлык захвата карточки пишется в одно дерево, а тело карточки доставляется из другого — на origin держателем числится прошлый цикл  ·  `inbox-yarlyk-zahvata-kartochki-pishetsya-v-odn.md` · 2026-10-18
 - Захват карточки живёт в ТРЁХ местах и даёт три разных ответа  ·  `inbox-zahvat-kartochki-zhivet-v-treh-mestah-i.md` · 2026-11-18
