@@ -75,17 +75,43 @@ _MODULE_LEVEL = (f'import os\n'
                  f'OFFICE = os.path.join(root, "{_REL}")\n'
                  f'def a(self):\n'
                  f'    self.assertIn("field", open(OFFICE).read())\n')
-#: ПЯТАЯ форма привязки: `for x in …`, и контейнер РАЗВЁРНУТ итерацией.
-_FOR_TARGET = (f'import pathlib\n'
+#: ПЯТАЯ форма привязки: `for x in …`. ⚠️ **БЕЗ КОНТЕЙНЕРА НАМЕРЕННО.** Первая
+#: редакция сцены была `for rel in ("<путь>", …)`, и она НИЧЕГО НЕ РАЗЛИЧАЛА:
+#: мутация, снявшая `ast.For` из перечня привязок, ВЫЖИЛА при зелёном тесте —
+#: литерал там доходил до утверждения ДРУГОЙ ветвью («имя держит КОНТЕЙНЕР, а
+#: не путь»), и цель `for` в ответе не участвовала вовсе. Здесь строитель стои́т
+#: ПРЯМО под `for`, поэтому цель цикла — ЕДИНСТВЕННАЯ дорога к утверждению.
+_FOR_TARGET = (f'import os\n'
                f'def a(self):\n'
-               f'    for rel in ("{_REL}", "other.py"):\n'
-               f'        self.assertIn("field", pathlib.Path(rel).read_text())\n')
-#: ШЕСТАЯ форма: `… for x in …` внутри выражения. РАЗЛИЧАЮЩАЯ сцена — в
-#: `_FOR_TARGET` есть `ast.For`, поэтому перечень, урезанный до `ast.For`,
-#: отвечал бы там верно по СОСЕДНЕЙ форме.
-_COMPREHENSION = (f'def a(self):\n'
-                  f'    names = [p for p in ("{_REL}",) if p]\n'
-                  f'    self.assertIn("{_REL}", names)\n')
+               f'    for ch in os.path.join(root, "{_REL}"):\n'
+               f'        self.assertIn("field", ch)\n')
+#: ШЕСТАЯ форма: `… for x in …` внутри выражения, и тоже БЕЗ контейнера. Итог
+#: разбора никуда не присваивается НАМЕРЕННО: присвой его — и ответ пришёл бы
+#: через `ast.Assign`, то есть по СОСЕДНЕЙ форме, а мутация опять выжила бы.
+_COMPREHENSION = (f'import os\n'
+                  f'def a(self):\n'
+                  f'    [self.assertIn("field", c)\n'
+                  f'     for c in os.path.join(root, "{_REL}")]\n')
+#: ОБРАТНАЯ ПОЛОВИНА форм итерации, вторая сторона: контейнер ПОД `for` его
+#: по-прежнему пересекает, и ответ приходит ДРУГОЙ ветвью. Сцена оставлена,
+#: чтобы «сделали различающей» не превратилось в «отняли прежний ответ».
+_FOR_OVER_CONTAINER = (f'import pathlib\n'
+                       f'def a(self):\n'
+                       f'    for rel in ("{_REL}", "other.py"):\n'
+                       f'        self.assertIn("field", pathlib.Path(rel).read_text())\n')
+#: ОБЛАСТЬ НАСЛЕДНИКА: путь привязан на МОДУЛЬНОМ уровне, а наследник цепи
+#: (`src`) — внутри функции `a`, где он никуда не приходит. Одноимённая
+#: переменная функции `b` идёт в утверждение. Без области НАСЛЕДНИКА трал
+#: отвечал бы про `src` функции `a` утверждением функции `b`.
+_HEIR_IN_ANOTHER_SCOPE = (f'import ast, os\n'
+                          f'OFFICE = os.path.join(root, "{_REL}")\n'
+                          f'def a():\n'
+                          f'    src = open(OFFICE).read()\n'
+                          f'    tree = ast.parse(src)\n'
+                          f'    return tree\n'
+                          f'def b(self):\n'
+                          f'    src = "other"\n'
+                          f'    self.assertIn("field", src)\n')
 #: ОБРАТНАЯ ПОЛОВИНА форм итерации: присваивание контейнер НЕ разворачивает.
 #: `rows` держит СПИСОК, а не путь, и ответ обязан остаться «имя держит
 #: КОНТЕЙНЕР» — иначе итерация оправдала бы носителя ADR-1294.
@@ -154,6 +180,22 @@ class TheNameIsResolvedInItsOwnScope(unittest.TestCase):
         self.assertEqual(role, kmp.ROLE_MENTION,
                          f"область съела СВОЁ утверждение: {role} ({why})")
 
+    def test_the_heir_of_a_chain_is_resolved_in_ITS_OWN_scope(self):
+        """ОБЛАСТЬ НАСЛЕДНИКА, а не только первого имени.
+
+        ДЫРА СЦЕН, найденная первым мутационным прогоном #1480: мутация, отдавшая
+        наследнику область ПРЕДКА (`_role_of_name(tree, …)` вместо
+        `scopes.get(heir, tree)`), ВЫЖИЛА при всех зелёных — ни одна сцена не
+        подавала цепь, у которой наследник привязан в ДРУГОЙ области, чем её
+        начало. Здесь путь привязан на модульном уровне, наследник `src` — внутри
+        `a` (и никуда не приходит), а одноимённая переменная `b` идёт в
+        утверждение.
+        """
+        role, why = _role(_HEIR_IN_ANOTHER_SCOPE, "join")
+        self.assertEqual(
+            role, kmp.ROLE_UNREAD,
+            f"наследник цепи разрешён в ЧУЖОЙ области: {role} ({why})")
+
     def test_a_module_level_name_keeps_the_module_as_its_scope(self):
         """ОБРАТНАЯ ПОЛОВИНА, вторая сторона: `OFFICE = join(...)` наверху.
 
@@ -208,16 +250,28 @@ class IterationUnwrapsTheContainer(unittest.TestCase):
     """Пятая и шестая формы привязки, и правило о контейнере ЦЕЛО."""
 
     def test_a_for_target_receives_the_path(self):
-        role, why = _role(_FOR_TARGET, "Path")
+        """РАЗЛИЧАЮЩАЯ сцена: строитель ПРЯМО под `for`, контейнера нет.
+
+        Причина утверждается вместе с ролью: без неё сцена зеленела бы и тогда,
+        когда ответ приходит ветвью контейнера, а цель `for` не участвует.
+        """
+        role, why = _role(_FOR_TARGET, "join")
         self.assertEqual(role, kmp.ROLE_MENTION,
                          f"цель `for` не получила путь: {role} ({why})")
+        self.assertIn("ch", why, f"ответ пришёл НЕ через цель цикла: {why}")
 
     def test_a_comprehension_target_receives_the_path(self):
-        """РАЗЛИЧАЮЩАЯ сцена формы `ast.comprehension`: без неё мутация,
-        снявшая её из перечня, отвечала бы верно по соседнему `ast.For`."""
-        tree = ast.parse(_COMPREHENSION)
-        comp = next(n for n in ast.walk(tree) if isinstance(n, ast.comprehension))
-        self.assertEqual(kmp._role_bound_names(comp), ["p"])
+        """РАЗЛИЧАЮЩАЯ сцена формы `ast.comprehension`: итог разбора никуда не
+        присваивается, иначе ответ пришёл бы по соседней форме `ast.Assign`."""
+        role, why = _role(_COMPREHENSION, "join")
+        self.assertEqual(role, kmp.ROLE_MENTION,
+                         f"цель включения не получила путь: {role} ({why})")
+        self.assertIn("c", why, f"ответ пришёл НЕ через цель включения: {why}")
+
+    def test_a_container_under_a_for_is_still_crossed(self):
+        """ОБРАТНАЯ ПОЛОВИНА: прежний ответ ветвью контейнера НЕ отнят."""
+        role, why = _role(_FOR_OVER_CONTAINER, "Path")
+        self.assertEqual(role, kmp.ROLE_MENTION, f"{role} ({why})")
 
     def test_an_assignment_does_not_unwrap_the_container(self):
         """ОБРАТНАЯ ПОЛОВИНА: `rows = [<путь>]` держит СПИСОК, а не путь."""
