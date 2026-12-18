@@ -28566,8 +28566,10 @@ def _probe_the_role_doors_horizon_is_an_input(
                 func.id if isinstance(func, _ast.Name) else "")
             if got != callee_tail:
                 continue
-            kws = {kw.arg for kw in node.keywords}
-            if "scope" in kws and "par" in kws:
+            # ГОРИЗОНТ — это `scope`. `par` обязательным не объявляется: он
+            # КЭШ карты названного горизонта, и требовать его значило бы
+            # краснеть на ВЕРНОЙ проводке, которая просто не кэширует.
+            if "scope" in {kw.arg for kw in node.keywords}:
                 return True
         return False
 

@@ -135,6 +135,37 @@ class TheHorizonOfTheCallRoleDoorIsAnInput(unittest.TestCase):
         self.assertNotIn(kmp.HORIZON_UNNAMED, why)
 
 
+class TheMapIsACacheOfTheNamedHorizonNotTheHorizon(unittest.TestCase):
+    """`par` без `scope` НЕ ПРИНИМАЕТСЯ — иначе вышла бы неразличимость.
+
+    Карта родителей ДЕРЕВА при неназванном горизонте везёт цепь ВЫШЕ зова, а
+    причина остаётся причиной НЕназванного горизонта: поведение названного
+    горизонта под вывеской неназванного (инв. #17).
+    """
+
+    def test_a_tree_map_without_a_named_scope_does_not_move_the_verdict(self):
+        call, tree = _pair(_HONEST, "join")
+        par = kmp._role_parents(tree)
+        bare, bare_why = kmp.instrument_call_role(call, set(), set(), _PATHS)
+        sneaky, sneaky_why = kmp.instrument_call_role(
+            call, set(), set(), _PATHS, par=par)
+        self.assertEqual(bare, sneaky, sneaky_why)
+        self.assertEqual(bare_why, sneaky_why)
+        self.assertEqual(kmp.ROLE_UNREAD, sneaky)
+        self.assertIn(kmp.HORIZON_UNNAMED, sneaky_why)
+
+    def test_the_map_is_accepted_as_a_cache_when_the_scope_is_named(self):
+        """Обратная половина: с НАЗВАННЫМ горизонтом карта принимается и даёт
+        тот же ответ, что и построенная дверью самостоятельно."""
+        call, tree = _pair(_HONEST, "join")
+        with_cache, _ = kmp.instrument_call_role(
+            call, set(), set(), _PATHS, scope=tree, par=kmp._role_parents(tree))
+        without_cache, why = kmp.instrument_call_role(
+            call, set(), set(), _PATHS, scope=tree)
+        self.assertEqual(kmp.ROLE_TOOL, with_cache)
+        self.assertEqual(with_cache, without_cache, why)
+
+
 class TheWrapperForwardsTheHorizonItDoesNotInventOne(unittest.TestCase):
     """Второе умолчание на один вопрос = два ответа под одним словом (#274)."""
 
@@ -164,8 +195,7 @@ class TheWrapperForwardsTheHorizonItDoesNotInventOne(unittest.TestCase):
             got = func.attr if isinstance(func, ast.Attribute) else (
                 func.id if isinstance(func, ast.Name) else "")
             if got == "instrument_call_role":
-                kws = {kw.arg for kw in node.keywords}
-                forwarded = {"scope", "par"} <= kws
+                forwarded = "scope" in {kw.arg for kw in node.keywords}
         self.assertTrue(forwarded,
                         "обёртка не пробрасывает горизонт в дверь роли")
 
@@ -187,7 +217,7 @@ class TheReadersNameTheHorizon(unittest.TestCase):
             func = node.func
             got = func.attr if isinstance(func, ast.Attribute) else (
                 func.id if isinstance(func, ast.Name) else "")
-            if got == callee_tail and {"scope", "par"} <= {
+            if got == callee_tail and "scope" in {
                     kw.arg for kw in node.keywords}:
                 return True
         return False
@@ -255,6 +285,46 @@ class TheHorizonArithmeticHoldsItsIdentities(unittest.TestCase):
         self.assertEqual(31, axis["blind_subject_count"])
 
 
+class ThePopulationIsTheDifferenceOfTwoHorizons(unittest.TestCase):
+    """Живое дерево, ОДИН объявленный прибор — быстрая сцена для тождества.
+
+    Население класса есть РАЗНИЦА двух ответов одной двери, и у разницы есть
+    тождество: всё, что горизонт-зов оставил неразобранным, либо осталось
+    неразобранным, либо РАЗРЕШЕНО названным горизонтом. Без него прибор мог бы
+    объявить населением любой зов — в том числе уже решённый.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        import sys as _sys
+        path = _REPO / "scripts" / "instrument_call_role_census.py"
+        spec = importlib.util.spec_from_file_location("spa_icr_live", path)
+        mod = importlib.util.module_from_spec(spec)
+        _sys.modules["spa_icr_live"] = mod
+        spec.loader.exec_module(mod)
+        cls.report = mod.measure(
+            _REPO, subjects=["scripts/consume_office_reports.py"])
+
+    def test_the_blind_unread_splits_into_still_unread_and_resolved(self):
+        r = self.report
+        hz = r["horizon"]
+        self.assertEqual(hz["blind_unread"],
+                         r["roles"][kmp.ROLE_UNREAD] + hz["resolved_total"],
+                         "населением объявлен зов, которого горизонт-зов не "
+                         "оставлял неразобранным")
+
+    def test_the_resolved_set_is_not_the_whole_call_set(self):
+        """Обратная половина: разрешённое — ПОДМНОЖЕСТВО, а не весь набор."""
+        r = self.report
+        self.assertLess(r["horizon"]["resolved_total"], r["calls"])
+
+    def test_every_resolved_row_names_its_blind_reason(self):
+        for row in self.report["horizon_rows"]:
+            self.assertIn(kmp.HORIZON_UNNAMED, row["blind_why"], row)
+            self.assertNotEqual(kmp.ROLE_UNREAD, row["role"], row)
+
+
 class TheProbeReadsTheDoorNotTheState(unittest.TestCase):
     """Проба приёмки объявлена и зелена на ПОЧИНЕННОЙ двери."""
 
@@ -279,6 +349,90 @@ class TheProbeReadsTheDoorNotTheState(unittest.TestCase):
                 None, repo_root=tmp)
             self.assertEqual(ca.NOT_SATISFIED, verdict, why)
             self.assertIn("детектора нет", why)
+
+
+class TheProbeRedsOnEachBrokenLink(unittest.TestCase):
+    """ОБРАТНАЯ ПОЛОВИНА пробы: на КАЖДОМ порванном звене она краснеет.
+
+    Проба, зелёная только на починенной двери, доказывает лишь то, что дверь
+    сегодня цела. Сцена даёт ей одноразовое дерево с ОДНИМ названным разрывом и
+    требует `not_satisfied` — иначе мутация, снявшая внутреннюю проверку пробы,
+    выжила бы при всех зелёных (урок #1385/#1407: мутация без РАЗЛИЧАЮЩЕЙ сцены
+    выживает).
+    """
+
+    #: Разрыв → (файл, якорь, подмена). Якорь обязан быть УНИКАЛЕН в файле.
+    BREAKS = {
+        "горизонт принят и ПРОИГНОРИРОВАН": (
+            "spa_core/monitoring/known_member_probe_census.py",
+            "    horizon: ast.AST = call if scope is None else scope",
+            "    horizon: ast.AST = call"),
+        "третий исход ПЕРЕСТАЛ называть горизонт": (
+            "spa_core/monitoring/known_member_probe_census.py",
+            '                return ROLE_UNREAD, f"{why} — {HORIZON_UNNAMED}"',
+            "                return ROLE_UNREAD, why"),
+        "горизонт без зова молча откатывается": (
+            "spa_core/monitoring/known_member_probe_census.py",
+            "    elif call not in par:\n        return ROLE_UNREAD, HORIZON_MISSES_THE_CALL",
+            "    elif False:\n        return ROLE_UNREAD, HORIZON_MISSES_THE_CALL"),
+        "обёртка НЕ пробрасывает горизонт": (
+            "spa_core/monitoring/known_member_probe_census.py",
+            ("    return instrument_call_role(call, mods, funcs, path_strs,\n"
+             "                                scope=scope, par=par)[0] != ROLE_MENTION"),
+            "    return instrument_call_role(call, mods, funcs, path_strs)[0] != ROLE_MENTION"),
+        "прибор населения НЕ называет горизонт": (
+            "scripts/instrument_call_role_census.py",
+            ("                role, why = mod.instrument_call_role(\n"
+             "                    call, mods, funcs, path_strs, scope=tree, par=par)"),
+            ("                role, why = mod.instrument_call_role(\n"
+             "                    call, mods, funcs, path_strs)")),
+    }
+
+    #: Файлы, без которых пробе нечего читать. Копируются ЦЕЛИКОМ — проба
+    #: спрашивает дерево, а не отдельный модуль.
+    NEEDED = (
+        "spa_core/monitoring/known_member_probe_census.py",
+        "scripts/instrument_call_role_census.py",
+    )
+
+    def _scene(self, rel: str, old: str, new: str) -> str:
+        import shutil
+        import tempfile
+        root = tempfile.mkdtemp(prefix="horizon_break_")
+        self.addCleanup(shutil.rmtree, root, True)
+        for name in self.NEEDED:
+            dst = os.path.join(root, name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(str(_REPO / name), dst)
+        target = pathlib.Path(root) / rel
+        src = target.read_text(encoding="utf-8")
+        self.assertEqual(1, src.count(old),
+                         f"якорь разрыва не уникален в {rel} — сцена не собрана")
+        target.write_text(src.replace(old, new), encoding="utf-8")
+        return root
+
+    def test_the_scene_itself_is_green_before_any_break(self):
+        """КАНАРЕЙКА: проба читает ДЕРЕВО СЦЕНЫ, а не репозиторий.
+
+        Без неё «краснеет на разрыве» было бы неотличимо от «краснеет на любом
+        одноразовом дереве».
+        """
+        from spa_core.monitoring import card_acceptance as ca
+        root = self._scene(self.NEEDED[0], "ROLE_TOOL = \"tool\"",
+                           "ROLE_TOOL = \"tool\"")
+        verdict, why = ca.PROBES["the_role_doors_horizon_is_an_input"](
+            None, repo_root=root)
+        self.assertEqual(ca.SATISFIED, verdict, why)
+
+    def test_every_broken_link_turns_the_probe_red(self):
+        from spa_core.monitoring import card_acceptance as ca
+        for label, (rel, old, new) in sorted(self.BREAKS.items()):
+            with self.subTest(разрыв=label):
+                root = self._scene(rel, old, new)
+                verdict, why = ca.PROBES["the_role_doors_horizon_is_an_input"](
+                    None, repo_root=root)
+                self.assertEqual(ca.NOT_SATISFIED, verdict,
+                                 f"разрыв «{label}» пробу НЕ покраснел: {why}")
 
 
 if __name__ == "__main__":  # pragma: no cover

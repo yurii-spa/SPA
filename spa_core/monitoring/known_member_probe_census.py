@@ -959,6 +959,12 @@ def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
     (`HORIZON_MISSES_THE_CALL`) — молчаливый откат к горизонту-зову ответил бы о
     горизонте, которого вызывающий не называл.
 
+    **ГОРИЗОНТ — это `scope`; `par` — КЭШ его карты родителей, и без `scope` он
+    НЕ ПРИНИМАЕТСЯ.** Прими карту дерева при неназванном горизонте — и цепь
+    поехала бы ВЫШЕ зова, а причина осталась бы причиной НЕназванного горизонта:
+    поведение названного горизонта под вывеской неназванного, то есть ровно та
+    неразличимость, против которой написан инв. #17.
+
     Исходов ТРИ, и третий не склеен с ответом (инв. #17): `ROLE_TOOL` —
     инструмент · `ROLE_MENTION` — путь лежит ДАННЫМ · `ROLE_UNREAD` — позиция
     НЕ РАЗОБРАНА, и она зов прибором СЧИТАТЬ ПРОДОЛЖАЕТ, держа ВЕРХ вилки.
@@ -978,7 +984,13 @@ def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
     if not hits:
         return ROLE_MENTION, CALL_NAMES_NOTHING
     horizon: ast.AST = call if scope is None else scope
-    if par is None:
+    if scope is None:
+        # КАРТА БЕЗ ГОРИЗОНТА НЕ ПРИНИМАЕТСЯ. Прими её — и цепь поехала бы ВЫШЕ
+        # зова (карта-то от дерева), а причина осталась бы причиной НЕназванного
+        # горизонта: поведение названного горизонта под вывеской неназванного.
+        # `par` есть КЭШ карты НАЗВАННОГО горизонта, а не сам горизонт.
+        par = _role_parents(call)
+    elif par is None:
         par = _role_parents(horizon)
     elif call not in par:
         return ROLE_UNREAD, HORIZON_MISSES_THE_CALL
