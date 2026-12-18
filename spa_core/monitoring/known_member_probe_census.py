@@ -193,18 +193,48 @@ RUNNER_CALLS: frozenset[str] = frozenset({
 RUNNER_HEADS: frozenset[str] = frozenset({
     "subprocess", "runpy", "importlib", "util", "ilu", "sp", "sub",
 })
-#: Зовы, СТРОЯЩИЕ или ЧИТАЮЩИЕ путь. Роли сами по себе не несут: значение течёт
-#: дальше, и вердикт выносит то, куда оно пришло.
+#: Зовы, СТРОЯЩИЕ путь. Роли сами по себе не несут: значение течёт дальше, и
+#: вердикт выносит то, куда оно пришло. Значение здесь остаётся ПУТЁМ — именно
+#: поэтому бегун над строителем делает путь инструментом.
 BUILDER_CALLS: frozenset[str] = frozenset({
     "join", "Path", "PurePath", "PurePosixPath", "str", "fspath", "abspath",
     "realpath", "resolve", "relative_to", "normpath", "expanduser", "format",
-    "read_text", "read_bytes", "write_text", "write_bytes", "open", "parse",
+    "write_text", "write_bytes", "open", "parse",
     "copy", "copy2", "copyfile", "copytree", "mkdir", "unlink", "remove",
     "exists", "is_file", "is_dir", "with_suffix", "as_posix", "encode", "decode",
+})
+#: Зовы, чьё значение есть СОДЕРЖИМОЕ файла по пути, а не сам путь (ADR-1298).
+#: Род назван ОТДЕЛЬНО от `BUILDER_CALLS`, и различие не косметическое: над
+#: строителем бегун означает «путь ЕСТЬ инструмент», а над читателем — «байты
+#: пришли к бегуну», и это ДРУГОЕ утверждение. До ADR-1298 `read_text` лежал
+#: среди строителей, поэтому `subprocess.run(p.read_text())` объявлялся
+#: запуском ПУТИ — fail-OPEN ровно в сторону «инструмент», то есть в сторону
+#: несуществующей привязки.
+CONTENT_CALLS: frozenset[str] = frozenset({
+    "read", "readlines", "read_text", "read_bytes", "splitlines",
 })
 _ROLE_CONTAINERS = (ast.List, ast.Tuple, ast.Set, ast.Dict)
 #: Предел подъёма по цепи родителей. Длиннее — НЕ РАЗОБРАНО, а не «данное».
 _ROLE_MAX_HOPS = 24
+#: Предел ЦЕПИ ИМЁН: `path = join(…)` → `with open(path) as fh` → `src =
+#: fh.read()` → `assertIn(…, src)` есть ТРИ звена, и до ADR-1298 трал обрывался
+#: на ВТОРОМ. Предел назван, а его исчерпание есть ТРЕТИЙ исход с причиной
+#: (`NAME_CHAIN_EXHAUSTED`), а не «данное» (инв. #17).
+_ROLE_MAX_NAME_HOPS = 4
+#: Цепь имён оборвана ПРЕДЕЛОМ — это не «значение никуда не пришло».
+NAME_CHAIN_EXHAUSTED = (
+    "цепь имён оборвана ПРЕДЕЛОМ — куда пришло значение, НЕ ИЗМЕРЕНО")
+#: Цепь имён разобрана до конца и никуда не пришла. Текст СОХРАНЁН дословно:
+#: по нему считают род отчёты приборов класса.
+NAME_CHAIN_NOWHERE = "имя привязано, путь его использования не разобран"
+#: СОДЕРЖИМОЕ пришло к бегуну. Это НЕ запуск пути и НЕ упоминание: байты может
+#: исполнить `compile`/`exec`, и этого вопроса дверь не решает (третий исход).
+CONTENT_AT_RUNNER = (
+    "СОДЕРЖИМОЕ пути пришло к бегуну — запуском ПУТИ это не является")
+#: СОДЕРЖИМОЕ пути идёт в утверждение: батарея утверждает о ТЕКСТЕ прибора, а
+#: не зовёт его. Отдельная причина от «аргумент утверждения»: там в утверждение
+#: идёт САМ ПУТЬ, здесь — его байты.
+CONTENT_IN_CLAIM = "СОДЕРЖИМОЕ пути идёт в утверждение"
 
 #: Форма ИМЕНИ известного члена. Перечень ЗАКРЫТ, и каждая форма названа:
 #: лишняя форма пустила бы ярлык состояния (`"measured"`, `"ci"`) за имя
@@ -1497,7 +1527,11 @@ def battery_files(repo_root: pathlib.Path) -> list[str]:
 
 
 def _role_call_kind(call: ast.Call) -> str:
-    """Род зова: бегун · утверждение · строитель пути · чужой."""
+    """Род зова: бегун · утверждение · строитель пути · ЧИТАТЕЛЬ байтов · чужой.
+
+    Читатель отделён от строителя (ADR-1298): оба несут значение дальше, но
+    строитель несёт ПУТЬ, а читатель — БАЙТЫ, и бегун над ними означает РАЗНОЕ.
+    """
     dotted = _dotted(call.func)
     tail = dotted.rsplit(".", 1)[-1] if dotted else ""
     head = dotted.split(".", 1)[0] if dotted else ""
@@ -1508,6 +1542,8 @@ def _role_call_kind(call: ast.Call) -> str:
         return "runner"
     if tail in _ASSERT_METHODS:
         return "assert"
+    if tail in CONTENT_CALLS:
+        return "content"
     if tail in BUILDER_CALLS:
         return "builder"
     return "foreign"
@@ -1523,18 +1559,68 @@ def _role_parents(tree: ast.AST) -> dict:
     return out
 
 
-def _role_of_name(tree: ast.AST, par: dict, name: str) -> Optional[str]:
+def _role_bound_names(node: ast.AST) -> list[str]:
+    """Имена, которым узел ПРИВЯЗЫВАЕТ значение. Перечень форм ЗАКРЫТ и назван.
+
+    Четыре формы, и каждая встречена в замере #1479: `x = …` (`ast.Assign`),
+    `x: T = …` (`ast.AnnAssign`), `(x := …)` (`ast.NamedExpr`) и `with … as x`
+    (`ast.withitem`). Последняя до ADR-1298 не читалась вовсе, и ровно она
+    несёт самый частый трал батареи — `with open(<путь>) as fh`.
+    """
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        targets = list(getattr(node, "targets", ()) or ())
+        tgt = getattr(node, "target", None)
+        if tgt is not None:
+            targets.append(tgt)
+    elif isinstance(node, ast.NamedExpr):
+        targets = [node.target]
+    elif isinstance(node, ast.withitem):
+        targets = [node.optional_vars] if node.optional_vars is not None else []
+    else:
+        return []
+    return [t.id for t in targets if isinstance(t, ast.Name)]
+
+
+def _role_of_name(tree: ast.AST, par: dict, name: str,
+                  _seen: frozenset = frozenset(), *,
+                  through_content: bool = False) -> tuple[Optional[str], str]:
     """Куда приходит ИМЯ, которому путь привязан. `None` — не разобрано.
 
-    Один хоп, и это названо: имя, попавшее в бегуна через ОБЩЕГО помощника,
-    этой мерой не судится и остаётся третьим исходом.
+    **ЦЕПЬ ИМЁН, а не одно имя (ADR-1298).** До #1479 трал шёл по загрузкам
+    ОДНОГО имени и молча обрывался на ВТОРОЙ привязке: `path = join(…)` → `with
+    open(path) as fh` → `src = fh.read()` → `assertIn(…, src)` — три звена, и
+    ответ выносился после первого. Теперь наследник спрашивается тем же зовом,
+    глубина ограничена `_ROLE_MAX_NAME_HOPS`, а её исчерпание есть ТРЕТИЙ исход
+    с причиной (`NAME_CHAIN_EXHAUSTED`), а не «данное».
+
+    **Замыкание цепи безвредно и молчаливо:** `x = f(x)` вернёт `None` в своём
+    кадре, ответ приходит из внешнего — поэтому своей причины у него нет.
+
+    ХОП ЧЕРЕЗ ОБЩЕГО ПОМОЩНИКА (путь уехал в бегуна аргументом ЧУЖОЙ функции)
+    этой мерой по-прежнему НЕ судится и остаётся третьим исходом: для него
+    нужна мера потока ПАРАМЕТРА, и её нет.
+
+    `through_content` наследуется от привязки: байты, пришедшие к бегуну, —
+    это НЕ запуск пути (`CONTENT_AT_RUNNER`), и трал обязан нести этот признак
+    через всю цепь, иначе второе звено объявит инструментом то, что первое
+    инструментом не считало.
     """
+    if name in _seen:
+        # ЕДИНСТВЕННАЯ защита от замыкания цепи. Второй отсев (`b not in seen`
+        # при сборе наследников) делал эту ветку НЕДОСТИЖИМОЙ, то есть мёртвой:
+        # мутация, снявшая её, ВЫЖИЛА в первом прогоне #1479 при всех зелёных.
+        return None, ""
+    seen = _seen | {name}
     saw_claim = False
+    cut_by_limit = False
+    content_at_runner = False
+    heirs: list[tuple[str, bool]] = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Name) and node.id == name
                 and isinstance(node.ctx, ast.Load)):
             continue
         cur: ast.AST = node
+        content = through_content
         for _ in range(_ROLE_MAX_HOPS):
             up = par.get(cur)
             if up is None:
@@ -1542,19 +1628,48 @@ def _role_of_name(tree: ast.AST, par: dict, name: str) -> Optional[str]:
             if isinstance(up, ast.Call):
                 kind = _role_call_kind(up)
                 if kind == "runner":
-                    return ROLE_TOOL
+                    if content:
+                        # Байты у бегуна — НАЗВАННОЕ состояние, а не «цепь
+                        # никуда не пришла»: склей их, и починка «а куда же
+                        # всё-таки пришло» искалась бы не там.
+                        content_at_runner = True
+                        break
+                    return ROLE_TOOL, ""
                 if kind == "assert":
                     saw_claim = True
                     break
-                if kind == "builder":
+                if kind in ("builder", "content"):
+                    content = content or kind == "content"
                     cur = up
                     continue
                 break
             if isinstance(up, (ast.Assert, ast.Compare)):
                 saw_claim = True
                 break
+            bound = _role_bound_names(up)
+            if bound:
+                heirs.extend((b, content) for b in bound)
+                break
             cur = up
-    return ROLE_MENTION if saw_claim else None
+    for heir, content in heirs:
+        if len(seen) >= _ROLE_MAX_NAME_HOPS:
+            cut_by_limit = True
+            continue
+        verdict, why = _role_of_name(tree, par, heir, seen,
+                                     through_content=content)
+        if verdict == ROLE_TOOL:
+            return ROLE_TOOL, ""
+        if verdict == ROLE_MENTION:
+            saw_claim = True
+        elif why == NAME_CHAIN_EXHAUSTED:
+            cut_by_limit = True
+        elif why == CONTENT_AT_RUNNER:
+            content_at_runner = True
+    if saw_claim:
+        return ROLE_MENTION, ""
+    if cut_by_limit:
+        return None, NAME_CHAIN_EXHAUSTED
+    return None, CONTENT_AT_RUNNER if content_at_runner else ""
 
 
 def path_literal_role(tree: ast.AST, par: dict,
@@ -1573,6 +1688,7 @@ def path_literal_role(tree: ast.AST, par: dict,
     над контейнером стои́т бегун. Решает не контейнер, а то, КУДА цепь пришла.
     """
     crossed = False
+    through_content = False
     cur: ast.AST = literal
     for _ in range(_ROLE_MAX_HOPS):
         up = par.get(cur)
@@ -1588,10 +1704,19 @@ def path_literal_role(tree: ast.AST, par: dict,
             kind = _role_call_kind(up)
             dotted = _dotted(up.func) or "?"
             if kind == "runner":
+                # Байты у бегуна — ДРУГОЕ утверждение, и третье (ADR-1298):
+                # `exec`/`compile` содержимое исполняют, но путь при этом
+                # инструментом не становится, а «не измерено» выдавать за
+                # «инструмент» значит растить привязку, которой нет.
+                if through_content:
+                    return ROLE_UNREAD, f"{CONTENT_AT_RUNNER}: {dotted}"
                 return ROLE_TOOL, f"аргумент бегуна/загрузчика {dotted}"
             if kind == "assert":
-                return ROLE_MENTION, f"аргумент утверждения {dotted}"
-            if kind == "builder":
+                return ROLE_MENTION, (f"{CONTENT_IN_CLAIM}: {dotted}"
+                                      if through_content
+                                      else f"аргумент утверждения {dotted}")
+            if kind in ("builder", "content"):
+                through_content = through_content or kind == "content"
                 cur = up
                 continue
             return ((ROLE_MENTION, f"элемент коллекции в аргументе {dotted}")
@@ -1605,22 +1730,23 @@ def path_literal_role(tree: ast.AST, par: dict,
             return ROLE_MENTION, "ключ подстрочного обращения"
         if isinstance(up, (ast.Assert, ast.Compare)):
             return ROLE_MENTION, "член утверждения"
-        if isinstance(up, (ast.Assign, ast.AnnAssign)):
+        if isinstance(up, (ast.Assign, ast.AnnAssign, ast.NamedExpr,
+                           ast.withitem)):
             if crossed:
                 return ROLE_MENTION, "имя держит КОНТЕЙНЕР, а не путь"
-            targets = list(getattr(up, "targets", ()) or ())
-            target = getattr(up, "target", None)
-            if target is not None:
-                targets.append(target)
-            for tgt in targets:
-                if not isinstance(tgt, ast.Name):
-                    continue
-                verdict = _role_of_name(tree, par, tgt.id)
+            unread_why = NAME_CHAIN_NOWHERE
+            for tgt_id in _role_bound_names(up):
+                verdict, why = _role_of_name(tree, par, tgt_id,
+                                             through_content=through_content)
                 if verdict == ROLE_TOOL:
-                    return ROLE_TOOL, f"имя {tgt.id} доходит до бегуна/загрузчика"
+                    return ROLE_TOOL, f"имя {tgt_id} доходит до бегуна/загрузчика"
                 if verdict == ROLE_MENTION:
-                    return ROLE_MENTION, f"имя {tgt.id} идёт только в утверждение"
-            return ROLE_UNREAD, "имя привязано, путь его использования не разобран"
+                    return ROLE_MENTION, (
+                        f"{CONTENT_IN_CLAIM}: имя {tgt_id}" if through_content
+                        else f"имя {tgt_id} идёт только в утверждение")
+                if why in (NAME_CHAIN_EXHAUSTED, CONTENT_AT_RUNNER):
+                    unread_why = why
+            return ROLE_UNREAD, unread_why
         if isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
                            ast.Module, ast.Return)):
             return ((ROLE_MENTION, "лежит в контейнере внутри тела") if crossed

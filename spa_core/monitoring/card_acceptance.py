@@ -28608,6 +28608,205 @@ def _probe_the_role_doors_horizon_is_an_input(
                        "помощники, пробы батареи и прибор населения — меряно AST")
 
 
+def _probe_the_role_doors_value_chain_is_followed(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ЦЕПЬ ЗНАЧЕНИЯ у двери роли дотралена дальше ВТОРОЙ привязки
+    и ПУТЬ отличён от СОДЕРЖИМОГО (ADR-1298).
+
+    ADR-1297 назвал ГОРИЗОНТ входом и разрешил 27 позиций. Замер #1479 своим
+    зовом прибора населения: НЕ РАЗОБРАНО **64** из 167 зовов, и внутри остатка
+    **19** несли `вхождение внутри FunctionDef`, **15** — `имя привязано, путь
+    его использования не разобран`. Причина у обоих родов ОДНА: трал по ИМЕНИ
+    шёл РОВНО ОДНО звено, а самая частая цепь батареи длиной ТРИ —
+    `path = os.path.join(…)` → `with open(path) as fh` → `src = fh.read()` →
+    `assertIn(…, src)`, — и `with … as` не читалось вовсе.
+
+    Вторая половина — РОД зова: `read_text` лежал среди СТРОИТЕЛЕЙ пути, и
+    `subprocess.run(p.read_text())` объявлялся запуском ПУТИ. Строитель несёт
+    ПУТЬ, читатель — БАЙТЫ, и бегун над ними означает РАЗНОЕ: это fail-OPEN
+    ровно в сторону привязки, которой нет.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны:
+
+    1. цепь ТРЁХ звеньев в утверждение ⇒ упоминание (до #1479 третий исход);
+    2. ОБРАТНАЯ ПОЛОВИНА: цепь двух имён к БЕГУНУ ⇒ по-прежнему инструмент —
+       мера, разрешающая вилку только ВНИЗ, гасила бы честный запуск;
+    3. `with … as fh` БЕЗ промежуточного имени ⇒ читается (РАЗЛИЧАЮЩАЯ сцена
+       формы `ast.withitem`: в сцене трёх звеньев есть и `ast.Assign`);
+    4. цепь ДЛИННЕЕ предела ⇒ третий исход с НАЗВАННЫМ пределом, и он НЕ
+       СКЛЕЕН с «разобрано и никуда не пришло» (инв. #17);
+    5. СОДЕРЖИМОЕ у бегуна ⇒ третий исход со своей причиной, а не инструмент;
+    6. ПРОВОДКА: формы привязки перечисляет ОДНА дверь `_role_bound_names`, и
+       это меряется AST — слово `withitem` встречается и в прозе.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «цепь значения у двери роли», пофайловой формы "
+                            "у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о цепи "
+                               "значения не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_chain_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_chain_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("instrument_call_role", "_role_parents", "_role_bound_names",
+                 "_role_call_kind", "CONTENT_CALLS", "BUILDER_CALLS",
+                 "NAME_CHAIN_EXHAUSTED", "NAME_CHAIN_NOWHERE", "CONTENT_AT_RUNNER",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет имени `{name}` — ось «цепь "
+                                   "значения у двери роли» не проведена вовсе")
+
+    rel = "scripts/demo_prober.py"
+    paths = frozenset({rel, "demo_prober.py"})
+
+    def _role(source: str, tail: str) -> tuple[str, str]:
+        tree = _ast.parse(source)
+        found = None
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Call):
+                func = node.func
+                got = func.attr if isinstance(func, _ast.Attribute) else (
+                    func.id if isinstance(func, _ast.Name) else "")
+                if got == tail:
+                    found = node
+                    break
+        if found is None:
+            raise LookupError(f"сцена не собрана: зова `{tail}` в ней нет")
+        return mod.instrument_call_role(found, set(), set(), paths,
+                                        scope=tree, par=mod._role_parents(tree))
+
+    try:
+        # ── СЦЕНА 1. Три звена: путь → `with … as` → байты → утверждение. ───
+        three, three_why = _role(
+            f'import os\n'
+            f'def t(self):\n'
+            f'    path = os.path.join(root, "{rel}")\n'
+            f'    with open(path, encoding="utf-8") as fh:\n'
+            f'        src = fh.read()\n'
+            f'    self.assertIn("field", src)\n', "join")
+        # ── СЦЕНА 2. ОБРАТНАЯ ПОЛОВИНА: два имени и БЕГУН внизу. ────────────
+        runner, runner_why = _role(
+            f'import os, subprocess, sys\n'
+            f'def t():\n'
+            f'    tool = os.path.join(root, "{rel}")\n'
+            f'    copy = tool\n'
+            f'    subprocess.run([sys.executable, copy])\n', "join")
+        # ── СЦЕНА 3. `with … as` БЕЗ промежуточного имени. ──────────────────
+        withonly, withonly_why = _role(
+            f'def t(self):\n'
+            f'    with open("{rel}") as fh:\n'
+            f'        self.assertIn("field", fh.read())\n', "open")
+        # ── СЦЕНА 4. Цепь ДЛИННЕЕ предела. ─────────────────────────────────
+        over, over_why = _role(
+            f'import os\n'
+            f'def t(self):\n'
+            f'    a = os.path.join(root, "{rel}")\n'
+            f'    b = a\n'
+            f'    c = b\n'
+            f'    d = c\n'
+            f'    e = d\n'
+            f'    self.assertIn("field", e)\n', "join")
+        # ── СЦЕНА 5. Короткая цепь, никуда не пришедшая. ────────────────────
+        nowhere, nowhere_why = _role(
+            f'import os\n'
+            f'def t():\n'
+            f'    path = os.path.join(root, "{rel}")\n'
+            f'    foreign(path)\n', "join")
+        # ── СЦЕНА 6. СОДЕРЖИМОЕ у бегуна — закрытый fail-OPEN. ─────────────
+        content, content_why = _role(
+            f'import pathlib, subprocess\n'
+            f'def t():\n'
+            f'    subprocess.run(pathlib.Path("{rel}").read_text())\n', "Path")
+    except LookupError as exc:
+        return UNMEASURED, f"сцена не собрана: {exc}"
+
+    if three != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("цепь из ТРЁХ звеньев не дотралена: роль "
+                               f"{three!r} ({three_why}) вместо {mod.ROLE_MENTION!r} "
+                               "— трал по имени идёт ровно одно звено, и самая "
+                               "частая форма батареи остаётся третьим исходом")
+    if runner != mod.ROLE_TOOL:
+        return NOT_SATISFIED, ("ОБРАТНАЯ ПОЛОВИНА опровергнута: цепь двух имён к "
+                               f"бегуну дала {runner!r} ({runner_why}) вместо "
+                               f"{mod.ROLE_TOOL!r} — мера, разрешающая вилку только "
+                               "ВНИЗ, гасит честный запуск")
+    if withonly != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("`with … as` не читается как привязка: роль "
+                               f"{withonly!r} ({withonly_why}) вместо "
+                               f"{mod.ROLE_MENTION!r} — форма, несущая самый частый "
+                               "трал батареи, двери не видна")
+    if over != mod.ROLE_UNREAD or over_why != mod.NAME_CHAIN_EXHAUSTED:
+        return NOT_SATISFIED, ("исчерпанный ПРЕДЕЛ цепи имён не объявлен своим "
+                               f"третьим исходом: {over!r} ({over_why}) вместо "
+                               f"{mod.ROLE_UNREAD!r}/{mod.NAME_CHAIN_EXHAUSTED!r}")
+    if nowhere_why == over_why:
+        return NOT_SATISFIED, ("причины СКЛЕЕНЫ: короткая цепь, никуда не пришедшая, "
+                               f"и цепь, оборванная пределом, отвечают одним "
+                               f"{nowhere_why!r} — починку искали бы не там (инв. #17)")
+    if nowhere != mod.ROLE_UNREAD or nowhere_why != mod.NAME_CHAIN_NOWHERE:
+        return NOT_SATISFIED, ("короткая цепь потеряла свою причину: "
+                               f"{nowhere!r} ({nowhere_why})")
+    if content != mod.ROLE_UNREAD or mod.CONTENT_AT_RUNNER not in content_why:
+        return NOT_SATISFIED, ("СОДЕРЖИМОЕ пути у бегуна снова объявлено запуском "
+                               f"ПУТИ: роль {content!r} ({content_why}) вместо "
+                               f"{mod.ROLE_UNREAD!r}/{mod.CONTENT_AT_RUNNER!r} — "
+                               "fail-OPEN ровно в сторону привязки, которой нет")
+    if mod.CONTENT_CALLS & mod.BUILDER_CALLS:
+        return NOT_SATISFIED, ("роды пересекаются: "
+                               f"{sorted(mod.CONTENT_CALLS & mod.BUILDER_CALLS)} — "
+                               "ответ решал бы ПОРЯДОК проверок внутри "
+                               "`_role_call_kind`, а не объявленный род")
+
+    # ── ПРОВОДКА. Формы привязки перечисляет ОДНА дверь (меряно AST). ──────
+    door_tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    askers: set[str] = set()
+    own_targets: list[str] = []
+    for node in _ast.walk(door_tree):
+        if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        for inner in _ast.walk(node):
+            if isinstance(inner, _ast.Call) and isinstance(inner.func, _ast.Name) \
+                    and inner.func.id == "_role_bound_names":
+                askers.add(node.name)
+            if node.name in ("path_literal_role", "_role_of_name") \
+                    and isinstance(inner, _ast.Attribute) and inner.attr == "targets":
+                own_targets.append(f"{node.name}:{inner.lineno}")
+    if not {"_role_of_name", "path_literal_role"} <= askers:
+        return NOT_SATISFIED, ("дверь форм привязки зовут не оба читателя роли: "
+                               f"{sorted(askers)} — разойдись они, формы "
+                               "`ast.NamedExpr`/`ast.withitem` снова были бы видны "
+                               "одному и не видны другому")
+    if own_targets:
+        return NOT_SATISFIED, ("читатель роли собирает перечень привязок САМ "
+                               f"({', '.join(own_targets)}) — один вопрос, две двери "
+                               "(урок цикла #274)")
+
+    return SATISFIED, ("ЦЕПЬ ЗНАЧЕНИЯ дотралена дальше ВТОРОЙ привязки: три звена "
+                       "`path = join(…)` → `with … as fh` → `src = fh.read()` → "
+                       "утверждение разрешаются в упоминание, цепь к БЕГУНУ "
+                       "остаётся инструментом, `with … as` читается и без "
+                       "промежуточного имени, исчерпанный предел и «никуда не "
+                       "пришло» несут РАЗНЫЕ причины, а СОДЕРЖИМОЕ у бегуна — "
+                       "третий исход со своей причиной вместо прежнего инструмента; "
+                       "формы привязки перечисляет ОДНА дверь — меряно AST")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -48107,6 +48306,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_call_door_tells_a_tool_from_a_mention,
     "the_role_doors_horizon_is_an_input":
         _probe_the_role_doors_horizon_is_an_input,
+    "the_role_doors_value_chain_is_followed":
+        _probe_the_role_doors_value_chain_is_followed,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

@@ -380,6 +380,14 @@ class TheProbeRedsOnEachBrokenLink(unittest.TestCase):
             ("    return instrument_call_role(call, mods, funcs, path_strs,\n"
              "                                scope=scope, par=par)[0] != ROLE_MENTION"),
             "    return instrument_call_role(call, mods, funcs, path_strs)[0] != ROLE_MENTION"),
+        # Разрыв, РАЗЛИЧАЮЩИЙ направления: инструмент по-прежнему разрешается,
+        # а УПОМИНАНИЕ — нет. Без него мутация, снявшая у пробы требование
+        # «вход разрешает вилку и ВНИЗ», выживает при всех зелёных (замер
+        # первого прогона #1478: M17 ВЫЖИЛА).
+        "названный горизонт перестал разрешать УПОМИНАНИЕ": (
+            "spa_core/monitoring/known_member_probe_census.py",
+            "    return ROLE_MENTION if saw_claim else None",
+            "    return None"),
         "прибор населения НЕ называет горизонт": (
             "scripts/instrument_call_role_census.py",
             ("                role, why = mod.instrument_call_role(\n"
