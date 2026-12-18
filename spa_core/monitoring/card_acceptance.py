@@ -22748,6 +22748,7 @@ def _probe_unmeasured_gate_order_population_measured(
         return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
                             "население класса, пофайловой формы у него нет")
 
+    import ast as _ast
     import importlib.util as _ilu
     import sys as _sys
     import tempfile as _tempfile
