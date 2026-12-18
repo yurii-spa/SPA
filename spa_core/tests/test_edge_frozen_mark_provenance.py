@@ -283,23 +283,39 @@ def test_exit_nav_presence_is_reported_when_the_file_IS_there(tmp_path):
 
 # ── §7 причина, названная МЕХАНИЗМОМ кода ────────────────────────────────────────────────
 
-def test_code_causes_names_the_anchor_that_the_harness_does_NOT_persist():
-    """Претензия о РЕАЛЬНОМ дереве: якорь `_entry_eth` в сохраняемом наборе отсутствует.
+def test_code_causes_sees_the_anchor_the_harness_NOW_persists():
+    """НАМЕРЕННАЯ правка 2026-12-18, запись реестра #191 (KAA), инв. #16.
 
-    Если харнесс однажды начнёт его сохранять, этот тест покраснеет — и это ВЕРНО:
-    вывод записи #154 перестанет быть правдой, и запись обязана это узнать."""
+    Прежняя редакция утверждала обратное — `anchors_not_persisted == ["_entry_eth"]` — и
+    была ВЕРНА в день написания (#154). Её собственный докстринг предупреждал: «если
+    харнесс однажды начнёт его сохранять, этот тест покраснеет — и это ВЕРНО: вывод
+    записи #154 перестанет быть правдой, и запись обязана это узнать». Харнесс начал:
+    #191 измерил, что forward-книга перезапускается КАЖДЫЙ ТИК (не «раз в 30 дней», как
+    предположил заказ #189), и подавленная марка стоила β≈1-книге 27,74 пп за окно
+    2026-08-05…12-17 при реальном ходе ETH −27,49 %. Якоря входа теперь сохраняются
+    (`harness._MTM_FLOAT_FIELDS`), а охраны в `EthDirectional._mark_to_market_pct`
+    РАЗДЕЛЕНЫ. Замер и обоснование — реестр #191 и `docs/journal/2026-W51.md`.
+
+    Способность ПРИБОРА найти дефект проверяется положительным контролем на книге с
+    дочиненной охраной: `spa_core/tests/test_edge_kaa_kill_anchor_amnesia.py`
+    (`test_a_book_with_the_PRE_REPAIR_guard_IS_found_positive_control`) — снимать её
+    вместе с этой строкой запрещено."""
     cz = FMP.code_causes(None)
     ed = cz["books"]["eth_directional"]
     assert "_entry_eth" in ed["anchors"]
-    assert ed["anchors_not_persisted"] == ["_entry_eth"]
-    assert ed["anchors_not_persisted_read_by_mark"] == ["_entry_eth"]
+    assert ed["anchors_not_persisted"] == []
+    assert ed["anchors_not_persisted_read_by_mark"] == []
 
 
-def test_code_causes_names_the_anchor_that_blinds_the_KILL_gate():
+def test_code_causes_sees_the_KILL_gate_anchor_as_persisted_too():
+    """Та же намеренная правка (#191): якорь депег-стоп-крана тоже переживает перезапуск.
+
+    Гейт, сравнивающий сегодня с сегодня, выглядит взведённым и сработать не может —
+    это fail-OPEN, а не косметика."""
     cz = FMP.code_causes(None)
     ln = cz["books"]["lrt_neutral"]
-    assert ln["anchors_not_persisted"] == ["_entry_ratio"]
-    assert ln["anchors_not_persisted_read_by_kill"] == ["_entry_ratio"]
+    assert ln["anchors_not_persisted"] == []
+    assert ln["anchors_not_persisted_read_by_kill"] == []
 
 
 def test_a_book_with_every_anchor_persisted_is_reported_CLEAN_negative_control():

@@ -533,11 +533,20 @@ class EthDirectional(_AggressiveBase):
         # ETH crash (Aug-2024) marks this book down hard on the real date — the honest tell that this
         # is market BETA, not yield. Driven by the real ETH price series → realized, not stamped.
         eth = market.require("eth_price")                        # REAL ETH price path
+        # TWO SEPARATE guards, and the split is load-bearing (#191 KAA, repair of #154 §2.2).
+        # The entry anchor and the day-over-day anchor answer DIFFERENT questions, so a single
+        # `if self._entry_eth is None` guard that also re-seeded `_prev_eth` DISCARDED the
+        # anchor the harness had just restored: on the forward track the service restarts
+        # EVERY tick (measured: 0 of 135 forward rows declared a mark while the same hook
+        # declared 593 of 853 in the single-process backtest block), so the book published a
+        # flat carry line while ETH fell 27.5% — 27.74pp of a β≈1 book's move suppressed.
+        # Same shape as EthStableLP below, which was already correct.
         if self._entry_eth is None:
             self._entry_eth = eth
+        if self._prev_eth is None:
             self._prev_eth = eth
             return 0.0
-        prev = getattr(self, "_prev_eth", self._entry_eth)
+        prev = self._prev_eth
         price_ret = (eth - prev) / prev if prev else 0.0
         self._prev_eth = eth
         self._mtm_source = "realized_backtest_series"

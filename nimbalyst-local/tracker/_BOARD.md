@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-18T01:56:36Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-18T03:26:37Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (25d44cf65) · у **2** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (ab232642c).
 >
-> Всего карточек: **1824** · ждёт владельца: **23** · занято сессиями: **13**.
+> Всего карточек: **1825** · ждёт владельца: **24** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -16,6 +16,7 @@
 - **Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается** · _high_  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md`
 - **Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое**  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md`
 - **Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет**  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md`
+- **Исследовательская книга показывала ноль риска, пока ETH падал на 27,5 % — починка готова, нужна синхронизация кода на Маке**  ·  `owner-decision-issledovatelskaya-kniga-pokazyvala-nol-r.md`
 - **Какую ступень запуска CIO объявить: советник решает перекладку с 11 сентября, а ступень нигде не названа** · _high_  ·  `owner-decision-kakuyu-stupen-zapuska-cio-obyavit-sovetn.md`
 - **Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)**  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md`
 - **Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов**  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md`
@@ -54,13 +55,13 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1824 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1804 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1825 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1805 · НЕ ИЗМЕРЕНО 0.
 
 - **75.4% хроники** · 165892 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (406)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (407)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
@@ -69,6 +70,7 @@
 - Диск: 97 одноразовых копий репозитория заняли 27 ГБ, и прогон тестов больше не запускается  ·  `owner-decision-disk-97-odnorazovyh-kopii-repozitoriya-z.md` · 2026-12-02
 - Два файла спорят, что было в портфеле 13 августа — твои числа верны, а трек говорит другое  ·  `owner-decision-dva-faila-sporyat-chto-bylo-v-portfele-1.md` · 2026-11-29
 - Граница актива не объявлена ни в одном месте: система может уйти из USDC в другой актив, и это никто не проверяет  ·  `owner-decision-granitsa-aktiva-ne-obyavlena-ni-v-odnom.md` · 2026-11-09
+- Исследовательская книга показывала ноль риска, пока ETH падал на 27,5 % — починка готова, нужна синхронизация кода на Маке  ·  `owner-decision-issledovatelskaya-kniga-pokazyvala-nol-r.md` · 2026-12-18
 - Какую ступень запуска CIO объявить: советник решает перекладку с 11 сентября, а ступень нигде не названа  ·  `owner-decision-kakuyu-stupen-zapuska-cio-obyavit-sovetn.md` · 2026-12-05
 - Кандидат может получить деньги: ни одна дверь его не останавливает (и три соседних вопроса про тиры)  ·  `owner-decision-kandidat-mozhet-poluchit-dengi-dver-dopu.md` · 2026-11-09
 - Новому ключу GitHub не хватает одного разрешения — агент не может запускать проверку тестов  ·  `owner-decision-novomu-klyuchu-github-ne-hvataet-odnogo.md` · 2026-11-26

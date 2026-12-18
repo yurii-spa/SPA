@@ -343,7 +343,12 @@ def run_backtest(
 # The MTM anchors (_prev_pt_price / _prev_ratio / _prev_eth / _prev_iy / _liquidated / _cum_mtm) must
 # survive a restart, else a re-launched forward book would re-anchor and miss a day-over-day mark (or
 # resurrect a liquidated loop). We persist whichever of these a given strategy actually carries.
-_MTM_FLOAT_FIELDS = ("cum_mtm", "prev_pt_price", "prev_ratio", "prev_eth", "prev_iy")
+# The ENTRY anchors (_entry_eth / _entry_ratio) sit here too since #191 (KAA): they are read by
+# the KILL gates (lp_eth_stable's LP-drawdown-from-entry, lrt_neutral's depeg-from-entry), and an
+# entry anchor re-seeded on every restart makes those gates compare today against today — a gate
+# that cannot fire is worse than no gate, because it LOOKS armed.
+_MTM_FLOAT_FIELDS = ("cum_mtm", "prev_pt_price", "prev_ratio", "prev_eth", "prev_iy",
+                     "entry_eth", "entry_ratio")
 
 
 def _book_state(s) -> dict:
@@ -354,7 +359,8 @@ def _book_state(s) -> dict:
         "cum_funding": s._cum_funding, "cum_mtm": getattr(s, "_cum_mtm", 0.0),
     }
     # optional per-strategy MTM anchors (None-safe; only stored when present + set)
-    for attr in ("_prev_pt_price", "_prev_ratio", "_prev_eth", "_prev_iy"):
+    for attr in ("_prev_pt_price", "_prev_ratio", "_prev_eth", "_prev_iy",
+                 "_entry_eth", "_entry_ratio"):
         if hasattr(s, attr):
             out[attr.lstrip("_")] = getattr(s, attr)
     if hasattr(s, "_liquidated"):
@@ -366,7 +372,8 @@ def _restore_mtm(s, b: dict) -> None:
     """Restore the MTM anchors from a persisted book dict (None-safe; absent → leave default)."""
     if "cum_mtm" in b:
         s._cum_mtm = float(b.get("cum_mtm") or 0.0)
-    for attr in ("_prev_pt_price", "_prev_ratio", "_prev_eth", "_prev_iy"):
+    for attr in ("_prev_pt_price", "_prev_ratio", "_prev_eth", "_prev_iy",
+                 "_entry_eth", "_entry_ratio"):
         key = attr.lstrip("_")
         if key in b and hasattr(s, attr):
             v = b.get(key)
