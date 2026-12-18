@@ -28807,6 +28807,237 @@ def _probe_the_role_doors_value_chain_is_followed(
                        "формы привязки перечисляет ОДНА дверь — меряно AST")
 
 
+
+def _probe_the_role_doors_name_has_a_scope(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ОБЛАСТЬ имени у двери роли, плюс формы ИТЕРАЦИИ и род
+    ПЕРЕЧИСЛИТЕЛЯ (ADR-1299).
+
+    ADR-1298 закрыл половину «трал КОРОЧЕ предмета». Эта проба закрывает
+    ЗЕРКАЛЬНУЮ: трал был ШИРЕ предмета — имя разрешалось во ВСЁМ модуле, то
+    есть ответ о переменной одной функции брался из утверждения, стоящего в
+    ДРУГОЙ. Замер #1480 на вершине `92624ad9b`: имя `office` привязано в ТРЁХ
+    функциях `spa_core/tests/test_helper_execution_census.py` (724 · 757 ·
+    1177), в утверждение идёт РОВНО ОДНО, а дверь отвечала «имя office идёт
+    только в утверждение» про все три. Цена ИЗМЕРЕНА одной этой правкой:
+    `batteries_of` снимает привязку по упоминанию, поэтому ложное упоминание
+    ОТРИЦАЛО настоящую пару — пары **752 → 759**, зовы **163 → 170**.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны:
+
+    1. утверждение в ЧУЖОЙ функции за это имя НЕ отвечает ⇒ третий исход;
+    2. ОБРАТНАЯ ПОЛОВИНА: утверждение в СВОЕЙ функции отвечает ⇒ упоминание
+       (сузить область ≠ ослепить дверь);
+    3. ОБРАТНАЯ ПОЛОВИНА, вторая сторона: имя МОДУЛЬНОГО уровня сохраняет
+       модуль своей областью — иначе самый частый носитель (`OFFICE =
+       join(...)`) ушёл бы в третий исход;
+    4. цель `for x in …` ПОЛУЧАЕТ путь: итерация РАЗВОРАЧИВАЕТ контейнер;
+    5. ОБРАТНАЯ ПОЛОВИНА: присваивание контейнер НЕ разворачивает — `rows =
+       [<путь>]` держит СПИСОК, и ответ обязан остаться «имя держит КОНТЕЙНЕР»
+       (иначе итерация оправдала бы носителя ADR-1294);
+    6. цепь через ПЕРЕЧИСЛЕНИЕ (`ast.walk`) доходит до утверждения;
+    7. ОБРАТНАЯ ПОЛОВИНА: перечислитель род НЕ СТАВИТ, а НАСЛЕДУЕТ —
+       перечисление ПУТЕЙ под бегуном остаётся инструментом;
+    8. ПРОВОДКА: перечень узлов-привязок — ОДНА дверь `_ROLE_BINDINGS`, и
+       `path_literal_role` своей копии не держит (меряно AST: слова `ast.For`
+       и `withitem` встречаются и в прозе).
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его
+    базы, ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни
+    подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «область имени у двери роли», пофайловой формы "
+                            "у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — об "
+                               "области имени не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_scope_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_scope_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("instrument_call_role", "_role_parents", "_role_bound_names",
+                 "_role_call_kind", "_role_scope", "_ROLE_BINDINGS",
+                 "TRAVERSAL_CALLS", "CONTENT_CALLS", "BUILDER_CALLS",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет имени `{name}` — ось «область "
+                                   "имени у двери роли» не проведена вовсе")
+
+    rel = "scripts/demo_prober.py"
+    paths = frozenset({rel, "demo_prober.py"})
+
+    def _role(source: str, tail: str) -> tuple[str, str]:
+        tree = _ast.parse(source)
+        found = None
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Call):
+                func = node.func
+                got = func.attr if isinstance(func, _ast.Attribute) else (
+                    func.id if isinstance(func, _ast.Name) else "")
+                if got == tail:
+                    found = node
+                    break
+        if found is None:
+            raise LookupError(f"сцена не собрана: зова `{tail}` в ней нет")
+        return mod.instrument_call_role(found, set(), set(), paths,
+                                        scope=tree, par=mod._role_parents(tree))
+
+    try:
+        # ── СЦЕНА 1. Форма аварии: одно имя, ДВЕ функции, утверждение в чужой.
+        alien, alien_why = _role(
+            f'import ast, pathlib\n'
+            f'def a():\n'
+            f'    office = pathlib.Path("{rel}")\n'
+            f'    tree = ast.parse(office.read_text())\n'
+            f'    return tree\n'
+            f'def b(self):\n'
+            f'    office = pathlib.Path("other.py")\n'
+            f'    self.assertIn("field", office.read_text())\n', "Path")
+        # ── СЦЕНА 2. ОБРАТНАЯ ПОЛОВИНА: утверждение в СВОЕЙ функции. ────────
+        own, own_why = _role(
+            f'import pathlib\n'
+            f'def a(self):\n'
+            f'    office = pathlib.Path("{rel}")\n'
+            f'    self.assertIn("field", office.read_text())\n', "Path")
+        # ── СЦЕНА 3. ОБРАТНАЯ ПОЛОВИНА: имя МОДУЛЬНОГО уровня. ──────────────
+        top, top_why = _role(
+            f'import os\n'
+            f'OFFICE = os.path.join(root, "{rel}")\n'
+            f'def a(self):\n'
+            f'    self.assertIn("field", open(OFFICE).read())\n', "join")
+        # ── СЦЕНА 4. Итерация РАЗВОРАЧИВАЕТ контейнер. ──────────────────────
+        loop, loop_why = _role(
+            f'import pathlib\n'
+            f'def a(self):\n'
+            f'    for rel in ("{rel}", "other.py"):\n'
+            f'        self.assertIn("field", pathlib.Path(rel).read_text())\n',
+            "Path")
+        # ── СЦЕНА 5. ОБРАТНАЯ ПОЛОВИНА: присваивание — НЕ разворачивает. ────
+        box, box_why = _role(
+            f'import os\n'
+            f'def a(self):\n'
+            f'    rows = [os.path.join(root, "{rel}")]\n'
+            f'    self.assertIn("field", rows)\n', "join")
+        # ── СЦЕНА 6. Цепь через ПЕРЕЧИСЛЕНИЕ доходит до утверждения. ────────
+        walked, walked_why = _role(
+            f'import ast, pathlib\n'
+            f'def a(self):\n'
+            f'    tree = ast.parse(pathlib.Path("{rel}").read_text())\n'
+            f'    for node in ast.walk(tree):\n'
+            f'        self.assertIn("field", node)\n', "Path")
+        # ── СЦЕНА 7. ОБРАТНАЯ ПОЛОВИНА: перечисление ПУТЕЙ под бегуном. ─────
+        paths_run, paths_run_why = _role(
+            f'import pathlib, subprocess, sys\n'
+            f'def a():\n'
+            f'    for p in pathlib.Path("{rel}").walk():\n'
+            f'        subprocess.run([sys.executable, p])\n', "Path")
+    except LookupError as exc:
+        return UNMEASURED, f"сцена не собрана: {exc}"
+
+    if alien != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("утверждение ЧУЖОЙ функции по-прежнему отвечает за "
+                               f"это имя: роль {alien!r} ({alien_why}) вместо "
+                               f"{mod.ROLE_UNREAD!r} — ложное упоминание ОТРИЦАЕТ "
+                               "настоящую пару «прибор × батарея» (замер #1480: "
+                               "7 пар и 7 зовов)")
+    if own != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("ОБРАТНАЯ ПОЛОВИНА опровергнута: утверждение в СВОЕЙ "
+                               f"функции дало {own!r} ({own_why}) вместо "
+                               f"{mod.ROLE_MENTION!r} — область съела свой ответ, "
+                               "то есть «сузили» вышло «ослепили»")
+    if top != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("имя МОДУЛЬНОГО уровня потеряло свою область: "
+                               f"{top!r} ({top_why}) вместо {mod.ROLE_MENTION!r} — "
+                               "самый частый носитель (`OFFICE = join(...)`) ушёл "
+                               "бы в третий исход")
+    if loop != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("цель `for x in …` не получила путь: "
+                               f"{loop!r} ({loop_why}) вместо {mod.ROLE_MENTION!r} "
+                               "— итерация РАЗВОРАЧИВАЕТ контейнер, и самая частая "
+                               "цепь разбора текста прибора остаётся оборванной")
+    if box != mod.ROLE_MENTION or "КОНТЕЙНЕР" not in box_why:
+        return NOT_SATISFIED, ("правило о контейнере снято: `rows = [<путь>]` дало "
+                               f"{box!r} ({box_why}) — присваивание контейнер НЕ "
+                               "разворачивает, иначе итерация оправдала бы "
+                               "носителя ADR-1294")
+    if walked != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("ПЕРЕЧИСЛЕНИЕ по-прежнему обрывает трал: "
+                               f"{walked!r} ({walked_why}) вместо "
+                               f"{mod.ROLE_MENTION!r}")
+    if paths_run != mod.ROLE_TOOL:
+        return NOT_SATISFIED, ("перечислитель объявлен читателем БАЙТОВ: "
+                               f"перечисление ПУТЕЙ под бегуном дало {paths_run!r} "
+                               f"({paths_run_why}) вместо {mod.ROLE_TOOL!r} — род "
+                               "он НАСЛЕДУЕТ, а не ставит, и подстановка отняла бы "
+                               "измеренный инструмент в пользу «не измерено»")
+    overlap = (mod.TRAVERSAL_CALLS & mod.CONTENT_CALLS) | \
+              (mod.TRAVERSAL_CALLS & mod.BUILDER_CALLS)
+    if overlap:
+        return NOT_SATISFIED, (f"роды пересекаются: {sorted(overlap)} — один хвост "
+                               "имени имел бы два рода, и вердикт решал бы ПОРЯДОК "
+                               "веток, а не предмет")
+
+    # ── ПРОВОДКА. Перечень узлов-привязок — ОДНА дверь (меряно AST). ───────
+    door_tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    askers: set[str] = set()
+    own_tuples: list[str] = []
+    for node in _ast.walk(door_tree):
+        if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        for inner in _ast.walk(node):
+            if isinstance(inner, _ast.Name) and inner.id == "_ROLE_BINDINGS":
+                askers.add(node.name)
+            # Своя копия перечня: `isinstance(up, (ast.Assign, …))` прямо в
+            # читателе роли. Мерится ФОРМА, а не слово (имена узлов стоят и в
+            # прозе докстрок) И ровно у ДВУХ читателей роли: первая редакция
+            # спрашивала весь модуль и нашла пять ЧУЖИХ `isinstance` —
+            # `live_root_names`, `disposable_names`, `loader_bindings`,
+            # `_tainted_by_live_answer` законно спрашивают `ast.Assign` о своём
+            # предмете. Мера была ШИРЕ своего предмета, то есть ровно тем
+            # дефектом, который сама судит.
+            if node.name in ("path_literal_role", "_role_of_name") \
+                    and isinstance(inner, _ast.Call) \
+                    and isinstance(inner.func, _ast.Name) \
+                    and inner.func.id == "isinstance" and len(inner.args) == 2 \
+                    and isinstance(inner.args[1], _ast.Tuple):
+                kinds = {e.attr for e in inner.args[1].elts
+                         if isinstance(e, _ast.Attribute)}
+                if kinds & {"Assign", "AnnAssign", "NamedExpr", "withitem",
+                            "For", "AsyncFor", "comprehension"}:
+                    own_tuples.append(f"{node.name}:{inner.lineno}")
+    if "path_literal_role" not in askers:
+        return NOT_SATISFIED, ("`path_literal_role` не спрашивает дверь перечня "
+                               f"привязок: спрашивают {sorted(askers)} — ровно так "
+                               "#1480 поймал себя: формы итерации были добавлены в "
+                               "перечень ИМЁН и не добавлены в ветку подъёма, и "
+                               "цепь через `for` молча падала в «вхождение внутри "
+                               "FunctionDef»")
+    if own_tuples:
+        return NOT_SATISFIED, ("читатель роли держит СВОЮ копию перечня узлов-"
+                               f"привязок ({', '.join(own_tuples)}) — один вопрос, "
+                               "две двери (урок цикла #274)")
+
+    return SATISFIED, ("ОБЛАСТЬ имени НАЗВАНА: утверждение чужой функции за имя не "
+                       "отвечает, своё — отвечает, модульное имя сохраняет модуль "
+                       "областью; итерация РАЗВОРАЧИВАЕТ контейнер, присваивание — "
+                       "нет; перечислитель род НАСЛЕДУЕТ, и перечисление ПУТЕЙ под "
+                       "бегуном остаётся инструментом; перечень узлов-привязок — "
+                       "ОДНА дверь `_ROLE_BINDINGS`, меряно AST")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -48308,6 +48539,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_doors_horizon_is_an_input,
     "the_role_doors_value_chain_is_followed":
         _probe_the_role_doors_value_chain_is_followed,
+    "the_role_doors_name_has_a_scope":
+        _probe_the_role_doors_name_has_a_scope,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

@@ -213,6 +213,16 @@ BUILDER_CALLS: frozenset[str] = frozenset({
 CONTENT_CALLS: frozenset[str] = frozenset({
     "read", "readlines", "read_text", "read_bytes", "splitlines",
 })
+#: Зовы, ПЕРЕЧИСЛЯЮЩИЕ значение: элемент наследует РОВНО то, что нёс контейнер
+#: (ADR-1299). Род назван ОТДЕЛЬНО от `CONTENT_CALLS` намеренно: `ast.walk(tree)`
+#: перечисляет узлы СОДЕРЖИМОГО, а `Path(x).walk()` — ПУТИ, и признак байтов
+#: здесь не ставится, а НАСЛЕДУЕТСЯ. Поставь его — и бегун над `Path.walk()`
+#: отвечал бы «байты у бегуна» там, где путь ЕСТЬ инструмент (fail-OPEN в
+#: сторону «не измерено»); сними наследование — и `ast.walk` объявил бы
+#: инструментом текст, который батарея лишь читает.
+TRAVERSAL_CALLS: frozenset[str] = frozenset({
+    "walk", "iter_child_nodes", "iter_fields",
+})
 _ROLE_CONTAINERS = (ast.List, ast.Tuple, ast.Set, ast.Dict)
 #: Предел подъёма по цепи родителей. Длиннее — НЕ РАЗОБРАНО, а не «данное».
 _ROLE_MAX_HOPS = 24
@@ -1527,10 +1537,14 @@ def battery_files(repo_root: pathlib.Path) -> list[str]:
 
 
 def _role_call_kind(call: ast.Call) -> str:
-    """Род зова: бегун · утверждение · строитель пути · ЧИТАТЕЛЬ байтов · чужой.
+    """Род зова: бегун · утверждение · строитель · ЧИТАТЕЛЬ байтов · ПЕРЕЧИСЛИТЕЛЬ · чужой.
 
     Читатель отделён от строителя (ADR-1298): оба несут значение дальше, но
     строитель несёт ПУТЬ, а читатель — БАЙТЫ, и бегун над ними означает РАЗНОЕ.
+    ПЕРЕЧИСЛИТЕЛЬ отделён от обоих (ADR-1299): он не объявляет род значения, а
+    НАСЛЕДУЕТ его — элемент `ast.walk(tree)` есть содержимое, элемент
+    `Path(x).walk()` есть путь, и один и тот же хвост имени здесь ни о чём не
+    свидетельствует.
     """
     dotted = _dotted(call.func)
     tail = dotted.rsplit(".", 1)[-1] if dotted else ""
@@ -1544,6 +1558,8 @@ def _role_call_kind(call: ast.Call) -> str:
         return "assert"
     if tail in CONTENT_CALLS:
         return "content"
+    if tail in TRAVERSAL_CALLS:
+        return "traverse"
     if tail in BUILDER_CALLS:
         return "builder"
     return "foreign"
@@ -1559,13 +1575,32 @@ def _role_parents(tree: ast.AST) -> dict:
     return out
 
 
+#: Узлы, ПРИВЯЗЫВАЮЩИЕ значение имени. Перечень ЗАКРЫТ и читается ДВУМЯ
+#: читателями — `_role_bound_names` (какие имена) и `path_literal_role` (есть ли
+#: тут привязка вообще). Своя копия у второго означала бы форму, которую первый
+#: знает, а второй не спрашивает: #1480 поймал ровно это на себе — формы
+#: итерации были добавлены в перечень имён и НЕ добавлены в ветку подъёма,
+#: отчего цепь через `for` молча падала в «вхождение внутри FunctionDef».
+_ROLE_BINDINGS = (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.withitem,
+                  ast.For, ast.AsyncFor, ast.comprehension)
+
+
 def _role_bound_names(node: ast.AST) -> list[str]:
     """Имена, которым узел ПРИВЯЗЫВАЕТ значение. Перечень форм ЗАКРЫТ и назван.
 
-    Четыре формы, и каждая встречена в замере #1479: `x = …` (`ast.Assign`),
-    `x: T = …` (`ast.AnnAssign`), `(x := …)` (`ast.NamedExpr`) и `with … as x`
-    (`ast.withitem`). Последняя до ADR-1298 не читалась вовсе, и ровно она
-    несёт самый частый трал батареи — `with open(<путь>) as fh`.
+    Шесть форм, и каждая встречена замером: `x = …` (`ast.Assign`), `x: T = …`
+    (`ast.AnnAssign`), `(x := …)` (`ast.NamedExpr`), `with … as x`
+    (`ast.withitem`) — четвёртая до ADR-1298 не читалась вовсе и несёт самый
+    частый трал батареи `with open(<путь>) as fh`, — и ДВЕ формы ИТЕРАЦИИ
+    (ADR-1299): `for x in …` (`ast.For`/`ast.AsyncFor`) и `… for x in …`
+    (`ast.comprehension`).
+
+    **ИТЕРАЦИЯ РАЗВОРАЧИВАЕТ КОНТЕЙНЕР, а присваивание — нет**, и в этом вся
+    разница с правилом «КОНТЕЙНЕР ПРИВЯЗКОЙ НЕ ЯВЛЯЕТСЯ»: `rows = [<путь>]`
+    привязывает имя к СПИСКУ, а `for rel in (<путь>, …)` отдаёт имени САМ ПУТЬ.
+    Считать их одним значило бы либо оправдать носителя ADR-1294, либо
+    потерять самую частую цепь разбора текста прибора —
+    `tree = ast.parse(<байты>)` → `for node in ast.walk(tree)` → утверждение.
     """
     if isinstance(node, (ast.Assign, ast.AnnAssign)):
         targets = list(getattr(node, "targets", ()) or ())
@@ -1576,15 +1611,73 @@ def _role_bound_names(node: ast.AST) -> list[str]:
         targets = [node.target]
     elif isinstance(node, ast.withitem):
         targets = [node.optional_vars] if node.optional_vars is not None else []
+    elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+        tgt = node.target
+        targets = list(tgt.elts) if isinstance(tgt, (ast.Tuple, ast.List)) else [tgt]
     else:
         return []
     return [t.id for t in targets if isinstance(t, ast.Name)]
+
+
+def _role_scope(par: dict, node: ast.AST, limit: ast.AST) -> ast.AST:
+    """ОБЛАСТЬ, в которой разрешается имя: ближайшая функция либо модуль.
+
+    Область — не предел дешевизны, а ПРЕДМЕТ: имя, привязанное в одной функции,
+    в другой функции есть ДРУГОЕ имя, и спрашивать о нём во всём модуле значит
+    отвечать о чужой переменной (ADR-1299). Класс — не `ast.ClassDef`: тело
+    класса делит имена с методами не так, как функция, и объявлять его областью
+    пришлось бы с замером, которого нет; модуль как внешняя граница верен и для
+    него.
+
+    **Возвращается УЖЕ́ из двух: области и НАЗВАННОГО ГОРИЗОНТА (ADR-1297).**
+    Первая редакция #1480 считала область из `par` безусловно — и ТИХО ЧИНИЛА
+    порванный горизонт: контроль ADR-1297 «горизонт принят и ПРОИГНОРИРОВАН»
+    (`horizon = call`) ПЕРЕСТАЛ краснеть, потому что область находила функцию
+    в обход горизонта. Сужение, снимающее чужой положительный контроль, есть
+    ослабление под видом починки (инв. #16).
+
+    Вторая редакция останавливала ПОДЪЁМ на горизонте — и была бесполезна:
+    горизонт-зов лежит НИЖЕ привязки, то есть подъём его не встречает ни разу.
+    Поэтому узость меряется НАПРАВЛЕНИЕМ ВНИЗ: горизонт внутри области ⇒
+    горизонт у́же, и ответ о имени даётся по нему.
+    """
+    cur = node
+    for _ in range(_ROLE_MAX_HOPS):
+        up = par.get(cur)
+        if up is None:
+            break
+        if isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+            cur = up
+            break
+        cur = up
+    if cur is limit:
+        return limit
+    probe: ast.AST = limit
+    for _ in range(_ROLE_MAX_HOPS):
+        nxt = par.get(probe)
+        if nxt is None:
+            return cur
+        if nxt is cur:
+            # Горизонт ВНУТРИ области ⇒ он у́же, и имя разрешается по нему.
+            return limit
+        probe = nxt
+    return cur
 
 
 def _role_of_name(tree: ast.AST, par: dict, name: str,
                   _seen: frozenset = frozenset(), *,
                   through_content: bool = False) -> tuple[Optional[str], str]:
     """Куда приходит ИМЯ, которому путь привязан. `None` — не разобрано.
+
+    **`tree` здесь есть ОБЛАСТЬ, а не модуль (ADR-1299).** До #1480 трал искал
+    загрузки имени во ВСЁМ модуле, и это была зеркальная половина ADR-1298: там
+    трал был КОРОЧЕ предмета, здесь — ШИРЕ. Замер на вершине `92624ad9b`:
+    `office` привязан в ТРЁХ разных функциях `test_helper_execution_census.py`
+    (724 · 757 · 1177), в утверждение идёт РОВНО ОДИН (757), а дверь отвечала
+    «имя office идёт только в утверждение» про все три — вердикт, верный для
+    одного и ВЫДУМАННЫЙ для двух. Цена: `batteries_of` снимал привязку по
+    MENTION, поэтому **7 пар «прибор × батарея» отрицались вердиктом, которого
+    никто не мерил**, а с ними из населения уходили 7 зовов.
 
     **ЦЕПЬ ИМЁН, а не одно имя (ADR-1298).** До #1479 трал шёл по загрузкам
     ОДНОГО имени и молча обрывался на ВТОРОЙ привязке: `path = join(…)` → `with
@@ -1615,6 +1708,10 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
     cut_by_limit = False
     content_at_runner = False
     heirs: list[tuple[str, bool]] = []
+    #: ОБЛАСТЬ каждого наследника — та, где он ПРИВЯЗАН, а не та, где спрошен
+    #: предок: `src = fh.read()` внутри помощника и `src` в чужом тесте суть
+    #: разные имена (ADR-1299).
+    scopes: dict[str, ast.AST] = {}
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Name) and node.id == name
                 and isinstance(node.ctx, ast.Load)):
@@ -1638,7 +1735,9 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
                 if kind == "assert":
                     saw_claim = True
                     break
-                if kind in ("builder", "content"):
+                if kind in ("builder", "content", "traverse"):
+                    # ПЕРЕЧИСЛИТЕЛЬ род НЕ объявляет — он его НАСЛЕДУЕТ, и
+                    # поэтому стои́т в том же `or`, а не ставит признак сам.
                     content = content or kind == "content"
                     cur = up
                     continue
@@ -1649,13 +1748,15 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
             bound = _role_bound_names(up)
             if bound:
                 heirs.extend((b, content) for b in bound)
+                for b in bound:
+                    scopes[b] = _role_scope(par, up, tree)
                 break
             cur = up
     for heir, content in heirs:
         if len(seen) >= _ROLE_MAX_NAME_HOPS:
             cut_by_limit = True
             continue
-        verdict, why = _role_of_name(tree, par, heir, seen,
+        verdict, why = _role_of_name(scopes.get(heir, tree), par, heir, seen,
                                      through_content=content)
         if verdict == ROLE_TOOL:
             return ROLE_TOOL, ""
@@ -1715,7 +1816,7 @@ def path_literal_role(tree: ast.AST, par: dict,
                 return ROLE_MENTION, (f"{CONTENT_IN_CLAIM}: {dotted}"
                                       if through_content
                                       else f"аргумент утверждения {dotted}")
-            if kind in ("builder", "content"):
+            if kind in ("builder", "content", "traverse"):
                 through_content = through_content or kind == "content"
                 cur = up
                 continue
@@ -1730,13 +1831,13 @@ def path_literal_role(tree: ast.AST, par: dict,
             return ROLE_MENTION, "ключ подстрочного обращения"
         if isinstance(up, (ast.Assert, ast.Compare)):
             return ROLE_MENTION, "член утверждения"
-        if isinstance(up, (ast.Assign, ast.AnnAssign, ast.NamedExpr,
-                           ast.withitem)):
+        if isinstance(up, _ROLE_BINDINGS):
             if crossed:
                 return ROLE_MENTION, "имя держит КОНТЕЙНЕР, а не путь"
             unread_why = NAME_CHAIN_NOWHERE
+            scope = _role_scope(par, up, tree)
             for tgt_id in _role_bound_names(up):
-                verdict, why = _role_of_name(tree, par, tgt_id,
+                verdict, why = _role_of_name(scope, par, tgt_id,
                                              through_content=through_content)
                 if verdict == ROLE_TOOL:
                     return ROLE_TOOL, f"имя {tgt_id} доходит до бегуна/загрузчика"

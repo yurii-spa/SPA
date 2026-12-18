@@ -384,10 +384,18 @@ class TheProbeRedsOnEachBrokenLink(unittest.TestCase):
         # а УПОМИНАНИЕ — нет. Без него мутация, снявшая у пробы требование
         # «вход разрешает вилку и ВНИЗ», выживает при всех зелёных (замер
         # первого прогона #1478: M17 ВЫЖИЛА).
+        # ⚠️ ЯКОРЬ ПЕРЕПИСАН #1480. Прежняя его редакция
+        # (`return ROLE_MENTION if saw_claim else None`) в ДОСТАВЛЕННОЙ двери не
+        # существует ни одной строкой — форма жила в дереве `c1478`, а на
+        # `origin/main` приехала другая. Поэтому шестой разрыв был ИНЕРТЕН: сцена
+        # не собиралась, и `main` нёс красный подтест с 18.12 (замер #1480 на
+        # чистой вершине 92624ad9b: `1 failed, 29 passed, 5 subtests`). Это
+        # ПОЧИНКА ФИКСТУРЫ, а не ослабление: разрыв тот же — названный горизонт
+        # перестаёт разрешать УПОМИНАНИЕ, — и он снова КРАСНИТ пробу.
         "названный горизонт перестал разрешать УПОМИНАНИЕ": (
             "spa_core/monitoring/known_member_probe_census.py",
-            "    return ROLE_MENTION if saw_claim else None",
-            "    return None"),
+            "    if saw_claim:\n        return ROLE_MENTION, \"\"",
+            "    if False:\n        return ROLE_MENTION, \"\""),
         "прибор населения НЕ называет горизонт": (
             "scripts/instrument_call_role_census.py",
             ("                role, why = mod.instrument_call_role(\n"
