@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-18T01:33:39Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-18T01:56:36Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (baa1daaab) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (25d44cf65) · у **2** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1824** · ждёт владельца: **23** · занято сессиями: **13**.
 
@@ -56,7 +56,7 @@
 
 > Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1824 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1804 · НЕ ИЗМЕРЕНО 0.
 
-- **75.7% хроники** · 167614 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **75.4% хроники** · 165892 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -511,7 +511,6 @@
 - Умолчание пробы выводит дерево кода из каталога данных — население класса не измерено  ·  `inbox-umolchanie-proby-vyvodit-derevo-koda-iz.md` · 2026-11-30
 - Условие рынка никто не записывает рядом с решением CIO — ярлык дня взят из чужой шкалы  ·  `inbox-uslovie-rynka-nikto-ne-zapisyvaet-ryadom.md` · 2026-11-29
 - Внешний owner-gate сайта не меряет НИ ОДНА проба — сломай его, и 19 проб промолчат  ·  `inbox-vneshnii-owner-gate-saita-ne-meryaet-ni.md` · 2026-12-12
-- Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе  ·  `inbox-vtoroi-sait-togo-zhe-klassa-is-instrumen.md` · 2026-12-17
 - Закрытый перечень известных членов класса не спрашивает, полон ли он: население класса за пределами одной переписи НЕ ИЗМЕРЕНО  ·  `inbox-zakrytyi-perechen-izvestnyh-chlenov-klas.md` · 2026-11-26
 ### · backlog
 - 23 работающих агента установщик не вернёт — флот не соберётся заново с одного хоста  ·  `agent-23-rabotayushih-agentov-ustanovshik-ne-vernet.md` · 2026-08-31
@@ -1089,6 +1088,7 @@
 - Второй исследовательский агент считает охваченным то, что оркестратор ОПРОСИЛ: 8 имён вместо 36, и пустой список платит +15 баллов дублям  ·  `inbox-vtoroi-issledovatelskii-agent-schitaet-o.md` · 2026-08-17
 - Второй ответ владельца кнопкой молча стирает первый — регистр вытеснения читают, но никто не пишет  ·  `inbox-vtoroi-otvet-vladeltsa-knopkoi-molcha-st.md` · 2026-08-30
 - Второй ручной литерал такта: artifact_freshness судит дом-вью по 30ч, которых больше нет в конституции  ·  `inbox-vtoroi-ruchnoi-literal-takta-artifact-fr.md` · 2026-08-22
+- Второй сайт того же класса: is_instrument_call читает зов прибора по вхождению строки в ЛЮБОМ аргументе  ·  `inbox-vtoroi-sait-togo-zhe-klassa-is-instrumen.md` · 2026-12-17
 - Второй сторож кнопок повторяет диагноз, снятый ADR-177: «чинить РАЗБОР карточки» на многовыборной карточке  ·  `inbox-vtoroi-storozh-knopok-povtoryaet-diagnoz.md` · 2026-08-30
 - Второй сторож ответа владельца не знает правила #429: расхождение ОТМЕТКИ ВРЕМЕНИ считается спором о решении, и две карточки нельзя закрыть никогда  ·  `inbox-vtoroi-storozh-otveta-vladeltsa-ne-znaet.md` · 2026-08-30
 - Карточка предлагает выбор «**1 — …**», а разбор его не знает — владелец не может ответить нажатием  ·  `inbox-vybor-1-tire-razbor-ne-znaet-etoi-formy.md` · 2026-08-24
