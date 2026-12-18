@@ -29259,6 +29259,218 @@ def _probe_the_role_doors_parameter_flow_hop(
                        "ОДНА и её зовут ОБА сайта — меряно AST")
 
 
+def _probe_the_role_doors_file_door_direction(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: НАПРАВЛЕНИЕ вхождения у ФАЙЛОВОЙ двери (ADR-1302).
+
+    Остаток верха вилки ADR-1300 назвал эту форму первым кандидатом прямым
+    текстом: «самый населённый рубеж у двух рядов сразу — батарея берёт файл
+    прибора как ФАЙЛ… у рода есть НАПРАВЛЕНИЕ — путь прибора ИСТОЧНИКОМ
+    настоящих байтов против пути как МЕСТА, куда сцена пишет ЗАГЛУШКУ, и дверь
+    их не различает». Замер #1483 на вершине `7e96bc6b8`: неразобранных позиций
+    **41**, из них 7 — `shutil.copy*`/`os.remove` голым оператором и 9 из 19
+    ряда «имя привязано…» — `open`/`write_text` по тому же пути.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны
+    каждой оси:
+
+    1. ИСТОЧНИК копии ⇒ ИНСТРУМЕНТ (батарея вносит в сцену НАСТОЯЩИЙ прибор);
+    2. ОБРАТНАЯ ПОЛОВИНА: `open(<путь>, "w")` ⇒ УПОМИНАНИЕ (байтов прибора нет);
+    3. ВТОРАЯ ОБРАТНАЯ: `open(<путь>)` на ЧТЕНИЕ дверь НЕ забирает — вердикт
+       приходит из цепи ADR-1298, и `FILE_SINK_WHY` в нём не появляется;
+    4. ПРИЁМНИК КОПИИ — ТРЕТИЙ исход, а НЕ «место записи»: у копии ИСТОЧНИК
+       ЕСТЬ и мог прийти ИМЕНЕМ (замер #1483: первая редакция сняла привязку
+       ДВУХ живых пар);
+    5. `DIR_SINK` У ИМЕНИ — ТРЕТИЙ исход, а НЕ упоминание: у имени вхождений
+       МНОГО, и одно о прочих не говорит (первая редакция сняла ПЯТНАДЦАТЬ пар);
+    6. УДАЛЕНИЕ направления не имеет вовсе — третий исход со СВОЕЙ причиной, и
+       причина НЕ ПОЗИЦИОННАЯ («вхождение внутри FunctionDef» ушло);
+    7. режим-НЕ-литерал ⇒ НЕ ИЗМЕРЕНО, а не подстановка одной из двух сторон;
+    8. БАЙТЫ у файловой двери о ПУТИ не говорят (близнец `CONTENT_AT_RUNNER`);
+    9. ПРОВОДКА: дверь ОДНА (`file_door_direction`) и её зовут ОБА сайта —
+       `path_literal_role` и `_role_of_name`; «та же ли реализация» отвечает
+       только тождество объекта, поэтому меряется AST самого детектора.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «направление вхождения у файловой двери», "
+                            "пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о "
+                               "направлении у файловой двери не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_filedoor_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_filedoor_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("path_literal_role", "_role_parents", "file_door_direction",
+                 "DIR_SOURCE", "DIR_SINK", "DIR_UNNAMED",
+                 "FILE_DOOR_COPY", "FILE_DOOR_SINK", "FILE_DOOR_ERASE",
+                 "FILE_DOOR_MODE", "FILE_DOOR_CALLS", "FILE_DOOR_UNREAD_WHYS",
+                 "FILE_SOURCE_WHY", "FILE_SINK_WHY", "FILE_DOOR_ERASED",
+                 "FILE_DOOR_MODE_UNREAD", "FILE_DOOR_COPY_SINK",
+                 "FILE_DOOR_SINK_AT_NAME", "CONTENT_AT_FILE_DOOR",
+                 "RUNNER_CALLS", "CONTENT_CALLS", "TRAVERSAL_CALLS",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет имени `{name}` — ось "
+                                   "«направление вхождения у файловой двери» не "
+                                   "проведена вовсе")
+
+    rel = "scripts/demo_prober.py"
+
+    def _role(source: str, which: str = rel) -> tuple[str, str]:
+        tree = _ast.parse(source)
+        par = mod._role_parents(tree)
+        lits = [node for node in _ast.walk(tree)
+                if isinstance(node, _ast.Constant) and node.value == which]
+        if len(lits) != 1:
+            raise LookupError(f"сцена не собрана: литералов {which!r} {len(lits)}, нужен 1")
+        return mod.path_literal_role(tree, par, lits[0])
+
+    try:
+        # ── СЦЕНА 1. ИСТОЧНИК копии: настоящие байты прибора в сцене. ───────
+        src_role, src_why = _role(
+            f'import shutil\n'
+            f'def scene(root):\n'
+            f'    shutil.copy2("{rel}", root / "x.py")\n')
+        # ── СЦЕНА 2. ОБРАТНАЯ ПОЛОВИНА: сцена пишет СВОЮ заглушку. ──────────
+        sink_role, sink_why = _role(
+            f'import os\n'
+            f'def scene(tmp):\n'
+            f'    with open(os.path.join(tmp, "{rel}"), "w") as fh:\n'
+            f'        fh.write("STUB")\n')
+        # ── СЦЕНА 3. ВТОРАЯ ОБРАТНАЯ: ЧТЕНИЕ дверь НЕ забирает. ─────────────
+        read_role, read_why = _role(
+            f'import os\n'
+            f'def scene(self, repo):\n'
+            f'    with open(os.path.join(repo, "{rel}")) as fh:\n'
+            f'        self.assertIn("x", fh.read())\n')
+        # ── СЦЕНА 4. ПРИЁМНИК копии — третий исход, не «место записи». ──────
+        dst_role, dst_why = _role(
+            f'import shutil\n'
+            f'def scene(tool, root):\n'
+            f'    shutil.copyfile(tool, root / "{rel}")\n')
+        # ── СЦЕНА 5. `DIR_SINK` У ИМЕНИ — третий исход, не упоминание. ──────
+        name_role, name_why = _role(
+            f'import os, pathlib\n'
+            f'REL = "{rel}"\n'
+            f'def write(box):\n'
+            f'    (pathlib.Path(box) / REL).write_text("STUB")\n'
+            f'def read(repo):\n'
+            f'    return (repo / REL).read_text()\n')
+        # ── СЦЕНА 6. УДАЛЕНИЕ: направления нет вовсе. ──────────────────────
+        rm_role, rm_why = _role(
+            f'import os\n'
+            f'def scene(circuit):\n'
+            f'    os.remove(circuit / "{rel}")\n')
+        # ── СЦЕНА 7. Режим НЕ ЛИТЕРАЛ ⇒ НЕ ИЗМЕРЕНО. ───────────────────────
+        mode_role, mode_why = _role(
+            f'import os\n'
+            f'def scene(tmp, mode):\n'
+            f'    open(os.path.join(tmp, "{rel}"), mode).close()\n')
+        # ── СЦЕНА 8. БАЙТЫ у файловой двери о ПУТИ не говорят. ─────────────
+        bytes_role, bytes_why = _role(
+            f'def scene(repo, root):\n'
+            f'    (root / "copy.py").write_text((repo / "{rel}").read_text())\n')
+    except LookupError as exc:
+        return UNMEASURED, f"сцена не собрана: {exc}"
+
+    if src_role != mod.ROLE_TOOL or mod.FILE_SOURCE_WHY not in src_why:
+        return NOT_SATISFIED, ("НАПРАВЛЕНИЕ не проведено: путь ИСТОЧНИКОМ копии дал "
+                               f"{src_role!r} ({src_why}) вместо {mod.ROLE_TOOL!r} — "
+                               "ровно тот остаток верха вилки ADR-1300, ради "
+                               "которого ось написана")
+    if sink_role != mod.ROLE_MENTION or mod.FILE_SINK_WHY not in sink_why:
+        return NOT_SATISFIED, ("ОБРАТНАЯ ПОЛОВИНА опровергнута: место, куда сцена "
+                               f"пишет СВОЮ заглушку, дало {sink_role!r} "
+                               f"({sink_why}) вместо {mod.ROLE_MENTION!r} — "
+                               "направление красит всё подряд одной стороной")
+    if read_role != mod.ROLE_MENTION or mod.FILE_SINK_WHY in read_why:
+        return NOT_SATISFIED, ("ЧТЕНИЕ забрано направлением: `open(<путь>)` дало "
+                               f"{read_role!r} ({read_why}) — цепь ADR-1298 "
+                               "разбирала его ВЕРНО, и подмена ответа ответом о "
+                               "другом вопросе есть ослабление под видом починки")
+    if dst_role != mod.ROLE_UNREAD or mod.FILE_DOOR_COPY_SINK not in dst_why:
+        return NOT_SATISFIED, ("ПРИЁМНИК КОПИИ получил вердикт: {!r} ({}) — у копии "
+                               "ИСТОЧНИК ЕСТЬ и мог прийти ИМЕНЕМ, и «байтов "
+                               "прибора тут нет» сняло бы привязку живой батареи"
+                               .format(dst_role, dst_why))
+    if name_role != mod.ROLE_UNREAD or mod.FILE_DOOR_SINK_AT_NAME not in name_why:
+        return NOT_SATISFIED, ("ИМЯ у МЕСТА записи получило вердикт: {!r} ({}) — у "
+                               "имени вхождений МНОГО, оси «все ли учтены» у "
+                               "читателя имён НЕТ, и упоминание здесь есть выдумка"
+                               .format(name_role, name_why))
+    if rm_role != mod.ROLE_UNREAD or mod.FILE_DOOR_ERASED not in rm_why:
+        return NOT_SATISFIED, ("УДАЛЕНИЕ получило направление: {!r} ({}) — путь "
+                               "здесь не источник байтов и не место записи, и это "
+                               "третий исход (инв. #17)".format(rm_role, rm_why))
+    if "FunctionDef" in rm_why:
+        return NOT_SATISFIED, ("причина осталась ПОЗИЦИОННОЙ: {!r} — «вхождение "
+                               "внутри FunctionDef» отвечает о МЕСТЕ в теле, а "
+                               "спрошено было НАПРАВЛЕНИЕ".format(rm_why))
+    if mode_role != mod.ROLE_UNREAD or mod.FILE_DOOR_MODE_UNREAD not in mode_why:
+        return NOT_SATISFIED, ("режим-НЕ-литерал подставлен стороной: {!r} ({}) — "
+                               "«не измерено» обязано быть отличимо от обоих "
+                               "направлений".format(mode_role, mode_why))
+    if bytes_role != mod.ROLE_UNREAD or mod.CONTENT_AT_FILE_DOOR not in bytes_why:
+        return NOT_SATISFIED, ("БАЙТЫ у файловой двери прочитаны как ПУТЬ: {!r} "
+                               "({}) — дословный близнец `CONTENT_AT_RUNNER`"
+                               .format(bytes_role, bytes_why))
+    overlap = (mod.FILE_DOOR_CALLS & mod.RUNNER_CALLS) | \
+              (mod.FILE_DOOR_CALLS & mod.CONTENT_CALLS) | \
+              (mod.FILE_DOOR_CALLS & mod.TRAVERSAL_CALLS)
+    if overlap:
+        return NOT_SATISFIED, (f"тайл в ДВУХ родах сразу: {sorted(overlap)} — "
+                               "файловая дверь спрашивается ПЕРВОЙ и отняла бы "
+                               "вердикт у бегуна либо читателя")
+
+    # ── ПРОВОДКА. Дверь ОДНА, и её зовут ОБА сайта (меряно AST). ───────────
+    door_tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+    defs = [node for node in _ast.walk(door_tree)
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+            and node.name == "file_door_direction"]
+    if len(defs) != 1:
+        return NOT_SATISFIED, (f"определений двери направления {len(defs)}, а "
+                               "обязано быть ОДНО: две копии дали бы одному вопросу "
+                               "два ответа (урок цикла #274)")
+    callers: set[str] = set()
+    for node in _ast.walk(door_tree):
+        if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+            continue
+        for inner in _ast.walk(node):
+            if isinstance(inner, _ast.Call) and isinstance(inner.func, _ast.Name) \
+                    and inner.func.id == "file_door_direction":
+                callers.add(node.name)
+    missing = {"path_literal_role", "_role_of_name"} - callers
+    if missing:
+        return NOT_SATISFIED, (f"сайт без двери: {sorted(missing)} не зовёт "
+                               "`file_door_direction` — ровно «половина починки, "
+                               "оставившая второй сайт» (урок цикла #1217)")
+
+    return SATISFIED, ("НАПРАВЛЕНИЕ у файловой двери проведено: ИСТОЧНИК копии — "
+                       "инструмент, место записи сцены — упоминание, ЧТЕНИЕ "
+                       "оставлено цепи ADR-1298; ПРИЁМНИК копии и `DIR_SINK` У "
+                       "ИМЕНИ — третьи исходы со своими причинами (обе ловушки "
+                       "пойманы замером на себе и стоят сценами); удаление "
+                       "направления не имеет, режим-не-литерал НЕ ИЗМЕРЕН, байты "
+                       "у двери о пути не говорят; дверь ОДНА и её зовут ОБА "
+                       "сайта — меряно AST")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -48764,6 +48976,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_role_doors_name_has_a_scope,
     "the_role_doors_parameter_flow_hop":
         _probe_the_role_doors_parameter_flow_hop,
+    "the_role_doors_file_door_direction":
+        _probe_the_role_doors_file_door_direction,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

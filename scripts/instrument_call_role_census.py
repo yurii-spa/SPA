@@ -51,6 +51,7 @@ def load_door(root: pathlib.Path):
                  "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD",
                  "subject_keys", "battery_bindings", "batteries_of",
                  "surface_subjects", "Refused",
+                 "file_door_direction", "DIR_SOURCE", "DIR_SINK", "DIR_UNNAMED",
                  "_role_parents", "HORIZON_EXHAUSTED", "HORIZON_UNNAMED"):
         if not hasattr(mod, name):
             raise Unmeasured(

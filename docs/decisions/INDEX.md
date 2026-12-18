@@ -430,6 +430,7 @@
 | ADR-1299 | ОБЛАСТЬ имени у двери роли: трал был ШИРЕ своего предмета | Accepted | [ADR-1299](ADR-1299-the-name-trawl-of-the-role-door-has-a-scope.md) |
 | ADR-1300 | ПОТОК ПАРАМЕТРА у двери роли: один хоп через помощника своего дерева | Accepted | [ADR-1300](ADR-1300-the-role-doors-parameter-flow-hop.md) |
 | ADR-1301 | Имя, которое проба зовёт, а разрешает ничто: инертная проба читается как исправный сторож | Accepted | [ADR-1301](ADR-1301-a-probe-name-that-resolves-to-nothing.md) |
+| ADR-1302 | НАПРАВЛЕНИЕ вхождения у ФАЙЛОВОЙ двери: источник байтов прибора против места для заглушки | Accepted | [ADR-1302](ADR-1302-the-file-door-direction-at-the-role-door.md) |
 
 ## Соглашения
 

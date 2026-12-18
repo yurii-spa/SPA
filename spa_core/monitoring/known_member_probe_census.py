@@ -199,10 +199,76 @@ RUNNER_HEADS: frozenset[str] = frozenset({
 BUILDER_CALLS: frozenset[str] = frozenset({
     "join", "Path", "PurePath", "PurePosixPath", "str", "fspath", "abspath",
     "realpath", "resolve", "relative_to", "normpath", "expanduser", "format",
-    "write_text", "write_bytes", "open", "parse",
-    "copy", "copy2", "copyfile", "copytree", "mkdir", "unlink", "remove",
+    "open", "parse", "mkdir",
     "exists", "is_file", "is_dir", "with_suffix", "as_posix", "encode", "decode",
 })
+#: ФАЙЛОВЫЕ ДВЕРИ: зов КОНСУМИРУЕТ путь как ФАЙЛ, и значение зова путём НЕ
+#: ЯВЛЯЕТСЯ (ADR-1302). До него все они лежали среди СТРОИТЕЛЕЙ, то есть дверь
+#: говорила «значение течёт дальше, вердикт вынесет то, куда оно пришло», — а
+#: течь было нечему: `shutil.copy2` возвращает ПУТЬ ПРИЁМНИКА, `os.remove` и
+#: `write_text` не возвращают пути вовсе. Поэтому цепь уходила в тело функции и
+#: падала в «вхождение внутри FunctionDef» — третий исход по ПОЗИЦИИ там, где у
+#: вхождения есть НАПРАВЛЕНИЕ.
+#:
+#: **Направление и есть предмет:** путь прибора ИСТОЧНИКОМ настоящих байтов
+#: (`shutil.copy2(<прибор>, сцена)` — батарея вносит в сцену НАСТОЯЩИЙ прибор)
+#: против пути как МЕСТА, куда сцена пишет СВОЮ ЗАГЛУШКУ
+#: (`open(<путь в сцене>, "w").write(STUB)` — байтов прибора тут нет ни одного).
+#: Склеить их значило бы отвечать одним словом о двух противоположных
+#: наблюдениях: в первом привязка батареи к прибору НАСТОЯЩАЯ, во втором её нет.
+FILE_DOOR_COPY: frozenset[str] = frozenset({
+    "copy", "copy2", "copyfile", "copytree",
+})
+#: Двери ЗАПИСИ: направление несёт ПРИЁМНИК зова, а не аргумент.
+FILE_DOOR_SINK: frozenset[str] = frozenset({"write_text", "write_bytes"})
+#: Двери УДАЛЕНИЯ: направления у вхождения НЕТ ни одного — путь здесь не
+#: источник байтов и не место записи. Третий исход с НАЗВАННОЙ причиной, а не
+#: подстановка любой из двух сторон.
+FILE_DOOR_ERASE: frozenset[str] = frozenset({"remove", "unlink"})
+#: Дверь, у которой направление решает РЕЖИМ, — единственный тайл, намеренно
+#: лежащий И среди строителей: `open(<путь>)` отдаёт ДЕСКРИПТОР, и цепь через
+#: `with … as fh` → `fh.read()` → утверждение разбирается ПРАВИЛЬНО с ADR-1298.
+#: Направление спрашивается только у режима ЗАПИСИ; чтение остаётся строителем.
+FILE_DOOR_MODE: frozenset[str] = frozenset({"open"})
+FILE_DOOR_CALLS: frozenset[str] = (
+    FILE_DOOR_COPY | FILE_DOOR_SINK | FILE_DOOR_ERASE | FILE_DOOR_MODE)
+#: Направления. Их ДВА, и третьего не дано — но «направление НЕ НАЗВАНО» есть
+#: самостоятельный исход, и он не сливается ни с одним из двух (инв. #17).
+DIR_SOURCE = "file_source"   #: путь — ИСТОЧНИК настоящих байтов прибора
+DIR_SINK = "file_sink"       #: путь — МЕСТО, куда пишет сцена
+DIR_UNNAMED = "file_unnamed"  #: направление НЕ ИЗМЕРЕНО, причина НАЗВАНА
+FILE_SOURCE_WHY = "ИСТОЧНИК настоящих байтов прибора у файловой двери"
+FILE_SINK_WHY = (
+    "МЕСТО, куда сцена пишет СВОИ байты — байтов прибора тут нет ни одного")
+FILE_DOOR_ERASED = (
+    "файловая дверь УДАЛЕНИЯ: направления у вхождения нет — ни источник "
+    "байтов, ни место записи")
+FILE_DOOR_MODE_UNREAD = (
+    "режим файловой двери НЕ ЛИТЕРАЛ — направление НЕ ИЗМЕРЕНО")
+FILE_DOOR_SLOT_UNREAD = (
+    "слот файловой двери НЕ НАЗВАН — направление НЕ ИЗМЕРЕНО")
+#: Вхождение лежит в ПРИЁМНИКЕ копии. О зове это не говорит ничего: источником
+#: могло прийти ИМЯ настоящего прибора, и «места записи» тут мало — у копии
+#: ИСТОЧНИК ЕСТЬ, и спрашивать надо его. Третий исход, а не `DIR_SINK`.
+FILE_DOOR_COPY_SINK = (
+    "вхождение в ПРИЁМНИК копии — об ИСТОЧНИКЕ оно не говорит, байты прибора "
+    "могли прийти ИМЕНЕМ")
+#: ИМЯ пришло к МЕСТУ записи. У имени вхождений МНОГО, и оси «все ли они
+#: учтены» у читателя имён НЕТ — поэтому третий исход, а не `DIR_SINK`.
+FILE_DOOR_SINK_AT_NAME = (
+    "ИМЯ приходит к МЕСТУ записи, а прочие его вхождения НЕ УЧТЕНЫ — о пути "
+    "это не отвечает")
+#: СОДЕРЖИМОЕ пути пришло к файловой двери: направление сказало бы о БАЙТАХ, а
+#: не о пути. Дословный близнец `CONTENT_AT_RUNNER` (ADR-1298) — и причина та
+#: же: подставить сюда ответ о пути значило бы растить привязку, которой нет.
+CONTENT_AT_FILE_DOOR = (
+    "СОДЕРЖИМОЕ пути пришло к файловой двери — о ПУТИ направление не говорит")
+#: Причины ТРЕТЬЕГО исхода файловой двери, ЗАМКНУТЫЙ перечень. Он читается
+#: ДВУМЯ читателями (`path_literal_role` и `_role_of_name`), и своя копия у
+#: второго означала бы причину, которую первый пробрасывает, а второй теряет.
+FILE_DOOR_UNREAD_WHYS: tuple[str, ...] = (
+    FILE_DOOR_ERASED, FILE_DOOR_MODE_UNREAD, FILE_DOOR_SLOT_UNREAD,
+    FILE_DOOR_COPY_SINK, FILE_DOOR_SINK_AT_NAME, CONTENT_AT_FILE_DOOR)
 #: Зовы, чьё значение есть СОДЕРЖИМОЕ файла по пути, а не сам путь (ADR-1298).
 #: Род назван ОТДЕЛЬНО от `BUILDER_CALLS`, и различие не косметическое: над
 #: строителем бегун означает «путь ЕСТЬ инструмент», а над читателем — «байты
@@ -1590,6 +1656,93 @@ def _role_call_kind(call: ast.Call) -> str:
     return "foreign"
 
 
+def file_door_direction(call: ast.Call, node: ast.AST) -> tuple[Optional[str], str]:
+    """НАПРАВЛЕНИЕ вхождения `node` у ФАЙЛОВОЙ двери `call` (ADR-1302).
+
+    Возвращает ЧЕТЫРЕ различимых исхода, и четвёртый не склеен с остальными
+    (инв. #17):
+
+    * `DIR_SOURCE` — путь стои́т ИСТОЧНИКОМ настоящих байтов прибора;
+    * `DIR_SINK` — путь стои́т МЕСТОМ, куда сцена пишет свои байты;
+    * `DIR_UNNAMED` — дверь файловая, а направления у этого вхождения НЕТ либо
+      оно НЕ ИЗМЕРЕНО, и причина НАЗВАНА (`why`);
+    * `None` — вопрос этой двери НЕ ЗАДАЁТСЯ (зов файловой дверью не является
+      либо это `open` на ЧТЕНИЕ), и прежний разбор идёт как шёл. `why` при этом
+      ПУСТ: «вопрос не задан» и «задан, ответа нет» — разные наблюдения.
+
+    Дверь ОДНА на ОБА сайта разбора (`path_literal_role` и `_role_of_name`):
+    своя копия означала бы «половину починки, оставившую второй сайт» — ровно
+    тот дефект, который ADR-1300 поймал на потоке параметра.
+
+    **Слот спрашивается ПОДДЕРЕВОМ, а не номером аргумента у литерала.**
+    Вхождение может лежать под строителем (`copy2(os.path.join(root, rel), dst)`)
+    либо под именем (`copy2(OFFICE, dst)`), и в обоих случаях слот тот же.
+    """
+    dotted = _dotted(call.func)
+    tail = dotted.rsplit(".", 1)[-1] if dotted else ""
+    if tail not in FILE_DOOR_CALLS:
+        return None, ""
+    recv = call.func.value if isinstance(call.func, ast.Attribute) else None
+    in_recv = recv is not None and _role_contains(recv, node)
+    slot: Optional[int] = None
+    for index, arg in enumerate(call.args):
+        if _role_contains(arg, node):
+            slot = index
+            break
+    kw: Optional[str] = None
+    if slot is None and not in_recv:
+        for keyword in call.keywords:
+            if keyword.arg and _role_contains(keyword.value, node):
+                kw = keyword.arg
+                break
+    if tail in FILE_DOOR_COPY:
+        if slot == 0 or kw == "src":
+            return DIR_SOURCE, f"{FILE_SOURCE_WHY}: {dotted}"
+        if (slot is not None and slot >= 1) or kw == "dst":
+            # ⚠️ ПРИЁМНИК КОПИИ — ТРЕТИЙ ИСХОД, а не «место записи» (поймано
+            # ЗАМЕРОМ на себе, #1483). Первая редакция отвечала здесь
+            # `DIR_SINK`, и это была ВЫДУМАННАЯ находка: в
+            # `shutil.copyfile(_TOOL, сцена/"named_data_dir_census.py")` литерал
+            # лежит ТОЛЬКО в приёмнике, а источником идёт ИМЯ `_TOOL` —
+            # настоящий прибор. Сказать про такой зов «байтов прибора тут нет»
+            # значило бы СНЯТЬ привязку живой батареи: `batteries_of` снимает
+            # её по MENTION, и две пары «прибор × батарея» из населения
+            # ИСЧЕЗЛИ. У записи (`write_text`, `open(…,"w")`) источника нет
+            # вовсе — там `DIR_SINK` верен; у копии он ЕСТЬ, и вхождение в
+            # приёмник о нём не говорит НИЧЕГО.
+            return DIR_UNNAMED, f"{FILE_DOOR_COPY_SINK}: {dotted}"
+        return DIR_UNNAMED, f"{FILE_DOOR_SLOT_UNREAD}: {dotted}"
+    if tail in FILE_DOOR_SINK:
+        if in_recv:
+            return DIR_SINK, f"{FILE_SINK_WHY}: {dotted}"
+        # Путь лежит в СОДЕРЖИМОМ записи, а не приёмником: направления у такого
+        # вхождения нет, и выдать его за приёмник значило бы назвать местом
+        # записи текст, который лишь НАЗЫВАЕТ путь.
+        return DIR_UNNAMED, f"{FILE_DOOR_SLOT_UNREAD}: {dotted}"
+    if tail in FILE_DOOR_ERASE:
+        return DIR_UNNAMED, f"{FILE_DOOR_ERASED}: {dotted}"
+    # `open`: направление решает РЕЖИМ, и у двух форм зова он лежит в РАЗНЫХ
+    # местах — `open(<путь>, "w")` против `(<путь>).open("w")`. Спрашивать
+    # номер слота вслепую значило бы прочитать путь как режим.
+    mode: Optional[ast.AST] = None
+    args = list(call.args)
+    head = 0 if in_recv else 1
+    if len(args) > head:
+        mode = args[head]
+    else:
+        for keyword in call.keywords:
+            if keyword.arg == "mode":
+                mode = keyword.value
+                break
+    if mode is None:
+        return None, ""                      # режим не назван ⇒ ЧТЕНИЕ
+    if isinstance(mode, ast.Constant) and isinstance(mode.value, str):
+        if any(ch in mode.value for ch in "wax+"):
+            return DIR_SINK, f"{FILE_SINK_WHY}: {dotted}"
+        return None, ""                      # чтение — прежний разбор как шёл
+    return DIR_UNNAMED, f"{FILE_DOOR_MODE_UNREAD}: {dotted}"
+
+
 def _role_parents(tree: ast.AST) -> dict:
     """Родитель каждого узла. Цепь родителей — единственный способ спросить
     ПОЗИЦИЮ литерала: сам по себе литерал о своей роли не говорит ничего."""
@@ -1964,6 +2117,10 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
     cut_by_limit = False
     param_cut = False
     content_at_runner = False
+    #: Причина третьего исхода ФАЙЛОВОЙ ДВЕРИ (ADR-1302). Отдельная ячейка, а не
+    #: общее «цепь никуда не пришла»: починка у неё СВОЯ — назвать направление,
+    #: а не поднимать предел цепи.
+    file_door_unread: str = ""
     heirs: list[tuple[str, bool]] = []
     #: ОБЛАСТЬ каждого наследника — та, где он ПРИВЯЗАН, а не та, где спрошен
     #: предок: `src = fh.read()` внутри помощника и `src` в чужом тесте суть
@@ -1981,6 +2138,33 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
                 break
             if isinstance(up, ast.Call):
                 kind = _role_call_kind(up)
+                # ВТОРОЙ САЙТ файловой двери (ADR-1302) — та же дверь, что у
+                # литерала: разойдись копии, имя `OFFICE = join(…)` в
+                # `shutil.copy2(OFFICE, сцена)` получило бы ответ, которого
+                # литерал в том же слоте не получает.
+                fdir, fwhy = file_door_direction(up, node)
+                if fdir is not None:
+                    if content:
+                        file_door_unread = f"{CONTENT_AT_FILE_DOOR}: {_dotted(up.func) or '?'}"
+                        break
+                    if fdir == DIR_SOURCE:
+                        return ROLE_TOOL, ""
+                    # ⚠️ `DIR_SINK` У ИМЕНИ — ТРЕТИЙ ИСХОД, а не упоминание
+                    # (поймано ЗАМЕРОМ на себе, #1483). Первая редакция ставила
+                    # здесь `saw_claim`, и это СНИМАЛО привязку ПЯТНАДЦАТИ
+                    # живых пар: у имени вхождений МНОГО, и одно из них —
+                    # запись сцены — о прочих не говорит ничего.
+                    # `test_office_hollow_counter_probe` пишет заглушку по
+                    # `OFFICE_REL` (строка 46) И читает НАСТОЯЩИЕ байты шага
+                    # 0-офис по нему же (строка 55); первое вхождение объявляло
+                    # батарею упоминанием, второе никакого флага не ставит
+                    # вовсе — оси «все ли вхождения учтены» у этого читателя
+                    # НЕТ, поэтому MENTION здесь был бы выдумкой. У ЛИТЕРАЛА
+                    # вопрос другой: там вхождение ОДНО, и `DIR_SINK` верен.
+                    file_door_unread = (f"{FILE_DOOR_SINK_AT_NAME}: "
+                                        f"{_dotted(up.func) or '?'}") \
+                        if fdir == DIR_SINK else fwhy
+                    break
                 if kind == "runner":
                     if content:
                         # Байты у бегуна — НАЗВАННОЕ состояние, а не «цепь
@@ -2047,12 +2231,16 @@ def _role_of_name(tree: ast.AST, par: dict, name: str,
             param_cut = True
         elif why == CONTENT_AT_RUNNER:
             content_at_runner = True
+        elif why.startswith(FILE_DOOR_UNREAD_WHYS):
+            file_door_unread = why
     if saw_claim:
         return ROLE_MENTION, ""
     if cut_by_limit:
         return None, NAME_CHAIN_EXHAUSTED
     if param_cut:
         return None, PARAM_HOP_EXHAUSTED
+    if file_door_unread:
+        return None, file_door_unread
     return None, CONTENT_AT_RUNNER if content_at_runner else ""
 
 
@@ -2087,6 +2275,19 @@ def path_literal_role(tree: ast.AST, par: dict,
         if isinstance(up, ast.Call):
             kind = _role_call_kind(up)
             dotted = _dotted(up.func) or "?"
+            # ФАЙЛОВАЯ ДВЕРЬ спрашивается ПЕРВОЙ (ADR-1302): её тайлы не
+            # пересекаются ни с бегунами, ни с утверждениями (храповик
+            # `test_call_role_file_door_direction`), а `open` на ЧТЕНИЕ она
+            # возвращает прежнему разбору сама.
+            fdir, fwhy = file_door_direction(up, literal)
+            if fdir is not None:
+                if through_content:
+                    return ROLE_UNREAD, f"{CONTENT_AT_FILE_DOOR}: {dotted}"
+                if fdir == DIR_SOURCE:
+                    return ROLE_TOOL, fwhy
+                if fdir == DIR_SINK:
+                    return ROLE_MENTION, fwhy
+                return ROLE_UNREAD, fwhy
             if kind == "runner":
                 # Байты у бегуна — ДРУГОЕ утверждение, и третье (ADR-1298):
                 # `exec`/`compile` содержимое исполняют, но путь при этом
@@ -2141,7 +2342,8 @@ def path_literal_role(tree: ast.AST, par: dict,
                     return ROLE_MENTION, (
                         f"{CONTENT_IN_CLAIM}: имя {tgt_id}" if through_content
                         else f"имя {tgt_id} идёт только в утверждение")
-                if why in (NAME_CHAIN_EXHAUSTED, CONTENT_AT_RUNNER):
+                if why in (NAME_CHAIN_EXHAUSTED, CONTENT_AT_RUNNER) \
+                        or why.startswith(FILE_DOOR_UNREAD_WHYS):
                     unread_why = why
             return ROLE_UNREAD, unread_why
         if isinstance(up, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
