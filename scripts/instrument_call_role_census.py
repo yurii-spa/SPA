@@ -50,7 +50,8 @@ def load_door(root: pathlib.Path):
     for name in ("instrument_call_role", "path_occurrences_in_call",
                  "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD",
                  "subject_keys", "battery_bindings", "batteries_of",
-                 "surface_subjects", "Refused"):
+                 "surface_subjects", "Refused",
+                 "_role_parents", "HORIZON_EXHAUSTED", "HORIZON_UNNAMED"):
         if not hasattr(mod, name):
             raise Unmeasured(
                 f"у двери нет имени `{name}` — ось роли ЗОВА не проведена вовсе")
@@ -66,6 +67,36 @@ def _dotted(func: ast.AST) -> str:
     if isinstance(node, ast.Name):
         chain.append(node.id)
     return ".".join(reversed(chain))
+
+
+def horizon_axis(mention: int, unread: int, resolved_tool: int,
+                 resolved_mention: int, blind_unread: int,
+                 blind_horizon: int) -> dict:
+    """Ось ГОРИЗОНТА: что НАЗВАННЫЙ горизонт разрешил, и какой была вилка без него.
+
+    Отдельной функцией, а не строками внутри обхода, по одной причине: это
+    АРИФМЕТИКА, и у неё обязан быть свой убийца. Тождества, которые она держит,
+    проверяются сценой без обхода дерева:
+
+    * `resolved_total = resolved_tool + resolved_mention`;
+    * `blind_subject_count = mention − resolved_mention` — упоминание,
+      разрешённое горизонтом, ПРИШЛО в предмет, значит без горизонта его там не
+      было;
+    * `blind_fork_top = blind_subject_count + blind_unread` — верх вилки есть
+      предмет ПЛЮС неразобранное, и это то же тождество, что у вилки класса.
+    """
+    blind_subject = mention - resolved_mention
+    return {
+        "named": "дерево батареи",
+        "blind_unread": blind_unread,
+        "blind_horizon_exhausted": blind_horizon,
+        "resolved_tool": resolved_tool,
+        "resolved_mention": resolved_mention,
+        "resolved_total": resolved_tool + resolved_mention,
+        "blind_fork_top": blind_subject + blind_unread,
+        "blind_subject_count": blind_subject,
+        "fork_top": mention + unread,
+    }
 
 
 def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
@@ -90,6 +121,11 @@ def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
     addressees: dict[str, collections.Counter] = collections.defaultdict(
         collections.Counter)
     rows: list[dict] = []
+    resolved_rows: list[dict] = []
+    resolved = collections.Counter()
+    blind_unread = 0
+    blind_horizon = 0
+    parents: dict[str, dict] = {}
     trees: dict[str, ast.AST] = {}
     bad: dict[str, str] = dict(unparsed)
     pairs = 0
@@ -118,6 +154,13 @@ def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
             keys = mod.subject_keys(rel)
             mods, funcs = mod.battery_bindings(tree, keys)
             path_strs = frozenset({rel, pathlib.PurePath(rel).name})
+            # ГОРИЗОНТ роли НАЗВАН деревом батареи (ADR-1297). Прибор спрашивает
+            # дверь ДВАЖДЫ — с названным горизонтом и без него — и это не сверка
+            # меры с самой собой, а замер ЦЕНЫ ВХОДА: разница двух ответов и есть
+            # население класса «горизонт исчерпан, а код выше горизонта есть».
+            if battery not in parents:
+                parents[battery] = mod._role_parents(tree)
+            par = parents[battery]
             for call in ast.walk(tree):
                 if not isinstance(call, ast.Call):
                     continue
@@ -131,9 +174,24 @@ def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
                                 and call.func.id in funcs))
                 if names_it:
                     continue        # True даёт ГОЛОВА зова, а не ветка пути
-                role, why = mod.instrument_call_role(call, mods, funcs, path_strs)
+                role, why = mod.instrument_call_role(
+                    call, mods, funcs, path_strs, scope=tree, par=par)
+                blind, blind_why = mod.instrument_call_role(
+                    call, mods, funcs, path_strs)
                 roles[role] += 1
                 addressees[dotted][role] += 1
+                if blind == mod.ROLE_UNREAD:
+                    blind_unread += 1
+                    if mod.HORIZON_UNNAMED in blind_why:
+                        blind_horizon += 1
+                    if role != mod.ROLE_UNREAD:
+                        resolved[role] += 1
+                        resolved_rows.append({
+                            "subject": rel, "battery": battery,
+                            "line": getattr(call, "lineno", -1),
+                            "callee": dotted, "role": role, "why": why,
+                            "blind_why": blind_why,
+                        })
                 rows.append({
                     "subject": rel, "battery": battery,
                     "line": getattr(call, "lineno", -1),
@@ -153,6 +211,11 @@ def measure(root: pathlib.Path, *, subjects: list[str] | None = None) -> dict:
         "subject_count": roles[mod.ROLE_MENTION],
         "fork_top": roles[mod.ROLE_MENTION] + roles[mod.ROLE_UNREAD],
         "unparsed_batteries": bad,
+        "horizon": horizon_axis(
+            roles[mod.ROLE_MENTION], roles[mod.ROLE_UNREAD],
+            resolved[mod.ROLE_TOOL], resolved[mod.ROLE_MENTION],
+            blind_unread, blind_horizon),
+        "horizon_rows": resolved_rows,
         "addressees": {name: dict(counter) for name, counter in
                        sorted(addressees.items(),
                               key=lambda kv: (-sum(kv[1].values()), kv[0]))},
@@ -177,6 +240,21 @@ def format_report(r: dict, limit: int = 12) -> str:
         f"  ВИЛКА населения: {r['subject_count']} … {r['fork_top']} — "
         "неразобранная позиция есть ВЕРХНЯЯ граница, а не находка",
     ]
+    hz = r.get("horizon")
+    if hz:
+        lines += [
+            f"  ГОРИЗОНТ роли НАЗВАН: {hz['named']} (ADR-1297) — цена входа "
+            "ИЗМЕРЕНА тем же прибором, двумя зовами одной двери:",
+            f"     при горизонте-ЗОВЕ неразобранных {hz['blind_unread']}, "
+            f"из них «горизонт исчерпан» {hz['blind_horizon_exhausted']}",
+            f"     названный горизонт РАЗРЕШИЛ {hz['resolved_total']}: "
+            f"инструмент {hz['resolved_tool']} · упоминание {hz['resolved_mention']}",
+            f"     ВИЛКА при горизонте-зове была {hz['blind_subject_count']} … "
+            f"{hz['blind_fork_top']}",
+        ]
+        if not hz["resolved_total"]:
+            lines.append("     ✅ ЗАМЕР нуля: названный горизонт не разрешил "
+                         "НИ ОДНОЙ позиции — это замер, а не отсутствие оси")
     if r["unparsed_batteries"]:
         lines.append(f"  НЕ ИЗМЕРЕНО (батарей не разобрано): "
                      f"{len(r['unparsed_batteries'])}")

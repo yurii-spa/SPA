@@ -28395,6 +28395,217 @@ def _probe_the_call_door_tells_a_tool_from_a_mention(
                        "обёртка `is_instrument_call`")
 
 
+def _probe_the_role_doors_horizon_is_an_input(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: ГОРИЗОНТ двери роли ЗОВА — ВХОД, и умолчание НАЗВАНО (ADR-1297).
+
+    ADR-1296 дал двери роли ЗОВА третий исход и оставил ВЕРХ ВИЛКИ: 84 зова на
+    неразобранной позиции. Замер #1478 назвал причину — цепь родителей строилась
+    от САМОГО ЗОВА, то есть **65 из 84** упирались не в код, а в ГОРИЗОНТ
+    читателя. Роль СТРОИТЕЛЯ пути (`os.path.join`, `str`, `open`) решается ВЫШЕ
+    зова: цепь `tool = os.path.join(root, rel); subprocess.run([…, tool])`
+    целиком лежит за горизонтом, и ветка `ast.Assign` самой двери была для
+    ЭТОГО читателя НЕДОСТИЖИМА по грамматике.
+
+    Проба спрашивает ПРИБОР, а не состояние дерева, и утверждает ОБЕ стороны:
+
+    1. горизонт НЕ НАЗВАН ⇒ строитель остаётся третьим исходом, и причина
+       НАЗЫВАЕТ горизонт (`HORIZON_UNNAMED`) — без приписки «не измерено»
+       неотличимо от «измерено и пусто» (инв. #17);
+    2. горизонт НАЗВАН ⇒ ТОТ ЖЕ зов разрешается в инструмент, а путь, идущий
+       только в утверждение, — в упоминание;
+    3. горизонт назван, но зова НЕ СОДЕРЖИТ ⇒ свой третий исход
+       (`HORIZON_MISSES_THE_CALL`), а не молчаливый откат к горизонту-зову:
+       откат ответил бы о горизонте, которого вызывающий не называл;
+    4. исчерпанный горизонт под КОНТЕЙНЕРОМ ⇒ третий исход, а НЕ упоминание:
+       `subprocess.run([sys.executable, <путь>])` контейнер тоже пересекает, и
+       бегун стои́т ВЫШЕ горизонта (до #1478 здесь был fail-OPEN);
+    5. ПРОВОДКА: читатели роли НАЗЫВАЮТ горизонт, и это меряется AST, а не
+       подстрокой — слово `scope` встречается и в прозе.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни детектора, ни его базы,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «горизонт разбора роли», пофайловой формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    door_path = root / "spa_core" / "monitoring" / "known_member_probe_census.py"
+    if not door_path.is_file():
+        return NOT_SATISFIED, (f"детектора нет: {door_path} отсутствует — о "
+                               "горизонте роли не спрашивает никто")
+    try:
+        spec = _ilu.spec_from_file_location("spa_kmpc_horizon_probe", door_path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules["spa_kmpc_horizon_probe"] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("instrument_call_role", "is_instrument_call", "_role_parents",
+                 "HORIZON_EXHAUSTED", "HORIZON_EXHAUSTED_IN_CONTAINER",
+                 "HORIZON_UNNAMED", "HORIZON_MISSES_THE_CALL",
+                 "ROLE_TOOL", "ROLE_MENTION", "ROLE_UNREAD"):
+        if not hasattr(mod, name):
+            return NOT_SATISFIED, (f"у детектора нет имени `{name}` — ось «горизонт "
+                                   "разбора роли» не проведена вовсе")
+
+    rel = "scripts/demo_prober.py"
+    paths = frozenset({rel, "demo_prober.py"})
+
+    def _call_with_tail(tree: "_ast.AST", tail: str) -> "_ast.Call | None":
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Call):
+                func = node.func
+                got = func.attr if isinstance(func, _ast.Attribute) else (
+                    func.id if isinstance(func, _ast.Name) else "")
+                if got == tail:
+                    return node
+        return None
+
+    # ── СЦЕНА 1. Честная цепь: строитель пути → имя → бегун. ────────────────
+    honest = (f'import os, subprocess, sys\n'
+              f'tool = os.path.join(root, "{rel}")\n'
+              f'subprocess.run([sys.executable, tool])\n')
+    honest_tree = _ast.parse(honest)
+    builder = _call_with_tail(honest_tree, "join")
+    if builder is None:
+        return UNMEASURED, "сцена честной цепи не собрана: зова `join` в ней нет"
+
+    blind, blind_why = mod.instrument_call_role(builder, set(), set(), paths)
+    if blind != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("горизонт-зов перестал быть третьим исходом: роль "
+                               f"{blind!r} ({blind_why}) вместо {mod.ROLE_UNREAD!r} "
+                               "— «не измерено» склеено с ответом (инв. #17)")
+    if mod.HORIZON_UNNAMED not in blind_why:
+        return NOT_SATISFIED, ("третий исход НЕ НАЗЫВАЕТ горизонт: причина "
+                               f"{blind_why!r} не несёт {mod.HORIZON_UNNAMED!r} — "
+                               "«над вхождением ничего нет» есть ответ о ГОРИЗОНТЕ, "
+                               "а читается как ответ о КОДЕ")
+
+    par = mod._role_parents(honest_tree)
+    named, named_why = mod.instrument_call_role(
+        builder, set(), set(), paths, scope=honest_tree, par=par)
+    if named != mod.ROLE_TOOL:
+        return NOT_SATISFIED, ("НАЗВАННЫЙ горизонт не разрешает честную цепь "
+                               "`tool = os.path.join(...); subprocess.run([…, tool])`: "
+                               f"роль {named!r} ({named_why}) вместо "
+                               f"{mod.ROLE_TOOL!r} — вход есть, а ответа он не даёт")
+
+    # ── СЦЕНА 2. Тот же строитель, но имя идёт ТОЛЬКО в утверждение. ────────
+    data = (f'import os\n'
+            f'tool = os.path.join(root, "{rel}")\n'
+            f'self.assertIn(tool, rows)\n')
+    data_tree = _ast.parse(data)
+    data_builder = _call_with_tail(data_tree, "join")
+    if data_builder is None:
+        return UNMEASURED, "сцена утверждения не собрана: зова `join` в ней нет"
+    data_role, data_why = mod.instrument_call_role(
+        data_builder, set(), set(), paths,
+        scope=data_tree, par=mod._role_parents(data_tree))
+    if data_role != mod.ROLE_MENTION:
+        return NOT_SATISFIED, ("НАЗВАННЫЙ горизонт засчитал зовом прибора путь, "
+                               f"идущий только в утверждение: роль {data_role!r} "
+                               f"({data_why}) вместо {mod.ROLE_MENTION!r} — вход "
+                               "разрешает вилку только ВВЕРХ, и это не замер")
+
+    # ── СЦЕНА 3. Горизонт НАЗВАН, но зова не содержит. ──────────────────────
+    other_tree = _ast.parse('x = 1\n')
+    missed, missed_why = mod.instrument_call_role(
+        builder, set(), set(), paths,
+        scope=other_tree, par=mod._role_parents(other_tree))
+    if missed != mod.ROLE_UNREAD or missed_why != mod.HORIZON_MISSES_THE_CALL:
+        return NOT_SATISFIED, ("горизонт, НЕ СОДЕРЖАЩИЙ зова, не объявлен своим "
+                               f"третьим исходом: роль {missed!r} ({missed_why}) "
+                               f"вместо {mod.ROLE_UNREAD!r}/"
+                               f"{mod.HORIZON_MISSES_THE_CALL!r} — молчаливый откат "
+                               "к горизонту-зову ответил бы о горизонте, которого "
+                               "вызывающий не называл")
+
+    # ── СЦЕНА 4. Исчерпанный горизонт ПОД КОНТЕЙНЕРОМ — fail-CLOSED. ───────
+    crossed = f'foreign([ "{rel}" ])\n'
+    crossed_tree = _ast.parse(crossed)
+    crossed_call = _call_with_tail(crossed_tree, "foreign")
+    if crossed_call is None:
+        return UNMEASURED, "сцена контейнера не собрана: зова `foreign` в ней нет"
+    # Голова `foreign` — чужой зов, поэтому роль решает КОНТЕЙНЕР внутри него;
+    # горизонт исчерпывается на самом зове только у строителя пути.
+    inner = f'import os\nos.path.join(root, *[ "{rel}" ])\n'
+    inner_tree = _ast.parse(inner)
+    inner_call = _call_with_tail(inner_tree, "join")
+    if inner_call is None:
+        return UNMEASURED, "сцена контейнера под строителем не собрана"
+    cr_role, cr_why = mod.instrument_call_role(inner_call, set(), set(), paths)
+    if cr_role != mod.ROLE_UNREAD:
+        return NOT_SATISFIED, ("исчерпанный горизонт ПОД КОНТЕЙНЕРОМ снова "
+                               f"объявлен ответом: роль {cr_role!r} ({cr_why}) "
+                               f"вместо {mod.ROLE_UNREAD!r} — fail-OPEN ровно в ту "
+                               "сторону, против которой написан инв. #17: "
+                               "`subprocess.run([sys.executable, <путь>])` контейнер "
+                               "ТОЖЕ пересекает, а бегун стои́т ВЫШЕ горизонта")
+
+    # ── ПРОВОДКА. Горизонт НАЗЫВАЮТ читатели, и это меряется AST. ──────────
+    door_tree = _ast.parse(door_path.read_text(encoding="utf-8"))
+
+    def _names_horizon(fn_name: str, tree: "_ast.AST", callee_tail: str) -> bool:
+        fn = next((node for node in _ast.walk(tree)
+                   if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef))
+                   and node.name == fn_name), None)
+        if fn is None:
+            return False
+        for node in _ast.walk(fn):
+            if not isinstance(node, _ast.Call):
+                continue
+            func = node.func
+            got = func.attr if isinstance(func, _ast.Attribute) else (
+                func.id if isinstance(func, _ast.Name) else "")
+            if got != callee_tail:
+                continue
+            kws = {kw.arg for kw in node.keywords}
+            if "scope" in kws and "par" in kws:
+                return True
+        return False
+
+    if not _names_horizon("is_instrument_call", door_tree, "instrument_call_role"):
+        return NOT_SATISFIED, ("обёртка `is_instrument_call` не пробрасывает горизонт "
+                               "в дверь роли — своё умолчание на один вопрос значило "
+                               "бы, что обёртка и дверь отвечают о РАЗНЫХ горизонтах "
+                               "под одним словом")
+    if not _names_horizon("_helpers_reaching_instrument", door_tree,
+                          "is_instrument_call"):
+        return NOT_SATISFIED, ("`_helpers_reaching_instrument` НЕ НАЗЫВАЕТ горизонт: "
+                               "дерево у него на руках, а роль строителя пути он "
+                               "терял бы молча — отказ без читателя есть тишина")
+    if not _names_horizon("probes_in_battery", door_tree, "_tainted_by_live_answer"):
+        return NOT_SATISFIED, ("`probes_in_battery` НЕ НАЗЫВАЕТ горизонт пробам "
+                               "батареи: вход есть, читателя у него нет")
+
+    census_path = root / "scripts" / "instrument_call_role_census.py"
+    if not census_path.is_file():
+        return UNMEASURED, (f"прибора населения нет: {census_path} отсутствует — "
+                            "цену входа мерить нечем")
+    if not _names_horizon("measure", _ast.parse(
+            census_path.read_text(encoding="utf-8")), "instrument_call_role"):
+        return NOT_SATISFIED, ("прибор населения НЕ НАЗЫВАЕТ горизонт: он печатал бы "
+                               "ВИЛКУ горизонта-зова под видом вилки класса")
+
+    return SATISFIED, ("ГОРИЗОНТ разбора роли ЗОВА есть ВХОД: горизонт НЕ НАЗВАН ⇒ "
+                       "строитель пути остаётся третьим исходом и причина НАЗЫВАЕТ "
+                       "горизонт · горизонт НАЗВАН ⇒ честная цепь "
+                       "`tool = os.path.join(...); subprocess.run([…, tool])` "
+                       "разрешается в инструмент, а путь, идущий только в "
+                       "утверждение, — в упоминание · горизонт назван, но зова не "
+                       "содержит ⇒ свой третий исход, а не молчаливый откат · "
+                       "исчерпанный горизонт под контейнером ⇒ третий исход, а не "
+                       "упоминание (fail-CLOSED); горизонт НАЗЫВАЮТ обёртка, "
+                       "помощники, пробы батареи и прибор населения — меряно AST")
+
+
 def _probe_the_width_probers_control_refuses_when_vacuous(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: ВАКУУМНЫЙ контроль прибора ширины — ТРЕТИЙ ИСХОД (ADR-1294).
@@ -47892,6 +48103,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_path_door_tells_a_tool_from_a_mention,
     "the_call_door_tells_a_tool_from_a_mention":
         _probe_the_call_door_tells_a_tool_from_a_mention,
+    "the_role_doors_horizon_is_an_input":
+        _probe_the_role_doors_horizon_is_an_input,
     "the_width_probers_control_refuses_when_vacuous":
         _probe_the_width_probers_control_refuses_when_vacuous,
     "the_loader_import_door_is_read_by_the_detector":

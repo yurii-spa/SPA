@@ -470,6 +470,9 @@ def sites_of_test(repo_root, subject_rel: str, battery_rel: str, test_name: str
         return (), (f"теста `{test_name}` в батарее {battery_rel} нет — "
                     "о происхождении его корня не известно ничего")
     sites: list[Site] = []
+    # ГОРИЗОНТ роли НАЗВАН деревом батареи (ADR-1297): горизонт-зов терял роль
+    # строителя пути, а она решается ВЫШЕ зова.
+    role_par = kmp._role_parents(tree)
     for fn, outer_live, outer_disposable in picked:
         fx_live, fx_disposable = fixture_bindings(
             _enclosing_class(tree, fn), outer_live, outer_disposable, makers)
@@ -481,7 +484,8 @@ def sites_of_test(repo_root, subject_rel: str, battery_rel: str, test_name: str
         for call in ast.walk(fn):
             if not isinstance(call, ast.Call):
                 continue
-            if kmp.is_instrument_call(call, mods, funcs, path_strs):
+            if kmp.is_instrument_call(call, mods, funcs, path_strs,
+                                      scope=tree, par=role_par):
                 kind = SITE_DIRECT
             elif kmp._calls_name(call, helpers):
                 kind = SITE_HELPER

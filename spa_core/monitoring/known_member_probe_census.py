@@ -151,6 +151,34 @@ PATH_ROLES: tuple[str, ...] = (ROLE_TOOL, ROLE_MENTION, ROLE_UNREAD)
 #: не общее «упоминание»: «пути тут нет» и «путь тут лежит данным» — РАЗНЫЕ
 #: наблюдения, и склеить их значило бы потерять ось замера (инв. #17).
 CALL_NAMES_NOTHING = "зов не называет прибор ни именем, ни путём"
+#: Причины третьего исхода, у которых ГОРИЗОНТ разбора ИСЧЕРПАН: цепь родителей
+#: дошла до корня той структуры, которую читателю ДАЛИ, и над ним нет ничего —
+#: не потому, что в коде ничего нет, а потому, что дальше читатель не видит.
+#:
+#: Разница существенна и ИЗМЕРЕНА (замер #1478): при горизонте, равном САМОМУ
+#: ЗОВУ, эта причина объясняет **65 из 84** неразобранных позиций, а стоит
+#: назвать горизонтом ДЕРЕВО батареи — **27** из них разрешаются (25 инструмент,
+#: 2 упоминание). «Над вхождением ничего нет» было ответом о ГОРИЗОНТЕ, а
+#: читалось как ответ о КОДЕ.
+HORIZON_EXHAUSTED = "над вхождением нет ни зова, ни привязки"
+#: Та же исчерпанность, но путь лежит в КОНТЕЙНЕРЕ. До #1478 здесь стоял
+#: `ROLE_MENTION` («лежит в контейнере, зова над ним нет») — и это был
+#: fail-OPEN ровно в ту сторону, против которой написан инв. #17:
+#: `subprocess.run([sys.executable, <путь>])` контейнер ТОЖЕ пересекает, и
+#: бегун над ним стои́т ВЫШЕ горизонта. Население этой ветки на вершине
+#: ИЗМЕРЕНО и равно НУЛЮ (29 из 29 упоминаний замера #1478 приходят из
+#: утверждения либо из чужого зова, ни одно — отсюда), поэтому смена исхода
+#: ничего сегодня не двигает; она закрывает РОСТ.
+HORIZON_EXHAUSTED_IN_CONTAINER = (
+    "путь лежит в контейнере, а ГОРИЗОНТ исчерпан — что над контейнером, НЕ ИЗМЕРЕНО")
+#: Приписка к третьему исходу, когда объемлющую структуру читателю НЕ НАЗВАЛИ.
+#: Без неё «не измерено» неотличимо от «измерено и пусто» (инв. #17).
+HORIZON_UNNAMED = "ГОРИЗОНТ: объемлющая структура НЕ НАЗВАНА входом"
+#: Горизонт НАЗВАН, но этого зова в нём нет: карта родителей построена от
+#: ДРУГОЙ структуры (преобразованная копия тела, чужое дерево). Отдельная
+#: причина, а не молчаливый откат к горизонту-зову: откат дал бы ответ о
+#: горизонте, которого вызывающий не называл, и никому бы об этом не сказал.
+HORIZON_MISSES_THE_CALL = "названный ГОРИЗОНТ этого зова не содержит"
 
 #: Зовы, ЗАПУСКАЮЩИЕ либо ГРУЗЯЩИЕ файл по пути. Перечень ЗАКРЫТ и назван:
 #: редакция, пропускающая `subprocess.run([sys.executable, rel, …])`, сломала бы
@@ -892,7 +920,9 @@ def path_occurrences_in_call(call: ast.Call,
 
 
 def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
-                         path_strs: frozenset[str]) -> tuple[str, str]:
+                         path_strs: frozenset[str], *,
+                         scope: Optional[ast.AST] = None,
+                         par: Optional[dict] = None) -> tuple[str, str]:
     """РОЛЬ ЗОВА: зовёт ли он прибор — и ЧЕМ для этого зова является путь.
 
     ВТОРОЙ САЙТ класса ADR-1295 (ADR-1296). Первая дверь (`battery_path_role`)
@@ -905,10 +935,29 @@ def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
 
     Роль решает ЕДИНСТВЕННАЯ дверь `path_literal_role` — та же, что у привязки:
     разойдись копии, один вопрос получил бы ДВА ответа, и зов проходил бы через
-    тот, чьё имя короче набрать (урок цикла #274). Цепь родителей строится от
-    САМОГО ЗОВА: вопрос «чем путь является ДЛЯ ЭТОГО ЗОВА» целиком живёт внутри
-    его поддерева, а привязка к имени (`ast.Assign`) внутри выражения зова
-    невозможна по грамматике.
+    тот, чьё имя короче набрать (урок цикла #274).
+
+    **ГОРИЗОНТ разбора — ВХОД `scope`, и умолчание НАЗЫВАЕТСЯ (ADR-1297).** До
+    #1478 цепь родителей строилась от САМОГО ЗОВА, и обоснование звучало так:
+    «вопрос „чем путь является ДЛЯ ЭТОГО ЗОВА“ целиком живёт внутри его
+    поддерева, а привязка к имени (`ast.Assign`) внутри выражения зова
+    невозможна по грамматике». Про ПРИВЯЗКУ это верно — и ровно поэтому ветка
+    `ast.Assign` двери была для ЭТОГО читателя НЕДОСТИЖИМА, а роль СТРОИТЕЛЯ
+    пути (`os.path.join`, `str`, `open`) решается ВЫШЕ зова: цепь
+    `tool = os.path.join(root, rel); subprocess.run([…, tool])` целиком лежит
+    за горизонтом.
+
+    Цена горизонта ИЗМЕРЕНА (замер #1478, живое дерево, 160 зовов): при
+    горизонте-зове неразобранных **84**, и **65** из них — ровно
+    `HORIZON_EXHAUSTED`. Назови горизонтом ДЕРЕВО батареи — разрешаются **27**
+    (25 инструмент, 2 упоминание), и НИ ОДИН зов не меняет роль в другую
+    сторону: вилка населения ADR-1296 **29 … 113** сужается до **31 … 88**.
+
+    Исходов у самого горизонта ТРИ, и они различимы (инв. #17): горизонт НАЗВАН
+    и зов в нём есть · горизонт НЕ НАЗВАН (третий исход несёт приписку
+    `HORIZON_UNNAMED`) · горизонт назван, но зова не содержит
+    (`HORIZON_MISSES_THE_CALL`) — молчаливый откат к горизонту-зову ответил бы о
+    горизонте, которого вызывающий не называл.
 
     Исходов ТРИ, и третий не склеен с ответом (инв. #17): `ROLE_TOOL` —
     инструмент · `ROLE_MENTION` — путь лежит ДАННЫМ · `ROLE_UNREAD` — позиция
@@ -928,19 +977,32 @@ def instrument_call_role(call: ast.Call, mods: set[str], funcs: set[str],
     hits = path_occurrences_in_call(call, path_strs)
     if not hits:
         return ROLE_MENTION, CALL_NAMES_NOTHING
-    par = _role_parents(call)
-    roles = [path_literal_role(call, par, lit) for lit in hits]
+    horizon: ast.AST = call if scope is None else scope
+    if par is None:
+        par = _role_parents(horizon)
+    elif call not in par:
+        return ROLE_UNREAD, HORIZON_MISSES_THE_CALL
+    roles = [path_literal_role(horizon, par, lit) for lit in hits]
     for role, why in roles:
         if role == ROLE_TOOL:
             return ROLE_TOOL, why
     for role, why in roles:
         if role == ROLE_UNREAD:
+            if scope is None and why in (HORIZON_EXHAUSTED,
+                                         HORIZON_EXHAUSTED_IN_CONTAINER):
+                # Приписка идёт ТОЛЬКО причинам самого горизонта: «аргумент
+                # чужого зова `_load`» неразобран по СВОЕЙ причине, и назвать
+                # его горизонтом значило бы обещать починку, которой вход не
+                # даёт (замер #1478: таких 19 из 84).
+                return ROLE_UNREAD, f"{why} — {HORIZON_UNNAMED}"
             return ROLE_UNREAD, why
     return ROLE_MENTION, roles[0][1]
 
 
 def is_instrument_call(call: ast.Call, mods: set[str], funcs: set[str],
-                       path_strs: frozenset[str]) -> bool:
+                       path_strs: frozenset[str], *,
+                       scope: Optional[ast.AST] = None,
+                       par: Optional[dict] = None) -> bool:
     """Зовёт ли `call` прибор. Тонкая обёртка над ЕДИНСТВЕННОЙ дверью роли.
 
     Арность и форма ответа НЕ ТРОНУТЫ: у имени два внешних читателя
@@ -948,8 +1010,13 @@ def is_instrument_call(call: ast.Call, mods: set[str], funcs: set[str],
     `spa_core/tests/test_probe_candidate_root_census.py`), и они получают
     починку тем же зовом, не меняя ни строки. `ROLE_UNREAD` остаётся «да» —
     третий исход привязку НЕ СНИМАЕТ (инв. #17).
+
+    ГОРИЗОНТ (`scope`/`par`, ADR-1297) пробрасывается КАК ЕСТЬ и своего
+    умолчания не заводит: второе умолчание на один вопрос означало бы, что
+    обёртка и дверь отвечают о РАЗНЫХ горизонтах под одним словом.
     """
-    return instrument_call_role(call, mods, funcs, path_strs)[0] != ROLE_MENTION
+    return instrument_call_role(call, mods, funcs, path_strs,
+                                scope=scope, par=par)[0] != ROLE_MENTION
 
 
 def subject_live_default_funcs(subject_source: str) -> frozenset[str]:
@@ -1023,6 +1090,9 @@ def _helpers_reaching_instrument(tree: ast.AST, mods: set[str], funcs: set[str],
     """
     reach: set[str] = set()
     changed = True
+    # ГОРИЗОНТ роли — ДЕРЕВО, которое помощник и так держит (ADR-1297): роль
+    # строителя пути решается ВЫШЕ зова, и горизонт-зов терял её молча.
+    par = _role_parents(tree)
     while changed:
         changed = False
         for node in ast.walk(tree):
@@ -1035,7 +1105,8 @@ def _helpers_reaching_instrument(tree: ast.AST, mods: set[str], funcs: set[str],
             for call in ast.walk(node):
                 if not isinstance(call, ast.Call):
                     continue
-                direct = is_instrument_call(call, mods, funcs, path_strs) \
+                direct = is_instrument_call(call, mods, funcs, path_strs,
+                                            scope=tree, par=par) \
                     and is_live_call(call, own_live, live_defaults, own_disposable)
                 via = _calls_name(call, reach)
                 if direct or via:
@@ -1222,6 +1293,7 @@ def probes_in_battery(source: str, battery_rel: str, subject_rel: str,
     mod_disposable = disposable_names(tree, makers=makers)
     mod_live = live_root_names(tree, disposable=mod_disposable)
     live_defaults = subject_live_default_funcs(subject_source)
+    role_par = _role_parents(tree)
     helpers = _helpers_reaching_instrument(tree, mods, funcs, path_strs, mod_live,
                                            live_defaults, mod_disposable, makers)
     seeds = _class_fixture_seeds(tree, mods, funcs, path_strs, mod_live,
@@ -1234,7 +1306,8 @@ def probes_in_battery(source: str, battery_rel: str, subject_rel: str,
         live = live_root_names(fn, outer_live, disposable)
         tainted = _tainted_by_live_answer(fn, mods, funcs, path_strs, live, helpers,
                                           live_defaults, disposable,
-                                          seed=seeds.get(fn, frozenset()))
+                                          seed=seeds.get(fn, frozenset()),
+                                          scope=tree, par=role_par)
         if not tainted:
             continue
         declared_vars = declared_loop_vars(fn)
@@ -1261,8 +1334,9 @@ def _tainted_by_live_answer(fn: ast.AST, mods: set[str], funcs: set[str],
                             helpers: frozenset[str],
                             live_defaults: frozenset[str] = frozenset(),
                             disposable: frozenset[str] = frozenset(),
-                            seed: frozenset[str] = frozenset()
-                            ) -> frozenset[str]:
+                            seed: frozenset[str] = frozenset(),
+                            *, scope: Optional[ast.AST] = None,
+                            par: Optional[dict] = None) -> frozenset[str]:
     """Имена теста, чьё значение происходит от ЖИВОГО ответа прибора.
 
     Засев до неподвижной точки: ответ переливают через словарь, срез, помощника
@@ -1292,7 +1366,8 @@ def _tainted_by_live_answer(fn: ast.AST, mods: set[str], funcs: set[str],
             for call in ast.walk(value):
                 if not isinstance(call, ast.Call):
                     continue
-                if is_instrument_call(call, mods, funcs, path_strs) \
+                if is_instrument_call(call, mods, funcs, path_strs,
+                                      scope=scope, par=par) \
                         and is_live_call(call, live, live_defaults, disposable):
                     seeded = True
                     break
@@ -1490,8 +1565,13 @@ def path_literal_role(tree: ast.AST, par: dict,
     for _ in range(_ROLE_MAX_HOPS):
         up = par.get(cur)
         if up is None:
-            return ((ROLE_MENTION, "лежит в контейнере, зова над ним нет") if crossed
-                    else (ROLE_UNREAD, "над вхождением нет ни зова, ни привязки"))
+            # ГОРИЗОНТ исчерпан — это ответ о том, что дали ЧИТАТЕЛЮ, а не о
+            # коде. Оба исхода третьи (инв. #17): под `crossed` до #1478 стоял
+            # `ROLE_MENTION`, то есть fail-OPEN — контейнер пересекает и
+            # `subprocess.run([sys.executable, <путь>])`, а бегун над ним
+            # стои́т ВЫШЕ горизонта.
+            return (ROLE_UNREAD, HORIZON_EXHAUSTED_IN_CONTAINER) if crossed \
+                else (ROLE_UNREAD, HORIZON_EXHAUSTED)
         if isinstance(up, ast.Call):
             kind = _role_call_kind(up)
             dotted = _dotted(up.func) or "?"
