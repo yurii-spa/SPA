@@ -194,13 +194,94 @@ class NarrowingAxis(unittest.TestCase):
         self.assertIn("НЕ ИЗМЕРЕНО", axis)
         self.assertNotIn("ЧИТАЕТСЯ у двери", axis)
 
+    def test_the_prefix_is_matched_at_the_START_of_the_key(self):
+        """Префикс есть НАЧАЛО имени, а не подстрока где угодно.
+
+        Обратная половина `test_a_prefix_with_no_prober_under_it_excludes_the_call`:
+        мерка «префикс встречается в ключе» нашла бы прибор под чужим верхним
+        пакетом и исключение отменила бы — то есть зов остался бы в верхней
+        границе класса ни за что.
+        """
+        keymap = {"vendor.spa_core.adapters.aave": {"vendor/spa_core/adapters/aave.py"}}
+        site, = _sites('f"spa_core.adapters.{n}"')
+        got = self.mod._narrowing(site, keymap)
+        self.assertEqual(got["candidates"], [],
+                         "ключ, где префикс стои́т НЕ в начале, кандидатом не является")
+
+    def test_the_fork_line_prints_both_ends(self):
+        """Вилка печатает ОБА конца: одно число неотличимо от «ось молчит»."""
+        third = [
+            {"battery": "a.py", "line": 1,
+             "narrowing": {"prefix": "x.", "candidates": [],
+                           "ground": self.mod.GROUND_NAMED, "why": ""}},
+            {"battery": "b.py", "line": 2,
+             "narrowing": {"prefix": "y.", "candidates": ["z.py"],
+                           "ground": self.mod.GROUND_NAMED, "why": ""}},
+        ]
+        text = "\n".join(self.mod._narrowing_report({"third": third}))
+        self.assertIn("2 → 1", text, "оба конца вилки обязаны быть НАПЕЧАТАНЫ")
+
     def test_an_unparsed_file_is_unmeasured_not_a_measured_exclusion(self):
         """Зова нет вовсе ⇒ ноль кандидатов был бы ЛОЖНЫМ исключением."""
-        stub = {"prefix": None, "candidates": None,
-                "ground": self.mod.GROUND_NO_CALL, "why": "файл не разобран"}
+        # Словарь берётся у ТОЙ ЖЕ двери, что и в приборе: собери его руками —
+        # и мутация рода у производителя пережила бы сцену (урок #1202/#1217).
+        stub = self.mod.no_call_narrowing()
+        self.assertEqual(stub["ground"], self.mod.GROUND_NO_CALL)
+        self.assertIs(stub["candidates"], self.mod.NARROW_UNMEASURED)
         third = [{"battery": "b.py", "line": 0, "narrowing": stub}]
         self.assertEqual(self.mod.excluded_by_prefix(third), [],
                          "неразобранный файл из класса НЕ снимается")
+
+
+class NarrowingAtTheProducer(unittest.TestCase):
+    """Сцена ПРОИЗВОДИТЕЛЯ: неразобранная батарея внутри самого `measure`.
+
+    Без неё утверждение «неразобранный файл получает основание «зова нет вовсе»»
+    держалось бы только на прямом зове двери, а ПЛОЩАДКА зова в `measure`
+    оставалась бы незакрытой: подмени там дверь обычным сужением — и файл, у
+    которого зова нет вовсе, получил бы ИЗМЕРЕННОЕ основание с нулём кандидатов,
+    то есть ЛОЖНОЕ исключение. В живом дереве неразобранных батарей НОЛЬ (замер
+    19.12), поэтому сцена синтетическая: подменяются ДВЕРИ ОХВАТА (поверхность и
+    перечень батарей), а предмет — сам `measure` — не трогается ни байтом.
+    """
+
+    def test_an_unparsed_battery_gets_the_no_call_ground_inside_measure(self):
+        import tempfile
+        import types
+        mod = _reader()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            broken = root / "spa_core" / "tests" / "test_broken.py"
+            broken.parent.mkdir(parents=True)
+            broken.write_text('def f(:\n', encoding="utf-8")
+            subject = "spa_core/monitoring/thing_census.py"
+            (root / "spa_core" / "monitoring").mkdir(parents=True)
+            (root / subject).write_text("X = 1\n", encoding="utf-8")
+
+            surface = types.SimpleNamespace(
+                subjects=[types.SimpleNamespace(rel=subject, outcome="in_form")])
+            orig_measure = mod.pvs.measure
+            orig_in_form = mod.pvs.IN_FORM
+            orig_batteries = mod.kmp.battery_files
+            orig_batteries_of = mod.kmp.batteries_of
+            try:
+                mod.pvs.measure = lambda _root: surface
+                mod.pvs.IN_FORM = "in_form"
+                mod.kmp.battery_files = lambda _root: ["spa_core/tests/test_broken.py"]
+                mod.kmp.batteries_of = lambda _root, _subjects: ({}, {})
+                census = mod.measure(root)
+            finally:
+                mod.pvs.measure = orig_measure
+                mod.pvs.IN_FORM = orig_in_form
+                mod.kmp.battery_files = orig_batteries
+                mod.kmp.batteries_of = orig_batteries_of
+
+        self.assertEqual(len(census["third"]), 1, "сцена предпосылки не обеспечила")
+        got = census["third"][0]["narrowing"]
+        self.assertEqual(got["ground"], mod.GROUND_NO_CALL)
+        self.assertIs(got["candidates"], mod.NARROW_UNMEASURED)
+        self.assertEqual(mod.excluded_by_prefix(census["third"]), [],
+                         "неразобранный файл снят из класса как исключение")
 
 
 class NarrowingOnTheLiveTree(unittest.TestCase):

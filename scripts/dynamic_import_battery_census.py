@@ -126,11 +126,7 @@ def measure(repo_root: pathlib.Path) -> dict:
                           "form": _third_form(FORM_UNPARSED, labels, labels_why),
                           # Зова нет вовсе — спрашивать о его префиксе нечего,
                           # и ноль кандидатов здесь был бы ЛОЖНЫМ исключением.
-                          "narrowing": {
-                              "prefix": None, "candidates": NARROW_UNMEASURED,
-                              "ground": GROUND_NO_CALL,
-                              "why": ("сужение НЕ ИЗМЕРЕНО: файл не разобран — "
-                                      "зова, у которого был бы префикс, нет")}})
+                          "narrowing": no_call_narrowing()})
             continue
         for site in kmp.dynamic_import_sites(tree):
             if site.outcome == kmp.DYN_UNMEASURED:
@@ -253,6 +249,20 @@ def excluded_by_prefix(third: list[dict]) -> list[dict]:
 #: здесь есть ИЗМЕРЕННОЕ исключение: прибор, не попадающий под префикс, этим
 #: зовом ввезён быть не может. Любое ДРУГОЕ число — кандидаты, и НЕ привязка.
 NARROW_UNMEASURED = None
+
+
+def no_call_narrowing() -> dict:
+    """Сужение у файла, который НЕ РАЗОБРАН: зова нет вовсе (ADR-1306).
+
+    Отдельная дверь, а не словарь по месту: ноль кандидатов здесь был бы ЛОЖНЫМ
+    исключением (зов, у которого был бы префикс, не существует), а своя копия
+    формы стареет отдельно от `_narrowing` — и мутацию её рода не закрыла бы ни
+    одна сцена, потому что собрать такой же словарь умеет и тест.
+    """
+    return {"prefix": None, "candidates": NARROW_UNMEASURED,
+            "ground": GROUND_NO_CALL,
+            "why": ("сужение НЕ ИЗМЕРЕНО: файл не разобран — зова, у которого "
+                    "был бы префикс, нет")}
 
 
 def _narrowing(site, keymap: dict) -> dict:

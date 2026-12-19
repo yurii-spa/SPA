@@ -30393,8 +30393,15 @@ def _probe_narrowing_by_prefix_never_becomes_a_binding(
                                "следующая правка снимет разбор молча (ADR-1305)")
 
     # ── ОБРАТНАЯ: зова нет вовсе ⇒ НЕ исключение ────────────────────────────
-    no_call = {"prefix": None, "candidates": census.NARROW_UNMEASURED,
-               "ground": census.GROUND_NO_CALL, "why": "файл не разобран"}
+    if not hasattr(census, "no_call_narrowing"):
+        return NOT_SATISFIED, ("у читателя нет двери `no_call_narrowing` — форма "
+                               "сужения у неразобранного файла собрана по месту, и "
+                               "её род стареет отдельно от `_narrowing`")
+    no_call = census.no_call_narrowing()
+    if no_call["ground"] != census.GROUND_NO_CALL:
+        return NOT_SATISFIED, (f"дверь «зова нет вовсе» назвала род "
+                               f"{no_call['ground']!r} — неразобранный файл получил "
+                               "основание ИЗМЕРЕННОГО сужения")
     if census.excluded_by_prefix([{"battery": "b.py", "line": 0,
                                    "narrowing": no_call}]):
         return NOT_SATISFIED, ("неразобранный файл снят из класса как исключение — "
