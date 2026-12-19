@@ -178,7 +178,7 @@ def measure(repo_root: pathlib.Path) -> dict:
         # нет» обязаны быть различимы у САМОГО прибора, а не только построчно.
         "prefix_axis": _prefix_axis(third),
         "prefix_axis_measured": all(
-            t["narrowing"]["ground"] != GROUND_NO_FIELD for t in third),
+            narrowing_of(t)["ground"] != GROUND_NO_FIELD for t in third),
         # Ось ЛИСТА (ADR-1307) названа отдельным значением по той же причине,
         # что и две соседние: «значения читаются у двери» и «поля у двери нет»
         # обязаны быть различимы у САМОГО прибора, а не только построчно.
@@ -270,12 +270,19 @@ GROUND_NAMED = "prefix_named"        #: префикс НАЗВАН — суже
 GROUND_NO_LITERAL = "no_literal"     #: литерального начала нет (сказала ДВЕРЬ)
 GROUND_NO_FIELD = "door_has_no_field"  #: у двери нет поля (говорит ЧИТАТЕЛЬ)
 GROUND_NO_CALL = "no_call_at_all"    #: файл не разобран — зова нет вовсе
+#: У САМОЙ СТРОКИ нет вердикта СУЖЕНИЯ (ADR-1309). Тот же род, что
+#: `LEAF_NO_ROW` у оси листа, и по той же причине отдельный от
+#: `GROUND_NO_FIELD`: там дверь спрошена и ответить не смогла, здесь её не
+#: спрашивал НИКТО. ADR-1308 назвал этот жёсткий индекс своим долгом и чинить
+#: его прицепом не стал; перепись класса (#1490) нашла у него 14 производителей
+#: без оси за ОДИН ХОП, и долг закрыт тем же швом, что и у листа.
+GROUND_NO_ROW = "row_has_no_verdict"
 
 
 def _prefix_axis(third: list[dict]) -> str:
     """Вердикт оси сужения о себе самой — ОДНОЙ строкой, из ЗНАЧЕНИЙ полей."""
     blind = [t for t in third
-             if t["narrowing"]["ground"] == GROUND_NO_FIELD]
+             if narrowing_of(t)["ground"] == GROUND_NO_FIELD]
     if blind:
         return (f"сужение НЕ ИЗМЕРЕНО у {len(blind)} зов(ов): у двери нет поля "
                 "`prefix` — это НЕ «начала нет» и НЕ «не сузили»")
@@ -290,8 +297,8 @@ def excluded_by_prefix(third: list[dict]) -> list[dict]:
     `known_member_probe_census.remainder_prefix`.
     """
     return [t for t in third
-            if t["narrowing"]["ground"] == GROUND_NAMED
-            and not t["narrowing"]["candidates"]]
+            if narrowing_of(t)["ground"] == GROUND_NAMED
+            and not narrowing_of(t)["candidates"]]
 
 
 #: Сколько кандидатов остаётся под префиксом — ЗНАЧЕНИЕ, а не вердикт. Ноль
@@ -312,6 +319,37 @@ def no_call_narrowing() -> dict:
             "ground": GROUND_NO_CALL,
             "why": ("сужение НЕ ИЗМЕРЕНО: файл не разобран — зова, у которого "
                     "был бы префикс, нет")}
+
+
+def narrowing_of(row: dict) -> dict:
+    """ЕДИНСТВЕННАЯ дверь к вердикту СУЖЕНИЯ У СТРОКИ переписи (ADR-1309).
+
+    Близнец `leaf_of` (ADR-1308) и написан по тому же предмету: читатель
+    доставал вердикт индексом — `row["narrowing"]`, — а строку мог произвести
+    зовущий, который оси сужения не знает вовсе. ADR-1308 назвал этот жёсткий
+    индекс своим долгом вслух и чинить его прицепом НЕ СТАЛ (ADR-1278/1301),
+    потому что население класса было НЕ ИЗМЕРЕНО. Перепись класса
+    (`scripts/row_axis_index_census.py`, цикл #1490) его измерила: у этой оси
+    **14** производителей строки БЕЗ поля `narrowing` за ОДИН ХОП — сцены
+    `card_acceptance.py`, отдающие свой список в `resolved_by_leaf` и
+    `excluded_by_leaf`. Сегодня они до читателя СУЖЕНИЯ не доходят (род
+    `subject_latent`), поэтому долг и был назван долгом, а не падением; шов
+    ставится тот же, что у листа, чтобы первый же новый читатель не превратил
+    долг в `KeyError`.
+
+    Отсутствие наблюдения обязано быть ОТДЕЛЬНЫМ значением, а не падением
+    (инв. #17). Читает канонической дверью `observed`: ключа нет, значение
+    `None` или оно не словарь — наблюдения НЕТ, и `or {}` склеило бы «вердикта
+    нет» с «вердикт пуст».
+    """
+    verdict = observed(row, "narrowing", kind=dict)
+    if verdict is None:
+        return {"prefix": None, "candidates": NARROW_UNMEASURED,
+                "ground": GROUND_NO_ROW,
+                "why": ("сужение НЕ ИЗМЕРЕНО: у СТРОКИ переписи нет вердикта "
+                        "сужения — её произвёл зовущий, который оси ADR-1306 "
+                        "не знает; дверь при этом не спрошена ни разу")}
+    return verdict
 
 
 #: ЧЕМ разрешён зов остатка — ПОЛЕ, а не подстрока собственной прозы (урок
@@ -514,9 +552,9 @@ def _narrowing_report(census: dict) -> list[str]:
     """Что сужение ИЗМЕРИЛО — и чего оно не утверждает ни при каком числе."""
     third = census["third"]
     excluded = excluded_by_prefix(third)
-    named = [t for t in third if t["narrowing"]["ground"] == GROUND_NAMED]
+    named = [t for t in third if narrowing_of(t)["ground"] == GROUND_NAMED]
     unmeasured = [t for t in third
-                  if t["narrowing"]["ground"] != GROUND_NAMED]
+                  if narrowing_of(t)["ground"] != GROUND_NAMED]
     out = [
         f"      ось СУЖЕНИЯ (ADR-1306): префикс НАЗВАН у {len(named)} из "
         f"{len(third)} зов(ов) остатка, сужение НЕ ИЗМЕРЕНО у {len(unmeasured)}",
@@ -527,13 +565,13 @@ def _narrowing_report(census: dict) -> list[str]:
     ]
     for item in sorted(excluded, key=lambda t: (t["battery"], t["line"])):
         out.append(f"      ⬜ НЕ МОЖЕТ СКРЫТЬ ПАРУ {item['battery']}:"
-                   f"{item['line']} — под `{item['narrowing']['prefix']}` "
+                   f"{item['line']} — под `{narrowing_of(item)['prefix']}` "
                    "приборов поверхности нет")
-    for item in sorted((t for t in named if t["narrowing"]["candidates"]),
+    for item in sorted((t for t in named if narrowing_of(t)["candidates"]),
                        key=lambda t: (t["battery"], t["line"])):
-        cands = item["narrowing"]["candidates"]
+        cands = narrowing_of(item)["candidates"]
         out.append(f"      ◻️ КАНДИДАТЫ {len(cands)} {item['battery']}:"
-                   f"{item['line']} — под `{item['narrowing']['prefix']}`: "
+                   f"{item['line']} — под `{narrowing_of(item)['prefix']}`: "
                    f"{', '.join(cands[:3])}"
                    f"{' …' if len(cands) > 3 else ''}")
     out.extend(_leaf_report(census))
@@ -543,7 +581,7 @@ def _narrowing_report(census: dict) -> list[str]:
                "а выдуманное её ПРИДУМЫВАЕТ)")
     for item in sorted(unmeasured, key=lambda t: (t["battery"], t["line"])):
         out.append(f"      [НЕ ИЗМЕРЕНО] {item['battery']}:{item['line']} — "
-                   f"{item['narrowing']['why']}")
+                   f"{narrowing_of(item)['why']}")
     return out
 
 

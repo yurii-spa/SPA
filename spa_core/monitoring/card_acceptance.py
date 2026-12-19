@@ -50000,6 +50000,188 @@ def _probe_step_0a_prompt_guards_are_green_on_base(arg: str | None) -> tuple[str
         f"квитанций на сцене с ТРЕМЯ путями одного дерева и СЛЕДУЮЩИМ за ним разделом "
         f"стои́т ровно 2 строки при {len(tail)} строках хвоста")
 
+
+def _probe_the_row_axis_verdict_comes_from_a_door(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: вердикт ОСИ у строки переписи читается ДВЕРЬЮ (ADR-1309).
+
+    ADR-1308 закрыл ось ЛИСТА дверью `leaf_of` и оставил ДВА утверждения
+    вслух: население класса «читатель достаёт вердикт индексом вместо
+    названного третьего исхода» НЕ ИЗМЕРЕНО, а сосед по форме
+    (`t["narrowing"]["ground"]`) НЕ ТРОНУТ и НАЗВАН. Эта проба мерит ИСХОД
+    обоих: население считает прибор `scripts/row_axis_index_census.py`, а долг
+    закрыт дверью `narrowing_of`.
+
+    **Меряется ИСХОД, а не структура**: проба ЗОВЁТ обе двери на сценах и
+    сравнивает ВЕРДИКТЫ. Подстрокой не проходит (ADR-333) — и не могла бы:
+    последнюю из одиннадцати позиций жёсткого индекса нашёл AST, а `grep` по
+    `["narrowing"]` дал ноль остатка (f-строка с ОДИНАРНЫМИ кавычками).
+
+    Контроль в ОБЕ стороны, и у каждой стороны СВОЯ сцена:
+
+    * **ПРЯМАЯ** — строка БЕЗ поля `narrowing` даёт род `GROUND_NO_ROW` с
+      названной причиной, а не падение;
+    * **ПРИСУТСТВУЮЩИЙ ВЕРДИКТ** возвращается ТЕМ ЖЕ объектом: дверь, всегда
+      отвечающая «нет», прошла бы прямую проверку и замолчала бы о живом
+      дереве целиком;
+    * **ДВА РОДА ОТСУТСТВИЯ** различимы: «у строки нет вердикта» ≠ «у двери
+      нет поля» — там дверь спрошена и не смогла, здесь её не спрашивал
+      НИКТО, и починки РАЗНЫЕ;
+    * **ЖЁСТКИХ ИНДЕКСОВ НЕТ** — меряется AST, не подстрокой;
+    * **ПРИБОР РАЗЛИЧАЕТ РОДЫ** — адресный производитель у читателя ЭТОЙ оси
+      даёт находку, а у читателя ДРУГОЙ оси — названный ДОЛГ; схлопни их, и
+      красным станет то, что красным не является;
+    * **ПУСТОЙ ОХВАТ** — третий исход с причиной, а не ноль.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни карточек, ни живого
+    `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «вердикт строки читается дверью», пофайловой "
+                            "формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    reader = root / "scripts/dynamic_import_battery_census.py"
+    prober = root / "scripts/row_axis_index_census.py"
+    for path in (reader, prober):
+        if not path.is_file():
+            return UNMEASURED, f"в дереве нет файла {path}"
+
+    def _load(name: str, path: _pathlib.Path):
+        spec = _ilu.spec_from_file_location(name, path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules[name] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+        return mod
+
+    try:
+        census = _load("spa_dyn_census_rowaxis_probe", reader)
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"читатель не импортируется: {type(exc).__name__}: {exc}"
+    try:
+        door = _load("spa_row_axis_index_probe", prober)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"прибор не импортируется: {type(exc).__name__}: {exc}"
+
+    for name in ("narrowing_of", "GROUND_NO_ROW", "GROUND_NO_FIELD",
+                 "GROUND_NAMED"):
+        if not hasattr(census, name):
+            return NOT_SATISFIED, (f"у читателя нет `{name}` — вердикт сужения "
+                                   "дверью не читается, и строка без оси даёт "
+                                   "`KeyError`, как до ADR-1309")
+    for name in ("axis_reads", "own_producers", "handed_to_module", "verdict_of",
+                 "measure", "verdict_code", "VERDICT_RED", "VERDICT_LATENT",
+                 "VERDICT_WEAK", "VERDICT_NO_PRODUCER", "VERDICT_UNRESOLVED",
+                 "WHY_EMPTY_SURFACE"):
+        if not hasattr(door, name):
+            return NOT_SATISFIED, (f"у прибора нет `{name}` — население класса "
+                                   "ADR-1308 мерить нечем")
+
+    # ── ПРЯМАЯ: строка БЕЗ оси ⇒ род «у строки нет вердикта» ────────────────
+    absent = census.narrowing_of({"battery": "b.py", "line": 1})
+    if absent["ground"] != census.GROUND_NO_ROW:
+        return NOT_SATISFIED, (f"строка БЕЗ поля `narrowing` получила основание "
+                               f"{absent['ground']!r} — отсутствие вердикта у "
+                               "СТРОКИ отдельным значением не является")
+    if not (absent.get("why") or "").strip():
+        return NOT_SATISFIED, ("отказ двери сужения причины НЕ НАЗВАЛ — молчаливый "
+                               "род делает «не измерено» неотличимым от ответа "
+                               "(инв. #17)")
+
+    # ── ОБРАТНАЯ: присутствующий вердикт возвращается ТЕМ ЖЕ объектом ───────
+    kept = {"prefix": "x.", "candidates": [], "ground": census.GROUND_NAMED,
+            "why": ""}
+    if census.narrowing_of({"narrowing": kept}) is not kept:
+        return NOT_SATISFIED, ("дверь сужения подменила ПРИСУТСТВУЮЩИЙ вердикт — "
+                               "такая дверь прошла бы прямую проверку и замолчала "
+                               "бы о живом дереве целиком")
+
+    # ── ОБРАТНАЯ: мусор в поле есть ОТСУТСТВИЕ, а не вердикт ───────────────
+    for junk in (None, 17, "ground"):
+        if census.narrowing_of({"narrowing": junk})["ground"] != census.GROUND_NO_ROW:
+            return NOT_SATISFIED, (f"мусор {junk!r} в поле `narrowing` зачтён за "
+                                   "вердикт — упадёт шагом позже, индексом по "
+                                   "`['ground']`")
+
+    # ── ОБРАТНАЯ: ДВА рода отсутствия НЕ равны ─────────────────────────────
+    if census.GROUND_NO_ROW == census.GROUND_NO_FIELD:
+        return NOT_SATISFIED, ("«у строки нет вердикта» и «у двери нет поля» "
+                               "схлопнуты в один род — починки у них РАЗНЫЕ "
+                               "(ADR-1308 п. 2)")
+
+    # ── ЖЁСТКИХ ИНДЕКСОВ НЕТ, и это меряется AST, а не подстрокой ──────────
+    try:
+        tree = _ast.parse(reader.read_bytes())
+    except (SyntaxError, ValueError, OSError) as exc:
+        return UNMEASURED, f"читатель не разобран: {type(exc).__name__}: {exc}"
+    hard = []
+    for node in _ast.walk(tree):
+        if not isinstance(node, _ast.Subscript):
+            continue
+        inner = node.value
+        if not isinstance(inner, _ast.Subscript):
+            continue
+        key = inner.slice
+        if isinstance(key, _ast.Constant) and key.value == "narrowing":
+            hard.append(node.lineno)
+    if hard:
+        return NOT_SATISFIED, (f"вердикт сужения достают ИНДЕКСОМ в строк(е/ах) "
+                               f"{sorted(hard)} — долг, названный ADR-1308, открыт")
+
+    # ── ПРИБОР РАЗЛИЧАЕТ РОДЫ: адрес зова решает, находка это или ДОЛГ ─────
+    entry = {"file": "f.py", "var": "t", "collection": "third", "axis": "leaf",
+             "fields": {"ground"}, "sites": [10], "readers": {"report"}}
+    hop = [{"keys": ["battery", "line"], "line": 5, "callee": "report",
+            "where": "scene.py"}]
+    red = door._judge(dict(entry), {}, hop, {"report": {"leaf"}})
+    if door.verdict_of(red) != door.VERDICT_RED:
+        return NOT_SATISFIED, (f"производитель без оси у ЧИТАТЕЛЯ этой оси назван "
+                               f"{door.verdict_of(red)!r} вместо находки")
+    latent = door._judge(dict(entry), {}, hop, {"report": {"narrowing"}})
+    if door.verdict_of(latent) != door.VERDICT_LATENT:
+        return NOT_SATISFIED, (f"тот же производитель у читателя ДРУГОЙ оси назван "
+                               f"{door.verdict_of(latent)!r} — «падение возможно "
+                               "сегодня» и «названный долг» схлопнуты")
+    silent = door._judge(dict(entry), {}, [], {})
+    if door.verdict_of(silent) != door.VERDICT_NO_PRODUCER:
+        return NOT_SATISFIED, ("отсутствие производителя названо не третьим "
+                               "исходом — «чисто» и «не измерено» склеились")
+
+    # ── ОБРАТНАЯ: пустой охват ⇒ код 2 с НАЗВАННОЙ причиной ────────────────
+    empty = door.measure(root, [root / "no-such-dir-for-the-probe"], "сцена")
+    code, why = door.verdict_code(empty)
+    if code != 2 or why != door.WHY_EMPTY_SURFACE:
+        return NOT_SATISFIED, (f"охват без единого *.py дал код {code} и причину "
+                               f"{why!r} — «судить нечего» выдано за «чисто»")
+
+    # ── ЖИВОЙ ЗАМЕР: прибор отвечает о дереве и печатает ВИЛКУ ─────────────
+    live = door.measure(root, [root / "scripts"], "сцена живого замера")
+    rows = live.get("rows") or []
+    if not rows:
+        return UNMEASURED, (f"в охвате {root}/scripts прибор не нашёл ни одного "
+                            "кандидата оси РАЗБОРА — предпосылка НЕ ОБЕСПЕЧЕНА")
+    text = "\n".join(door.report(live))
+    if "ВИЛКА населения" not in text:
+        return NOT_SATISFIED, ("отчёт прибора ВИЛКУ не печатает — НЕ ИЗМЕРЕННОЕ "
+                               "читалось бы нулём (инв. #17)")
+
+    kinds = [door.verdict_of(r) for r in rows]
+    return SATISFIED, (
+        f"вердикт ОСИ читается ДВЕРЬЮ: строка без поля `narrowing` даёт "
+        f"{census.GROUND_NO_ROW!r} с причиной, присутствующий вердикт возвращается "
+        f"ТЕМ ЖЕ объектом, мусор есть отсутствие, два рода отсутствия различимы, "
+        f"жёстких индексов в читателе НОЛЬ (меряно AST); прибор различает находку, "
+        f"ДОЛГ и третий исход, пустой охват даёт код 2 с названной причиной, а на "
+        f"живом охвате {len(rows)} кандидат(ов) и вилка напечатана "
+        f"(находок {kinds.count(door.VERDICT_RED)}, "
+        f"долгов {kinds.count(door.VERDICT_LATENT)})")
+
+
 PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     "live_form_stub_census_asks_the_body":
         _probe_live_form_stub_census_asks_the_body,
@@ -50136,6 +50318,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_narrowing_by_prefix_never_becomes_a_binding,
     "leaf_resolution_comes_from_the_value_not_the_set":
         _probe_leaf_resolution_comes_from_the_value_not_the_set,
+    "the_row_axis_verdict_comes_from_a_door":
+        _probe_the_row_axis_verdict_comes_from_a_door,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":

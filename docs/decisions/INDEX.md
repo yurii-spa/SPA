@@ -437,6 +437,7 @@
 | ADR-1306 | Сужение остатка ПРЕФИКСОМ: сузить ≠ разрешить | Accepted | [ADR-1306](ADR-1306-prefix-narrowing-is-not-a-binding.md) |
 | ADR-1307 | ЛИСТ ОСТАТКА разрешает ЗНАЧЕНИЕМ, а не мощностью набора | Accepted | [ADR-1307](ADR-1307-the-remainder-leaf-resolves-by-value.md) |
 | ADR-1308 | СТРОКА БЕЗ ВЕРДИКТА ЛИСТА: отсутствие есть ЗНАЧЕНИЕ, а не падение | Accepted | [ADR-1308](ADR-1308-a-row-without-a-leaf-verdict-is-a-value.md) |
+| ADR-1309 | НАСЕЛЕНИЕ КЛАССА «ВЕРДИКТ ОСИ ДОСТАЮТ ИНДЕКСОМ» ИЗМЕРЕНО; НАЗВАННЫЙ ДОЛГ ЗАКРЫТ | Accepted | [ADR-1309](ADR-1309-the-row-axis-index-class-population.md) |
 
 ## Соглашения
 
