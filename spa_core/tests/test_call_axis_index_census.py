@@ -587,6 +587,53 @@ class TheBoundariesAreNamedNotZero(_Scene):
             cls="R")
         self.assertEqual(row["verdict"], self.mod.VERDICT_CLEAN)
 
+    def test_two_module_functions_of_one_name_make_the_callee_ambiguous(self
+                                                                         ) -> None:
+        """ДЫРА СЦЕНЫ, найденная мутацией M30 (цикл #1457).
+
+        Ни одна сцена не держала ДВУХ одноимённых функций модуля, поэтому
+        мутант, снявший отсев одноимённых, не менял НИ ОДНОЙ строки и ВЫЖИЛ.
+        Вред его в том, что побеждает ПОСЛЕДНЕЕ определение: вердикт
+        становится ответом о функции, которой зов мог и не иметь в виду, —
+        то есть производитель ВЫДУМАН, а не найден.
+        """
+        row = self.one({"pkg/a.py": (
+            "def build():\n"
+            "    return {'leaf_axis': 1}\n"
+            "def build():\n"
+            "    return {'rows': 1}\n"
+            "def read():\n"
+            "    return build()['leaf_axis']\n")}, key="leaf_axis")
+        self.assertEqual(row["verdict"], self.mod.VERDICT_NO_PRODUCER)
+
+    def test_a_single_module_function_of_that_name_resolves(self) -> None:
+        """ОБРАТНАЯ ПОЛОВИНА: одно определение ⇒ званый разрешается."""
+        row = self.one({"pkg/a.py": (
+            "def other():\n"
+            "    return {'rows': 1}\n"
+            "def build():\n"
+            "    return {'leaf_axis': 1}\n"
+            "def read():\n"
+            "    return build()['leaf_axis']\n")}, key="leaf_axis")
+        self.assertEqual(row["verdict"], self.mod.VERDICT_CLEAN)
+
+    def test_a_nested_function_is_not_a_module_function(self) -> None:
+        """Функция ВНУТРИ функции адресом модуля не является.
+
+        `module_function_nodes` обходит ТОЛЬКО верхний уровень
+        (`ast.iter_child_nodes`), и это не придирка: вложенная `build`
+        видна лишь в своей области, а засчитать её значило бы ответить о
+        чужом званом.
+        """
+        row = self.one({"pkg/a.py": (
+            "def outer():\n"
+            "    def build():\n"
+            "        return {'leaf_axis': 1}\n"
+            "    return build\n"
+            "def read():\n"
+            "    return build()['leaf_axis']\n")}, key="leaf_axis")
+        self.assertEqual(row["verdict"], self.mod.VERDICT_NO_PRODUCER)
+
     def test_a_nested_class_does_not_lend_its_callee(self) -> None:
         """Вложенный класс свой ``self`` не отдаёт (урок ADR-1298).
 
