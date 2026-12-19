@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Контроли переписи `scripts/axis_verdict_reader_census.py` (ADR-1315).
+
+Каждая проба — ОДНОРАЗОВАЯ сцена на диске, и у каждой оси обе половины:
+прямая (находка видна) и обратная (на починенной сцене находки НЕТ). Проба
+без обратной половины не различает ничего — она зелена и на мере, которая
+отвечает «предмет» всегда.
+
+FROZEN-DATE-OK: дат в сценах нет вовсе — предмет меры суть АДРЕСА и РОДА, а не
+свежесть.
+"""
+from __future__ import annotations
+
+import ast
+import pathlib
+import sys
+import tempfile
+import unittest
+
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+if str(_ROOT) not in sys.path:  # pragma: no cover - путь к пакету
+    sys.path.insert(0, str(_ROOT))
+if str(_ROOT / "scripts") not in sys.path:  # pragma: no cover
+    sys.path.insert(0, str(_ROOT / "scripts"))
+
+import axis_verdict_reader_census as census  # noqa: E402
+
+PRODUCER_REL = "scripts/thing_census.py"
+TEST_REL = "spa_core/tests/test_thing_census.py"
+OTHER_REL = "scripts/thing_report.py"
+
+
+class SceneMixin:
+    """Одноразовое дерево: `scripts/` + `spa_core/tests/` и ничего лишнего."""
+
+    def scene(self, **files: str) -> pathlib.Path:
+        root = pathlib.Path(tempfile.mkdtemp(prefix="axis_reader_"))
+        self.addCleanup(self._wipe, root)
+        for rel, text in files.items():
+            path = root / rel.replace("|", "/")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        return root
+
+    @staticmethod
+    def _wipe(root: pathlib.Path) -> None:
+        import shutil
+        shutil.rmtree(root, ignore_errors=True)
+
+    def measure(self, root: pathlib.Path, *parts: str) -> dict:
+        roots = [root / p for p in (parts or ("scripts", "spa_core"))]
+        return census.measure(root, roots, "сцена")
+
+    def row(self, got: dict, key: str) -> dict:
+        rows = {r["key"]: r for r in got["rows"]}
+        assert key in rows, f"ключа `{key}` нет в поверхности: {sorted(rows)}"
+        return rows[key]
+
+
+def producer(value: str, *, extra: str = "") -> str:
+    return (
+        "def measure():\n"
+        f"{extra}"
+        f'    return {{"thing_axis": {value}}}\n'
+    )
+
+
+class KindAxisTest(SceneMixin, unittest.TestCase):
+    """Ось РОДА: вердикт отличается от коллекции, словаря и числа."""
+
+    def test_a_string_valued_key_is_a_verdict_and_a_list_valued_one_is_not(self):
+        """ПРЯМАЯ и ОБРАТНАЯ половины оси рода в одной сцене.
+
+        Урок ADR-1309 («находку даёт АДРЕС, а не имя ключа») здесь и проверяется:
+        имя у обоих ключей одинаковое, а вердикт обязан разойтись.
+        """
+        verdict_root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                                     producer('"ось ИЗМЕРЕНА"')})
+        listy_root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                                   producer('[1, 2, 3]')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(verdict_root), "thing_axis")["kind"])
+        self.assertEqual(census.KIND_COLLECTION,
+                         self.row(self.measure(listy_root), "thing_axis")["kind"])
+
+    def test_a_dict_value_is_a_nested_axis_and_never_the_subject(self):
+        """Словарь — ось-ОБЪЕКТ. Сложи его с вердиктом — и `chronicle_axis`
+        (ось-объект с собственным полем `measured`) читался бы как предмет, хотя
+        его читатель есть и спрашивает ВНУТРЕННЕЕ поле."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('{"measured": False}')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_NESTED, row["kind"])
+        self.assertEqual(census.VERDICT_NOT_A_VERDICT, row["verdict"])
+
+    def test_a_len_value_is_a_number_and_never_the_subject(self):
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('len(rows)', extra="    rows = []\n")})
+        self.assertEqual(census.KIND_NUMBER,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_an_unresolvable_value_is_the_third_outcome_with_a_named_reason(self):
+        """НЕ ИЗМЕРЕНО — самостоятельный исход (инв. #17), а не «не вердикт».
+
+        Склей их — и прибор молча зачислил бы в «чисто» всё, чего не разобрал.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('outside.thing')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertTrue(row["why"].strip(), "третий исход без НАЗВАННОЙ причины")
+
+
+class HeterogeneousProducersTest(SceneMixin, unittest.TestCase):
+    """Производители РАЗНОГО рода не схлопываются в вердикт."""
+
+    def test_two_producers_of_different_kinds_are_the_third_outcome(self):
+        """Живой пример класса — `cause_axis` (словарь у одного, строка у
+        другого). Схлопни их в «вердикт» — и мера утверждала бы о значении,
+        которого у половины производителей нет.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            OTHER_REL.replace("/", "|"):
+                'def build():\n    return {"thing_axis": {"measured": False}}\n',
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertIn("РАЗНЫЕ рода", row["why"])
+
+    def test_two_producers_of_the_same_kind_stay_that_kind(self):
+        """ОБРАТНАЯ половина: однородные производители вердиктом остаются."""
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            OTHER_REL.replace("/", "|"):
+                'def build():\n    return {"thing_axis": "и тут вердикт"}\n',
+        })
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+
+class OneHopTest(SceneMixin, unittest.TestCase):
+    """Один хоп разрешения: местное имя и зов местной двери."""
+
+    def test_a_locally_bound_name_is_resolved_to_the_kind_it_was_bound_to(self):
+        """Без этого хопа 20+ ключей живого дерева уходили в «НЕ ИЗМЕРЕНО» —
+        то есть мера прятала за третьим исходом преобладающую форму класса."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('axis', extra='    axis = "ось ИЗМЕРЕНА"\n')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_name_bound_to_a_collection_is_not_a_verdict(self):
+        """ОБРАТНАЯ половина того же хопа: имя не делает значение вердиктом."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('axis', extra='    axis = ["a"]\n')})
+        self.assertEqual(census.KIND_COLLECTION,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_door_returning_a_tuple_resolves_by_the_literal_index(self):
+        """Форма САМОЙ починки ADR-1313: `form_axis_verdict(why)[0]`.
+
+        Не разреши индекс — и ПОЧИНЕННЫЙ производитель читался бы
+        «НЕ ИЗМЕРЕНО», то есть мера ослепла бы на образце класса.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def thing_verdict(why):\n"
+            '    return (why or "ось ИЗМЕРЕНА"), not why\n\n\n'
+            "def measure(why):\n"
+            '    return {"thing_axis": thing_verdict(why)[0]}\n')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_name_inside_a_door_is_the_third_outcome_not_a_deeper_guess(self):
+        """РАЗЛИЧАЮЩАЯ сцена границы хопа: глубже ответ БЫЛ БЫ вердиктом.
+
+        Прежняя сцена ставила за вторым хопом заведомо неразрешимое значение —
+        мера отвечала «НЕ ИЗМЕРЕНО» и с границей, и без неё, поэтому мутация,
+        снявшая границу, ВЫЖИВАЛА. Здесь имя за вторым хопом связано СТРОКОЙ:
+        граница есть единственное, что отделяет честное «не измерено» от
+        догадки о цепочке, которую мера не показала.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def door():\n"
+            '    v = "ось ИЗМЕРЕНА"\n'
+            "    return v\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": door()}\n')})
+        self.assertEqual(census.KIND_UNPARSED,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_second_hop_is_the_third_outcome_and_not_a_guess(self):
+        """Граница хопа НАЗВАНА, а не растянута: имя за вторым хопом даёт
+        НЕ ИЗМЕРЕНО. Мера, уходящая вглубь молча, отвечала бы о цепочке, которой
+        не показала."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def outer(x):\n"
+            "    return inner(x)\n\n\n"
+            "def inner(x):\n"
+            "    return nowhere.at.all\n\n\n"
+            "def measure(x):\n"
+            '    return {"thing_axis": outer(x)}\n')})
+        self.assertEqual(census.KIND_UNPARSED,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+
+class ProducerIsNotASceneTest(SceneMixin, unittest.TestCase):
+    """Сцена тестов производителем НЕ является — несущая половина меры."""
+
+    def test_a_reader_inside_a_test_scene_counts_as_a_reader(self):
+        """ПРЯМАЯ половина: контроль в тесте делает ось ПРОЧИТАННОЙ.
+
+        Посчитай сцену производителем — и её же чтения окажутся «внутри
+        производителя»: ПОЧИНЕННАЯ ось снова прочлась бы предметом. Это
+        fail-OPEN наоборот — находкой объявляется исправленное.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            TEST_REL.replace("/", "|"): (
+                "def test_it(got):\n"
+                '    assert got["thing_axis"]\n'
+                '    scene = {"thing_axis": "сцена"}\n'
+                "    return scene\n"),
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_READ, row["verdict"])
+        self.assertEqual([f"{PRODUCER_REL}:2"], row["producers"],
+                         "сцена попала в производители")
+        self.assertEqual([f"{TEST_REL}:3"], row["scene_producers"],
+                         "сцена не названа сценой")
+
+    def test_a_key_only_produced_by_tests_is_named_and_is_not_the_subject(self):
+        """ОБРАТНАЯ половина: у ключа без боевого производителя свой род.
+
+        Объяви его предметом — и перепись принялась бы «чинить» сцены.
+        """
+        root = self.scene(**{TEST_REL.replace("/", "|"):
+                             'SCENE = {"thing_axis": "сцена"}\n'})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SCENE_ONLY, row["verdict"])
+
+
+class NoProducerTest(SceneMixin, unittest.TestCase):
+    """У ключа без боевого производителя ДВА рода, и они различимы."""
+
+    def test_a_key_asked_only_by_tests_is_scene_vocabulary(self):
+        """Словарь СЦЕН предметом не является и в вилку не идёт.
+
+        Собственная батарея этого прибора произносит `thing_axis` десятками
+        зовов и ни разу — ключом словаря: без различения она добавляла в
+        ВЕРХНИЙ край вилки два своих ключа (замер 19.12: 49 против 47). Мера,
+        платящая за свой словарь, отвечает о себе, а не о дереве.
+        """
+        root = self.scene(**{TEST_REL.replace("/", "|"): (
+            "def test_it(doc):\n"
+            '    assert doc["thing_axis"]\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SCENE_ONLY, row["verdict"])
+
+    def test_a_key_asked_by_a_live_file_without_a_producer_is_unmeasured(self):
+        """ОБРАТНАЯ половина: боевой читатель ключа, которого никто не кладёт,
+        — третий исход с НАЗВАННОЙ причиной, а не «словарь сцен».
+
+        Склей их — и «читаем то, чего никто не пишет» молча ушло бы в чисто.
+        """
+        root = self.scene(**{OTHER_REL.replace("/", "|"): (
+            "def show(doc):\n"
+            '    return doc["thing_axis"]\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertIn("боевой файл", row["why"])
+
+
+class ReaderStrengthTest(SceneMixin, unittest.TestCase):
+    """У чтения ДВЕ силы, и схлопывать их нельзя."""
+
+    def _with_reader(self, body: str) -> dict:
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            OTHER_REL.replace("/", "|"): body,
+        })
+        return self.row(self.measure(root), "thing_axis")
+
+    def test_no_reader_at_all_is_the_subject(self):
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('"ось ИЗМЕРЕНА"')})
+        self.assertEqual(census.VERDICT_SUBJECT,
+                         self.row(self.measure(root), "thing_axis")["verdict"])
+
+    def test_a_subscript_read_is_strong(self):
+        row = self._with_reader('def show(doc):\n    return doc["thing_axis"]\n')
+        self.assertEqual(census.VERDICT_READ, row["verdict"])
+        self.assertTrue(row["readers_strong"])
+
+    def test_a_literal_key_passed_to_a_call_is_strong(self):
+        """Вторая форма, которую мерил ADR-1313: `observed(doc, "ключ")`."""
+        row = self._with_reader(
+            'def show(doc):\n    return observed(doc, "thing_axis", kind=str)\n')
+        self.assertEqual(census.VERDICT_READ, row["verdict"])
+
+    def test_a_mention_in_a_sequence_is_weak_and_gets_its_own_verdict(self):
+        """Слабое чтение — ВЕРХНИЙ край вилки, не предмет и не «чисто».
+
+        Сложи его с предметом — и починка «усилить утверждение» читалась бы
+        как ненайденная; объяви чистым — и перечисление имён сошло бы за
+        контроль.
+        """
+        row = self._with_reader(
+            'KEYS = ("thing_axis", "other")\n')
+        self.assertEqual(census.VERDICT_MENTIONED, row["verdict"])
+        self.assertEqual([], row["readers_strong"])
+        self.assertTrue(row["readers_weak"])
+
+    def test_a_read_inside_the_producer_itself_is_not_a_reader(self):
+        """Несущая половина класса: своя дверь читателем НЕ является.
+
+        Ровно эта форма и была предметом ADR-1313 — `dynamic_import_battery_census.py`
+        завёл дверь `_form_axis_of` В СЕБЕ, и ось всё равно оставалась без
+        контроля: спросить её можно было только прогоном по живому дереву, то
+        есть по той стороне, где она не слепа никогда. Зачти своё чтение — и
+        предмет стал бы пуст ровно у того производителя, ради которого мера
+        написана.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def _axis_of(doc):\n"
+            '    return doc["thing_axis"]\n\n\n'
+            "def measure():\n"
+            '    return {"thing_axis": "ось ИЗМЕРЕНА"}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SUBJECT, row["verdict"])
+        self.assertEqual([], row["readers_strong"],
+                         "чтение внутри производителя зачтено читателем")
+
+    def test_an_assignment_in_a_foreign_file_does_not_make_it_a_reader(self):
+        """РАЗЛИЧАЮЩАЯ сцена: ключу присваивает ЧУЖОЙ файл, не производитель.
+
+        Прежняя сцена этой оси ставила присваивание в тот же файл, который
+        ключ и производит, — а чтения производителя отсеиваются другой веткой,
+        поэтому мутация «присваивание есть чтение» ВЫЖИВАЛА при зелёном наборе.
+        Мутация без различающей сцены выживает, и выжившую записывают, а не
+        замазывают.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            OTHER_REL.replace("/", "|"): (
+                "def fill(doc):\n"
+                '    doc["thing_axis"] = "переписали"\n'),
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SUBJECT, row["verdict"])
+        self.assertEqual([], row["readers_strong"],
+                         "присваивание в чужом файле зачтено чтением")
+
+    def test_a_test_that_only_writes_the_key_asserts_nothing_about_it(self):
+        """РАЗЛИЧАЮЩАЯ сцена отсева присваиваний: пишет ТЕСТ, а не боевой файл.
+
+        Прежние две сцены этой оси мутацию не убивали, и это ЗАМЕР, а не
+        недосмотр: присваивание индексу само делает файл ПРОИЗВОДИТЕЛЕМ, а
+        чтения производителя отсеивает другая ветка — то есть у боевого файла
+        отсев избыточен. Он НЕ избыточен ровно у ТЕСТА: тест производителем не
+        считается, и его запись, зачтённая чтением, объявила бы ось
+        прочитанной, хотя о ЗНАЧЕНИИ она не утверждает ничего.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            TEST_REL.replace("/", "|"): (
+                "def test_it(doc):\n"
+                '    doc["thing_axis"] = "подложили"\n'),
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SUBJECT, row["verdict"])
+        self.assertEqual([], row["readers_strong"],
+                         "запись в тесте зачтена чтением")
+
+    def test_an_assignment_to_the_key_is_production_not_reading(self):
+        """`doc["ключ"] = …` есть ПРОИЗВОДСТВО. Зачти его чтением — и любой
+        производитель оказался бы сам себе читателем, то есть предмет стал бы
+        пуст ПО ПОСТРОЕНИЮ."""
+        root = self.scene(**{OTHER_REL.replace("/", "|"): (
+            "def fill(doc):\n"
+            '    doc["thing_axis"] = "ось ИЗМЕРЕНА"\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SUBJECT, row["verdict"])
+        self.assertEqual([], row["readers_strong"])
+
+
+class SurfaceIsAnInputTest(SceneMixin, unittest.TestCase):
+    """Охват — ВХОД (урок ADR-1219), и умолчание ПЕЧАТАЕТСЯ."""
+
+    def test_the_named_root_bounds_what_the_measure_can_see(self):
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"'),
+            OTHER_REL.replace("/", "|"): 'def s(d):\n    return d["thing_axis"]\n',
+        })
+        both = self.measure(root, "scripts")
+        self.assertEqual(census.VERDICT_READ,
+                         self.row(both, "thing_axis")["verdict"])
+        narrow = census.measure(root, [root / "spa_core"], "сцена")
+        self.assertEqual([], narrow["rows"], "охват не ограничил поверхность")
+
+    def test_the_default_surface_is_printed_and_not_hidden(self):
+        got = census.main(["--repo-root", str(self.scene()), "--json"])
+        self.assertEqual(2, got, "пустая поверхность обязана быть НЕ ИЗМЕРЕНО")
+
+    def test_an_empty_surface_is_not_a_measured_zero(self):
+        """Третий исход у самого прибора: каталога нет ⇒ код 2, не 0.
+
+        Иначе «прибор не нашёл ни файла» было бы неотличимо от «предмета нет».
+        """
+        empty = census.measure(pathlib.Path("/nonexistent-root"),
+                               [pathlib.Path("/nonexistent-root/scripts")],
+                               "сцена")
+        code, why = census.verdict_code(empty)
+        self.assertEqual(2, code)
+        self.assertIn("ни одного файла", why)
+
+
+class KnownMemberTest(SceneMixin, unittest.TestCase):
+    """Известный член — калибровка. Потерян ⇒ ОТКАЗ, а не меньшее число."""
+
+    def test_losing_a_known_member_refuses_with_code_two(self):
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('"ось ИЗМЕРЕНА"')})
+        code, why = census.verdict_code(self.measure(root))
+        self.assertEqual(2, code)
+        self.assertIn("ИЗВЕСТНЫЙ ЧЛЕН", why)
+
+    def test_a_known_member_in_the_surface_does_not_refuse_by_its_verdict(self):
+        """ОБРАТНАЯ половина: ПОЧИНЕННЫЙ известный член отказа не даёт.
+
+        Потребуй у него вердикта «предмет» — и мера краснела бы на ВЕРНОМ
+        состоянии дерева; потребуй «чисто» — и она отказывалась бы на том
+        дереве, ради которого написана.
+        """
+        files = {PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"')}
+        for key in census.KNOWN_MEMBERS:
+            files[f"scripts|{key}_producer.py"] = (
+                f'def measure():\n    return {{"{key}": "вердикт"}}\n')
+            files[f"spa_core|tests|test_{key}.py"] = (
+                f'def test_it(doc):\n    assert doc["{key}"]\n')
+        got = self.measure(self.scene(**files))
+        states = {m["key"]: m["state"] for m in census.known_member_state(got)}
+        self.assertEqual({"в поверхности"}, set(states.values()), states)
+        code, _ = census.verdict_code(got)
+        self.assertEqual(1, code, "предмет сцены назван ⇒ код 1")
+
+
+class VerdictCodeTest(SceneMixin, unittest.TestCase):
+    """Три исхода кода возврата различимы (инв. #17)."""
+
+    def _with_known(self, **extra: str) -> dict:
+        files = dict(extra)
+        for key in census.KNOWN_MEMBERS:
+            files[f"scripts|{key}_producer.py"] = (
+                f'def measure():\n    return {{"{key}": "вердикт"}}\n')
+            files[f"spa_core|tests|test_{key}.py"] = (
+                f'def test_it(doc):\n    assert doc["{key}"]\n')
+        return self.measure(self.scene(**files))
+
+    def test_zero_is_a_measured_zero(self):
+        code, why = census.verdict_code(self._with_known())
+        self.assertEqual(0, code)
+        self.assertIn("ЗАМЕР нуля", why)
+
+    def test_one_names_the_subject(self):
+        code, why = census.verdict_code(self._with_known(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"')}))
+        self.assertEqual(1, code)
+        self.assertIn("предмет", why)
+
+    def test_one_is_also_given_when_only_the_upper_edge_is_non_zero(self):
+        """Предмета нет, а вилка не сошлась — это НЕ ноль.
+
+        Верни здесь 0 — и «мы не разобрали двадцать ключей» стало бы
+        неотличимо от «класс пуст».
+        """
+        code, why = census.verdict_code(self._with_known(**{
+            PRODUCER_REL.replace("/", "|"): producer('outside.thing')}))
+        self.assertEqual(1, code)
+        self.assertIn("ВЕРХНИЙ край", why)
+
+
+class ProberHygieneTest(unittest.TestCase):
+    """Прибор не ослепляет себя и ничего не чинит."""
+
+    def setUp(self) -> None:
+        self.source = pathlib.Path(str(census.__file__)).read_text(encoding="utf-8")
+        self.tree = ast.parse(self.source)
+
+    def test_the_prober_does_not_speak_its_own_anchors(self):
+        """Литерал известного члена В КОДЕ прибора ослепил бы меру на нём.
+
+        Замер: с литералами `scripts/axis_verdict_reader_census.py:151` вышел
+        вторым производителем `form_axis` рядом с настоящим, а при наборе
+        кортежем стал бы его СЛАБЫМ читателем — ось замолчала бы о своём же
+        якоре. Контроль меряется AST: подстрочная мерка краснела бы на прозе.
+        """
+        spoken = [n.value for n in ast.walk(self.tree)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                  and n.value in census.KNOWN_MEMBERS]
+        self.assertEqual([], spoken,
+                         f"прибор произносит свои якоря литералами: {spoken}")
+
+    def test_the_prober_writes_nothing(self):
+        """Перепись только ЧИТАЕТ: ни одной записи на диск (инв. #14 и data/)."""
+        writes = [n for n in ast.walk(self.tree)
+                  if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute)
+                  and n.func.attr in {"write_text", "write_bytes", "mkdir",
+                                      "unlink", "rmtree", "atomic_save"}]
+        self.assertEqual([], [ast.unparse(n) for n in writes])
+
+    def test_the_surface_rejects_code_fragments_that_merely_end_in_axis(self):
+        """Поверхность — ИМЕНА ключей, а не строки, кончающиеся на `_axis`.
+
+        Первая редакция меры их не отсеивала: 45 «НЕ РАЗОБРАНО» из 62, среди
+        них `spa_core.monitoring.list_day_axis` и кусок кода
+        `rec["worker_axis"] = w_axis`. Прибор отвечал о СВОЁМ словаре.
+        """
+        self.assertTrue(census.interesting_key("thing_axis"))
+        self.assertTrue(census.interesting_key("thing_axis_measured"))
+        for junk in ("_axis", "_axis_measured", "_cross_axis",
+                     "spa_core.monitoring.list_day_axis",
+                     '        rec["worker_axis"] = w_axis', "counts.day_axis",
+                     "axis", "thing_axes"):
+            self.assertFalse(census.interesting_key(junk), junk)
+
+
+if __name__ == "__main__":  # pragma: no cover - CLI
+    unittest.main()

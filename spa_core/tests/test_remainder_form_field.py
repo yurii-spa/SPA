@@ -399,6 +399,41 @@ class AxisVerdictHasAReaderTest(unittest.TestCase):
                           f"вердикт оси `{key}` не спрашивается канонической "
                           "дверью `observed`")
 
+    def test_the_measure_obtains_the_form_verdict_from_the_door(self):
+        """ПРОВОДКА меряется AST: `measure()` обязан ЗВАТЬ дверь, а не считать
+        вердикт вторым местом.
+
+        Без этого контроля возврат к выражению внутри `measure()` был бы
+        НЕВИДИМ: значение совпадает, дверь остаётся на месте и свои прямые
+        половины проходит, — а ветка слепоты снова становится недостижимой
+        тем путём, которым вердикт на самом деле производится. Это и есть
+        «второе место для одного вопроса», и расходятся такие места молча.
+        """
+        tree = ast.parse(_CENSUS_PATH.read_text(encoding="utf-8"))
+        measure = next((n for n in ast.walk(tree)
+                        if isinstance(n, ast.FunctionDef) and n.name == "measure"),
+                       None)
+        self.assertIsNotNone(measure, "у прибора нет `measure` — замер о другом")
+        called = {n.func.id for n in ast.walk(measure)          # type: ignore[arg-type]
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertIn("form_axis_verdict", called,
+                      "вердикт оси РОДА считается в `measure()` мимо двери")
+
+    def test_the_form_verdict_wording_lives_in_exactly_one_place(self):
+        """ОБРАТНАЯ половина: ярлык «ось измерена» набран РОВНО ОДИН раз.
+
+        Два литерала одного вердикта — та же вторая копия, только с другой
+        стороны: дверь и `measure()` разошлись бы молча, а сцена этого не
+        увидела бы, потому что обе строки сегодня СОВПАДАЮТ.
+        """
+        source = _CENSUS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        spoken = [n for n in ast.walk(tree)
+                  if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                  and "род ЧИТАЕТСЯ у двери" in n.value]
+        self.assertEqual(1, len(spoken),
+                         f"ярлык вердикта набран {len(spoken)} раз(а)")
+
     def _scene(self, **override) -> dict:
         """Перепись-сцена: все ключи, которых требует отчёт, и ни одним больше.
 
