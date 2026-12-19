@@ -232,5 +232,192 @@ class ReaderReadsTheFieldTest(unittest.TestCase):
                              "род снова выводится из текста причины")
 
 
+class AxisVerdictHasAReaderTest(unittest.TestCase):
+    """ВЕРДИКТ ОСИ У СЕБЯ ДОМА (ADR-1313): дверь, читатель и обе половины.
+
+    Замер 2026-12-19 по AST (6024 файла, НЕ РАЗОБРАНО 0) о читателях ключей
+    этого самого прибора ВНЕ его собственного текста:
+
+    | ключ | читателей |
+    |---|---|
+    | `form_axis` · `form_axis_measured` | **0** |
+    | `prefix_axis` | **0** |
+    | `prefix_axis_measured` | 1 |
+    | `leaf_axis_measured` | 2 |
+
+    То есть у ДВУХ соседних осей контроль есть, у третьей — ни одного, а
+    вердикт оси СУЖЕНИЯ не доходил ДАЖЕ ДО СОБСТВЕННОГО ОТЧЁТА: тот печатал
+    свой СЧЁТ («префикс НАЗВАН у N из M»), а произведённую строку не читал
+    никто. Мутация, у которой `_prefix_axis` отвечает «чисто» всегда, не
+    красила НИ ОДНОЙ проверки.
+    """
+
+    def setUp(self):
+        self.census = _census_module()
+
+    # — ось РОДА: вердикт о СЕБЕ спрашивается БЕЗ живого дерева —
+
+    def test_the_form_axis_names_its_blindness_when_the_door_is_mute(self):
+        """Ось слепоты спрашивается БЕЗ живого дерева, и это умышленно.
+
+        На живом дереве `FORM_LABELS` у двери есть ВСЕГДА, значит причина
+        пуста ВСЕГДА: выражением внутри `measure()` эта ветка была
+        НЕДОСТИЖИМА в любой сцене — потому у оси и не могло быть контроля.
+        """
+        line, measured = self.census.form_axis_verdict("род НЕ ИЗМЕРЕН: сцена")
+        self.assertEqual("род НЕ ИЗМЕРЕН: сцена", line)
+        self.assertFalse(measured)
+
+    def test_the_form_axis_names_the_door_when_it_speaks(self):
+        """ОБРАТНАЯ половина: причины нет ⇒ ось ИЗМЕРЕНА и дверь НАЗВАНА.
+
+        Без неё дверь, отвечающая «НЕ ИЗМЕРЕНА» всегда, прошла бы прямую
+        половину и ось замолчала бы о живом дереве целиком (урок ADR-1308).
+        """
+        line, measured = self.census.form_axis_verdict("")
+        self.assertIn("ADR-1305", line)
+        self.assertTrue(measured)
+
+    # — читающая дверь: отсутствие ключа есть ЗНАЧЕНИЕ, а не падение —
+
+    def test_the_form_axis_reader_names_a_census_without_the_key(self):
+        """Перепись БЕЗ ключа оси рода — НАЗВАННОЕ отсутствие, не `KeyError`.
+
+        Ровно сцена ADR-1308: перепись собрал зовущий, который об оси не
+        знает. Жёсткий индекс `census["form_axis"]` убил бы ВЕСЬ отчёт и унёс
+        бы с собой ось СУЖЕНИЯ, печатаемую строкой ниже и к роду отношения
+        не имеющую.
+        """
+        got = self.census._form_axis_of({"third": []})
+        self.assertIn("НЕ ИЗМЕРЕНА", got)
+        self.assertIn("form_axis", got)
+
+    def test_the_form_axis_reader_returns_a_present_verdict_unchanged(self):
+        """ОБРАТНАЯ: присутствующий вердикт возвращается НЕИЗМЕННЫМ."""
+        got = self.census._form_axis_of({"form_axis": "вердикт-сцены"})
+        self.assertEqual("вердикт-сцены", got)
+
+    def test_the_prefix_axis_reader_names_a_census_without_the_key(self):
+        """У оси СУЖЕНИЯ та же дверь и та же сцена — починки РАЗНЫЕ.
+
+        Ключи разные, и схлопнуть их в один вопрос нельзя: перепись может
+        нести один и не нести другого — именно так устроены сцены соседей
+        (`{"third": [...]}`).
+        """
+        got = self.census._prefix_axis_of({"third": []})
+        self.assertIn("НЕ ИЗМЕРЕНА", got)
+        self.assertIn("prefix_axis", got)
+
+    def test_the_prefix_axis_reader_returns_a_present_verdict_unchanged(self):
+        """ОБРАТНАЯ половина той же двери."""
+        got = self.census._prefix_axis_of({"prefix_axis": "вердикт-сцены"})
+        self.assertEqual("вердикт-сцены", got)
+
+    # — отчёт ЧИТАЕТ вердикт, а не пересчитывает его своей прозой —
+
+    def test_the_report_prints_the_form_axis_verdict_it_was_given(self):
+        """Отчёт печатает ИМЕННО вердикт переписи, а не свой пересказ."""
+        census = self._scene(form_axis="РОД-ИЗ-СЦЕНЫ")
+        out = _NL.join(self.census.report(census))
+        self.assertIn("РОД-ИЗ-СЦЕНЫ", out)
+
+    def test_the_report_prints_the_prefix_axis_verdict_it_was_given(self):
+        """ТОТ САМЫЙ предмет: у этого вердикта не было читателя ВООБЩЕ.
+
+        Отчёт печатал СЧЁТ по оси и молчал о её вердикте, поэтому строка,
+        которую производит `_prefix_axis()`, не доходила ни до одного глаза
+        и ни до одной проверки.
+        """
+        census = self._scene(prefix_axis="СУЖЕНИЕ-ИЗ-СЦЕНЫ")
+        out = _NL.join(self.census.report(census))
+        self.assertIn("СУЖЕНИЕ-ИЗ-СЦЕНЫ", out)
+
+    def test_the_narrowing_report_survives_a_neighbours_scene(self):
+        """Положительный контроль НА НАСТОЯЩЕЙ сцене соседа.
+
+        `_narrowing_report({"third": [...]})` — дословно форма, которой её
+        зовут `test_remainder_prefix_narrowing` и `test_remainder_leaf_resolution`.
+        Жёсткий индекс вердикта здесь покрасил бы ЧУЖИЕ батареи, а не свою.
+
+        ⚠️ Утверждение адресует СТРОКУ своей оси, а не весь вывод. Первая
+        редакция искала «НЕ ИЗМЕРЕНА» в склейке и ЗЕЛЕНЕЛА на чистой вершине:
+        слово несла строка оси ЛИСТА — названное отсутствие СОСЕДА (починка
+        ADR-1308). Проба, которую удовлетворяет чужой вердикт, не различает
+        ничего.
+        """
+        out = self.census._narrowing_report({"third": []})
+        mine = [ln for ln in out if "ось СУЖЕНИЯ (ADR-1306)" in ln]
+        self.assertEqual(1, len(mine), out)
+        self.assertIn("НЕ ИЗМЕРЕНА", mine[0])
+        self.assertIn("prefix_axis", mine[0])
+
+    # — вердикт есть ЗНАЧЕНИЕ замера, а не только строка печати —
+
+    def test_the_measure_carries_both_axes_as_values(self):
+        """Замер ЖИВОГО дерева: напечатанная строка без значения в самой
+        переписи читалась бы машинным читателем (`--json`) как «оси нет»."""
+        census = self.census.measure(_REPO)
+        self.assertTrue(census["form_axis_measured"], census["form_axis"])
+        self.assertIn("ADR-1305", census["form_axis"])
+        self.assertTrue(census["prefix_axis_measured"], census["prefix_axis"])
+        unnamed = [t for t in census["third"]
+                   if "НЕ ИЗМЕРЕН" in t["form"] or "НЕ РАЗОБРАН" in t["form"]]
+        self.assertEqual([], unnamed,
+                         "род остатка не назван — ровно то состояние, в "
+                         "котором 21 зов из 42 молча перестал быть названным")
+
+    # — храповик: дверь ОДНА, жёсткого индекса нет НИ ОДНОГО —
+
+    def test_no_axis_verdict_is_fetched_by_a_hard_index(self):
+        """Меряется AST, а не подстрокой: слова `form_axis` и `prefix_axis`
+        стоят в прозе ТОГО ЖЕ файла, и подстрочная мерка краснела бы на себе.
+
+        Храповик держит предмет закрытым: новый `census["<что-то>_axis"]`
+        возвращает ровно ту форму, из-за которой понадобились ADR-1308…1312.
+        """
+        tree = ast.parse(_CENSUS_PATH.read_text(encoding="utf-8"))
+        hard = [f"строка {n.lineno}: {ast.unparse(n)}"
+                for n in ast.walk(tree)
+                if isinstance(n, ast.Subscript)
+                and isinstance(n.slice, ast.Constant)
+                and isinstance(n.slice.value, str)
+                and n.slice.value.endswith("_axis")]
+        self.assertEqual([], hard, hard)
+
+    def test_each_axis_verdict_goes_through_the_canonical_observed_door(self):
+        """ОБРАТНАЯ половина храповика: двери не просто «не индекс», а ЗОВУТ
+        каноническую `observed` (инв. #17) — иначе «ключа нет» снова стало бы
+        неотличимо от «вердикт пуст»."""
+        tree = ast.parse(_CENSUS_PATH.read_text(encoding="utf-8"))
+        asked = {n.args[1].value for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                 and n.func.id == "observed" and len(n.args) > 1
+                 and isinstance(n.args[1], ast.Constant)
+                 and isinstance(n.args[1].value, str)}
+        for key in ("form_axis", "prefix_axis", "leaf_axis"):
+            self.assertIn(key, asked,
+                          f"вердикт оси `{key}` не спрашивается канонической "
+                          "дверью `observed`")
+
+    def _scene(self, **override) -> dict:
+        """Перепись-сцена: все ключи, которых требует отчёт, и ни одним больше.
+
+        Собирается ЗДЕСЬ, а не `measure()`: сцена, произведённая замером,
+        вердикт проставляет всегда — то есть слепа к предмету ПО ПОСТРОЕНИЮ
+        (дословный урок ADR-1308).
+        """
+        scene = {"repo_root": "/x", "surface_source": "сцена",
+                 "subjects": 1, "batteries": 1, "rows": [], "pairs": [],
+                 "unbound": [], "third": [], "unparsed_batteries": [],
+                 "form_axis": "род ЧИТАЕТСЯ у двери (ADR-1305)",
+                 "form_axis_measured": True,
+                 "prefix_axis": "префикс ЧИТАЕТСЯ у двери (ADR-1306)",
+                 "prefix_axis_measured": True,
+                 "leaf_axis": "значения ЛИСТА ЧИТАЮТСЯ у двери (ADR-1307)",
+                 "leaf_axis_measured": True}
+        scene.update(override)
+        return scene
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

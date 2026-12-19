@@ -441,6 +441,7 @@
 | ADR-1310 | ВЕРДИКТ ЖЁСТКИМ ИНДЕКСОМ У ПАРАМЕТРА: население ВТОРОЙ оси ADR-1308 ИЗМЕРЕНО | Accepted | [ADR-1310](ADR-1310-the-param-axis-index-class-population.md) |
 | ADR-1311 | ВЕРДИКТ ЖЁСТКИМ ИНДЕКСОМ У БАЗЫ-АТРИБУТА: население ТРЕТЬЕЙ оси ADR-1308 ИЗМЕРЕНО | Accepted | [ADR-1311](ADR-1311-the-attribute-axis-index-class-population.md) |
 | ADR-1312 | ВЕРДИКТ ЖЁСТКИМ ИНДЕКСОМ У БАЗЫ-ЗОВА: население ЧЕТВЁРТОЙ оси ADR-1308 ИЗМЕРЕНО | Accepted | [ADR-1312](ADR-1312-the-call-axis-index-class-population.md) |
+| ADR-1313 | ВЕРДИКТ ОСИ, У КОТОРОГО НЕТ ЧИТАТЕЛЯ: предмет семьи ADR-1308 нашёлся У СЕБЯ ДОМА | Accepted | [ADR-1313](ADR-1313-the-axis-verdict-with-no-reader-at-home.md) |
 
 ## Соглашения
 
