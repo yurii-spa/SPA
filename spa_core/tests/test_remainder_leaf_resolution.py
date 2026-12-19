@@ -538,5 +538,109 @@ class LeafOnTheLiveTree(unittest.TestCase):
                     f"пара на позиции остатка пришла не от листа: {row}")
 
 
+class RowWithoutALeafVerdict(unittest.TestCase):
+    """ADR-1308 — СТРОКА БЕЗ ВЕРДИКТА ЛИСТА: отсутствие есть ЗНАЧЕНИЕ, не падение.
+
+    **Замер цикла #1489, и он нашёлся не прогоном оси, а прогоном СОСЕДА.**
+    Читатель отчёта доставал вердикт индексом (`row["leaf"]`, `census["leaf_axis"]`),
+    и у строки, которую произвёл зовущий без оси листа, это не третий исход, а
+    `KeyError`: отчёт умирает целиком и уносит с собой ось ADR-1306, к листу
+    отношения не имеющую. Живая улика —
+    `test_remainder_prefix_narrowing.py::test_the_fork_line_prints_both_ends`,
+    строящий сцену СВОЕЙ оси: поле `narrowing` есть, поля `leaf` нет. Батарея
+    ADR-1307 этого не видела ПО ПОСТРОЕНИЮ — все её сцены производит `measure`,
+    а он вердикт проставляет всегда; проба приёмки не видела тоже: дороги через
+    отчёт у неё нет ни одной.
+
+    Падение не есть ни «измерено», ни «измерено и равно нулю», ни «не измерено с
+    названной причиной» — причины у него нет вовсе (инв. #17).
+    """
+
+    def test_a_row_carrying_only_the_neighbour_axis_does_not_kill_the_report(self):
+        """ПРЯМАЯ половина: дословная сцена соседа — та, что краснела."""
+        mod = _reader()
+        third = [{"battery": "b.py", "line": 7,
+                  "narrowing": {"ground": mod.GROUND_NAMED, "prefix": "spa_core.",
+                                "candidates": ["x.py"], "why": ""}}]
+        text = "\n".join(mod._narrowing_report({"third": third}))
+        self.assertIn("ось СУЖЕНИЯ (ADR-1306)", text,
+                      "ось СОСЕДА обязана быть напечатана — её уронил лист")
+        self.assertIn(mod.LEAF_NO_ROW, text,
+                      "род отсутствия вердикта у СТРОКИ обязан быть НАЗВАН")
+
+    def test_the_missing_axis_key_is_named_too_not_just_the_row(self):
+        """Половин у предмета ДВЕ, и починка одной оставила бы отчёт красным.
+
+        Сцена соседа не несёт НИ вердикта у строк, НИ ключа `leaf_axis`. Проверь
+        только строку — и `census["leaf_axis"]` падал бы следующей же строкой
+        отчёта; проверь только ключ — падала бы первая.
+        """
+        mod = _reader()
+        self.assertIn("НЕ ИЗМЕРЕНА", mod._axis_of({"third": []}),
+                      "отсутствие ключа оси обязано быть НАЗВАНО")
+        self.assertEqual(mod._axis_of({"leaf_axis": "вот вердикт"}), "вот вердикт",
+                         "присутствующий вердикт оси переписываться НЕ должен")
+
+    def test_no_row_verdict_is_NOT_the_same_as_the_door_having_no_field(self):
+        """ОБРАТНАЯ половина: два отсутствия НЕ схлопываются.
+
+        «У двери нет поля» — дверь спрошена и ответить не смогла. «У строки нет
+        вердикта» — дверь не спрашивал НИКТО. Починки РАЗНЫЕ (научить дверь
+        против научить производителя строки), и склей их — починка пошла бы не
+        туда. Ровно тот довод, которым ADR-1307 держит свои четыре рода порознь.
+        """
+        mod = _reader()
+        self.assertNotEqual(mod.LEAF_NO_ROW, mod.LEAF_NO_FIELD)
+        empty = types.SimpleNamespace()        # у двери поля НЕТ
+        self.assertEqual(mod._leafing(empty, {})["ground"], mod.LEAF_NO_FIELD)
+        self.assertEqual(mod.leaf_of({})["ground"], mod.LEAF_NO_ROW)
+
+    def test_a_present_verdict_is_returned_unchanged(self):
+        """ОБРАТНАЯ половина: дверь не выдумывает отсутствие там, где его нет.
+
+        Без этой половины дверь, всегда отвечающая `LEAF_NO_ROW`, прошла бы обе
+        проверки выше — и ось замолчала бы о ЖИВОМ дереве целиком.
+        """
+        mod = _reader()
+        verdict = {"ground": mod.LEAF_RESOLVED, "names": ["a"], "probers": [],
+                   "src": kmp.LEAF_SRC_FOR, "why": ""}
+        self.assertIs(mod.leaf_of({"leaf": verdict}), verdict)
+
+    def test_garbage_in_the_field_is_absence_not_a_verdict(self):
+        """Значение не того РОДА — тоже отсутствие наблюдения, а не замер.
+
+        Канонической дверью (`observed`) это держится само; своя проверка
+        `"leaf" in row` зачла бы `None` и строку за вердикт и упала бы уже
+        внутри, индексом по `["ground"]` — то есть вернула бы ровно предмет.
+        """
+        mod = _reader()
+        for junk in (None, "", "leaf_resolved", 0, []):
+            with self.subTest(junk=junk):
+                self.assertEqual(mod.leaf_of({"leaf": junk})["ground"],
+                                 mod.LEAF_NO_ROW)
+
+    def test_the_reader_asks_the_single_door_and_keeps_no_hard_index(self):
+        """Дверь ОДНА, и это меряется AST, а не обещанием.
+
+        Своя копия чтения у любого из одиннадцати мест вернула бы предмет на
+        новом месте — и вернула бы его МОЛЧА, потому что падает только тот
+        путь, по которому прошла сцена. Подстрокой мерить нельзя: слово `leaf`
+        стои́т и в прозе этого же файла.
+        """
+        path = _REPO / "scripts" / "dynamic_import_battery_census.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        hard = [
+            node.lineno for node in ast.walk(tree)
+            if isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and node.slice.value in ("leaf", "leaf_axis")
+            and not (isinstance(node.value, ast.Name) and node.value.id == "row")
+        ]
+        self.assertEqual(hard, [], f"жёсткое чтение вердикта листа: строки {hard}")
+        doors = [n.name for n in ast.walk(tree)
+                 if isinstance(n, ast.FunctionDef) and n.name == "leaf_of"]
+        self.assertEqual(len(doors), 1, "дверь вердикта строки обязана быть ОДНА")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

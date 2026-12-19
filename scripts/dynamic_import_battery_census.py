@@ -68,6 +68,7 @@ if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
 from spa_core.monitoring import known_member_probe_census as kmp  # noqa: E402
+from spa_core.utils.observation import observed  # noqa: E402
 from spa_core.tests import _population_verdict_surface as pvs  # noqa: E402
 
 EXIT_ZERO = 0
@@ -183,13 +184,29 @@ def measure(repo_root: pathlib.Path) -> dict:
         # обязаны быть различимы у САМОГО прибора, а не только построчно.
         "leaf_axis": _leaf_axis(third),
         "leaf_axis_measured": all(
-            t["leaf"]["ground"] != LEAF_NO_FIELD for t in third),
+            leaf_of(t)["ground"] != LEAF_NO_FIELD for t in third),
     }
+
+
+def _axis_of(census: dict) -> str:
+    """Вердикт оси ЛИСТА о себе — или НАЗВАННОЕ его отсутствие (ADR-1308).
+
+    Второй жёсткий индекс того же предмета: отчёт доставал `census["leaf_axis"]`
+    и у переписи, собранной зовущим без оси листа, падал тем же `KeyError`.
+    Обе половины правки нужны порознь — сцена #1489 (`{"third": [...]}`) не
+    несёт НИ вердикта у строк, НИ ключа оси, и починка одной половины оставила
+    бы отчёт красным по другой.
+    """
+    axis = observed(census, "leaf_axis", kind=str)
+    if axis is None:
+        return ("НЕ ИЗМЕРЕНА: перепись не несёт ключа `leaf_axis` — её собрал "
+                "зовущий, который оси ADR-1307 не знает")
+    return axis
 
 
 def _leaf_axis(third: list[dict]) -> str:
     """Вердикт оси ЛИСТА о себе самой — из ЗНАЧЕНИЙ полей, а не из прозы."""
-    blind = [t for t in third if t["leaf"]["ground"] == LEAF_NO_FIELD]
+    blind = [t for t in third if leaf_of(t)["ground"] == LEAF_NO_FIELD]
     if blind:
         return (f"разрешение ЛИСТОМ НЕ ИЗМЕРЕНО у {len(blind)} зов(ов): у двери "
                 "нет поля `leaf_values` — это НЕ «листа нет» и НЕ «не разрешили»")
@@ -298,11 +315,45 @@ def no_call_narrowing() -> dict:
 
 
 #: ЧЕМ разрешён зов остатка — ПОЛЕ, а не подстрока собственной прозы (урок
-#: ADR-1305/1306, поймано на себе уже дважды). Родов ЧЕТЫРЕ, и они различимы.
+#: ADR-1305/1306, поймано на себе уже дважды). Родов ПЯТЬ, и они различимы.
 LEAF_RESOLVED = "leaf_resolved"          #: значения НАЗВАНЫ, имена собраны
 LEAF_NO_LEAF = "no_leaf"                 #: листа нет (сказала ДВЕРЬ)
 LEAF_UNMEASURED = "values_unmeasured"    #: лист есть, значений нет (ДВЕРЬ)
 LEAF_NO_FIELD = "door_has_no_field"      #: у двери нет поля (ЧИТАТЕЛЬ)
+#: У САМОЙ СТРОКИ нет вердикта листа (ADR-1308). Это НЕ «у двери нет поля»:
+#: там дверь спрошена и ответить не смогла, здесь её не спрашивал НИКТО —
+#: строку произвёл зовущий, который оси листа не знает вовсе. Починки у двух
+#: родов РАЗНЫЕ (научить дверь против научить производителя строки), и
+#: склеить их значило бы послать починку не туда — ровно тот довод, которым
+#: ADR-1307 держит свои четыре рода порознь.
+LEAF_NO_ROW = "row_has_no_verdict"
+
+
+def leaf_of(row: dict) -> dict:
+    """ЕДИНСТВЕННАЯ дверь к вердикту листа У СТРОКИ переписи (ADR-1308).
+
+    **Предмет.** Читатель отчёта доставал вердикт индексом — `row["leaf"]`, — и
+    у строки, которую произвёл зовущий без оси листа, это НЕ третий исход, а
+    `KeyError`: отчёт умирает целиком и уносит с собой ось СОСЕДА (ADR-1306),
+    которая к листу отношения не имеет. Замер цикла #1489 на живом дереве:
+    `test_remainder_prefix_narrowing.py::test_the_fork_line_prints_both_ends`
+    строит сцену СВОЕЙ оси (поле `narrowing` есть, поля `leaf` нет) и краснел
+    `KeyError: 'leaf'` — то есть ось ADR-1306 была уронена осью ADR-1307.
+
+    Отсутствие наблюдения обязано быть ОТДЕЛЬНЫМ значением, а не падением
+    (инв. #17): падение не есть ни «измерено», ни «измерено и равно нулю», ни
+    «не измерено с названной причиной» — у него нет причины вовсе. Читает
+    канонической дверью `observed` (`spa_core/utils/observation.py`): ключа
+    нет, значение `None` или оно не словарь — наблюдения НЕТ, и подставлять
+    сюда `or {}` значило бы склеить «вердикта нет» с «вердикт пуст».
+    """
+    verdict = observed(row, "leaf", kind=dict)
+    if verdict is None:
+        return {"names": [], "probers": [], "ground": LEAF_NO_ROW, "src": "",
+                "why": ("разрешение ЛИСТОМ НЕ ИЗМЕРЕНО: у СТРОКИ переписи нет "
+                        "вердикта листа — её произвёл зовущий, который оси "
+                        "ADR-1307 не знает; дверь при этом не спрошена ни разу")}
+    return verdict
 
 
 def _leafing(site, keymap: dict) -> dict:
@@ -351,7 +402,7 @@ def _leafing(site, keymap: dict) -> dict:
 def resolved_by_leaf(third: list[dict]) -> list[dict]:
     """Зовы, чьё имя СОБРАНО целиком, и в нём есть прибор поверхности."""
     return [t for t in third
-            if t["leaf"]["ground"] == LEAF_RESOLVED and t["leaf"]["probers"]]
+            if leaf_of(t)["ground"] == LEAF_RESOLVED and leaf_of(t)["probers"]]
 
 
 def excluded_by_leaf(third: list[dict]) -> list[dict]:
@@ -363,7 +414,8 @@ def excluded_by_leaf(third: list[dict]) -> list[dict]:
     префиксом, снят и листом, и считать его дважды значило бы завысить работу.
     """
     return [t for t in third
-            if t["leaf"]["ground"] == LEAF_RESOLVED and not t["leaf"]["probers"]]
+            if leaf_of(t)["ground"] == LEAF_RESOLVED
+            and not leaf_of(t)["probers"]]
 
 
 def no_call_leafing() -> dict:
@@ -413,7 +465,7 @@ def _narrowing(site, keymap: dict) -> dict:
 def _leaf_report(census: dict) -> list[str]:
     """Что РАЗРЕШИЛ лист — и чем это отличается от сужения."""
     third = census["third"]
-    resolved = [t for t in third if t["leaf"]["ground"] == LEAF_RESOLVED]
+    resolved = [t for t in third if leaf_of(t)["ground"] == LEAF_RESOLVED]
     hit = resolved_by_leaf(third)
     missed = excluded_by_leaf(third)
     by_prefix = excluded_by_prefix(third)
@@ -423,9 +475,9 @@ def _leaf_report(census: dict) -> list[str]:
         (t["battery"], t["line"]) for t in missed}
     srcs: dict[str, int] = {}
     for item in resolved:
-        srcs[item["leaf"]["src"]] = 1 + srcs.get(item["leaf"]["src"], 0)
+        srcs[leaf_of(item)["src"]] = 1 + srcs.get(leaf_of(item)["src"], 0)
     out = [
-        f"      ось ЛИСТА (ADR-1307): {census['leaf_axis']}",
+        f"      ось ЛИСТА (ADR-1307): {_axis_of(census)}",
         f"      имя СОБРАНО целиком у {len(resolved)} из {len(third)} зов(ов) "
         f"остатка — по источникам: "
         + (", ".join(f"{k or 'без источника'}={v}"
@@ -437,19 +489,19 @@ def _leaf_report(census: dict) -> list[str]:
     ]
     for item in sorted(missed, key=lambda t: (t["battery"], t["line"])):
         out.append(f"      ⬜ ИМЯ СОБРАНО, ПРИБОРА НЕТ {item['battery']}:"
-                   f"{item['line']} — {len(item['leaf']['names'])} имя/имён из "
-                   f"`{item['leaf']['src']}`, ни одно не прибор поверхности")
+                   f"{item['line']} — {len(leaf_of(item)['names'])} имя/имён "
+                   f"из `{leaf_of(item)['src']}`, ни одно не прибор поверхности")
     for item in sorted(hit, key=lambda t: (t["battery"], t["line"])):
         out.append(f"      🚨 РАЗРЕШЕНО ЛИСТОМ {item['battery']}:{item['line']}"
-                   f" — приборы: {', '.join(item['leaf']['probers'])}")
+                   f" — приборы: {', '.join(leaf_of(item)['probers'])}")
     if not hit:
         out.append("      ЗАМЕР НУЛЯ по привязкам: ни одно собранное имя не "
                    "попало в прибор поверхности — это ИЗМЕРЕННЫЙ ноль, а не "
                    "«лист ничего не разрешает»")
     grounds: dict[str, int] = {}
     for item in third:
-        grounds[item["leaf"]["ground"]] = 1 + grounds.get(
-            item["leaf"]["ground"], 0)
+        grounds[leaf_of(item)["ground"]] = 1 + grounds.get(
+            leaf_of(item)["ground"], 0)
     out.append("      по исходам листа: " + ", ".join(
         f"{k}={v}" for k, v in sorted(grounds.items())))
     out.append("      РАЗРЕШАЕТ ЗНАЧЕНИЕ, А НЕ МОЩНОСТЬ НАБОРА: ни одна строка "

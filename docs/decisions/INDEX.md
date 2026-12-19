@@ -436,6 +436,7 @@
 | ADR-1305 | РОД ОСТАТКА есть ПОЛЕ двери, а не подстрока её прозы | Accepted | [ADR-1305](ADR-1305-the-remainder-form-is-a-door-field.md) |
 | ADR-1306 | Сужение остатка ПРЕФИКСОМ: сузить ≠ разрешить | Accepted | [ADR-1306](ADR-1306-prefix-narrowing-is-not-a-binding.md) |
 | ADR-1307 | ЛИСТ ОСТАТКА разрешает ЗНАЧЕНИЕМ, а не мощностью набора | Accepted | [ADR-1307](ADR-1307-the-remainder-leaf-resolves-by-value.md) |
+| ADR-1308 | СТРОКА БЕЗ ВЕРДИКТА ЛИСТА: отсутствие есть ЗНАЧЕНИЕ, а не падение | Accepted | [ADR-1308](ADR-1308-a-row-without-a-leaf-verdict-is-a-value.md) |
 
 ## Соглашения
 
