@@ -524,7 +524,16 @@ def module_holders(tree: ast.AST, filename: str) -> dict[int, set[str]]:
             for child in ast.walk(node):
                 if not isinstance(child, ast.Return) or child.value is None:
                     continue
-                if _trailing_name(child.value) in here:
+                reads = {_trailing_name(child.value)} | {
+                    sub.id for sub in ast.walk(child.value)
+                    if isinstance(sub, ast.Name)} | {
+                    sub.attr for sub in ast.walk(child.value)
+                    if isinstance(sub, ast.Attribute)}
+                # Правило ТО ЖЕ, что у замыкания присваиваний: держатель может
+                # уехать и ВЫРАЖЕНИЕМ (`return module_from_spec(spec)`), а не
+                # только именем. Разные правила у одной цепи и есть та самая
+                # половина починки, что оставляет второй сайт открытым.
+                if reads & here:
                     via_funcs.add(node.name)
     return out
 

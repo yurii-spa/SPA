@@ -85,11 +85,34 @@ class SubjectAndItsReverseHalf(_Scene):
         self.assertEqual(row["verdict"], self.mod.VERDICT_CLEAN)
 
     def test_the_finding_names_the_file_of_the_producer_not_only_a_line(self):
-        """Номер строки без файла адресом не является (урок ADR-1309)."""
-        root = _tree(self.SUBJECT)
+        """Номер строки без файла адресом не является (урок ADR-1309).
+
+        **Производитель живёт в ДРУГОМ файле намеренно.** Первая редакция этой
+        пробы брала сцену, где читатель и производитель — ОДИН файл, и
+        утверждала «`pkg/reader.py` в тексте»: эту строку несут ОБЕ причины
+        (её печатает сам адрес чтения), поэтому мутация, снявшая файл
+        производителя, ПЕРЕЖИЛА проверку — дефект был У ПРОБЫ, не у кода.
+        """
+        root = _tree({
+            # У читателя НЕТ своего зова намеренно: будь он, в находке первым
+            # стоял бы производитель ИЗ ТОГО ЖЕ файла, и проба снова не
+            # различала бы ничего.
+            "pkg/reader.py": 'def report(census):\n    return census["axis"]\n',
+            "pkg/battery.py": (
+                'import importlib.util, pathlib\n'
+                '\n'
+                'def _load():\n'
+                '    path = pathlib.Path("reader.py")\n'
+                '    spec = importlib.util.spec_from_file_location("r", path)\n'
+                '    return importlib.util.module_from_spec(spec)\n'
+                '\n'
+                'def probe():\n'
+                '    mod = _load()\n'
+                '    doc = {"rows": []}\n'
+                '    return mod.report(doc)\n')})
         census = self.mod.measure(root, [root / "pkg"], "сцена")
-        text = "\n".join(self.mod.report(census))
-        self.assertIn("pkg/reader.py", text)
+        line, = [ln for ln in self.mod.report(census) if "ПРЕДМЕТ  " in ln]
+        self.assertIn("pkg/battery.py", line, line)
 
 
 class GuardIsAnAxisOfItsOwn(_Scene):
@@ -291,7 +314,7 @@ class TheHopIsAttributedByTheModuleHolder(_Scene):
         self.assertEqual([p["file"] for p in row["producers"]],
                          ["pkg/battery.py"])
 
-    def test_a_same_named_call_without_a_holder_is_not_a_producer(self):
+    def test_a_same_named_dotted_call_without_a_holder_is_not_a_producer(self):
         """ОБРАТНАЯ половина: 312 находок первой редакции были ровно ею."""
         rows = self.rows({
             "pkg/reader.py": self.READER,
@@ -303,6 +326,27 @@ class TheHopIsAttributedByTheModuleHolder(_Scene):
                 'def probe():\n'
                 '    doc = {"rows": []}\n'
                 '    return guard.report(doc)\n')})
+        row, = [r for r in rows if r["file"] == "pkg/reader.py"]
+        self.assertEqual(row["verdict"], self.mod.VERDICT_NO_CALL)
+
+    def test_a_same_named_BARE_call_in_a_foreign_file_is_not_a_producer(self):
+        """ВТОРАЯ форма той же обратной половины, и сцены у неё НЕ БЫЛО.
+
+        Мутационный прогон #1491: «засчитывать голый зов и в чужом файле»
+        ПЕРЕЖИЛА набор, потому что единственная обратная половина звала чужую
+        функцию ТОЧКОЙ. Мутация без РАЗЛИЧАЮЩЕЙ сцены выживает (урок #1202).
+        """
+        rows = self.rows({
+            "pkg/reader.py": self.READER,
+            "pkg/other.py": (
+                'NAMES = ["reader.py"]\n'
+                '\n'
+                'def report(census):\n'
+                '    return 0\n'
+                '\n'
+                'def probe():\n'
+                '    doc = {"rows": []}\n'
+                '    return report(doc)\n')})
         row, = [r for r in rows if r["file"] == "pkg/reader.py"]
         self.assertEqual(row["verdict"], self.mod.VERDICT_NO_CALL)
 
