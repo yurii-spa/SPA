@@ -1071,6 +1071,78 @@ def remainder_form(first: ast.expr, shadowed: frozenset[str]) -> str:
     return _NODE_FORMS.get(type(first), FORM_UNMEASURED)
 
 
+#: Причина, по которой литерального НАЧАЛА у остатка нет вовсе. Пустая строка
+#: сюда не годится: «префикс пуст» и «префикса нет» — РАЗНЫЕ утверждения, и
+#: пустой префикс допускал бы КАЖДОГО кандидата, то есть читался бы как «мера
+#: ничего не сузила» вместо «мерить было нечем» (инв. #17).
+PREFIX_NONE_WHY = {
+    "fstring_starts_with_substitution":
+        "f-строка начинается с подстановки — литерального начала нет",
+    "binop_not_concat":
+        "двуместная операция не склейка (`+`): литерал такого узла есть "
+        "ШАБЛОН с подстановкой внутри, а не начало имени",
+    "no_literal_at_all":
+        "в зове нет литерального начала вовсе — узел целиком вычисляется",
+}
+
+
+def remainder_prefix(first: ast.expr) -> tuple[Optional[str], str]:
+    """ЕДИНСТВЕННАЯ дверь ПРЕФИКСА остатка: литеральное НАЧАЛО точечного имени.
+
+    Род остатка (`remainder_form`, ADR-1305) называет, ЧТО стои́т в зове вместо
+    литерала. Два его значения — `FORM_FSTRING` и `FORM_CONCAT` — прямо говорят
+    «префикс литерал, лист (хвост) — нет», и этот префикс до ADR-1306 не
+    доставал НИ ОДИН читатель: он лежал в дереве разбора и в вердикт не входил
+    ничем. Замер 19.12: таких зовов **16 из 42**, и кандидатский набор под их
+    префиксом не спрашивался ни разу.
+
+    **СУЗИТЬ — НЕ ЗНАЧИТ РАЗРЕШИТЬ, и это несущая половина двери.** Префикс
+    ограничивает набор кандидатов СВЕРХУ: полное имя заведомо начинается с
+    него, поэтому прибор, под префикс не попадающий, ввезён этим зовом быть не
+    может. Обратное НЕВЕРНО: «под префиксом ровно один кандидат» привязкой НЕ
+    является — лист может денотировать модуль, прибором вовсе не являющийся, и
+    объявить такую пару значило бы ВЫДУМАТЬ находку (дословно урок ADR-1299, где
+    ложное упоминание СНИМАЛО настоящую привязку). Дверь поэтому отдаёт ПРЕФИКС,
+    а не имя, и привязок не производит ни одной.
+
+    **`%`-шаблон префиксом НЕ является.** `"spa_core.%s" % name` несёт
+    строковый литерал слева, но литерал этот — ШАБЛОН: подстановка живёт ВНУТРИ
+    него, и читать его началом имени значило бы искать кандидатов под
+    `spa_core.%s`. Поэтому префикс даёт только склейка (`ast.Add`), а прочие
+    двуместные операции суть третий исход с названной причиной.
+
+    Исходы ТРИ и различимы (инв. #17): префикс НАЗВАН (непустая строка) ·
+    литерального начала НЕТ с названной причиной · узел такой формы двери
+    НЕИЗВЕСТЕН — тоже причина, а не молчание.
+    """
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        # Зов с целым литералом сюда не приходит (его разбирает сам
+        # `dynamic_import_sites`), но дверь обязана отвечать и на него: своё
+        # имя у такого узла ЕСТЬ целиком, и оно же его префикс.
+        return first.value, ""
+    if isinstance(first, ast.JoinedStr):
+        lead: list[str] = []
+        for value in first.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                lead.append(value.value)
+                continue
+            break
+        if not lead:
+            return None, PREFIX_NONE_WHY["fstring_starts_with_substitution"]
+        return "".join(lead), ""
+    if isinstance(first, ast.BinOp):
+        if not isinstance(first.op, ast.Add):
+            return None, PREFIX_NONE_WHY["binop_not_concat"]
+        prefix, why = remainder_prefix(first.left)
+        if prefix is None:
+            # Причину отдаёт ЛЕВЫЙ операнд: «начала нет» у склейки есть
+            # свойство именно его, и своя запасная формулировка здесь была бы
+            # НЕДОСТИЖИМОЙ веткой — дверь без причины `None` не возвращает.
+            return None, why
+        return prefix, ""
+    return None, PREFIX_NONE_WHY["no_literal_at_all"]
+
+
 def module_literal_names(tree: ast.AST) -> dict[str, str]:
     """ЕДИНСТВЕННАЯ дверь ОДНОГО ХОПА: модульное имя → строковый литерал.
 
@@ -1163,6 +1235,12 @@ class DynImport:
     #: РОД ОСТАТКА (ADR-1305) — значение, а не пересказ причины. Ярлык читается
     #: у `FORM_LABELS` той же двери; добытому имени здесь стои́т `FORM_RESOLVED`.
     form: str = FORM_RESOLVED
+    #: ПРЕФИКС ОСТАТКА (ADR-1306) — литеральное НАЧАЛО точечного имени, которого
+    #: в зове нет целиком. `None` ⇒ начала нет, и причина стои́т в `prefix_why`:
+    #: читатель обязан РАЗЛИЧАТЬ «не сузили» и «мерить было нечем» (инв. #17).
+    #: Сужение привязкой НЕ является — см. `remainder_prefix`.
+    prefix: Optional[str] = None
+    prefix_why: str = ""
 
 
 def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
@@ -1226,12 +1304,14 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
             dotted, hop_why = _hop_dotted(first, hops, shadowed)
             via = VIA_HOP
             if dotted is None:
+                prefix, prefix_why = remainder_prefix(first)
                 out.append(DynImport(
                     None, DYN_UNMEASURED, node.lineno,
                     f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
                     f"({type(first).__name__}) — какой модуль ввезён, не "
                     f"сказано: {hop_why}", via=VIA_UNRESOLVED,
-                    form=remainder_form(first, shadowed)))
+                    form=remainder_form(first, shadowed),
+                    prefix=prefix, prefix_why=prefix_why))
                 continue
         if tail == "find_spec":
             out.append(DynImport(

@@ -30160,6 +30160,267 @@ def _probe_the_remainder_form_is_a_door_field(
         "«литерала нет» различимы")
 
 
+#: ЖИВОЙ член сужения: батарея, чей зов несёт литеральный префикс, под которым
+#: приборов поверхности НЕТ НИ ОДНОГО (замер 19.12 на `e3db9ab80`).
+_PREFIX_NARROWING_LIVE = ("spa_core/tests/test_adapter_data_dir_isolation.py",
+                          "spa_core.adapters.")
+
+
+def _probe_narrowing_by_prefix_never_becomes_a_binding(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: префикс остатка СУЖАЕТ набор и НЕ привязывает (ADR-1306).
+
+    Род остатка (ADR-1305) у двух своих значений прямо говорит «префикс
+    литерал, лист (хвост) — нет», и этот префикс не доставал НИ ОДИН читатель:
+    он лежал в дереве разбора и в вердикт не входил ничем. Замер 19.12 на
+    `e3db9ab80`: таких зовов **16 из 42**, кандидатский набор под ними не
+    спрашивался ни разу.
+
+    **Утверждений ДВА, и они противоположны** — проба обязана удержать оба:
+
+    * сужение ИЗМЕРЯЕТСЯ: префикс читается у двери ЗНАЧЕНИЕМ, кандидаты
+      названы, **ноль кандидатов есть ИЗМЕРЕННОЕ исключение** — прибор, под
+      префикс не попадающий, этим зовом ввезён быть не может;
+    * сужение НЕ ПРИВЯЗЫВАЕТ: «под префиксом ровно ОДИН кандидат» привязкой НЕ
+      является. Урок ADR-1299 — ложное имя СНИМАЕТ настоящую привязку, а
+      выдуманное её ПРИДУМЫВАЕТ; выдумка хуже, потому что выглядит находкой.
+
+    **Меряется ИСХОД, а не структура**: проба ЗОВЁТ дверь и читателя на ЖИВОМ
+    члене и на сценах и сравнивает ВЕРДИКТЫ. Подстрокой не проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны СВОЯ сцена:
+
+    * **ПРЯМАЯ** — ЖИВАЯ батарея: префикс назван, под ним приборов нет, зов из
+      верхней границы класса СНЯТ, и снятие измерено;
+    * **СУЖЕНИЕ РАЗЛИЧАЕТ** — префикс, под которым приборы ЕСТЬ, исключением
+      не становится. Без этой половины «не может скрыть пару» отвечало бы
+      всегда, то есть снимало бы класс целиком;
+    * **ОДИН КАНДИДАТ — НЕ ПРИВЯЗКА** — несущая обратная половина: имя
+      по-прежнему НЕ НАЗВАНО, пара НЕ РОЖДЕНА;
+    * **%-ШАБЛОН НЕ ПРЕФИКС** — ловушка ложного исключения: слева литерал, а
+      подстановка ВНУТРИ него, и «ноль кандидатов под `spa_core.%s`» снял бы
+      зов из класса за форму мерки, а не по миру;
+    * **ПОЛЯ НЕТ** — третий исход ЧИТАТЕЛЯ, отличимый от «начала нет»: склей
+      их, и правка двери читалась бы свойством зова;
+    * **ОСНОВАНИЕ — ПОЛЕ, НЕ ПРОЗА** — переписанная формулировка причины
+      вердикта НЕ МЕНЯЕТ (предмет ADR-1305 на шаг выше);
+    * **ЗОВА НЕТ ВОВСЕ** — неразобранный файл даёт «не измерено», а не нулевое
+      исключение;
+    * **ОТКАЗ НАЗЫВАЕТ ПРИЧИНУ** — ни один `None` не выходит молча.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни двери, ни читателя,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «префикс сужает, но не привязывает», пофайловой "
+                            "формы у него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    detector = root / "spa_core/monitoring/known_member_probe_census.py"
+    reader = root / "scripts/dynamic_import_battery_census.py"
+    for path in (detector, reader):
+        if not path.is_file():
+            return UNMEASURED, f"в дереве нет файла {path}"
+
+    def _load(name: str, path: _pathlib.Path):
+        spec = _ilu.spec_from_file_location(name, path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules[name] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+        return mod
+
+    try:
+        door = _load("spa_kmpc_prefix_probe", detector)
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("remainder_prefix", "PREFIX_NONE_WHY", "dynamic_import_sites",
+                 "DYN_UNMEASURED", "subject_keys"):
+        if not hasattr(door, name):
+            return NOT_SATISFIED, (f"у двери нет `{name}` — префикс остатка полем не "
+                                   "является, и сужать набор нечем")
+    try:
+        census = _load("spa_dyn_census_prefix_probe", reader)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("_narrowing", "excluded_by_prefix", "_prefix_axis",
+                 "GROUND_NAMED", "GROUND_NO_LITERAL", "GROUND_NO_FIELD",
+                 "GROUND_NO_CALL", "NARROW_UNMEASURED"):
+        if not hasattr(census, name):
+            return NOT_SATISFIED, (f"у читателя нет `{name}` — ось сужения у него не "
+                                   "проведена вовсе")
+
+    nl = chr(10)
+
+    def _unresolved(source: str):
+        return [s for s in door.dynamic_import_sites(_ast.parse(source))
+                if s.outcome == door.DYN_UNMEASURED]
+
+    def _call(expr: str):
+        return _unresolved("import importlib" + nl
+                           + f"m = importlib.import_module({expr})" + nl)
+
+    # ── ПРЯМАЯ: ЖИВОЙ член класса ───────────────────────────────────────────
+    battery, want_prefix = _PREFIX_NARROWING_LIVE
+    live = root / battery
+    if not live.is_file():
+        return UNMEASURED, f"известного члена нет в дереве: {battery}"
+    try:
+        tree = _ast.parse(live.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return UNMEASURED, f"{battery} НЕ РАЗОБРАН: {type(exc).__name__}: {exc}"
+    live_sites = [s for s in door.dynamic_import_sites(tree)
+                  if s.outcome == door.DYN_UNMEASURED]
+    if not live_sites:
+        return UNMEASURED, (f"у известного члена {battery} зовов остатка нет — "
+                            "сцена своей предпосылки не обеспечила")
+    live_prefixes = {getattr(s, "prefix", None) for s in live_sites}
+    if want_prefix not in live_prefixes:
+        return NOT_SATISFIED, (
+            f"у ЖИВОГО члена {battery} префикс `{want_prefix}` не назван: "
+            f"{sorted(x for x in live_prefixes if x)} — замер 19.12 нашёл его там")
+
+    # Живая поверхность: под префиксом живого члена приборов быть не должно,
+    # и это РАБОЧЕЕ число, а не допущение — иначе исключение стои́т на вере.
+    keymap_live: dict[str, set[str]] = {}
+    try:
+        _sys.path.insert(0, str(root))
+        from spa_core.tests import _population_verdict_surface as _pvs  # noqa: PLC0415
+        surface = _pvs.measure(str(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"поверхность приборов НЕ ПРОЧИТАНА: {type(exc).__name__}: {exc}"
+    finally:
+        if _sys.path and _sys.path[0] == str(root):
+            _sys.path.pop(0)
+    for subj in surface.subjects:
+        if subj.outcome != _pvs.IN_FORM:
+            continue
+        for key in door.subject_keys(subj.rel):
+            keymap_live.setdefault(key, set()).add(subj.rel)
+    if not keymap_live:
+        return UNMEASURED, ("поверхность приборов ПУСТА — ноль кандидатов был бы "
+                            "свойством входа, а не дерева")
+    site_live = next(s for s in live_sites
+                     if getattr(s, "prefix", None) == want_prefix)
+    narrow_live = census._narrowing(site_live, keymap_live)
+    if narrow_live["ground"] != census.GROUND_NAMED:
+        return NOT_SATISFIED, (f"у ЖИВОГО члена {battery} сужение НЕ ИЗМЕРЕНО: "
+                               f"{narrow_live['why']}")
+    if narrow_live["candidates"]:
+        return NOT_SATISFIED, (
+            f"под `{want_prefix}` нашлось {len(narrow_live['candidates'])} "
+            "прибор(ов) — замер 19.12 называл там НОЛЬ; либо поверхность выросла, "
+            "либо мерка сравнивает не то")
+    third_live = [{"battery": battery, "line": site_live.lineno,
+                   "narrowing": narrow_live}]
+    if not census.excluded_by_prefix(third_live):
+        return NOT_SATISFIED, ("ноль кандидатов исключением НЕ стал — верхняя "
+                               "граница класса не сужается ничем, и ось бесполезна")
+
+    # ── ОБРАТНАЯ: сужение РАЗЛИЧАЕТ ─────────────────────────────────────────
+    keyed = {"spa_core.monitoring.alpha": {"spa_core/monitoring/alpha.py"},
+             "spa_core.monitoring.beta": {"spa_core/monitoring/beta.py"}}
+    many = _call('f"spa_core.monitoring.{n}"')
+    if len(many) != 1:
+        return UNMEASURED, f"сцена «приборы под префиксом есть» дала {len(many)} зов(ов)"
+    narrow_many = census._narrowing(many[0], keyed)
+    if narrow_many["ground"] != census.GROUND_NAMED or not narrow_many["candidates"]:
+        return NOT_SATISFIED, ("префикс, под которым приборы ЕСТЬ, кандидатов не "
+                               f"назвал ({narrow_many}) — «исключено» отвечало бы "
+                               "всегда, то есть снимало бы класс целиком")
+    if census.excluded_by_prefix([{"battery": "b.py", "line": 1,
+                                   "narrowing": narrow_many}]):
+        return NOT_SATISFIED, ("зов с НЕПУСТЫМ набором кандидатов объявлен "
+                               "исключённым — исключение перестало различать")
+
+    # ── ОБРАТНАЯ, НЕСУЩАЯ: ОДИН кандидат — НЕ привязка ──────────────────────
+    solo = {"spa_core.analytics.solo": {"spa_core/analytics/solo.py"}}
+    one = _call('f"spa_core.analytics.{n}"')
+    if len(one) != 1:
+        return UNMEASURED, f"сцена одного кандидата дала {len(one)} зов(ов) вместо 1"
+    narrow_one = census._narrowing(one[0], solo)
+    if narrow_one["candidates"] != ["spa_core/analytics/solo.py"]:
+        return UNMEASURED, (f"сцена одного кандидата его не обеспечила: "
+                            f"{narrow_one['candidates']}")
+    if one[0].dotted is not None:
+        return NOT_SATISFIED, (
+            f"сужение до ОДНОГО кандидата назвало имя {one[0].dotted!r} — это "
+            "ВЫДУМАННАЯ привязка: лист может денотировать модуль, прибором вовсе "
+            "не являющийся (урок ADR-1299)")
+    if one[0].outcome != door.DYN_UNMEASURED:
+        return NOT_SATISFIED, (f"зов с одним кандидатом получил исход "
+                               f"{one[0].outcome!r} вместо `DYN_UNMEASURED` — "
+                               "сужение стало привязкой")
+
+    # ── ОБРАТНАЯ: %-шаблон префиксом НЕ является ────────────────────────────
+    tmpl = _call('"spa_core.%s" % n')
+    if not tmpl:
+        return UNMEASURED, "сцена %-шаблона предпосылки не обеспечила"
+    if getattr(tmpl[0], "prefix", "x") is not None:
+        return NOT_SATISFIED, (
+            f"%-шаблон назван префиксом {tmpl[0].prefix!r} — под ним кандидатов "
+            "нет НИКОГДА, и зов снялся бы из класса за ФОРМУ МЕРКИ, а не по миру")
+    if census._narrowing(tmpl[0], keyed)["ground"] != census.GROUND_NO_LITERAL:
+        return NOT_SATISFIED, "%-шаблон не получил основания «литерала нет»"
+
+    # ── ОБРАТНАЯ: ПОЛЯ НЕТ ⇒ третий исход ЧИТАТЕЛЯ ──────────────────────────
+    class _NoField:
+        lineno = 1
+
+    blind = census._narrowing(_NoField(), keyed)
+    if blind["ground"] != census.GROUND_NO_FIELD:
+        return NOT_SATISFIED, (f"зов БЕЗ поля `prefix` получил основание "
+                               f"{blind['ground']!r} — «у двери нет поля» и «начала "
+                               "нет» суть РАЗНЫЕ утверждения")
+    if blind["candidates"] is not census.NARROW_UNMEASURED:
+        return NOT_SATISFIED, ("при отсутствующем поле читатель всё равно назвал "
+                               "кандидатов — «не измерено», выданное за ответ")
+    if "НЕ ИЗМЕРЕНО" not in census._prefix_axis(
+            [{"battery": "b.py", "line": 1, "narrowing": blind}]):
+        return NOT_SATISFIED, "ось сужения о своей слепоте МОЛЧИТ"
+
+    # ── ОБРАТНАЯ: ОСНОВАНИЕ — ПОЛЕ, а не проза ──────────────────────────────
+    reworded = dict(census._narrowing(tmpl[0], keyed))
+    reworded["why"] = "СОВЕРШЕННО ДРУГАЯ ФОРМУЛИРОВКА ПРИЧИНЫ"
+    if census.excluded_by_prefix([{"battery": "b.py", "line": 1,
+                                   "narrowing": reworded}]):
+        return NOT_SATISFIED, ("переписанная ПРОЗА причины изменила вердикт — "
+                               "основание по-прежнему достаётся подстрокой, и "
+                               "следующая правка снимет разбор молча (ADR-1305)")
+
+    # ── ОБРАТНАЯ: зова нет вовсе ⇒ НЕ исключение ────────────────────────────
+    no_call = {"prefix": None, "candidates": census.NARROW_UNMEASURED,
+               "ground": census.GROUND_NO_CALL, "why": "файл не разобран"}
+    if census.excluded_by_prefix([{"battery": "b.py", "line": 0,
+                                   "narrowing": no_call}]):
+        return NOT_SATISFIED, ("неразобранный файл снят из класса как исключение — "
+                               "ноль кандидатов там ЛОЖЕН: зова нет вовсе")
+
+    # ── ОБРАТНАЯ: каждый отказ двери НАЗЫВАЕТ причину ───────────────────────
+    for expr in ('f"{p}.x"', 'n + ".x"', '"a.%s" % n', "NAME", "mod.ATTR",
+                 'd["k"]', "fn()"):
+        prefix, why = door.remainder_prefix(
+            _ast.parse(expr, mode="eval").body)
+        if prefix is not None:
+            continue
+        if not (why or "").strip():
+            return NOT_SATISFIED, (f"отказ двери на {expr} причины НЕ НАЗВАЛ — "
+                                   "молчаливый `None` делает «не измерено» "
+                                   "неотличимым от ответа (инв. #17)")
+
+    return SATISFIED, (
+        f"префикс СУЖАЕТ и НЕ привязывает: у ЖИВОГО члена {battery} префикс "
+        f"`{want_prefix}` назван и под ним приборов поверхности НЕТ (зов снят из "
+        "верхней границы класса замером), префикс с приборами исключением НЕ "
+        "становится, ОДИН кандидат имени НЕ называет и пары НЕ рождает, %-шаблон "
+        "префиксом не признан, отсутствие поля и неразобранный файл дают третий "
+        "исход, а переписанная проза причины вердикт НЕ МЕНЯЕТ")
+
+
 def _probe_the_dynamic_import_door_is_read_by_the_detector(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: детектор ADR-1114 ЧИТАЕТ ТРЕТЬЮ дверь ввоза (ADR-1303).
@@ -49560,6 +49821,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_module_literal_hop_is_read_by_the_detector,
     "the_remainder_form_is_a_door_field":
         _probe_the_remainder_form_is_a_door_field,
+    "narrowing_by_prefix_never_becomes_a_binding":
+        _probe_narrowing_by_prefix_never_becomes_a_binding,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":

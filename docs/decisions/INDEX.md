@@ -434,6 +434,7 @@
 | ADR-1303 | ТРЕТЬЯ ДВЕРЬ ВВОЗА: батарея ввозит прибор ДИНАМИЧЕСКИ, точечной строкой | Accepted | [ADR-1303](ADR-1303-dynamic-import-battery-door.md) |
 | ADR-1304 | ОДИН ХОП точечного имени: третий исход был «имени нет В ЗОВЕ», а не «имени нет» | Accepted | [ADR-1304](ADR-1304-the-module-literal-hop-of-a-dotted-name.md) |
 | ADR-1305 | РОД ОСТАТКА есть ПОЛЕ двери, а не подстрока её прозы | Accepted | [ADR-1305](ADR-1305-the-remainder-form-is-a-door-field.md) |
+| ADR-1306 | Сужение остатка ПРЕФИКСОМ: сузить ≠ разрешить | Accepted | [ADR-1306](ADR-1306-prefix-narrowing-is-not-a-binding.md) |
 
 ## Соглашения
 

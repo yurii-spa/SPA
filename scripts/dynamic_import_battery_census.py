@@ -123,14 +123,22 @@ def measure(repo_root: pathlib.Path) -> dict:
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             third.append({"battery": battery, "line": 0,
                           "why": f"НЕ РАЗОБРАН: {type(exc).__name__}: {exc}",
-                          "form": _third_form(FORM_UNPARSED, labels, labels_why)})
+                          "form": _third_form(FORM_UNPARSED, labels, labels_why),
+                          # Зова нет вовсе — спрашивать о его префиксе нечего,
+                          # и ноль кандидатов здесь был бы ЛОЖНЫМ исключением.
+                          "narrowing": {
+                              "prefix": None, "candidates": NARROW_UNMEASURED,
+                              "ground": GROUND_NO_CALL,
+                              "why": ("сужение НЕ ИЗМЕРЕНО: файл не разобран — "
+                                      "зова, у которого был бы префикс, нет")}})
             continue
         for site in kmp.dynamic_import_sites(tree):
             if site.outcome == kmp.DYN_UNMEASURED:
                 third.append({
                     "battery": battery, "line": site.lineno, "why": site.why,
                     "form": _third_form(getattr(site, "form", None), labels,
-                                        labels_why)})
+                                        labels_why),
+                    "narrowing": _narrowing(site, keymap)})
                 continue
             for rel in sorted(keymap.get(site.dotted or "", ())):
                 rows.append({
@@ -151,6 +159,12 @@ def measure(repo_root: pathlib.Path) -> dict:
         # каждой строке остатка.
         "form_axis": labels_why or "род ЧИТАЕТСЯ у двери (ADR-1305)",
         "form_axis_measured": not labels_why,
+        # Ось СУЖЕНИЯ (ADR-1306) названа отдельным значением по той же причине,
+        # что и ось рода: «префикс читается у двери» и «поля префикса у двери
+        # нет» обязаны быть различимы у САМОГО прибора, а не только построчно.
+        "prefix_axis": _prefix_axis(third),
+        "prefix_axis_measured": all(
+            t["narrowing"]["ground"] != GROUND_NO_FIELD for t in third),
     }
 
 
@@ -202,6 +216,113 @@ def _third_form(site_form: str | None, labels: dict[str, str],
     return label
 
 
+#: ОСНОВАНИЕ сужения — ПОЛЕ, а не подстрока собственной прозы. Первая редакция
+#: этого читателя спрашивала у себя `"нет поля `prefix`" in why`, то есть
+#: доставала основание ПОДСТРОКОЙ из текста, который сама же и печатает, —
+#: дословно предмет ADR-1305 на шаг выше: правка формулировки снимала бы разбор
+#: МОЛЧА, и ни один сторож этого не сказал бы.
+GROUND_NAMED = "prefix_named"        #: префикс НАЗВАН — сужение измерено
+GROUND_NO_LITERAL = "no_literal"     #: литерального начала нет (сказала ДВЕРЬ)
+GROUND_NO_FIELD = "door_has_no_field"  #: у двери нет поля (говорит ЧИТАТЕЛЬ)
+GROUND_NO_CALL = "no_call_at_all"    #: файл не разобран — зова нет вовсе
+
+
+def _prefix_axis(third: list[dict]) -> str:
+    """Вердикт оси сужения о себе самой — ОДНОЙ строкой, из ЗНАЧЕНИЙ полей."""
+    blind = [t for t in third
+             if t["narrowing"]["ground"] == GROUND_NO_FIELD]
+    if blind:
+        return (f"сужение НЕ ИЗМЕРЕНО у {len(blind)} зов(ов): у двери нет поля "
+                "`prefix` — это НЕ «начала нет» и НЕ «не сузили»")
+    return "префикс ЧИТАЕТСЯ у двери как ЗНАЧЕНИЕ (ADR-1306)"
+
+
+def excluded_by_prefix(third: list[dict]) -> list[dict]:
+    """Остатки, ИЗМЕРЕННО не способные скрыть пару: под префиксом НЕТ приборов.
+
+    Это единственное, что сужение вправе утверждать. Обратное направление
+    («кандидат ровно один ⇒ он и ввезён») привязкой НЕ является — см.
+    `known_member_probe_census.remainder_prefix`.
+    """
+    return [t for t in third
+            if t["narrowing"]["ground"] == GROUND_NAMED
+            and not t["narrowing"]["candidates"]]
+
+
+#: Сколько кандидатов остаётся под префиксом — ЗНАЧЕНИЕ, а не вердикт. Ноль
+#: здесь есть ИЗМЕРЕННОЕ исключение: прибор, не попадающий под префикс, этим
+#: зовом ввезён быть не может. Любое ДРУГОЕ число — кандидаты, и НЕ привязка.
+NARROW_UNMEASURED = None
+
+
+def _narrowing(site, keymap: dict) -> dict:
+    """Сужение кандидатского набора ПРЕФИКСОМ остатка (ADR-1306).
+
+    Исходов ЧЕТЫРЕ, и они различимы (инв. #17):
+
+    * префикс НАЗВАН, кандидатов **0** — зов ИЗМЕРЕННО не может скрыть пару;
+    * префикс НАЗВАН, кандидатов N — они перечислены, и привязкой это НЕ
+      является даже при N = 1 (урок ADR-1299: «ровно один» есть кандидат, а не
+      имя; объявить его привязкой значило бы ВЫДУМАТЬ находку);
+    * литерального начала НЕТ — причина названа дверью, сужения нет;
+    * у двери НЕТ ПОЛЯ `prefix` — причина названа ЧИТАТЕЛЕМ, и это не то же
+      самое, что «начала нет»: вернуть сюда подстроку из прозы значило бы
+      вернуть предмет ADR-1305 на новом месте.
+    """
+    if not hasattr(site, "prefix"):
+        return {"prefix": None, "candidates": NARROW_UNMEASURED,
+                "ground": GROUND_NO_FIELD,
+                "why": ("сужение НЕ ИЗМЕРЕНО: у зова двери нет поля `prefix` — "
+                        "доставать начало имени из текста причины значило бы "
+                        "вернуть предмет ADR-1305")}
+    prefix = site.prefix
+    if prefix is None:
+        return {"prefix": None, "candidates": NARROW_UNMEASURED,
+                "ground": GROUND_NO_LITERAL,
+                "why": (getattr(site, "prefix_why", "")
+                        or "сужение НЕ ИЗМЕРЕНО: дверь не назвала причину")}
+    hits = sorted({rel for key, rels in keymap.items()
+                   if key.startswith(prefix) for rel in rels})
+    return {"prefix": prefix, "candidates": hits,
+            "ground": GROUND_NAMED, "why": ""}
+
+
+def _narrowing_report(census: dict) -> list[str]:
+    """Что сужение ИЗМЕРИЛО — и чего оно не утверждает ни при каком числе."""
+    third = census["third"]
+    excluded = excluded_by_prefix(third)
+    named = [t for t in third if t["narrowing"]["ground"] == GROUND_NAMED]
+    unmeasured = [t for t in third
+                  if t["narrowing"]["ground"] != GROUND_NAMED]
+    out = [
+        f"      ось СУЖЕНИЯ (ADR-1306): префикс НАЗВАН у {len(named)} из "
+        f"{len(third)} зов(ов) остатка, сужение НЕ ИЗМЕРЕНО у {len(unmeasured)}",
+        f"      ВЕРХНЯЯ ГРАНИЦА скрытых пар: {len(third)} → "
+        f"{len(third) - len(excluded)} — {len(excluded)} зов(ов) под своим "
+        "префиксом НЕ ДЕРЖАТ НИ ОДНОГО прибора поверхности, то есть скрыть "
+        "пару не могут; снятие ИЗМЕРЕНО, а не предположено",
+    ]
+    for item in sorted(excluded, key=lambda t: (t["battery"], t["line"])):
+        out.append(f"      ⬜ НЕ МОЖЕТ СКРЫТЬ ПАРУ {item['battery']}:"
+                   f"{item['line']} — под `{item['narrowing']['prefix']}` "
+                   "приборов поверхности нет")
+    for item in sorted((t for t in named if t["narrowing"]["candidates"]),
+                       key=lambda t: (t["battery"], t["line"])):
+        cands = item["narrowing"]["candidates"]
+        out.append(f"      ◻️ КАНДИДАТЫ {len(cands)} {item['battery']}:"
+                   f"{item['line']} — под `{item['narrowing']['prefix']}`: "
+                   f"{', '.join(cands[:3])}"
+                   f"{' …' if len(cands) > 3 else ''}")
+    out.append("      СУЗИТЬ — НЕ ЗНАЧИТ РАЗРЕШИТЬ: «под префиксом ровно один "
+               "кандидат» привязкой НЕ является, и ни одна строка выше пар не "
+               "добавила (урок ADR-1299 — ложное имя СНИМАЕТ настоящую привязку, "
+               "а выдуманное её ПРИДУМЫВАЕТ)")
+    for item in sorted(unmeasured, key=lambda t: (t["battery"], t["line"])):
+        out.append(f"      [НЕ ИЗМЕРЕНО] {item['battery']}:{item['line']} — "
+                   f"{item['narrowing']['why']}")
+    return out
+
+
 def report(census: dict) -> list[str]:
     out = [
         f"Батареи, ввозящие прибор ДИНАМИЧЕСКИ (дерево {census['repo_root']}):",
@@ -232,6 +353,7 @@ def report(census: dict) -> list[str]:
     out.append("      (долг НАЗВАН по родам, а не одним числом: ОДНО число "
                "неотличимо от «формы нет» и чинить его нечем)")
     out.append(f"      ось РОДА: {census['form_axis']}")
+    out.extend(_narrowing_report(census))
     if not census["pairs"]:
         out.append("  ✅ ЗАМЕР НУЛЯ: формы нет ни у одной пары поверхности")
     out.append("— прибор только ЧИТАЕТ: ни дерева, ни карточек, ни data/ —")
