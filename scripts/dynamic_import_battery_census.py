@@ -126,15 +126,32 @@ def measure(repo_root: pathlib.Path) -> dict:
                           "form": _third_form(FORM_UNPARSED, labels, labels_why),
                           # Зова нет вовсе — спрашивать о его префиксе нечего,
                           # и ноль кандидатов здесь был бы ЛОЖНЫМ исключением.
-                          "narrowing": no_call_narrowing()})
+                          "narrowing": no_call_narrowing(),
+                          "leaf": no_call_leafing()})
             continue
         for site in kmp.dynamic_import_sites(tree):
             if site.outcome == kmp.DYN_UNMEASURED:
+                leaf = _leafing(site, keymap)
                 third.append({
                     "battery": battery, "line": site.lineno, "why": site.why,
                     "form": _third_form(getattr(site, "form", None), labels,
                                         labels_why),
-                    "narrowing": _narrowing(site, keymap)})
+                    "narrowing": _narrowing(site, keymap),
+                    "leaf": leaf})
+                # Имя, СОБРАННОЕ целиком из значения листа, есть настоящий ввоз
+                # — ровно того же рода, что литерал в зове. Поэтому пара идёт в
+                # `rows`, а не в отдельный отчёт: завести ей своё население
+                # значило бы спросить «а привязана ли она» вторым местом.
+                for rel in leaf["probers"]:
+                    rows.append({
+                        "prober": rel, "battery": battery,
+                        "line": site.lineno, "outcome": kmp.DYN_BINDS,
+                        "why": ("имя СОБРАНО из префикса и ЗНАЧЕНИЙ листа "
+                                f"({leaf['src']}): {', '.join(leaf['names'])}"),
+                        "via": kmp.VIA_LEAF,
+                        "door_today": bound.get(rel, {}).get(battery)
+                        or "НЕ ПРИВЯЗАНА",
+                    })
                 continue
             for rel in sorted(keymap.get(site.dotted or "", ())):
                 rows.append({
@@ -161,7 +178,22 @@ def measure(repo_root: pathlib.Path) -> dict:
         "prefix_axis": _prefix_axis(third),
         "prefix_axis_measured": all(
             t["narrowing"]["ground"] != GROUND_NO_FIELD for t in third),
+        # Ось ЛИСТА (ADR-1307) названа отдельным значением по той же причине,
+        # что и две соседние: «значения читаются у двери» и «поля у двери нет»
+        # обязаны быть различимы у САМОГО прибора, а не только построчно.
+        "leaf_axis": _leaf_axis(third),
+        "leaf_axis_measured": all(
+            t["leaf"]["ground"] != LEAF_NO_FIELD for t in third),
     }
+
+
+def _leaf_axis(third: list[dict]) -> str:
+    """Вердикт оси ЛИСТА о себе самой — из ЗНАЧЕНИЙ полей, а не из прозы."""
+    blind = [t for t in third if t["leaf"]["ground"] == LEAF_NO_FIELD]
+    if blind:
+        return (f"разрешение ЛИСТОМ НЕ ИЗМЕРЕНО у {len(blind)} зов(ов): у двери "
+                "нет поля `leaf_values` — это НЕ «листа нет» и НЕ «не разрешили»")
+    return "значения ЛИСТА ЧИТАЮТСЯ у двери как ЗНАЧЕНИЕ (ADR-1307)"
 
 
 #: Род ОСТАТКА, который производит САМ прибор, а не дверь: файл не разобран —
@@ -265,6 +297,87 @@ def no_call_narrowing() -> dict:
                     "был бы префикс, нет")}
 
 
+#: ЧЕМ разрешён зов остатка — ПОЛЕ, а не подстрока собственной прозы (урок
+#: ADR-1305/1306, поймано на себе уже дважды). Родов ЧЕТЫРЕ, и они различимы.
+LEAF_RESOLVED = "leaf_resolved"          #: значения НАЗВАНЫ, имена собраны
+LEAF_NO_LEAF = "no_leaf"                 #: листа нет (сказала ДВЕРЬ)
+LEAF_UNMEASURED = "values_unmeasured"    #: лист есть, значений нет (ДВЕРЬ)
+LEAF_NO_FIELD = "door_has_no_field"      #: у двери нет поля (ЧИТАТЕЛЬ)
+
+
+def _leafing(site, keymap: dict) -> dict:
+    """РАЗРЕШЕНИЕ зова ЗНАЧЕНИЕМ ЛИСТА (ADR-1307), а не мощностью набора.
+
+    Сужение префиксом (ADR-1306) ограничивает кандидатов СВЕРХУ и привязкой не
+    является ни при каком их числе. Разрешает зов только ЗНАЧЕНИЕ листа: полное
+    имя собирается из `префикс + значение + хвост`, и лишь попав по нему в
+    прибор поверхности, пара становится НАСТОЯЩЕЙ.
+
+    **Неполный набор значений не даёт даже исключения** — дверь такого набора
+    не отдаёт вовсе (`sequence_has_a_non_literal_element`), и читать её
+    молчание как «кандидатов нет» значило бы снять привязку вердиктом, которого
+    никто не мерил.
+
+    Исходы ЧЕТЫРЕ (инв. #17): имена СОБРАНЫ · листа нет · значения НЕ ИЗМЕРЕНЫ ·
+    у двери нет поля (это говорит ЧИТАТЕЛЬ, и это не то же самое, что «листа
+    нет»: вернуть сюда подстроку из прозы значило бы вернуть предмет ADR-1305).
+    """
+    if not hasattr(site, "leaf_values") or not hasattr(site, "leaf_tail"):
+        return {"names": [], "probers": [], "ground": LEAF_NO_FIELD, "src": "",
+                "why": ("разрешение ЛИСТОМ НЕ ИЗМЕРЕНО: у зова двери нет поля "
+                        "`leaf_values` — доставать значения из текста причины "
+                        "значило бы вернуть предмет ADR-1305")}
+    values = site.leaf_values
+    if values is None:
+        why = getattr(site, "leaf_values_why", "") or getattr(
+            site, "leaf_why", "")
+        ground = LEAF_UNMEASURED if getattr(site, "leaf_why", "") == "" \
+            else LEAF_NO_LEAF
+        return {"names": [], "probers": [], "ground": ground,
+                "src": getattr(site, "leaf_src", ""),
+                "why": why or "дверь не назвала причину"}
+    prefix = getattr(site, "prefix", None)
+    if prefix is None:
+        return {"names": [], "probers": [], "ground": LEAF_UNMEASURED,
+                "src": getattr(site, "leaf_src", ""),
+                "why": ("значения листа НАЗВАНЫ, а литерального НАЧАЛА нет — "
+                        "полного имени из них не собрать")}
+    names = sorted(f"{prefix}{value}{site.leaf_tail}" for value in values)
+    probers = sorted({rel for name in names for rel in keymap.get(name, ())})
+    return {"names": names, "probers": probers, "ground": LEAF_RESOLVED,
+            "src": getattr(site, "leaf_src", ""), "why": ""}
+
+
+def resolved_by_leaf(third: list[dict]) -> list[dict]:
+    """Зовы, чьё имя СОБРАНО целиком, и в нём есть прибор поверхности."""
+    return [t for t in third
+            if t["leaf"]["ground"] == LEAF_RESOLVED and t["leaf"]["probers"]]
+
+
+def excluded_by_leaf(third: list[dict]) -> list[dict]:
+    """Зовы, ИЗМЕРЕННО не способные скрыть пару: имена собраны, приборов нет.
+
+    Это ВТОРОЕ снятие верхней границы и оно СИЛЬНЕЕ первого: префикс снимает
+    зов, под началом которого нет ни одного прибора, а лист — зов, у которого
+    известно КАЖДОЕ полное имя. Снятия не складываются вслепую: зов, снятый
+    префиксом, снят и листом, и считать его дважды значило бы завысить работу.
+    """
+    return [t for t in third
+            if t["leaf"]["ground"] == LEAF_RESOLVED and not t["leaf"]["probers"]]
+
+
+def no_call_leafing() -> dict:
+    """Разрешение листом у файла, который НЕ РАЗОБРАН: зова нет вовсе.
+
+    Отдельная дверь по той же причине, что `no_call_narrowing`: пустой список
+    имён здесь был бы ЛОЖНЫМ исключением — зова, у которого был бы лист, не
+    существует, а «имён не собрано» читалось бы как «собрано и промахнулось».
+    """
+    return {"names": [], "probers": [], "ground": LEAF_NO_LEAF, "src": "",
+            "why": ("разрешение ЛИСТОМ НЕ ИЗМЕРЕНО: файл не разобран — зова, у "
+                    "которого был бы лист, нет")}
+
+
 def _narrowing(site, keymap: dict) -> dict:
     """Сужение кандидатского набора ПРЕФИКСОМ остатка (ADR-1306).
 
@@ -297,6 +410,54 @@ def _narrowing(site, keymap: dict) -> dict:
             "ground": GROUND_NAMED, "why": ""}
 
 
+def _leaf_report(census: dict) -> list[str]:
+    """Что РАЗРЕШИЛ лист — и чем это отличается от сужения."""
+    third = census["third"]
+    resolved = [t for t in third if t["leaf"]["ground"] == LEAF_RESOLVED]
+    hit = resolved_by_leaf(third)
+    missed = excluded_by_leaf(third)
+    by_prefix = excluded_by_prefix(third)
+    # Снятия НЕ складываются вслепую: зов, снятый префиксом, снят и листом.
+    # Сложи их — и работа была бы завышена ровно на пересечение.
+    removed = {(t["battery"], t["line"]) for t in by_prefix} | {
+        (t["battery"], t["line"]) for t in missed}
+    srcs: dict[str, int] = {}
+    for item in resolved:
+        srcs[item["leaf"]["src"]] = 1 + srcs.get(item["leaf"]["src"], 0)
+    out = [
+        f"      ось ЛИСТА (ADR-1307): {census['leaf_axis']}",
+        f"      имя СОБРАНО целиком у {len(resolved)} из {len(third)} зов(ов) "
+        f"остатка — по источникам: "
+        + (", ".join(f"{k or 'без источника'}={v}"
+                     for k, v in sorted(srcs.items())) or "ни одного"),
+        f"      ВЕРХНЯЯ ГРАНИЦА скрытых пар: {len(third)} → "
+        f"{len(third) - len(removed)} — из них ПРЕФИКСОМ снято "
+        f"{len(by_prefix)}, ЛИСТОМ ещё {len(removed) - len(by_prefix)} "
+        "(пересечение НЕ сложено: зов, снятый префиксом, снят и листом)",
+    ]
+    for item in sorted(missed, key=lambda t: (t["battery"], t["line"])):
+        out.append(f"      ⬜ ИМЯ СОБРАНО, ПРИБОРА НЕТ {item['battery']}:"
+                   f"{item['line']} — {len(item['leaf']['names'])} имя/имён из "
+                   f"`{item['leaf']['src']}`, ни одно не прибор поверхности")
+    for item in sorted(hit, key=lambda t: (t["battery"], t["line"])):
+        out.append(f"      🚨 РАЗРЕШЕНО ЛИСТОМ {item['battery']}:{item['line']}"
+                   f" — приборы: {', '.join(item['leaf']['probers'])}")
+    if not hit:
+        out.append("      ЗАМЕР НУЛЯ по привязкам: ни одно собранное имя не "
+                   "попало в прибор поверхности — это ИЗМЕРЕННЫЙ ноль, а не "
+                   "«лист ничего не разрешает»")
+    grounds: dict[str, int] = {}
+    for item in third:
+        grounds[item["leaf"]["ground"]] = 1 + grounds.get(
+            item["leaf"]["ground"], 0)
+    out.append("      по исходам листа: " + ", ".join(
+        f"{k}={v}" for k, v in sorted(grounds.items())))
+    out.append("      РАЗРЕШАЕТ ЗНАЧЕНИЕ, А НЕ МОЩНОСТЬ НАБОРА: ни одна строка "
+               "выше не выведена из числа кандидатов под префиксом, и НЕПОЛНЫЙ "
+               "набор значений не дал даже исключения")
+    return out
+
+
 def _narrowing_report(census: dict) -> list[str]:
     """Что сужение ИЗМЕРИЛО — и чего оно не утверждает ни при каком числе."""
     third = census["third"]
@@ -323,6 +484,7 @@ def _narrowing_report(census: dict) -> list[str]:
                    f"{item['line']} — под `{item['narrowing']['prefix']}`: "
                    f"{', '.join(cands[:3])}"
                    f"{' …' if len(cands) > 3 else ''}")
+    out.extend(_leaf_report(census))
     out.append("      СУЗИТЬ — НЕ ЗНАЧИТ РАЗРЕШИТЬ: «под префиксом ровно один "
                "кандидат» привязкой НЕ является, и ни одна строка выше пар не "
                "добавила (урок ADR-1299 — ложное имя СНИМАЕТ настоящую привязку, "
@@ -346,6 +508,10 @@ def report(census: dict) -> list[str]:
         f"  из них имя добыто ОДНИМ ХОПОМ (ADR-1304): "
         f"{sum(1 for r in census['rows'] if r.get('via') == kmp.VIA_HOP)} зов(ов) — "
         "литерал лежал в МОДУЛЬНОЙ КОНСТАНТЕ, и «какой модуль ввезён» есть чем сказать",
+        f"  из них имя СОБРАНО из ЗНАЧЕНИЙ ЛИСТА (ADR-1307): "
+        f"{sum(1 for r in census['rows'] if r.get('via') == kmp.VIA_LEAF)} "
+        "зов(ов) — префикс литерал, а значения листа перечислены источником "
+        "итерации",
     ]
     for row in sorted(census["rows"], key=lambda r: (r["prober"], r["battery"], r["line"])):
         mark = "🚨" if row["door_today"] == "НЕ ПРИВЯЗАНА" else "✅"

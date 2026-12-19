@@ -30428,6 +30428,310 @@ def _probe_narrowing_by_prefix_never_becomes_a_binding(
         "исход, а переписанная проза причины вердикт НЕ МЕНЯЕТ")
 
 
+#: ЖИВОЙ член класса ADR-1307: батарея, у которой лист остатка РАЗРЕШЁН
+#: источником итерации. Пара (батарея, источник) снята замером 19.12 и
+#: СПРАШИВАЕТСЯ у дерева, а не утверждается прозой.
+_LEAF_RESOLUTION_LIVE = ("tests/test_phase3_migration.py", "parametrize")
+
+
+def _probe_leaf_resolution_comes_from_the_value_not_the_set(
+        arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
+    """Критерий: зов остатка разрешает ЗНАЧЕНИЕ ЛИСТА, а не мощность набора.
+
+    ADR-1306 назвал литеральное НАЧАЛО имени и сузил им кандидатов СВЕРХУ;
+    привязки сужение не даёт ни при каком их числе. ADR-1307 спрашивает ЛИСТ —
+    НЕлитеральное звено после начала — и ОДИН ХОП до источника итерации
+    (`for` по литеральному перечню · `parametrize`, называющий лист). Полное
+    имя собирается из `префикс + значение + хвост`, и только попав по нему в
+    прибор поверхности, пара становится НАСТОЯЩЕЙ.
+
+    **Утверждений ТРИ, и первые два противоположны** — проба держит все:
+
+    * лист ИЗМЕРЯЕТСЯ: узел и значения читаются у двери ЗНАЧЕНИЕМ, имя
+      собирается целиком, промах есть ИЗМЕРЕННОЕ исключение;
+    * лист РАЗРЕШАЕТ: попадание даёт пару — в отличие от сужения;
+    * НЕПОЛНЫЙ набор не даёт даже ИСКЛЮЧЕНИЯ: невидимое имя может денотировать
+      именно прибор, и объявить такой зов «не способным скрыть пару» значило бы
+      снять привязку вердиктом, которого никто не мерил (урок ADR-1299).
+
+    **Меряется ИСХОД, а не структура**: проба ЗОВЁТ дверь и читателя на ЖИВОМ
+    члене и на сценах и сравнивает ВЕРДИКТЫ. Подстрокой не проходит (ADR-333).
+
+    Контроль в ОБЕ стороны, и у каждой стороны СВОЯ сцена:
+
+    * **ПРЯМАЯ** — ЖИВАЯ батарея, у которой лист разрешён `parametrize`-ом:
+      значения названы, имя собрано, зов СНЯТ из верхней границы класса;
+    * **РАЗРЕШЕНИЕ РАЗЛИЧАЕТ** — собранное имя, попавшее в прибор, даёт пару;
+      без этой половины «исключено» отвечало бы всегда;
+    * **ЧАСТИЧНЫЙ НАБОР** — несущая обратная половина: ни пары, ни исключения;
+    * **ОБЛАСТЬ, А НЕ МОДУЛЬ** — связывание того же слова у СОСЕДНЕЙ функции и
+      во ВКЛЮЧЕНИИ вторым связыванием не является (урок ADR-1299; первая
+      редакция двери на этом молчала о ВСЕХ 15 зовах);
+    * **ДВЕ ДЫРЫ** — третий исход, а не «первая дыра»: собранное из одной
+      значение выглядело бы полным именем;
+    * **ХВОСТ** — часть имени, и забыть его значило бы искать чужого кандидата;
+    * **ПОЛЯ НЕТ** — третий исход ЧИТАТЕЛЯ, отличимый от «листа нет»;
+    * **ОСНОВАНИЕ — ПОЛЕ, НЕ ПРОЗА** — переписанная причина вердикт НЕ МЕНЯЕТ;
+    * **ОТКАЗ НАЗЫВАЕТ ПРИЧИНУ** — ни один `None` не выходит молча.
+
+    Дерево — ВХОД (`repo_root`). Проба только ЧИТАЕТ: ни двери, ни читателя,
+    ни карточек, ни живого `data/`, ни часов, ни pid, ни сети, ни подпроцессов.
+    """
+    if (arg or "").strip():
+        return UNMEASURED, (f"проба не принимает аргумента (дано {arg!r}): предмет — "
+                            "ось «лист разрешает значением», пофайловой формы у "
+                            "него нет")
+
+    import ast as _ast
+    import importlib.util as _ilu
+    import sys as _sys
+
+    root = _pathlib.Path(repo_root or REPO_ROOT)
+    detector = root / "spa_core/monitoring/known_member_probe_census.py"
+    reader = root / "scripts/dynamic_import_battery_census.py"
+    for path in (detector, reader):
+        if not path.is_file():
+            return UNMEASURED, f"в дереве нет файла {path}"
+
+    def _load(name: str, path: _pathlib.Path):
+        spec = _ilu.spec_from_file_location(name, path)
+        mod = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        _sys.modules[name] = mod
+        spec.loader.exec_module(mod)               # type: ignore[union-attr]
+        return mod
+
+    try:
+        door = _load("spa_kmpc_leaf_probe", detector)
+    except BaseException as exc:  # noqa: BLE001 — причина обязана быть названа
+        return UNMEASURED, f"детектор не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("remainder_leaf", "remainder_leaf_values", "LEAF_NONE_WHY",
+                 "LEAF_VALUES_WHY", "LEAF_SRC_FOR", "LEAF_SRC_PARAMETRIZE",
+                 "VIA_LEAF", "dynamic_import_sites", "DYN_UNMEASURED",
+                 "subject_keys"):
+        if not hasattr(door, name):
+            return NOT_SATISFIED, (f"у двери нет `{name}` — лист остатка полем не "
+                                   "является, и разрешать зов нечем")
+    try:
+        census = _load("spa_dyn_census_leaf_probe", reader)
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"читатель не импортируется: {type(exc).__name__}: {exc}"
+    for name in ("_leafing", "excluded_by_leaf", "resolved_by_leaf",
+                 "_leaf_axis", "no_call_leafing", "LEAF_RESOLVED",
+                 "LEAF_NO_LEAF", "LEAF_UNMEASURED", "LEAF_NO_FIELD"):
+        if not hasattr(census, name):
+            return NOT_SATISFIED, (f"у читателя нет `{name}` — ось разрешения "
+                                   "листом у него не проведена вовсе")
+
+    nl = chr(10)
+
+    def _sites(source: str):
+        return [s for s in door.dynamic_import_sites(_ast.parse(source))
+                if s.outcome == door.DYN_UNMEASURED]
+
+    def _loop(values: str, name: str = "pkg.{n}", extra: str = ""):
+        return _sites("import importlib" + nl
+                      + "def t(detail):" + nl
+                      + f"    for n in {values}:" + nl
+                      + f'        importlib.import_module(f"{name}")' + nl
+                      + extra)
+
+    # ── ПРЯМАЯ: ЖИВОЙ член класса ───────────────────────────────────────────
+    battery, want_src = _LEAF_RESOLUTION_LIVE
+    live = root / battery
+    if not live.is_file():
+        return UNMEASURED, f"известного члена нет в дереве: {battery}"
+    try:
+        tree = _ast.parse(live.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+        return UNMEASURED, f"{battery} НЕ РАЗОБРАН: {type(exc).__name__}: {exc}"
+    live_sites = [s for s in door.dynamic_import_sites(tree)
+                  if s.outcome == door.DYN_UNMEASURED]
+    resolved_live = [s for s in live_sites if getattr(s, "leaf_values", None)]
+    if not resolved_live:
+        return NOT_SATISFIED, (
+            f"у ЖИВОГО члена {battery} НИ ОДИН лист не разрешён — замер 19.12 "
+            f"нашёл там источник `{want_src}`; либо поток значения листа не "
+            "доставался, либо батарея изменилась")
+    srcs = {getattr(s, "leaf_src", "") for s in resolved_live}
+    if want_src not in srcs:
+        return NOT_SATISFIED, (f"у ЖИВОГО члена {battery} источник разрешения — "
+                               f"{sorted(srcs)}, а замер называл `{want_src}`")
+
+    keymap_live: dict[str, set[str]] = {}
+    try:
+        _sys.path.insert(0, str(root))
+        from spa_core.tests import _population_verdict_surface as _pvs  # noqa: PLC0415
+        surface = _pvs.measure(str(root))
+    except BaseException as exc:  # noqa: BLE001
+        return UNMEASURED, f"поверхность приборов НЕ ПРОЧИТАНА: {type(exc).__name__}: {exc}"
+    finally:
+        if _sys.path and _sys.path[0] == str(root):
+            _sys.path.pop(0)
+    for subj in surface.subjects:
+        if subj.outcome != _pvs.IN_FORM:
+            continue
+        for key in door.subject_keys(subj.rel):
+            keymap_live.setdefault(key, set()).add(subj.rel)
+    if not keymap_live:
+        return UNMEASURED, ("поверхность приборов ПУСТА — ноль попаданий был бы "
+                            "свойством входа, а не дерева")
+    site_live = next(s for s in resolved_live
+                     if getattr(s, "leaf_src", "") == want_src)
+    leaf_live = census._leafing(site_live, keymap_live)
+    if leaf_live["ground"] != census.LEAF_RESOLVED:
+        return NOT_SATISFIED, (f"у ЖИВОГО члена {battery} имя НЕ СОБРАНО: "
+                               f"{leaf_live['why']}")
+    if not leaf_live["names"]:
+        return NOT_SATISFIED, ("имя объявлено собранным, а имён ноль — «измерено» "
+                               "и «пусто» склеились")
+    third_live = [{"battery": battery, "line": site_live.lineno,
+                   "leaf": leaf_live}]
+    if leaf_live["probers"]:
+        if not census.resolved_by_leaf(third_live):
+            return NOT_SATISFIED, ("собранное имя попало в прибор, а парой не "
+                                   "стало — лист разрешать перестал")
+    elif not census.excluded_by_leaf(third_live):
+        return NOT_SATISFIED, ("собранное имя промахнулось, а зов из верхней "
+                               "границы класса НЕ СНЯТ — ось бесполезна")
+
+    # ── ОБРАТНАЯ: РАЗРЕШЕНИЕ РАЗЛИЧАЕТ (попадание ⇒ пара) ───────────────────
+    keyed = {"pkg.alpha": {"spa_core/monitoring/alpha.py"}}
+    hit = _loop('("alpha",)')
+    if len(hit) != 1:
+        return UNMEASURED, f"сцена попадания дала {len(hit)} зов(ов) вместо 1"
+    leaf_hit = census._leafing(hit[0], keyed)
+    if leaf_hit["probers"] != ["spa_core/monitoring/alpha.py"]:
+        return NOT_SATISFIED, (f"собранное имя прибор НЕ НАШЛО ({leaf_hit}) — "
+                               "разрешение не разрешает")
+    if census.excluded_by_leaf([{"battery": "b.py", "line": 1,
+                                 "leaf": leaf_hit}]):
+        return NOT_SATISFIED, ("зов, попавший в прибор, объявлен исключённым — "
+                               "исключение перестало различать")
+
+    # ── ОБРАТНАЯ, НЕСУЩАЯ: ЧАСТИЧНЫЙ набор ⇒ ни пары, ни исключения ─────────
+    part = _loop('("alpha", other)')
+    if len(part) != 1:
+        return UNMEASURED, f"сцена частичного набора дала {len(part)} зов(ов)"
+    if getattr(part[0], "leaf_values", None) is not None:
+        return NOT_SATISFIED, (
+            f"перечень с НЕлитеральным элементом объявлен полным "
+            f"({sorted(part[0].leaf_values)}) — невидимое имя могло денотировать "
+            "именно прибор, и исключение сняло бы настоящую привязку")
+    if getattr(part[0], "leaf_values_why", "") != door.LEAF_VALUES_WHY[
+            "sequence_has_a_non_literal_element"]:
+        return NOT_SATISFIED, ("частичный набор получил ЧУЖУЮ причину: "
+                               f"{getattr(part[0], 'leaf_values_why', '')!r}")
+    leaf_part = census._leafing(part[0], keyed)
+    part_row = [{"battery": "b.py", "line": 1, "leaf": leaf_part}]
+    if census.excluded_by_leaf(part_row) or census.resolved_by_leaf(part_row):
+        return NOT_SATISFIED, ("частичный набор дал исключение либо пару — "
+                               "неполнота выдана за полноту")
+
+    # ── ОБРАТНАЯ: ОБЛАСТЬ, а не модуль ──────────────────────────────────────
+    comp = _loop('("alpha",)',
+                 extra="    assert any(n in detail for n in ('alpha',))" + nl)
+    if len(comp) != 1:
+        return UNMEASURED, f"сцена включения дала {len(comp)} зов(ов) вместо 1"
+    if getattr(comp[0], "leaf_values", None) is None:
+        return NOT_SATISFIED, (
+            "связывание того же слова ВО ВКЛЮЧЕНИИ зачтено вторым связыванием "
+            f"({getattr(comp[0], 'leaf_values_why', '')!r}) — включение есть СВОЯ "
+            "область, и мерка вышла ШИРЕ предмета (урок ADR-1299)")
+    neighbour = _sites("import importlib" + nl
+                       + "def other(n):" + nl
+                       + "    return n" + nl
+                       + "def t():" + nl
+                       + "    for n in ('alpha',):" + nl
+                       + '        importlib.import_module(f"pkg.{n}")' + nl)
+    if len(neighbour) != 1 or getattr(neighbour[0], "leaf_values", None) is None:
+        return NOT_SATISFIED, ("связывание того же слова у СОСЕДНЕЙ функции "
+                               "зачтено вторым связыванием — ОБЛАСТЬ подменена "
+                               "модулем")
+    # и обратная половина той же оси: ДВА связывания В ОДНОЙ области ⇒ отказ
+    twice = _sites("import importlib" + nl
+                   + "def t():" + nl
+                   + "    n = 'beta'" + nl
+                   + "    for n in ('alpha',):" + nl
+                   + '        importlib.import_module(f"pkg.{n}")' + nl)
+    if len(twice) != 1 or getattr(twice[0], "leaf_values", None) is not None:
+        return NOT_SATISFIED, ("имя, связанное ДВАЖДЫ в своей области, разрешено — "
+                               "найденный источник отвечает о ДРУГОМ зове")
+
+    # ── ОБРАТНАЯ: ДВЕ дыры ⇒ третий исход, а не первая дыра ─────────────────
+    two = door.remainder_leaf(_ast.parse('f"pkg.{a}.{b}"', mode="eval").body)
+    if two[0] is not None:
+        return NOT_SATISFIED, ("имя с ДВУМЯ дырами получило лист — собранное из "
+                               "одной значение выглядело бы полным именем")
+    if two[2] != door.LEAF_NONE_WHY["more_than_one_hole"]:
+        return NOT_SATISFIED, f"две дыры получили ЧУЖУЮ причину: {two[2]!r}"
+
+    # ── ОБРАТНАЯ: ХВОСТ есть часть имени ────────────────────────────────────
+    tailed = _loop('("al",)', name="pkg.{n}pha")
+    if len(tailed) != 1:
+        return UNMEASURED, f"сцена хвоста дала {len(tailed)} зов(ов) вместо 1"
+    if census._leafing(tailed[0], keyed)["names"] != ["pkg.alpha"]:
+        return NOT_SATISFIED, ("литеральный ХВОСТ в имя не вошёл — кандидат ищется "
+                               "под именем, которого в зове нет")
+
+    # ── ОБРАТНАЯ: ПОЛЯ НЕТ ⇒ третий исход ЧИТАТЕЛЯ ──────────────────────────
+    class _NoField:
+        lineno = 1
+
+    blind = census._leafing(_NoField(), keyed)
+    if blind["ground"] != census.LEAF_NO_FIELD:
+        return NOT_SATISFIED, (f"зов БЕЗ поля `leaf_values` получил основание "
+                               f"{blind['ground']!r} — «у двери нет поля» и «листа "
+                               "нет» суть РАЗНЫЕ утверждения")
+    if "нет поля" not in census._leaf_axis(
+            [{"battery": "b.py", "line": 1, "leaf": blind}]):
+        return NOT_SATISFIED, "ось листа о своей слепоте МОЛЧИТ"
+
+    # ── ОБРАТНАЯ: ОСНОВАНИЕ — ПОЛЕ, а не проза ──────────────────────────────
+    reworded = door.DynImport(
+        hit[0].dotted, hit[0].outcome, hit[0].lineno,
+        "ПЕРЕПИСАННАЯ ПРОЗА без единого прежнего слова", via=hit[0].via,
+        form=hit[0].form, prefix=hit[0].prefix, prefix_why="переписано",
+        leaf_tail=hit[0].leaf_tail, leaf_why=hit[0].leaf_why,
+        leaf_values=hit[0].leaf_values, leaf_src=hit[0].leaf_src,
+        leaf_values_why="и это переписано")
+    if census._leafing(reworded, keyed)["names"] != leaf_hit["names"]:
+        return NOT_SATISFIED, ("переписанная ПРОЗА изменила собранное имя — "
+                               "значения по-прежнему достаются подстрокой, и "
+                               "следующая правка снимет разбор молча (ADR-1305)")
+
+    # ── ОБРАТНАЯ: зова нет вовсе ⇒ НЕ исключение ────────────────────────────
+    no_call = census.no_call_leafing()
+    if no_call["ground"] != census.LEAF_NO_LEAF:
+        return NOT_SATISFIED, (f"дверь «зова нет вовсе» назвала род "
+                               f"{no_call['ground']!r}")
+    if census.excluded_by_leaf([{"battery": "b.py", "line": 0,
+                                 "leaf": no_call}]):
+        return NOT_SATISFIED, ("неразобранный файл снят из класса как исключение — "
+                               "имён там не собрано ни одного: зова нет вовсе")
+
+    # ── ОБРАТНАЯ: каждый отказ двери НАЗЫВАЕТ причину ───────────────────────
+    for expr in ('f"{n}.x"', 'f"a.{b}.{c}"', '"a.%s" % n', '"a.b.c"',
+                 'd["k"]', "fn()"):
+        leaf, _tail, why = door.remainder_leaf(
+            _ast.parse(expr, mode="eval").body)
+        if leaf is not None:
+            continue
+        if not (why or "").strip():
+            return NOT_SATISFIED, (f"отказ двери листа на {expr} причины НЕ НАЗВАЛ — "
+                                   "молчаливый `None` делает «не измерено» "
+                                   "неотличимым от ответа (инв. #17)")
+
+    return SATISFIED, (
+        f"лист РАЗРЕШАЕТ значением: у ЖИВОГО члена {battery} значения листа взяты "
+        f"источником `{want_src}` и имя собрано целиком ({len(leaf_live['names'])} "
+        f"имя/имён, приборов {len(leaf_live['probers'])}); попадание даёт пару, "
+        "промах — ИЗМЕРЕННОЕ исключение, ЧАСТИЧНЫЙ набор не даёт ни того, ни "
+        "другого; связывание того же слова во включении и у соседней функции "
+        "вторым НЕ считается, а ДВА связывания в своей области дают отказ; две "
+        "дыры — третий исход, хвост входит в имя, отсутствие поля и неразобранный "
+        "файл различимы, переписанная проза вердикт НЕ МЕНЯЕТ")
+
+
 def _probe_the_dynamic_import_door_is_read_by_the_detector(
         arg: str | None, *, repo_root: str | None = None) -> tuple[str, str]:
     """Критерий: детектор ADR-1114 ЧИТАЕТ ТРЕТЬЮ дверь ввоза (ADR-1303).
@@ -49830,6 +50134,8 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_the_remainder_form_is_a_door_field,
     "narrowing_by_prefix_never_becomes_a_binding":
         _probe_narrowing_by_prefix_never_becomes_a_binding,
+    "leaf_resolution_comes_from_the_value_not_the_set":
+        _probe_leaf_resolution_comes_from_the_value_not_the_set,
     "the_detector_reads_the_dotted_module_item_form":
         _probe_the_detector_reads_the_dotted_module_item_form,
     "family_doors_are_adjudicated":

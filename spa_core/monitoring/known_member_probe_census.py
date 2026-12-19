@@ -1011,6 +1011,11 @@ DYN_IMPORT_CALLS = frozenset({"__import__", "import_module", "find_spec"})
 VIA_LITERAL = "literal"        #: литерал СТОИТ в самом зове
 VIA_HOP = "module_literal"     #: имя добыто ОДНИМ ХОПОМ через модульную константу
 VIA_UNRESOLVED = "unresolved"  #: имени не добыть ни одной дверью
+#: Имя собрано из ПРЕФИКСА и ЗНАЧЕНИЙ ЛИСТА (ADR-1307). Род живёт здесь, у
+#: двери, вместе с остальными тремя — хотя производит его ЧИТАТЕЛЬ: собрать имя
+#: можно лишь зная кандидатский набор, а его дверь не знает. Своя копия ярлыка
+#: у читателя стала бы вторым местом словаря — дословно предмет ADR-1305.
+VIA_LEAF = "leaf_values"
 
 
 #: РОД ОСТАТКА третьего исхода — ПОЛЕ двери, а не подстрока её прозы (ADR-1305).
@@ -1143,6 +1148,285 @@ def remainder_prefix(first: ast.expr) -> tuple[Optional[str], str]:
     return None, PREFIX_NONE_WHY["no_literal_at_all"]
 
 
+#: Причина, по которой ЛИСТА у остатка нет. Родов ЧЕТЫРЕ, и они различимы
+#: (инв. #17): склей их — и «лист есть, да не один» читалось бы как «листа нет
+#: вовсе», то есть починка искалась бы не там.
+LEAF_NONE_WHY = {
+    "whole_name_is_literal":
+        "имя есть литерал целиком — листа нет вовсе",
+    "lead_is_a_substitution":
+        "подстановка стои́т ПЕРВОЙ — литерального начала нет, и листом здесь "
+        "было бы ВСЁ имя",
+    "more_than_one_hole":
+        "НЕлитеральных звеньев больше ОДНОГО — разрешить имя можно только зная "
+        "КАЖДОЕ, и ответ об одном был бы ответом о другом имени",
+    "binop_not_concat":
+        "двуместная операция не склейка (`+`): у шаблона с подстановкой ВНУТРИ "
+        "литерала хвоста нет",
+    "node_form_unknown":
+        "узел такой формы двери НЕИЗВЕСТЕН — листа не назвать",
+}
+
+
+def remainder_leaf(first: ast.expr) -> tuple[Optional[ast.expr], str, str]:
+    """ЕДИНСТВЕННАЯ дверь ЛИСТА остатка: НЕлитеральное звено точечного имени.
+
+    **Предмет ADR-1307.** `remainder_prefix` (ADR-1306) назвал литеральное
+    НАЧАЛО имени и сузил им кандидатский набор СВЕРХУ. Сузить — не значит
+    разрешить, и это закреплено пробой: «под префиксом ровно один кандидат»
+    привязкой НЕ является (урок ADR-1299). Разрешить зов способно только
+    ЗНАЧЕНИЕ листа, и до ADR-1307 этот лист не доставал ни один читатель: он
+    лежал в дереве разбора, и в вердикт не входил ничем.
+
+    Дверь отдаёт ТРОЙКУ — узел листа · литеральный ХВОСТ после него · причину.
+    Хвост нужен, чтобы полное имя собиралось из ЗНАЧЕНИЯ, а не угадывалось:
+    `f"pkg.{name}_probe"` при значении `cadence` денотирует `pkg.cadence_probe`,
+    и забыть хвост значило бы искать кандидата под чужим именем.
+
+    **БОЛЬШЕ ОДНОЙ дыры — третий исход, а не «первая дыра».** Взять первую
+    подстановку у `f"pkg.{a}.{b}"` значило бы ответить об имени, которого в
+    зове нет: разрешив `a`, про `b` мы по-прежнему не знаем ничего, а собранное
+    имя выглядело бы полным. Ошибка здесь идёт в сторону ВЫДУМАННОЙ находки,
+    поэтому дверь fail-CLOSED.
+
+    Исходы различимы (инв. #17): лист НАЗВАН · листа нет с названной причиной
+    (четыре рода, `LEAF_NONE_WHY`).
+    """
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return None, "", LEAF_NONE_WHY["whole_name_is_literal"]
+    if isinstance(first, ast.JoinedStr):
+        lead: list[str] = []
+        leaf: Optional[ast.expr] = None
+        tail: list[str] = []
+        for value in first.values:
+            literal = (value.value
+                       if isinstance(value, ast.Constant)
+                       and isinstance(value.value, str) else None)
+            if leaf is None:
+                if literal is not None:
+                    lead.append(literal)
+                    continue
+                if not lead:
+                    return None, "", LEAF_NONE_WHY["lead_is_a_substitution"]
+                leaf = (value.value if isinstance(value, ast.FormattedValue)
+                        else value)
+                continue
+            if literal is None:
+                return None, "", LEAF_NONE_WHY["more_than_one_hole"]
+            tail.append(literal)
+        if leaf is None:
+            return None, "", LEAF_NONE_WHY["whole_name_is_literal"]
+        return leaf, "".join(tail), ""
+    if isinstance(first, ast.BinOp):
+        if not isinstance(first.op, ast.Add):
+            return None, "", LEAF_NONE_WHY["binop_not_concat"]
+        # Левый операнд несёт НАЧАЛО (так его и читает `remainder_prefix`),
+        # поэтому лист живёт справа. Склейка из трёх и более слагаемых отдаёт
+        # ВЛОЖЕННЫЙ `BinOp` слева, и его нелитеральная половина есть вторая
+        # дыра — ответ о ней даёт та же ветка «больше одной».
+        prefix, _why = remainder_prefix(first.left)
+        if prefix is None:
+            return None, "", LEAF_NONE_WHY["more_than_one_hole"]
+        right = first.right
+        if isinstance(right, ast.Constant) and isinstance(right.value, str):
+            return None, "", LEAF_NONE_WHY["whole_name_is_literal"]
+        return right, "", ""
+    return None, "", LEAF_NONE_WHY["node_form_unknown"]
+
+
+#: Откуда взято ЗНАЧЕНИЕ листа — ИСТОЧНИК называется, а не умалчивается.
+LEAF_SRC_FOR = "for_iterable"          #: объемлющий `for` связывает лист
+LEAF_SRC_PARAMETRIZE = "parametrize"   #: лист назван `pytest.mark.parametrize`
+
+#: Причина, по которой значения листа НЕ ИЗМЕРЕНЫ. Пять родов, и ни один не
+#: схлопывается в соседний: «источника нет», «источник не перечень»,
+#: «перечень не весь литеральный» и «имя связано ещё где-то» ведут к РАЗНЫМ
+#: починкам, а «лист не имя» — вообще к другому вопросу.
+LEAF_VALUES_WHY = {
+    "leaf_is_not_a_name":
+        "лист не ИМЯ — откуда у него значение, эта дверь не спрашивает",
+    "no_iteration_source":
+        "источника итерации НЕТ: ни объемлющего `for` по этому имени, ни "
+        "`parametrize`, который его называет",
+    "iterable_is_not_a_literal_sequence":
+        "источник найден, но перечнем литералов НЕ является — значения не "
+        "перечислить",
+    "sequence_has_a_non_literal_element":
+        "перечень найден, но хоть один элемент НЕ литерал — НЕПОЛНЫЙ набор "
+        "исключения не даёт, а выдал бы его за полный",
+    "name_is_bound_elsewhere_too":
+        "имя листа связывается и ВНЕ найденного источника — какое значение у "
+        "зова, этой дверью не сказать",
+}
+
+
+def _literal_strings_of(node: ast.expr, env: dict[str, ast.expr],
+                        _hops: int = 1) -> tuple[Optional[frozenset[str]], str]:
+    """Строковые значения ПЕРЕЧНЯ — целиком или не вовсе.
+
+    Пара/кортеж внутри перечня отдаёт ПЕРВЫЙ элемент: так устроен
+    `parametrize("a,b", [(…, …)])`, и спрашивают здесь именно первое имя.
+    Второе и дальше листом этой двери не являются — о них отвечает ветка
+    «больше одной дыры» у `remainder_leaf`.
+    """
+    if isinstance(node, ast.Name):
+        if _hops <= 0 or node.id not in env:
+            return None, LEAF_VALUES_WHY["iterable_is_not_a_literal_sequence"]
+        return _literal_strings_of(env[node.id], env, _hops - 1)
+    if not isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return None, LEAF_VALUES_WHY["iterable_is_not_a_literal_sequence"]
+    out: set[str] = set()
+    for elt in node.elts:
+        if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+            out.add(elt.value)
+            continue
+        if isinstance(elt, (ast.Tuple, ast.List)) and elt.elts:
+            head = elt.elts[0]
+            if isinstance(head, ast.Constant) and isinstance(head.value, str):
+                out.add(head.value)
+                continue
+        return None, LEAF_VALUES_WHY["sequence_has_a_non_literal_element"]
+    if not out:
+        return None, LEAF_VALUES_WHY["iterable_is_not_a_literal_sequence"]
+    return frozenset(out), ""
+
+
+def _enclosing_scope(tree: ast.AST, lineno: int) -> ast.AST:
+    """САМАЯ ВНУТРЕННЯЯ функция, содержащая строку; иначе — сам модуль."""
+    best: Optional[ast.AST] = None
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if node.lineno <= lineno <= (node.end_lineno or node.lineno):
+            if best is None or node.lineno > best.lineno:  # type: ignore[attr-defined]
+                best = node
+    return best if best is not None else tree
+
+
+def _scope_binders(scope: ast.AST, name: str) -> list[ast.AST]:
+    """Узлы, связывающие имя В ЭТОЙ ОБЛАСТИ. Счёт, а не факт: единственность —
+    условие того, что найденный источник и есть источник ЗОВА.
+
+    **ОБЛАСТЬ, а не модуль — урок ADR-1299 дословно, и я воспроизвёл его внутри
+    собственной починки.** Первая редакция считала связывания по ВСЕМУ модулю, и
+    трал вышел ШИРЕ предмета: `module_name` связан в пяти разных функциях
+    `test_phase3_migration.py`, поэтому дверь отвечала «имя связано ещё где-то»
+    про зов, у которого в его собственной функции связывание РОВНО ОДНО.
+    Замер на живом дереве: значений НАЗВАНО 0 из 15 — то есть ВСЯ ось молчала, и
+    молчала правдоподобно. Вложенные области сюда не спускаются: `name` у
+    внутренней функции есть ДРУГОЕ имя.
+    """
+    out: list[ast.AST] = []
+    # Включения — СВОЯ область в Python 3, и `stem` у `any(… for stem in …)`
+    # есть ДРУГОЕ имя. Первая редакция их не отсекала, и дверь отвечала «имя
+    # связано ещё где-то» про зов, у которого в его области связывание одно
+    # (замер: `test_tier_b_disabled_log_probe.py:79`). Ошибка шла в сторону
+    # «НЕ ИЗМЕРЕНО», то есть тише красного теста — и потому опаснее.
+    nested = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef,
+              ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)
+    stack: list[ast.AST] = [scope]
+    while stack:
+        node = stack.pop()
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, nested):
+                continue
+            stack.append(child)
+        # Отсева «node есть вложенная область» здесь НЕТ намеренно: такие узлы
+        # в стек не кладутся вовсе, и ветка была бы НЕДОСТИЖИМОЙ (класс #1444).
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) \
+                and node.id == name:
+            out.append(node)
+        elif isinstance(node, ast.arg) and node.arg == name:
+            out.append(node)
+        elif isinstance(node, ast.ExceptHandler) and node.name == name:
+            out.append(node)
+        elif isinstance(node, ast.alias) \
+                and (node.asname or node.name).split(".", 1)[0] == name:
+            out.append(node)
+    return out
+
+
+def remainder_leaf_values(tree: ast.AST, leaf: ast.expr, lineno: int
+                          ) -> tuple[Optional[frozenset[str]], str, str]:
+    """ЗНАЧЕНИЯ листа — ОДИН ХОП до ИСТОЧНИКА ИТЕРАЦИИ (ADR-1307).
+
+    **Почему источник именно ИТЕРАЦИИ, а не зов помощника.** Заказ называл
+    первым кандидатом приём ADR-1300 — поток ПАРАМЕТРА: лист есть параметр
+    объемлющей функции, значит спроси литеральные аргументы её зовов. Приём
+    измерен ПРЕЖДЕ правки и на этом предмете разрешает **НОЛЬ**: из 11 зовов,
+    чей лист есть параметр, полностью литеральных наборов **0** (зовов нет
+    вовсе у 4, литералов нет ни одного у 5, набор НЕПОЛНЫЙ у 2), и попаданий в
+    прибор поверхности — **0**. Причина названа замером, а не догадкой:
+    значение приезжает к помощнику ИЗ ЦИКЛА вызывающего, то есть за ВТОРЫМ
+    хопом. Мера, которой нечего разрешать, есть украшение, поэтому эта дверь её
+    не содержит, а остаток назван вслух (карточка заказа, п. «следующая
+    работа»).
+
+    **Источник итерации разрешает 2 из 15, и это тоже ИЗМЕРЕНО** — ровно то,
+    что мера вправе утверждать сегодня.
+
+    **НЕПОЛНЫЙ набор значений исключения НЕ даёт.** Один нелитеральный элемент
+    перечня означает, что имя, которого мы не видели, может денотировать именно
+    прибор; объявить такой зов «не способным скрыть пару» значило бы снять
+    привязку вердиктом, которого никто не мерил (дословно урок ADR-1299 —
+    ложное имя СНИМАЕТ настоящую привязку). Поэтому исход fail-CLOSED.
+
+    **ЕДИНСТВЕННОСТЬ связывания — условие, а не украшение.** Имя, связанное ещё
+    где-то, в зове может нести ЧУЖОЕ значение; найденный `for` тогда отвечает о
+    другом зове. Ошибка здесь шла бы в сторону ВЫДУМАННОЙ находки.
+
+    Исходы различимы (инв. #17): значения НАЗВАНЫ с ИСТОЧНИКОМ · НЕ ИЗМЕРЕНЫ с
+    названной причиной (пять родов, `LEAF_VALUES_WHY`).
+    """
+    if not isinstance(leaf, ast.Name):
+        return None, "", LEAF_VALUES_WHY["leaf_is_not_a_name"]
+    env = {tgt.id: node.value
+           for node in getattr(tree, "body", ())
+           if isinstance(node, ast.Assign)
+           for tgt in node.targets if isinstance(tgt, ast.Name)}
+    source: Optional[ast.expr] = None
+    kind = ""
+    binder: Optional[ast.AST] = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For) \
+                and node.lineno <= lineno <= (node.end_lineno or node.lineno):
+            targets = ([node.target] if isinstance(node.target, ast.Name)
+                       else list(getattr(node.target, "elts", ())))
+            for tgt in targets:
+                if isinstance(tgt, ast.Name) and tgt.id == leaf.id:
+                    source, kind, binder = node.iter, LEAF_SRC_FOR, tgt
+    if source is None:
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not (node.lineno <= lineno <= (node.end_lineno or node.lineno)):
+                continue
+            for dec in node.decorator_list:
+                if not isinstance(dec, ast.Call) or len(dec.args) < 2:
+                    continue
+                if _call_tail(dec) != "parametrize":
+                    continue
+                argnames = dec.args[0]
+                if not (isinstance(argnames, ast.Constant)
+                        and isinstance(argnames.value, str)):
+                    continue
+                if leaf.id not in [s.strip()
+                                   for s in argnames.value.split(",")]:
+                    continue
+                source, kind = dec.args[1], LEAF_SRC_PARAMETRIZE
+                binder = next((a for a in node.args.args if a.arg == leaf.id),
+                              None)
+    if source is None:
+        return None, "", LEAF_VALUES_WHY["no_iteration_source"]
+    binders = _scope_binders(_enclosing_scope(tree, lineno), leaf.id)
+    if binder is None or len(binders) != 1 or binders[0] is not binder:
+        return None, kind, LEAF_VALUES_WHY["name_is_bound_elsewhere_too"]
+    values, why = _literal_strings_of(source, env)
+    if values is None:
+        return None, kind, why
+    return values, kind, ""
+
+
 def module_literal_names(tree: ast.AST) -> dict[str, str]:
     """ЕДИНСТВЕННАЯ дверь ОДНОГО ХОПА: модульное имя → строковый литерал.
 
@@ -1241,6 +1525,19 @@ class DynImport:
     #: Сужение привязкой НЕ является — см. `remainder_prefix`.
     prefix: Optional[str] = None
     prefix_why: str = ""
+    #: ЛИСТ ОСТАТКА (ADR-1307) — литеральный ХВОСТ после НЕлитерального звена и
+    #: причина, когда листа нет. Сам узел сюда не кладётся намеренно: читателю
+    #: нужны ЗНАЧЕНИЯ, а не дерево разбора, и отдать узел значило бы пригласить
+    #: ВТОРУЮ копию разбора у каждого читателя порознь (предмет ADR-1305).
+    leaf_tail: str = ""
+    leaf_why: str = ""
+    #: ЗНАЧЕНИЯ листа и их ИСТОЧНИК. `None` ⇒ НЕ ИЗМЕРЕНЫ, причина — в
+    #: `leaf_values_why`: «значений нет» и «мерить было нечем» суть РАЗНЫЕ
+    #: утверждения (инв. #17). Полный набор значений РАЗРЕШАЕТ зов; неполный не
+    #: даёт даже исключения — см. `remainder_leaf_values`.
+    leaf_values: Optional[frozenset] = None
+    leaf_src: str = ""
+    leaf_values_why: str = ""
 
 
 def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
@@ -1305,13 +1602,25 @@ def dynamic_import_sites(tree: ast.AST) -> list[DynImport]:
             via = VIA_HOP
             if dotted is None:
                 prefix, prefix_why = remainder_prefix(first)
+                leaf, leaf_tail, leaf_why = remainder_leaf(first)
+                # Значения спрашиваются ТОЛЬКО у названного листа: у зова без
+                # листа «значений нет» было бы ответом о вопросе, который не
+                # задавался (инв. #17).
+                if leaf is None:
+                    values, leaf_src, values_why = None, "", ""
+                else:
+                    values, leaf_src, values_why = remainder_leaf_values(
+                        tree, leaf, node.lineno)
                 out.append(DynImport(
                     None, DYN_UNMEASURED, node.lineno,
                     f"`{tail}` по имени, которое НЕ ЛИТЕРАЛ "
                     f"({type(first).__name__}) — какой модуль ввезён, не "
                     f"сказано: {hop_why}", via=VIA_UNRESOLVED,
                     form=remainder_form(first, shadowed),
-                    prefix=prefix, prefix_why=prefix_why))
+                    prefix=prefix, prefix_why=prefix_why,
+                    leaf_tail=leaf_tail, leaf_why=leaf_why,
+                    leaf_values=values, leaf_src=leaf_src,
+                    leaf_values_why=values_why))
                 continue
         if tail == "find_spec":
             out.append(DynImport(
