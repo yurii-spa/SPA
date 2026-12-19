@@ -438,6 +438,7 @@
 | ADR-1307 | ЛИСТ ОСТАТКА разрешает ЗНАЧЕНИЕМ, а не мощностью набора | Accepted | [ADR-1307](ADR-1307-the-remainder-leaf-resolves-by-value.md) |
 | ADR-1308 | СТРОКА БЕЗ ВЕРДИКТА ЛИСТА: отсутствие есть ЗНАЧЕНИЕ, а не падение | Accepted | [ADR-1308](ADR-1308-a-row-without-a-leaf-verdict-is-a-value.md) |
 | ADR-1309 | НАСЕЛЕНИЕ КЛАССА «ВЕРДИКТ ОСИ ДОСТАЮТ ИНДЕКСОМ» ИЗМЕРЕНО; НАЗВАННЫЙ ДОЛГ ЗАКРЫТ | Accepted | [ADR-1309](ADR-1309-the-row-axis-index-class-population.md) |
+| ADR-1310 | ВЕРДИКТ ЖЁСТКИМ ИНДЕКСОМ У ПАРАМЕТРА: население ВТОРОЙ оси ADR-1308 ИЗМЕРЕНО | Accepted | [ADR-1310](ADR-1310-the-param-axis-index-class-population.md) |
 
 ## Соглашения
 
