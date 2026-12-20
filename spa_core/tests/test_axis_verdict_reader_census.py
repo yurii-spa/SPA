@@ -252,6 +252,112 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
             "def measure():\n"
             '    return {"thing_axis": outer()}\n')})
 
+    def _door_chain_of_three(self) -> pathlib.Path:
+        """Цепочка на ОДИН хоп ДЛИННЕЕ: measure → outer → inner → deepest → строка.
+
+        Нужна потому, что двухзвенная цепь выше перестала РАЗЛИЧАТЬ умолчание
+        после `ADR-1321`: при любом умолчании ≥ 2 она отвечает «вердикт», то
+        есть откат умолчания 3 → 2 её не красит. Проба, зелёная по обе стороны
+        отката, о нём не утверждает НИЧЕГО (тридцать первый урок о приёмке,
+        цикл #1500) — различает только ТРЕТЬЕ звено.
+        """
+        return self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def deepest():\n"
+            '    return "ось ИЗМЕРЕНА"\n\n\n'
+            "def inner():\n"
+            "    return deepest()\n\n\n"
+            "def outer():\n"
+            "    return inner()\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": outer()}\n')})
+
+    def test_the_default_limit_reaches_the_third_hop(self):
+        """УМОЛЧАНИЕ доходит до ТРЕТЬЕГО хопа — `ADR-1321`, и это ЗАМЕР.
+
+        Прямая половина: трёхзвенная цепь при умолчании РАЗРЕШАЕТСЯ. Откат
+        умолчания к 2 (или к 1) эту пробу КРАСИТ — она зовёт меру БЕЗ входа и
+        потому читает именно умолчание, а не своё число.
+
+        Замер, которым умолчание выбрано (дерево `597a47993`, охват-умолчание,
+        6028 файлов): «НЕ ИЗМЕРЕНО» **16 · 12 · 11 · 11 · 11** на пределах
+        1 · 2 · 3 · 4 · 5, ярлык «предел хопа» — 13 · 1 · **0** · 0 · 0. Живое
+        число спрашивают у прибора, а не у этого докстринга.
+        """
+        root = self._door_chain_of_three()
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"],
+                         "умолчание не дошло до третьего хопа")
+
+    def test_at_the_previous_default_the_third_hop_is_still_blocked(self):
+        """ОБРАТНАЯ половина того же: на ПРЕЖНЕМ умолчании (2) та же цепь
+        упирается в предел — и ярлык причины это НАЗЫВАЕТ.
+
+        Без неё «вердикт при умолчании» был бы свойством СЦЕНЫ (вдруг она
+        разрешается вовсе без хопов), а не свойством предела: вилка, у которой
+        концы СОВПАЛИ, схлопывания не различает.
+        """
+        row = self.row(self.measure(self._door_chain_of_three(), max_hops=2),
+                       "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_HOP, row["block"])
+
+    def test_the_default_limit_is_finite_and_says_so(self):
+        """Умолчание есть ПРЕДЕЛ, а не бесконечность: цепь на ОДНО звено
+        длиннее умолчания упирается в него и получает ярлык `предел хопа`.
+
+        Мутация «умолчание = очень большое число» прошла бы обе пробы выше
+        молча — глубина перестала бы быть входом, а третий исход «не измерено»
+        стал бы недостижимым (урок «ветка третьего исхода может быть
+        НЕДОСТИЖИМА»).
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def abyss():\n"
+            '    return "ось ИЗМЕРЕНА"\n\n\n'
+            "def deepest():\n"
+            "    return abyss()\n\n\n"
+            "def inner():\n"
+            "    return deepest()\n\n\n"
+            "def outer():\n"
+            "    return inner()\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": outer()}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_HOP, row["block"])
+        self.assertIn(f"--max-hops={census.DEFAULT_MAX_HOPS}", row["why"])
+
+    def test_the_cli_default_and_the_constant_are_one_number(self):
+        """У предела ОДНИ ворота: умолчание CLI и константа — одно число.
+
+        Иначе на одно утверждение встают ДВА гейта и однажды расходятся —
+        дословный дефект D6 из `.claude/rules/site-numbers.md` (генератор
+        публиковал ставку с 2 баров, страница гасила её до 30). Проба зовёт
+        `main()` БЕЗ входа и читает НАПЕЧАТАННЫЙ предел: разойдись парсер с
+        константой — строка отчёта назовёт чужое число.
+
+        ОБРАТНАЯ половина обязательна: та же дверь с ЯВНЫМ входом обязана
+        назвать ЕГО, а не умолчание. Без неё мутация «звать меру с умолчанием,
+        игнорируя вход» прошла бы молча — вход перестал бы быть входом.
+        """
+        import contextlib
+        import io
+        root = self._door_chain_of_three()
+        scripts = str(root / "scripts")
+
+        silent = io.StringIO()
+        with contextlib.redirect_stdout(silent):
+            census.main(["--repo-root", str(root), "--surface-root", scripts])
+        self.assertIn(f"предел хопа: --max-hops={census.DEFAULT_MAX_HOPS}",
+                      silent.getvalue())
+
+        named = io.StringIO()
+        with contextlib.redirect_stdout(named):
+            census.main(["--repo-root", str(root), "--surface-root", scripts,
+                         "--max-hops", "1"])
+        self.assertIn("предел хопа: --max-hops=1", named.getvalue())
+        self.assertNotIn(f"предел хопа: --max-hops={census.DEFAULT_MAX_HOPS}",
+                         named.getvalue())
+
     def test_the_limit_bounds_how_deep_the_measure_goes(self):
         """Один и тот же код отвечает РАЗНОЕ при разных пределах — и это вход.
 
@@ -282,13 +388,23 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
 
         Молча подставить предел хуже ошибки — читатель не узнает, какую
         глубину ему измерили (дословный урок § поправки #1031 про выбор клона).
+
+        ⚠️ **Число входа здесь было `3` и ПЕРЕСТАЛО различать от `ADR-1321`:**
+        умолчание стало тройкой, и мутация «печатать умолчание вместо входа»
+        пережила бы пробу молча. Вход взят ЗАВЕДОМО не равным умолчанию, и
+        отчёт обязан назвать ЕГО, а не умолчание — это восстановление
+        различения, отнятого сдвигом, а не ослабление (инв. #16).
         """
         root = self._door_chain()
-        got = self.measure(root, max_hops=3)
-        self.assertEqual(3, got["max_hops"])
-        self.assertTrue(any("--max-hops=3" in line
+        other = census.DEFAULT_MAX_HOPS + 1
+        got = self.measure(root, max_hops=other)
+        self.assertEqual(other, got["max_hops"])
+        self.assertTrue(any(f"--max-hops={other}" in line
                             for line in census.report(got)),
                         "предел не назван ни одной строкой отчёта")
+        self.assertFalse(any(f"--max-hops={census.DEFAULT_MAX_HOPS}" in line
+                             for line in census.report(got)),
+                         "отчёт назвал УМОЛЧАНИЕ вместо названного входа")
 
     def test_a_negative_limit_is_the_third_outcome_not_a_silent_default(self):
         """Отрицательный предел — ОТКАЗ код 2, а не молчаливый возврат к
@@ -495,6 +611,15 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
         сместилось на ТРЕТИЙ хоп. Умолчание этим циклом НЕ двинуто
         (прицепная починка ломает дифференциал) — живое число спрашивают у
         прибора, а не у докстринга.
+
+        ⚠️ **После `ADR-1321` (умолчание 2 → 3) эта проба различает МЕНЬШЕ,
+        и это сказано вслух, а не замазано (инв. #16).** Двухзвенная цепь
+        зелена при ЛЮБОМ умолчании ≥ 2, поэтому здесь остался только откат к
+        ЕДИНИЦЕ. Откат 3 → 2 красит
+        `test_the_default_limit_reaches_the_third_hop`, а конечность предела —
+        `test_the_default_limit_is_finite_and_says_so`: различений стало
+        БОЛЬШЕ на две, а не меньше на одну. Проба не снята намеренно: откат к
+        единице — отдельное утверждение, и терять его незачем.
         """
         root = self._door_chain()
         self.assertEqual(census.KIND_VERDICT,

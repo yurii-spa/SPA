@@ -449,6 +449,7 @@
 | ADR-1318 | НЕ РАЗОБРАННАЯ ВЕТВЬ ВЫБОРА есть ТРЕТИЙ ИСХОД, а не слагаемое, которое отбрасывают | Accepted | [ADR-1318](ADR-1318-an-unparsed-branch-of-a-choice-is-a-third-outcome.md) |
 | ADR-1319 | Предел ХОПА у переписи ADR-1313 стал ВХОДОМ, а причина блокировки — ПОЛЕМ | Accepted | [ADR-1319](ADR-1319-hop-limit-is-an-input-and-the-blocking-cause-is-a-field.md) |
 | ADR-1320 | Карту имён переписи ADR-1313 набирают ВСЕ формы связывания, а не только присваивание | Accepted | [ADR-1320](ADR-1320-name-binding-forms.md) |
+| ADR-1321 | Умолчание предела хопа у переписи ADR-1313 возвращено НА НАСЫЩЕНИЕ: 2 → 3 | Accepted | [ADR-1321](ADR-1321-the-hop-default-stands-on-a-remeasured-saturation.md) |
 
 ## Соглашения
 
