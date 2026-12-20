@@ -25,11 +25,13 @@
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import tempfile
 import unittest
 from datetime import date
+from unittest import mock
 from pathlib import Path
 
 from spa_core.analytics import advantage_persistence as ap
@@ -632,6 +634,198 @@ class ProbeIsGreenOnTheWholeContourAndRedOnEachBrokenLink(unittest.TestCase):
         """Мерка ОДНОГО пункта критерием свода не является: §50 — конъюнкция по 13."""
         self.assertFalse(hasattr(PROBES[PROBE], "s50_criterion"))
         self.assertEqual(len(drc.OWNER_ITEMS), drc.OWNER_ITEMS_DECLARED)
+
+
+class TheReportAsksWhichAxisItPublishesInsteadOfKnowingIt(unittest.TestCase):
+    """Класс ADR-1313 у §34: вердикт оси объявлен — спрашивает ли его ЧИТАТЕЛЬ.
+
+    Производитель объявляет ось публикации полем ``published_axis`` и в вердикте,
+    и в основании. Писатель отчёта доставал опору ЖЁСТКИМ ИНДЕКСОМ
+    ``basis["same_legs"]``, то есть ЗНАЛ ответ вместо того, чтобы его спросить.
+    Пока обе стороны совпадают, строка верна — и ровно поэтому дефект зелен: он
+    виден только на сцене, где производитель публикует ДРУГУЮ ось, а такой сцены
+    не было ни одной.
+
+    Сцены различают мир СТРОГО: на `_forked_ledger` опоры осей РАЗНЫЕ
+    (нецензурированных 11 из 12 против 5 из 6), и предпосылка это ПРОВЕРЯЕТ, а не
+    предполагает — сойдись числа, тест обязан сказать это вслух (урок M22).
+    """
+
+    def _line_and_rows(self, axis: str):
+        """Строка пункта на ленте вилки при ОБЪЯВЛЕННОЙ производителем оси ``axis``.
+
+        Ось подменяется ЕДИНСТВЕННЫМ установщиком с возвратом (`patch.object`):
+        прямое присваивание атрибуту модуля пережило бы сцену и заглушило бы
+        соседа по процессу (§ «СОСЕД ПО ПРОЦЕССУ», `.claude/rules/deployment.md`).
+        """
+        rows = _forked_ledger()
+        with mock.patch.object(ap, "PUBLISHED_AXIS", axis):
+            doc = ap.expected_persistence_of_the_day(rows[-1], rows)
+            basis = doc["basis"]
+            self.assertEqual(basis["published_axis"], axis)
+            lo_row, hi_row = basis["same_legs"], basis["any_advantage"]
+            self.assertNotEqual(
+                (lo_row["uncensored"], lo_row["episodes"]),
+                (hi_row["uncensored"], hi_row["episodes"]),
+                "ПРЕДПОСЫЛКА сцены не обеспечена: опоры осей СОВПАЛИ, и выбор оси "
+                "этой сценой не мерится вовсе")
+            return _writer_line(rows), basis
+
+    def test_the_basis_rows_stand_under_their_own_axis_names(self):
+        """Опора лежит под именем СВОЕЙ оси, а не под ярлыком «публикуемая».
+
+        Прежняя редакция `basis()` клала `axes[PUBLISHED_AXIS]` под ключ `same_legs`,
+        и у читателя, спросившего ОБЪЯВЛЕННУЮ ось, выходила опора СОСЕДНЕЙ: словарь
+        расходился со своим же полем `published_axis` молча. Сегодня обе стороны
+        совпадают по совпадению — эта сцена и есть то единственное место, где
+        совпадение перестаёт быть защитой.
+        """
+        rows = _forked_ledger()
+        with mock.patch.object(ap, "PUBLISHED_AXIS", "any_advantage"):
+            verdict = ap.measure(rows)
+            got = ap.basis(verdict)
+        for axis in ap.AXES:
+            self.assertIn(axis, got, f"опоры оси «{axis}» в основании НЕТ ВОВСЕ")
+            self.assertEqual(got[axis]["uncensored"], verdict["axes"][axis]["uncensored"],
+                             f"опора оси «{axis}» подменена опорой соседней")
+        self.assertNotEqual(got["same_legs"]["uncensored"],
+                            got["any_advantage"]["uncensored"],
+                            "ПРЕДПОСЫЛКА сцены не обеспечена: опоры осей совпали")
+
+    def _number_and_support_share_one_axis(self, line: str, row: dict) -> None:
+        """ЧИСЛО и ОПОРА обязаны быть с ОДНОЙ оси — это и есть предмет владельца.
+
+        Разойдись они (число одной оси, счёт эпизодов другой), строка осталась бы
+        внешне исправной: оба числа настоящие, ярлык один, и перемерить нечем.
+        """
+        shown = f"{row['days']:,.2f}".replace(",", " ").replace(".", ",")
+        self.assertTrue(line.startswith(shown),
+                        f"напечатано число НЕ той оси, чья опора рядом: {line}")
+
+    def test_the_support_belongs_to_the_axis_the_producer_declares(self):
+        """Производитель публикует ВЕРХНЮЮ ось — опора обязана переехать вместе с ней."""
+        line, basis = self._line_and_rows("any_advantage")
+        mine, other = basis["any_advantage"], basis["same_legs"]
+        self.assertIn(f"{mine['uncensored']} из {mine['episodes']}", line, line)
+        self.assertIn("any_advantage", line, "ось обязана быть НАЗВАНА владельцу")
+        self._number_and_support_share_one_axis(line, mine)
+        self.assertNotIn(f"{other['uncensored']} из {other['episodes']}", line,
+                         "напечатана опора СОСЕДНЕЙ оси — жёсткий индекс жив")
+
+    def test_the_default_axis_is_the_reverse_half_of_the_same_claim(self):
+        """Обратная половина: ось по умолчанию — НИЖНЯЯ, и опора у неё СВОЯ.
+
+        Без этой половины мутация «всегда печатать верхнюю ось» выжила бы:
+        утверждение «опора следует за объявлением» требует ОБОИХ направлений.
+        """
+        line, basis = self._line_and_rows("same_legs")
+        mine, other = basis["same_legs"], basis["any_advantage"]
+        self.assertIn(f"{mine['uncensored']} из {mine['episodes']}", line, line)
+        self.assertIn("same_legs", line)
+        self._number_and_support_share_one_axis(line, mine)
+        self.assertNotIn(f"{other['uncensored']} из {other['episodes']}", line, line)
+
+    def test_an_axis_named_without_its_row_is_a_named_reason(self):
+        """Опора соседней оси опорой ЭТОЙ не является — подставить её нельзя."""
+        from spa_core.telegram.reports import daily as DAILY
+        axis, row, why = DAILY._cio_published_axis_row(
+            {"published_axis": "same_legs", "any_advantage": {"uncensored": 5}})
+        self.assertEqual(axis, "same_legs")
+        self.assertEqual(row, {})
+        self.assertIn("опоры под этим именем", str(why))
+        # Опора НЕ ТОГО РОДА — тоже отсутствие опоры, а не опора: сними `kind=dict`,
+        # и строка поехала бы владельцу с `.get` по строке, то есть исключением.
+        axis, row, why = DAILY._cio_published_axis_row(
+            {"published_axis": "same_legs", "same_legs": "одиннадцать из двенадцати"})
+        self.assertEqual(axis, "same_legs")
+        self.assertEqual(row, {})
+        self.assertIn("опоры под этим именем", str(why))
+
+    def test_an_undeclared_axis_is_its_own_reason_not_the_old_index(self):
+        """«Поля нет» и «опоры нет» — РАЗНЫЕ ответы, и слова у них разные."""
+        from spa_core.telegram.reports import daily as DAILY
+        axis, row, why = DAILY._cio_published_axis_row(
+            {"same_legs": {"uncensored": 11, "episodes": 12}})
+        self.assertIsNone(axis, "оси не объявляли — выдумывать её нечем")
+        self.assertEqual(row, {})
+        self.assertIn("НЕ ОБЪЯВЛЕНА", str(why))
+        self.assertNotIn("опоры под этим именем", str(why),
+                         "две причины обязаны РАЗЛИЧАТЬСЯ: иначе assert по общему "
+                         "слову тавтологичен и мутацию ветки не убивает")
+
+    def test_a_basis_of_another_kind_is_unmeasured_never_a_crash(self):
+        """Отчёт не вправе падать от чужой формы основания.
+
+        Число или пробел в поле оси — НЕ ось: мусор в поле не есть замер (инв. #17,
+        дословный контракт `observed`). Сними `kind=str` — и «ось «5»» поехала бы
+        владельцу как объявленная, поэтому сцена требует именно ``axis is None``, а
+        не просто пустую опору.
+        """
+        from spa_core.telegram.reports import daily as DAILY
+        for bad in (None, "основание", 7, {}, {"published_axis": 5},
+                    {"published_axis": "   "}, {"published_axis": True}):
+            axis, row, why = DAILY._cio_published_axis_row(bad)
+            self.assertIsNone(axis, f"ось выдумана из {bad!r}")
+            self.assertEqual(row, {}, bad)
+            self.assertIn("НЕ ОБЪЯВЛЕНА", str(why), bad)
+
+    def test_the_line_names_the_missing_axis_instead_of_the_old_support(self):
+        """Основание без оси ⇒ опора НЕ ИЗМЕРЕНА, а не «как раньше»."""
+        from spa_core.telegram.reports import daily as DAILY
+        rows = _forked_ledger()
+        real = ap.expected_persistence_of_the_day(rows[-1], rows)
+        mute = dict(real)
+        mute["basis"] = {k: v for k, v in real["basis"].items() if k != "published_axis"}
+        with mock.patch.object(ap, "expected_persistence_of_the_day",
+                               lambda rec, hist: mute):
+            line = DAILY._cio_persistence(rows[-1], rows)
+        self.assertIn("опора НЕ ИЗМЕРЕНА", line, line)
+        support = real["basis"]["same_legs"]
+        self.assertNotIn(f"{support['uncensored']} из {support['episodes']}", line,
+                         "опора напечатана при НЕ ОБЪЯВЛЕННОЙ оси — это и есть "
+                         "жёсткий индекс под другим именем")
+
+    def test_the_reader_indexes_no_axis_by_a_literal(self):
+        """Мерка — AST, не подстрока: имена осей стоя́т в ПРОЗЕ того же файла.
+
+        Положительный контроль: верни ``basis.get("same_legs")`` — тест краснеет.
+        """
+        from spa_core.telegram.reports import daily as DAILY
+        tree = ast.parse(Path(DAILY.__file__).read_text(encoding="utf-8"))
+        guarded = {"_cio_persistence", "_cio_published_axis_row"}
+        found: list[str] = []
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.FunctionDef) and node.name in guarded):
+                continue
+            for inner in ast.walk(node):
+                literals: list[str] = []
+                if isinstance(inner, ast.Subscript) and isinstance(inner.slice, ast.Constant):
+                    literals.append(inner.slice.value)
+                elif (isinstance(inner, ast.Call)
+                        and isinstance(inner.func, ast.Attribute)
+                        and inner.func.attr == "get"):
+                    literals += [a.value for a in inner.args
+                                 if isinstance(a, ast.Constant)]
+                found += [f"{node.name}:{lit}" for lit in literals
+                          if isinstance(lit, str) and lit in ap.AXES]
+        self.assertEqual(found, [], f"ось достают ЖЁСТКИМ ИНДЕКСОМ: {found}")
+
+    def test_the_axis_is_asked_through_the_canonical_observed(self):
+        """Обратная сторона: ключ обязан быть СПРОШЕН, а не просто не зашит.
+
+        Без этой половины «ось не спрашивают вовсе» прошло бы предыдущий тест
+        зелёным — предмет ADR-1313 ровно в этом и состоял.
+        """
+        from spa_core.telegram.reports import daily as DAILY
+        tree = ast.parse(Path(DAILY.__file__).read_text(encoding="utf-8"))
+        asked = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                 and n.func.id == "observed"
+                 and any(isinstance(a, ast.Constant) and a.value == "published_axis"
+                         for a in n.args)]
+        self.assertTrue(asked, "ось публикации не спрашивается канонической `observed` "
+                               "ни одним зовом — вердикт объявлен и не прочитан")
+
 
 
 if __name__ == "__main__":  # pragma: no cover

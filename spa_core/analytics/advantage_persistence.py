@@ -95,6 +95,12 @@ NUMBER_KIND = "modelled"
 #: отсутствие есть «НЕ ИЗМЕРЕНО», а не ноль дней.
 REQUIRED_FIELDS: Tuple[str, ...] = ("cycle_date", "gain_pp", "required_gain_pp")
 
+#: Поля строки опоры в основании — ОДИН перечень на обе оси. Вторая копия разошлась
+#: бы молча, и читатель одной оси спрашивал бы поле, которого у соседней нет.
+BASIS_ROW_FIELDS: Tuple[str, ...] = (
+    "days", "max_days", "mean_days", "episodes", "uncensored",
+    "left_censored", "right_censored", "gap_bounded", "reason")
+
 
 def _is_num(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -278,8 +284,6 @@ def basis(verdict: Dict[str, Any]) -> Dict[str, Any]:
     читаться как «нечего складывать» (тот же порядок, что у ADR-1154).
     """
     axes = verdict.get("axes") or {}
-    pub = axes.get(PUBLISHED_AXIS) or {}
-    other = axes.get("any_advantage") or {}
     pop = verdict.get("population") or {}
     if verdict.get("days") is None:
         method: object = f"НЕ ИЗМЕРЕНО: {verdict.get('unmeasured')}"
@@ -297,12 +301,15 @@ def basis(verdict: Dict[str, Any]) -> Dict[str, Any]:
         "fork_meaning": ("нижний конец — тот же ход остаётся выгодным (публикуется: завысив "
                          "устойчивость, мера склоняла бы к сделке); верхний — есть хоть какое-то "
                          "допустимое преимущество"),
-        "same_legs": {k: pub.get(k) for k in
-                      ("days", "max_days", "mean_days", "episodes", "uncensored",
-                       "left_censored", "right_censored", "gap_bounded", "reason")},
-        "any_advantage": {k: other.get(k) for k in
-                          ("days", "max_days", "mean_days", "episodes", "uncensored",
-                           "left_censored", "right_censored", "gap_bounded", "reason")},
+        # Строка опоры лежит под ИМЕНЕМ СВОЕЙ оси, а не под ярлыком «публикуемая /
+        # соседняя»: прежняя редакция клала сюда `axes[PUBLISHED_AXIS]` под ключом
+        # `same_legs`, то есть РАСХОДИЛАСЬ с объявлением `published_axis`, как только
+        # публикуемой становилась другая ось. Читатель, спросивший объявленную ось
+        # (`basis[basis["published_axis"]]`), получал бы тогда опору СОСЕДНЕЙ — то же
+        # «одно значение, набранное дважды», только внутри одного словаря. Перечень
+        # осей ВВОЗИТСЯ из `AXES`: третьей оси здесь появиться неоткуда.
+        **{axis: {k: (axes.get(axis) or {}).get(k) for k in BASIS_ROW_FIELDS}
+           for axis in AXES},
         "population": pop,
         "advantage_today": verdict.get("advantage_today"),
         "advantage_today_note": (

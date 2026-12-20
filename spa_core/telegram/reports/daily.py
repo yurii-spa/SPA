@@ -369,6 +369,47 @@ def _cio_confidence(rec: "dict | None") -> str:
             f"{len(doc.get('not_measured') or ())} (шкала АГЕНТСКАЯ)")
 
 
+def _cio_published_axis_row(basis: Any) -> "tuple[Optional[str], dict, Optional[str]]":
+    """Опора ТОЙ оси, которую производитель §34 ОБЪЯВИЛ публикуемой.
+
+    Класс — ADR-1313: вердикт оси объявлен и не спрошен НИКЕМ. Производитель
+    (`advantage_persistence`) объявляет ось публикации полем ``published_axis``
+    и в вердикте (`measure`), и в основании (`basis`), а отчёт доставал опору
+    ЖЁСТКИМ ИНДЕКСОМ ``basis["same_legs"]`` — то есть знал ответ вместо того,
+    чтобы его спросить. Пока обе стороны совпадают, строка верна; разойдись они
+    (ось публикации у производителя одна, индекс у читателя другой) — владелец
+    получил бы ЧИСЛО одной оси с ОПОРОЙ другой под одним ярлыком, молча. Это
+    ровно класс ADR-1308 («вердикт оси достают жёстким индексом»), и совпадение
+    двух написаний одного ответа не держалось ничем.
+
+    Возвращает ``(ось, опора, причина_НЕ_ИЗМЕРЕНО)``. Три исхода различимы
+    (инв. #17):
+
+    * ось НАЗВАНА и опора под этим именем есть ⇒ ``(ось, строка, None)``;
+    * ось названа, а опоры под этим именем в основании НЕТ ⇒ причина НАЗВАНА:
+      опора соседней оси опорой ЭТОЙ не является, и подставить её значило бы
+      повторить тот же дефект на шаг позже;
+    * поля ``published_axis`` нет вовсе ⇒ причина НАЗВАНА: какой осью получено
+      число — не известно, и «не измерено» здесь не есть «как раньше».
+
+    Ключ спрашивается канонической `observed` (инв. #17): жёсткий индекс унёс бы
+    ВЕСЬ пункт исключением там, где честный ответ — одна названная причина.
+
+    Never raises: основание не того рода — тоже отсутствие наблюдения, а не
+    падение отчёта.
+    """
+    axis = observed(basis, "published_axis", kind=str)
+    if axis is None or not axis.strip():
+        return None, {}, ("ось публикации НЕ ОБЪЯВЛЕНА — основание §34 не несёт поля "
+                          "`published_axis` либо оно пусто, и какой осью получено "
+                          "число, не известно")
+    row = observed(basis, axis, kind=dict)
+    if row is None:
+        return axis, {}, (f"ось публикации объявлена «{axis}», а опоры под этим именем "
+                          f"в основании НЕТ — опора соседней оси опорой этой не является")
+    return axis, row, None
+
+
 def _cio_persistence(rec: "dict | None", history: "list[dict] | None") -> str:
     """Пункт §34 ``Expected persistence: X days`` — ЧИСЛО из производителя.
 
@@ -409,14 +450,16 @@ def _cio_persistence(rec: "dict | None", history: "list[dict] | None") -> str:
     basis = doc.get("basis") or {}
     fork = basis.get("fork_days") or []
     upper = fork[1] if len(fork) == 2 and fork[1] is not None else None
-    lower = basis.get("same_legs") or {}
+    axis, lower, axis_why = _cio_published_axis_row(basis)
     shown = _cio_num(doc.get("days"), 2, " дн")
     tail = (f" (верхний конец вилки {_cio_num(upper, 2, ' дн')})"
             if upper is not None else " (верхний конец вилки НЕ ИЗМЕРЕН)")
     note = ("" if basis.get("advantage_today") else
             f" — {basis.get('advantage_today_note')}")
-    return (f"{shown}{tail} — медиана НЕЦЕНЗУРИРОВАННЫХ эпизодов "
-            f"{lower.get('uncensored')} из {lower.get('episodes')}, род числа "
+    support = (f"медиана НЕЦЕНЗУРИРОВАННЫХ эпизодов {lower.get('uncensored')} из "
+               f"{lower.get('episodes')} по оси «{axis}»" if axis_why is None else
+               f"опора НЕ ИЗМЕРЕНА: {axis_why}")
+    return (f"{shown}{tail} — {support}, род числа "
             f"«{doc.get('number_kind')}»{note}")
 
 

@@ -444,6 +444,7 @@
 | ADR-1313 | ВЕРДИКТ ОСИ, У КОТОРОГО НЕТ ЧИТАТЕЛЯ: предмет семьи ADR-1308 нашёлся У СЕБЯ ДОМА | Accepted | [ADR-1313](ADR-1313-the-axis-verdict-with-no-reader-at-home.md) |
 | ADR-1314 | ВЕРДИКТ ЖЁСТКИМ ИНДЕКСОМ У БАЗЫ-ИНДЕКСА: население ПЯТОЙ оси ADR-1308 ИЗМЕРЕНО | Accepted | [ADR-1314](ADR-1314-the-nested-axis-index-class-population.md) |
 | ADR-1315 | НАСЕЛЕНИЕ класса «вердикт оси объявлен и не читается НИКЕМ»: прибора у замера не было ни одного | Accepted | [ADR-1315](ADR-1315-the-axis-verdict-with-no-reader-population.md) |
+| ADR-1316 | ОСЬ ПУБЛИКАЦИИ НАДО СПРАШИВАТЬ, А НЕ ЗНАТЬ: починен один из двух предметов ADR-1315 | Accepted | [ADR-1316](ADR-1316-the-published-axis-must-be-asked-not-known.md) |
 
 ## Соглашения
 
