@@ -1661,13 +1661,27 @@ class BuiltinDoorIsOpenedTest(SceneMixin, unittest.TestCase):
         self.assertEqual(census.KIND_VERDICT, deep["kind"])
 
     def test_a_builtin_outside_the_registry_is_still_only_named(self):
-        """ОБРАТНАЯ половина: реестр разрешает ОДНО имя, а не всякое встроенное.
+        """ОБРАТНАЯ половина: реестр разрешает НАЗВАННЫЕ имена, а не всякое
+        встроенное.
 
         Без неё прямая проба зелена и на мере, которая объявляет вердиктом
         ЛЮБУЮ встроенную дверь, — то есть возвращает предположение, убранное
         `ADR-1322`.
+
+        ⚠️ Сцена ИСПРАВЛЕНА `ADR-1324`, а не ослаблена (инв. #16). Здесь стоял
+        литерал `["next"]`, и его ПРЕДПОСЫЛКА стала ЛОЖНОЙ ПО ПОСТРОЕНИЮ:
+        четыре списка постоянного рода переехали в тот же реестр, чтобы
+        природа двери спрашивалась РАНЬШЕ его. Утверждение не ослаблено, а
+        ПЕРЕСТАЛО БЫТЬ ЛИТЕРАЛОМ: состав реестра обязан БЫТЬ РОВНО
+        объединением объявленных исходников, поэтому имя, дописанное в реестр
+        руками, краснит пробу так же, как краснил бы прежний литерал. Это
+        дословно урок «литерал в сцене — та же бомба, что литеральная дата»
+        (`ADR-1323` п. 4).
         """
-        self.assertEqual(["next"], sorted(census._BUILTIN_RESOLVERS))
+        declared = ({"next"} | census._BOOL_CALLS | census._STR_CALLS
+                    | census._COLLECTION_CALLS | census._NUMBER_CALLS)
+        self.assertEqual(sorted(declared), sorted(census._BUILTIN_RESOLVERS))
+        self.assertNotIn("getattr", census._BUILTIN_RESOLVERS)
         root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
             "def measure(payload):\n"
             '    return {"thing_axis": getattr(payload, "verdict")}\n')})
@@ -1966,6 +1980,191 @@ class BuiltinDoorIsOpenedTest(SceneMixin, unittest.TestCase):
         self.assertIn("цель включения", shallow["why"])
         deep = self.row(self.measure(root, max_hops=4), "thing_axis")
         self.assertEqual(census.KIND_VERDICT, deep["kind"])
+
+    # ------------------------------------------------------------------
+    # ADR-1324 — ПОСТОЯННЫЙ РОД ТОЖЕ ПРИНАДЛЕЖИТ ДВЕРИ, А НЕ ИМЕНИ.
+    # До 20.12 четыре списка (`_BOOL_CALLS`…`_NUMBER_CALLS`) спрашивались
+    # ВЫШЕ `callee_block`, и ответ о встроенном `len()` доставался ЛЮБОМУ зову
+    # с этим именем. Население формы ИЗМЕРЕНО: 1426 зовов дерева (зов МЕТОДА
+    # 1424 · местная `def` 2 · связанное имя 0 — ЗАМЕР нуля) из 134 993.
+    # У каждой из трёх природ двери своя сцена, и у оси есть ОБРАТНАЯ половина:
+    # встроенный `len()` отвечает числом КАК И ПРЕЖДЕ.
+    # ------------------------------------------------------------------
+
+    def test_a_method_call_named_set_is_not_the_builtin_collection_door(self):
+        """ПРЯМАЯ половина класса: `obj.set()` — дверь у ОБЪЕКТА.
+
+        Прежде мера отвечала `collection` «`set()` отвечает коллекцией» —
+        уверенно ложный род о двери, про которую она не знает ничего. Это тот
+        же дефект, который `ADR-1322` нашёл у зова метода, только тремя
+        строками раньше по коду.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(cfg):\n"
+            '    return {"thing_axis": cfg.set("да")}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_METHOD, row["block"])
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+
+    def test_a_local_def_named_set_wins_over_the_constant_kind_list(self):
+        """МЕСТНОЕ объявление побеждает список постоянного рода.
+
+        Сцена отвечает `nested`, а не `collection`: разница видна, и она не
+        только «честнее» — она ТОЧНЕЕ, потому что настоящая дверь открыта.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def set(payload):\n"
+            '    return {"своя": "дверь"}\n\n\n'
+            "def measure(payload):\n"
+            '    return {"thing_axis": set(payload)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_NESTED, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_a_locally_bound_name_sorted_is_not_the_builtin_door(self):
+        """Третья природа: имя списка, СВЯЗАННОЕ в этой области параметром.
+
+        В дереве таких зовов СЕГОДНЯ ноль, и это ЗАМЕР нуля, а не молчание:
+        сцена предъявляет ось, населения у которой может не быть.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(sorted):\n"
+            '    return {"thing_axis": sorted("да")}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_PARAM, row["block"])
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+
+    def test_the_builtin_len_still_answers_with_a_number(self):
+        """ОБРАТНАЯ половина: у ВСТРОЕННОЙ двери ответ списка был ВЕРЕН.
+
+        Без неё три пробы выше зелены и на мере, которая просто СНЯЛА четыре
+        списка, — то есть на ослаблении, выданном за починку (инв. #16).
+        Строгость здесь не в `number`, а в том, что причины НЕТ: ярлык означал
+        бы «я не знаю», а мера знает.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(rows):\n"
+            '    return {"thing_axis": len(rows)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_NUMBER, row["kind"])
+        self.assertIsNone(row["block"])
+        self.assertIn("len()", row["why"])
+
+    def test_the_constant_kind_lists_are_asked_only_through_the_registry(self):
+        """НЕСУЩЕЕ утверждение ADR-1324, и меряется оно AST, а не глазами.
+
+        Четыре списка обязаны спрашиваться ТОЛЬКО как исходник реестра, то есть
+        ПОСЛЕ `callee_block`. Вернись в `value_kind` хоть одна проверка
+        `name in _X_CALLS` — и ответ о встроенной двери снова достался бы
+        ЛЮБОМУ зову с этим именем.
+
+        ⚠️ Сцен на ОДНУ из четырёх ветвей НЕ ХВАТАЕТ, и это ИЗМЕРЕНО: первый
+        мутационный прогон #1504 вернул раннюю проверку РОВНО для
+        `_NUMBER_CALLS`, а сцена зова метода берёт `.set()` из
+        `_COLLECTION_CALLS` — мутация ВЫЖИЛА при 120 зелёных. Утверждение
+        структурное именно поэтому: оно закрывает все четыре разом, а не
+        четырьмя сценами, три из которых пришлось бы помнить.
+        """
+        lists = ("_BOOL_CALLS", "_STR_CALLS", "_COLLECTION_CALLS",
+                 "_NUMBER_CALLS")
+        tree = ast.parse(pathlib.Path(census.__file__).read_text(
+            encoding="utf-8"))
+        asked_at_module = {
+            n.id for n in ast.walk(tree)
+            if isinstance(n, ast.Name) and n.id in lists}
+        # Положительный контроль: списки ВООБЩЕ упомянуты. Опустей они — проба
+        # зеленела бы на мере, у которой постоянного рода нет ни одного.
+        self.assertEqual(set(lists), asked_at_module,
+                         "контроль выродился: список исчез из исходника")
+        readers = ("value_kind", "_element_kind", "_iterated_kind")
+        for fn in ast.walk(tree):
+            if (not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    or fn.name not in readers):
+                continue
+            early = [ast.unparse(c) for c in ast.walk(fn)
+                     if isinstance(c, ast.Compare)
+                     and any(isinstance(cmp_, ast.In) for cmp_ in c.ops)
+                     and any(isinstance(n, ast.Name) and n.id in lists
+                             for n in ast.walk(c))]
+            self.assertEqual([], early, f"`{fn.name}` спрашивает список "
+                                        f"постоянного рода МИМО реестра")
+
+    def test_the_constant_kind_resolver_names_no_cause_at_the_door_itself(self):
+        """РАЗРЕШЁННЫЙ род причины НЕ НЕСЁТ, и спрошено это У САМОЙ ДВЕРИ.
+
+        ⚠️ Через `row["block"]` то же утверждение ТАВТОЛОГИЧНО: сборка строки
+        (`measure`) обнуляет `block` у ЛЮБОГО рода, кроме `unparsed`, — поэтому
+        мутация «разрешатель возвращает `BLOCK_FORM`» ВЫЖИЛА в первом прогоне
+        #1504 при зелёной сцене `len()`. Утверждать надо там, где значение
+        НАБЛЮДАЕМО, то есть у третьего элемента ответа `value_kind`.
+        """
+        tree = ast.parse('D = {"thing_axis": len(rows)}\n')
+        funcs = census._module_functions(tree)
+        node = tree.body[0].value.values[0]
+        kind, why, block = census.value_kind(node, funcs, names={})
+        self.assertEqual(census.KIND_NUMBER, kind)
+        self.assertIn("len()", why)
+        self.assertIsNone(block, "у разрешённого рода причины быть не может: "
+                                 "ярлык означал бы «я не знаю»")
+
+    def test_the_builtin_str_answers_with_a_verdict(self):
+        """ОБРАТНАЯ половина СТРОКОВОГО рода, и он ТРЕТИЙ из четырёх списков.
+
+        Без неё род строки не предъявлен ничем: мутация «`str()` отвечает
+        коллекцией» проходила бы мимо всех сцен, потому что состав реестра у
+        неё тот же, а `len()` отвечает из ДРУГОГО списка. Один список — одна
+        сцена, иначе мера говорит о трёх списках голосом одного.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": str(payload)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_the_builtin_isinstance_answers_yes_or_no(self):
+        """ОБРАТНАЯ половина рода «да/нет» — ЧЕТВЁРТЫЙ список.
+
+        Тот же довод, что у строки: без своей сцены список `_BOOL_CALLS`
+        держится на чужом утверждении.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": isinstance(payload, dict)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_the_builtin_sorted_answers_with_a_collection(self):
+        """ОБРАТНАЯ половина рода КОЛЛЕКЦИИ — второй список."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(rows):\n"
+            '    return {"thing_axis": sorted(rows)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_COLLECTION, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_every_constant_kind_name_is_a_builtin_of_this_language(self):
+        """Исходники реестра спрашиваются У ЯЗЫКА, а не у памяти автора.
+
+        Имя, которого в `dir(builtins)` нет, под `BLOCK_BUILTIN` не попадёт
+        НИКОГДА, и его запись в списке была бы мёртвой: `callee_block` отдал бы
+        такому зову `BLOCK_FOREIGN`, реестр не спросился бы вовсе, а список
+        продолжал бы обещать род. Проба мерит ДОСТИЖИМОСТЬ, а не вкус.
+        """
+        declared = (census._BOOL_CALLS | census._STR_CALLS
+                    | census._COLLECTION_CALLS | census._NUMBER_CALLS)
+        self.assertTrue(declared)
+        self.assertEqual(set(), declared - census._BUILTIN_NAMES)
+
+    def test_the_constant_kind_lists_do_not_claim_two_kinds_for_one_name(self):
+        """ОДНО имя — ОДИН род. Пересечение списков сделало бы ответ зависящим
+        от ПОРЯДКА, в котором реестр собран, а порядок сборки смысла не несёт.
+        """
+        groups = [census._BOOL_CALLS, census._STR_CALLS,
+                  census._COLLECTION_CALLS, census._NUMBER_CALLS]
+        total = sum(len(g) for g in groups)
+        self.assertEqual(total, len(set().union(*groups)))
 
     def test_the_comprehension_binding_form_is_a_member_of_the_vocabulary(self):
         """`BIND_COMP` — ЧЛЕН словаря форм, а не вторая правда рядом."""
