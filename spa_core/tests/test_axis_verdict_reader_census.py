@@ -59,6 +59,22 @@ class SceneMixin:
         return rows[key]
 
 
+def _chain_of(links: int) -> str:
+    """Производитель, чьё значение лежит за `links` зовами местных дверей.
+
+    Длина сцены БЕРЁТСЯ ОТ `DEFAULT_MAX_HOPS`, а не набирается литералом:
+    сдвинь умолчание — и сцена с зашитой длиной молча перестаёт стоять там, где
+    её ставили. Так и вышло у `ADR-1323` (умолчание 3 → 4).
+    """
+    assert links >= 1
+    body = ['def hop0():\n    return "ось ИЗМЕРЕНА"\n']
+    for level in range(1, links):
+        body.append(f"def hop{level}():\n    return hop{level - 1}()\n")
+    body.append('def measure():\n'
+                f'    return {{"thing_axis": hop{links - 1}()}}\n')
+    return "\n\n".join(body)
+
+
 def producer(value: str, *, extra: str = "") -> str:
     return (
         "def measure():\n"
@@ -310,21 +326,30 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
         стал бы недостижимым (урок «ветка третьего исхода может быть
         НЕДОСТИЖИМА»).
         """
-        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
-            "def abyss():\n"
-            '    return "ось ИЗМЕРЕНА"\n\n\n'
-            "def deepest():\n"
-            "    return abyss()\n\n\n"
-            "def inner():\n"
-            "    return deepest()\n\n\n"
-            "def outer():\n"
-            "    return inner()\n\n\n"
-            "def measure():\n"
-            '    return {"thing_axis": outer()}\n')})
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             _chain_of(census.DEFAULT_MAX_HOPS + 1)})
         row = self.row(self.measure(root), "thing_axis")
         self.assertEqual(census.KIND_UNPARSED, row["kind"])
         self.assertEqual(census.BLOCK_HOP, row["block"])
         self.assertIn(f"--max-hops={census.DEFAULT_MAX_HOPS}", row["why"])
+
+    def test_a_chain_exactly_as_long_as_the_default_still_resolves(self):
+        """ОБРАТНАЯ половина пробы выше, и без неё та не различает НИЧЕГО.
+
+        Цепь РОВНО в умолчание обязана РАЗРЕШИТЬСЯ: иначе «предел хопа» был бы
+        зелен и на мере, которая не ходит вглубь вовсе, — а ровно такую мутацию
+        («умолчание = 0») проба выше обязана убивать не одна.
+
+        Обе половины строит ОДНА дверь :func:`_chain_of` от самого умолчания, а
+        не литерал: `ADR-1323` сдвинул умолчание 3 → 4, и прежняя сцена из
+        четырёх звеньев молча перестала быть «на звено длиннее предела» —
+        предпосылка стала ложной, а проба осталась зелёной по форме.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             _chain_of(census.DEFAULT_MAX_HOPS)})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
 
     def test_the_cli_default_and_the_constant_are_one_number(self):
         """У предела ОДНИ ворота: умолчание CLI и константа — одно число.
@@ -1342,14 +1367,23 @@ class CalleeDoorNatureTest(SceneMixin, unittest.TestCase):
         self.assertIsNone(row["block"])
 
     def test_a_builtin_door_is_told_apart_from_a_foreign_module(self):
-        """`next()` не объявлен НИ ОДНИМ модулем — «иди за импортом» тут мимо."""
+        """Встроенная дверь не объявлена НИ ОДНИМ модулем — «иди за импортом»
+        тут мимо.
+
+        ⚠️ Сцена ИСПРАВЛЕНА `ADR-1323`, а не ослаблена (инв. #16): она брала
+        `next()`, и ПРЕДПОСЫЛКА «эту дверь прибор не открывает» стала ЛОЖНОЙ —
+        `next` теперь разрешается реестром. Предмет пробы (встроенная дверь ≠
+        чужой модуль) жив у всякой встроенной двери ВНЕ реестра, и сцена взяла
+        такую: род `getattr()` по аргументам не объявлен и выдуман не будет.
+        """
+        assert "getattr" not in census._BUILTIN_RESOLVERS
         root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
-            "def measure(votes):\n"
-            "    axis = next(iter(votes), None)\n"
+            "def measure(payload):\n"
+            '    axis = getattr(payload, "verdict")\n'
             '    return {"thing_axis": axis}\n')})
         row = self.row(self.measure(root), "thing_axis")
         self.assertEqual(census.BLOCK_BUILTIN, row["block"])
-        self.assertIn("next()", row["why"])
+        self.assertIn("getattr()", row["why"])
 
     def test_a_local_door_shadowing_a_builtin_name_is_still_local(self):
         """ОБРАТНАЯ половина: имя встроенной двери, занятое СВОИМ `def`.
@@ -1535,9 +1569,15 @@ class CalleeDoorNatureTest(SceneMixin, unittest.TestCase):
         shadowed = self.scene(**{PRODUCER_REL.replace("/", "|"): (
             "def measure(next=None):\n"
             '    return {"thing_axis": next()}\n')})
+        # ⚠️ Вторая сцена ИСПРАВЛЕНА `ADR-1323` (инв. #16): она звала
+        # `next(votes, None)`, а `next` теперь РАЗРЕШАЕТСЯ, и перебираемое
+        # `votes` — тоже параметр, то есть ОБЕ половины стали отвечать
+        # `имя связано параметром` и проба перестала РАЗЛИЧАТЬ хоть что-то
+        # (тридцать третий урок о приёмке: зелёная по обе стороны проба).
+        # Взята встроенная дверь ВНЕ реестра — различение восстановлено.
         plain = self.scene(**{PRODUCER_REL.replace("/", "|"): (
-            "def measure(votes):\n"
-            '    return {"thing_axis": next(votes, None)}\n')})
+            "def measure(payload):\n"
+            '    return {"thing_axis": getattr(payload, "verdict")}\n')})
         self.assertEqual(
             census.BLOCK_PARAM,
             self.row(self.measure(shadowed), "thing_axis")["block"])
@@ -1550,6 +1590,391 @@ class CalleeDoorNatureTest(SceneMixin, unittest.TestCase):
         for block in (census.BLOCK_METHOD, census.BLOCK_BUILTIN):
             self.assertIn(block, census.BLOCKS)
         self.assertEqual(len(census.BLOCKS), len(set(census.BLOCKS)))
+
+
+#: Форма предмета `ADR-1323` ДОСЛОВНО: `schedule_axis`
+#: (`spa_core/monitoring/slo_keepability.py:2533`). Сцена набрана из живых
+#: байтов, а не придумана похожей.
+_SUBJECT_SHAPE = (
+    'ABSENT = "observation_absent"\n'
+    'EXCEEDS = "observed_exceeds_declared"\n'
+    'WITHIN = "observed_within_declared"\n\n\n'
+    "def measure(votes):\n"
+    "    axis = next((vote for vote in (EXCEEDS, WITHIN, ABSENT)\n"
+    "                 if vote in votes), ABSENT)\n"
+    '    return {"thing_axis": axis}\n'
+)
+
+
+class BuiltinDoorIsOpenedTest(SceneMixin, unittest.TestCase):
+    """ВСТРОЕННУЮ дверь мало НАЗВАТЬ — её надо ОТКРЫТЬ (`ADR-1323`).
+
+    `ADR-1322` отличил встроенную дверь от чужого модуля и этим убрал ложную
+    причину, но род `next()` остался «не измерено» там, где он ВЫЧИСЛИМ, —
+    и сам ADR-1322 объявил это своим долгом. Здесь закрыт он.
+
+    **Обратные половины объявлены ЗАРАНЕЕ** (тридцать третий урок о приёмке —
+    проба, зелёная по обе стороны, различает что-то только если она обратная
+    половина, и объявить это ПОСЛЕ прогона нечем):
+
+    * «встроенная дверь ВНЕ реестра по-прежнему только НАЗВАНА»;
+    * «местная `def next()` ПОБЕЖДАЕТ реестр»;
+    * «зов метода `.next()` встроенной дверью не является»;
+    * «имя `next`, связанное в этой области, встроенной дверью не является»;
+    * «цепь РОВНО в умолчание разрешается» (у пробы предела, выше);
+    * «индекс у смешанного перечня отвечает ОПРЕДЕЛЁННО».
+    """
+
+    def test_next_over_a_comprehension_of_string_constants_is_a_verdict(self):
+        """ПРЯМАЯ половина на ЖИВОЙ форме предмета: род ВЫЧИСЛЕН.
+
+        До `ADR-1323` этот ключ был «НЕ ИЗМЕРЕНО» с причиной «дверь встроена в
+        язык» — то есть мера молчала там, где ответ есть.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): _SUBJECT_SHAPE})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
+        # Род РАЗОБРАН ⇒ `why` несёт вердикт СТРОКИ, а не причину рода. Сама
+        # причина здесь сворачивается в сводку хопа по имени («имя `axis`
+        # связано значением рода verdict») — так отвечает разбор ИМЕНИ, и
+        # трогать его ради прозы этой пробы значило бы править чужой ответ.
+        # Что дверь зовут ИМЕННО `next()`, предъявляют пробы прямого зова ниже.
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+
+    def test_the_subject_shape_needs_exactly_the_default_number_of_hops(self):
+        """ПОЧЕМУ умолчание сдвинулось 3 → 4 — замером, а не круглым числом.
+
+        Открытая дверь удлинила самую длинную цепь дерева на ОДИН хоп: та же
+        форма на `DEFAULT_MAX_HOPS - 1` упирается в предел и НАЗЫВАЕТ его.
+        Сними эту пробу — и возврат умолчания к 3 прошёл бы молча.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): _SUBJECT_SHAPE})
+        shallow = self.row(
+            self.measure(root, max_hops=census.DEFAULT_MAX_HOPS - 1),
+            "thing_axis")
+        self.assertEqual(census.BLOCK_HOP, shallow["block"])
+        self.assertIn(f"--max-hops={census.DEFAULT_MAX_HOPS - 1}",
+                      shallow["why"])
+        deep = self.row(self.measure(root, max_hops=census.DEFAULT_MAX_HOPS),
+                        "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, deep["kind"])
+
+    def test_a_builtin_outside_the_registry_is_still_only_named(self):
+        """ОБРАТНАЯ половина: реестр разрешает ОДНО имя, а не всякое встроенное.
+
+        Без неё прямая проба зелена и на мере, которая объявляет вердиктом
+        ЛЮБУЮ встроенную дверь, — то есть возвращает предположение, убранное
+        `ADR-1322`.
+        """
+        self.assertEqual(["next"], sorted(census._BUILTIN_RESOLVERS))
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": getattr(payload, "verdict")}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_BUILTIN, row["block"])
+
+    def test_a_local_def_named_next_wins_over_the_builtin_resolver(self):
+        """ОБРАТНАЯ половина: МЕСТНОЕ объявление побеждает встроенное имя.
+
+        Спроси мера реестр ПРЕЖДЕ природы двери — и этот модуль читался бы
+        встроенной дверью, то есть ответом о двери, которой в нём нет. Сцена
+        отвечает `nested`, а не `verdict`: разница видна.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def next(votes, fallback=None):\n"
+            '    return {"своя": "дверь"}\n\n\n'
+            "def measure(votes):\n"
+            '    return {"thing_axis": next(votes, None)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_NESTED, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_a_method_call_named_next_is_not_the_builtin_door(self):
+        """ОБРАТНАЯ половина: `obj.next()` — чужая дверь у ОБЪЕКТА."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(stream):\n"
+            '    return {"thing_axis": stream.next()}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_METHOD, row["block"])
+
+    def test_a_locally_bound_name_next_is_not_the_builtin_door(self):
+        """ОБРАТНАЯ половина: имя `next`, СВЯЗАННОЕ в этой области.
+
+        Третья из трёх дверей, которые реестр перехватил бы, спроси его мера
+        раньше природы: не встроенная, не метод, а местное связывание.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def picker(board, fallback=None):\n"
+            '    return {"своя": "дверь"}\n\n\n'
+            "def measure():\n"
+            "    next = picker\n"
+            '    return {"thing_axis": next(("да", "нет"), None)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        # ⚠️ Утверждение ИМЕННО о причине, а не «не встроенная»: перебираемое
+        # здесь разрешимо, поэтому мутация «звать реестр не глядя на причину»
+        # вернула бы `verdict`, а «не BLOCK_BUILTIN и unparsed» осталось бы
+        # ВЕРНЫМ при любой из двух ошибок. Проба, зелёная у обеих, не
+        # различает ничего.
+        self.assertEqual(census.BLOCK_BIND_FORM, row["block"])
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+
+    def test_the_iterable_and_the_default_must_agree_on_kind(self):
+        """Рода обеих половин обязаны СОЙТИСЬ — иначе третий исход.
+
+        Объяви род по ОДНОЙ половине — и `next(строки, 0)` читался бы
+        вердиктом там, где производитель кладёт ЧИСЛО: ровно порядок
+        `ADR-1318` для выбора, только у встроенной двери.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    return {"thing_axis": next(("да", "нет"), 0)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_MIXED, row["block"])
+
+    def test_the_default_is_asked_as_a_value_and_not_as_an_element(self):
+        """Умолчание — ЗНАЧЕНИЕ, а не элемент перебираемого.
+
+        Спроси его дверью итерации — и `next(поток, None)` отвечал бы о роде
+        ЭЛЕМЕНТОВ там, где производитель кладёт `None`. Сцена: перебираемое
+        строковое, умолчание `None` — оба вердикты, и ответ НЕ третий исход.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", "нет"), None)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIn("умолчание того же рода", row["kind_why"])
+
+    def test_a_single_argument_next_takes_the_kind_of_the_elements(self):
+        """Один аргумент — род ЭЛЕМЕНТОВ, и про умолчание не говорится."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", "нет"))}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertNotIn("умолчание", row["kind_why"])
+
+    def test_a_shape_that_is_not_the_builtin_signature_is_a_third_outcome(self):
+        """Подпись спрашивается ПРЕЖДЕ разбора, и состав НАЗВАН.
+
+        `next` не берёт именованных и берёт один либо два позиционных. Разбери
+        мера первый аргумент не глядя на подпись — и она ответила бы о зове,
+        который встроенной дверью не является вовсе.
+        """
+        for call, mark in ((
+                'next(("да",), None, 7)', "позиционных 3"),
+                ('next(("да",), default=None)', "именованных 1")):
+            with self.subTest(call=call):
+                root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+                    "def measure():\n"
+                    f'    return {{"thing_axis": {call}}}\n')})
+                row = self.row(self.measure(root), "thing_axis")
+                self.assertEqual(census.KIND_UNPARSED, row["kind"])
+                self.assertEqual(census.BLOCK_FORM, row["block"])
+                self.assertIn(mark, row["why"])
+
+    def test_iteration_and_index_are_different_doors_on_a_mixed_list(self):
+        """ДВЕ ДВЕРИ, а не одна, и смешанный перечень их РАЗЛИЧАЕТ.
+
+        Индекс спрашивает «что лежит НА ЭТОМ МЕСТЕ» и у смешанного перечня
+        отвечает ОПРЕДЕЛЁННО; итерация спрашивает «что отдаёт ЛЮБОЙ элемент» и
+        обязана ответить «рода РАЗНЫЕ». Сведи их в одну дверь — и смешанный
+        перечень прочёлся бы вердиктом по роду ПЕРВОГО элемента, то есть
+        уверенно ложным родом. Обе половины стоя́т в ОДНОЙ пробе: иначе
+        «ответы совпали» было бы неотличимо от «мера различает».
+        """
+        shared = ('def pair():\n    return ("да", 7)\n\n\n')
+        iterated = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            shared + "def measure():\n"
+            '    return {"thing_axis": next(pair(), None)}\n')})
+        indexed = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            shared + "def measure():\n"
+            '    return {"thing_axis": pair()[0]}\n')})
+        # Итерация по возврату зова дверью НЕ разрешается (названный предел),
+        # поэтому смешение предъявляется на ЛИТЕРАЛЬНОМ перечне, а предел —
+        # отдельной пробой ниже.
+        literal = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", 7), None)}\n')})
+        self.assertEqual(census.BLOCK_MIXED,
+                         self.row(self.measure(literal), "thing_axis")["block"])
+        # ⚠️ ВЫЖИВШАЯ МУТАЦИЯ M05, ЗАПИСАНА: сцена выше НЕ РАЗЛИЧАЛА, ГДЕ
+        # замечено смешение. Возьми мера род ПЕРВОГО элемента перечня — и
+        # `next(("да", 7), None)` всё равно дал бы `BLOCK_MIXED`, но уже от
+        # ВНЕШНЕЙ сверки «перебираемое ↔ умолчание»: ответ совпал, причина
+        # другая. Различает только сцена, где умолчание того же рода, что и
+        # род, который мутант возьмёт ПО ПОРЯДКУ (`sorted(kinds)[0]` →
+        # `number`), — тогда внешней сверке спасать нечего (тридцать четвёртый
+        # урок: смотреть надо на ПОРЯДОК, в котором мера перебирает).
+        masked = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", 7), 0)}\n')})
+        row = self.row(self.measure(masked), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_MIXED, row["block"])
+        self.assertIn("элементы перечня РАЗНОГО рода", row["why"])
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(indexed), "thing_axis")["kind"])
+        self.assertEqual(census.BLOCK_FORM,
+                         self.row(self.measure(iterated), "thing_axis")["block"])
+
+    def test_an_empty_literal_has_no_element_kind_and_says_so(self):
+        """Пустой перечень — НАЗВАННАЯ причина, а не ноль и не вердикт.
+
+        «Родов ноль ⇒ род один» дало бы вердикт на пустоте: третий исход тут
+        обязателен (инв. #17).
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next((), None)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_FORM, row["block"])
+        self.assertIn("ПУСТ", row["why"])
+
+    def test_a_comprehension_target_is_bound_only_inside_the_comprehension(self):
+        """Область включения СВОЯ — иначе мера солжёт о том же имени ПОСЛЕ него.
+
+        Положи цель включения в общую карту имён — и `vote`, употреблённое
+        после включения, получило бы претензию «связано», тогда как там оно
+        СВОБОДНО. Обе половины в одной пробе.
+        """
+        inside = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    return {"thing_axis": next((vote for vote in ("да", "нет")\n'
+            "                                if vote in votes), None)}\n")})
+        # ⚠️ ВЫЖИВШАЯ МУТАЦИЯ M02, ЗАПИСАНА: сцена «включение, через которое
+        # дверь итерации не ходит» утечки НЕ ВИДИТ ПО ПОСТРОЕНИЮ — карту имён
+        # пачкает только ЗОВ двери. Поэтому в ОДНОЙ области стоя́т ДВА ключа:
+        # первый заставляет дверь пройти по включению, второй спрашивает ту же
+        # цель ПОСЛЕ него, где она СВОБОДНА. Порядок ключей существен: мера
+        # разбирает их по порядку, и грязь обязана лечь ДО вопроса о ней.
+        leaking = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    first = next((vote for vote in ("да", "нет")\n'
+            "                  if vote in votes), None)\n"
+            '    return {"thing_axis": first, "leak_axis": vote}\n')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(inside), "thing_axis")["kind"])
+        got = self.measure(leaking)
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(got, "thing_axis")["kind"])
+        self.assertEqual(census.BLOCK_BINDING,
+                         self.row(got, "leak_axis")["block"])
+
+    def test_an_iterated_name_is_followed_one_hop_through_its_assignment(self):
+        """Перебираемое ИМЯ разрешается — и только формой присваивания.
+
+        Обратная половина рядом: то же имя ПАРАМЕТРОМ даёт свою причину, а не
+        род. Без неё проба зелена и на мере, которая следует любой форме.
+        """
+        bound = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    board = ("да", "нет")\n'
+            '    return {"thing_axis": next(board, None)}\n')})
+        given = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(board):\n"
+            '    return {"thing_axis": next(board, None)}\n')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(bound), "thing_axis")["kind"])
+        row = self.row(self.measure(given), "thing_axis")
+        self.assertEqual(census.BLOCK_PARAM, row["block"])
+        self.assertIn("род ЭЛЕМЕНТА она не объявляет", row["why"])
+
+    def test_an_unresolved_iterable_form_is_named_and_not_guessed(self):
+        """Предел двери НАЗВАН: перебираемое зовом она не разрешает.
+
+        Это объявленный предел `ADR-1323`, и он обязан быть ВИДЕН в причине, а
+        не молчать под чужим ярлыком.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    return {"thing_axis": next(iter(votes), None)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_FORM, row["block"])
+        self.assertIn("перебираемое не разобрано", row["why"])
+
+    def test_the_builtin_door_obeys_the_hop_limit_and_names_it(self):
+        """Открытая дверь НЕ бесконечна: предел входа она НАЗЫВАЕТ.
+
+        Обратная половина — та же сцена на пределе, которого хватает.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", "нет"), None)}\n')})
+        shallow = self.row(self.measure(root, max_hops=0), "thing_axis")
+        self.assertEqual(census.BLOCK_HOP, shallow["block"])
+        self.assertIn("--max-hops=0", shallow["why"])
+        self.assertIn("next()", shallow["why"])
+        deep = self.row(self.measure(root, max_hops=1), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, deep["kind"])
+
+    def test_an_unparsed_element_of_a_literal_is_not_swallowed(self):
+        """Не разобранный ЭЛЕМЕНТ перечня — третий исход ВСЕГО перечня.
+
+        Отбрось его и объяви род по остальным — и `next(("да", payload.x), d)`
+        читался бы вердиктом, не разобрав половины перечня: дословный порядок
+        `ADR-1318` для выбора. Обратная половина — тот же перечень БЕЗ
+        неразобранного элемента (ответ `verdict`).
+        """
+        blind = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": next(("да", payload.verdict), None)}\n')})
+        clean = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": next(("да", "нет"), None)}\n')})
+        row = self.row(self.measure(blind), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertIn("элементы перечня не разобраны", row["why"])
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(clean), "thing_axis")["kind"])
+
+    def test_an_iterated_name_obeys_the_hop_limit_and_names_it(self):
+        """Хоп по перебираемому ИМЕНИ тоже НЕ бесконечен — и предел НАЗВАН.
+
+        У двери итерации два места, где считается глубина (имя и сама
+        встроенная дверь), и у каждого своя сцена: сними проверку у имени — и
+        проба про `next()` осталась бы зелёной, потому что идёт другим путём.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    board = ("да", "нет")\n'
+            '    return {"thing_axis": next(board, None)}\n')})
+        shallow = self.row(self.measure(root, max_hops=1), "thing_axis")
+        self.assertEqual(census.BLOCK_HOP, shallow["block"])
+        self.assertIn("перебираемое имя `board`", shallow["why"])
+        deep = self.row(self.measure(root, max_hops=2), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, deep["kind"])
+
+    def test_the_comprehension_target_obeys_the_hop_limit_and_names_it(self):
+        """ТРЕТЬЕ место, где дверь итерации считает глубину, — цель включения.
+
+        ⚠️ ВЫЖИВШАЯ МУТАЦИЯ M16, ЗАПИСАНА: на перечне ИМЁН проверка
+        ИЗБЫТОЧНА — сними её, и предел поймают сами имена перечня, тем же
+        ярлыком и тем же вердиктом (эквивалентность на ТОМ пути ИЗМЕРЕНА).
+        Различает только перечень КОНСТАНТ: у них своего хопа нет, и без этой
+        проверки мера уходит глубже объявленного предела МОЛЧА.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    axis = next((vote for vote in ("да", "нет")), None)\n'
+            '    return {"thing_axis": axis}\n')})
+        shallow = self.row(self.measure(root, max_hops=3), "thing_axis")
+        self.assertEqual(census.BLOCK_HOP, shallow["block"])
+        self.assertIn("цель включения", shallow["why"])
+        deep = self.row(self.measure(root, max_hops=4), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, deep["kind"])
+
+    def test_the_comprehension_binding_form_is_a_member_of_the_vocabulary(self):
+        """`BIND_COMP` — ЧЛЕН словаря форм, а не вторая правда рядом."""
+        self.assertIsInstance(census.BIND_COMP, str)
+        self.assertTrue(census.BIND_COMP)
+        forms = [census.BIND_EXPR, census.BIND_FUNC, census.BIND_CLASS,
+                 census.BIND_PARAM, census.BIND_UNPACK, census.BIND_IMPORT,
+                 census.BIND_COMP]
+        self.assertEqual(len(forms), len(set(forms)))
 
 if __name__ == "__main__":  # pragma: no cover - CLI
     unittest.main()
