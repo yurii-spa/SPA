@@ -1284,5 +1284,272 @@ class ProberHygieneTest(unittest.TestCase):
             self.assertFalse(census.interesting_key(junk), junk)
 
 
+class CalleeDoorNatureTest(SceneMixin, unittest.TestCase):
+    """ПРИРОДА невзятой двери зова ИЗМЕРЯЕТСЯ, а не предполагается — ADR-1322.
+
+    До 20.12 ярлык «дверь не в этом модуле» доставался ЛЮБОМУ зову, чьего
+    имени нет среди модульных `def`. Замер на `873031107` разложил носившую
+    его группу из ЧЕТЫРЁХ ключей живого дерева: ВЕРЕН ярлык был у ОДНОГО
+    (`day_axis`, настоящий импорт), а `cause_axis` (`row.get(...)`),
+    `schedule_axis` (`next(...)`) и `worker_axis` (`worker` — параметр) носили
+    ЛОЖНУЮ причину. Ошибка шла в ОПАСНУЮ сторону: она звала следующий цикл
+    чинить «один хоп через помощника», которого у трёх из четырёх нет вовсе.
+
+    У каждой оси здесь ОБЕ половины: прямая (причина НАЗВАНА своя) и обратная
+    (на сцене, где дверь и правда местная или и правда чужая, ответ ПРЕЖНИЙ).
+    """
+
+    def test_a_method_call_is_its_own_cause_and_not_a_foreign_module(self):
+        """`obj.name()` к модульным `def` отношения не имеет — ярлык СВОЙ."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": payload.get("verdict")}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_METHOD, row["block"])
+        self.assertIn(".get()", row["why"])
+
+    def test_a_method_is_never_resolved_against_a_like_named_local_door(self):
+        """САМАЯ ОПАСНАЯ половина: совпадение имён давало УВЕРЕННО ЛОЖНЫЙ род.
+
+        Сцена подаёт модуль, у которого ЕСТЬ своя `def get()`, возвращающая
+        строку, и производителя, зовущего `payload.get(...)` — СОВСЕМ ДРУГУЮ
+        дверь. Прежняя мера брала имя `get` у атрибута, находила его среди
+        модульных функций и отвечала «вердикт»: не «не измерено», а ОТВЕТ, и
+        ответ ложный. Замер 20.12: таких совпадений в дереве **40 051**.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            'def get():\n'
+            '    return "вердикт местной двери"\n\n\n'
+            "def measure(payload):\n"
+            '    return {"thing_axis": payload.get("verdict")}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_METHOD, row["block"])
+        self.assertNotEqual(census.KIND_VERDICT, row["kind"])
+
+    def test_a_plain_call_to_that_same_local_door_is_still_resolved(self):
+        """ОБРАТНАЯ половина: местную дверь зовут ИМЕНЕМ — и она открывается.
+
+        Без неё проба выше зелена и на мере, которая не разрешает НИЧЕГО.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            'def get():\n'
+            '    return "вердикт местной двери"\n\n\n'
+            "def measure():\n"
+            '    return {"thing_axis": get()}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_a_builtin_door_is_told_apart_from_a_foreign_module(self):
+        """`next()` не объявлен НИ ОДНИМ модулем — «иди за импортом» тут мимо."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            "    axis = next(iter(votes), None)\n"
+            '    return {"thing_axis": axis}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_BUILTIN, row["block"])
+        self.assertIn("next()", row["why"])
+
+    def test_a_local_door_shadowing_a_builtin_name_is_still_local(self):
+        """ОБРАТНАЯ половина: имя встроенной двери, занятое СВОИМ `def`.
+
+        Ярлык «встроена в язык» обязан проигрывать местному объявлению —
+        иначе мера отвечала бы о двери, которой в этом модуле нет.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def next(votes):\n"
+            '    return "вердикт своей двери"\n\n\n'
+            "def measure(votes):\n"
+            '    return {"thing_axis": next(votes)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, row["kind"])
+        self.assertIsNone(row["block"])
+
+    def test_a_callee_bound_by_a_parameter_names_the_parameter(self):
+        """Дверь, которую кладёт ВЫЗЫВАЮЩИЙ, — причина `имя связано параметром`.
+
+        `ADR-1320` завёл эту причину ради имени-ЗНАЧЕНИЯ и не донёс её до
+        имени-ДВЕРИ: карта имён была набрана и у зова не спрашивалась вовсе.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(worker=None):\n"
+            '    return {"thing_axis": worker()}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_PARAM, row["block"])
+        self.assertIn(census.BIND_PARAM, row["why"])
+
+    def test_a_callee_bound_by_nothing_at_all_is_still_the_foreign_door(self):
+        """ОБРАТНАЯ половина: имя, НЕ связанное ничем, — чужая дверь как была.
+
+        Потребуй у меры «всякая неместная дверь имеет свою причину» — и ярлык
+        `дверь не в этом модуле` стал бы недостижимым, то есть мы обменяли бы
+        одну ложную причину на другую.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": verdict_of_elsewhere()}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_FOREIGN, row["block"])
+
+    def test_an_imported_callee_keeps_the_foreign_cause_it_earned(self):
+        """Настоящий импорт — ярлык ВЕРЕН и остаётся: это живой `day_axis`."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "from spa_core.monitoring.elsewhere import day_axis_of_list\n\n\n"
+            "def measure(items):\n"
+            '    return {"thing_axis": day_axis_of_list(items)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_FOREIGN, row["block"])
+        self.assertIn(census.BIND_IMPORT, row["why"])
+
+    def test_the_door_nature_is_asked_before_the_hop_limit(self):
+        """Предел объясняет ТОЛЬКО ту дверь, которую прибор МОГ БЫ открыть.
+
+        Зову метода не поможет никакая глубина, и ярлык «предел хопа» звал бы
+        поднять предел — покупку, не купленную ничем. Обратная половина рядом:
+        МЕСТНАЯ дверь на том же нулевом пределе ярлык предела получает.
+        """
+        method = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": payload.get("verdict")}\n')})
+        local = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            'def door():\n    return "вердикт"\n\n\n'
+            "def measure():\n"
+            '    return {"thing_axis": door()}\n')})
+        self.assertEqual(
+            census.BLOCK_METHOD,
+            self.row(self.measure(method, max_hops=0), "thing_axis")["block"])
+        self.assertEqual(
+            census.BLOCK_HOP,
+            self.row(self.measure(local, max_hops=0), "thing_axis")["block"])
+
+    def test_the_unpack_form_gets_the_same_cause_as_the_direct_call(self):
+        """`a, b = worker()` и `worker()` — ОДНА дверь, значит одна причина.
+
+        Предмет `ADR-1322` на живом дереве (`worker_axis`) заблокирован именно
+        РАСПАКОВКОЙ, а у неё была СВОЯ копия ответа про чужой модуль: разойдись
+        две формы — и один производитель читался бы по-разному в зависимости от
+        того, как автор записал выборку.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(worker=None):\n"
+            "    w_axis, _why = worker(1)\n"
+            '    return {"thing_axis": w_axis}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_PARAM, row["block"])
+
+    def test_a_method_call_in_an_index_base_is_a_method_not_a_shapeless_form(self):
+        """Зов метода в базе выборки — СВОЯ природа, а не общий «форма».
+
+        Прежде он падал в ответ «база индекса не является зовом местной двери»,
+        которым та же ветвь отвечает и про имя, и про вложенную выборку.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(payload):\n"
+            '    return {"thing_axis": payload.split(",")[0]}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_METHOD, row["block"])
+
+    def test_the_builtin_vocabulary_is_asked_of_the_language(self):
+        """Словарь встроенных имён спрашивается у языка, а не набирается.
+
+        Набранный список отвечал бы «кто сегодня пришёл в голову автору», и
+        всякое забытое в нём имя получало бы ЛОЖНУЮ причину про чужой модуль.
+        Контроль различает: имена, которых в ИСХОДНИКЕ прибора нет ни разу,
+        словарь всё равно знает.
+        """
+        import builtins as _b
+        self.assertEqual(frozenset(dir(_b)), census._BUILTIN_NAMES)
+        source = pathlib.Path(census.__file__).read_text(encoding="utf-8")
+        unspelled = [n for n in ("vars", "divmod", "issubclass")
+                     if n not in source]
+        self.assertTrue(unspelled, "контроль выродился: имена попали в исходник")
+        for name in unspelled:
+            self.assertIn(name, census._BUILTIN_NAMES)
+
+    def test_the_callee_door_is_the_only_place_that_judges_a_callee(self):
+        """Дверь ОДНА, и это меряется AST, а не глазами.
+
+        Своя копия у второго читателя зова и была предметом: `_element_kind`
+        отвечала про чужой модуль сама, не спросив карту имён.
+        """
+        tree = ast.parse(pathlib.Path(census.__file__).read_text(
+            encoding="utf-8"))
+        door = [n for n in tree.body
+                if isinstance(n, ast.FunctionDef) and n.name == "callee_block"]
+        self.assertEqual(1, len(door), "дверь обязана быть ровно одна")
+        callers = {
+            fn.name for fn in ast.walk(tree)
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                    and c.func.id == "callee_block" for c in ast.walk(fn))}
+        self.assertEqual({"_element_kind", "value_kind"}, callers)
+        # Ни один читатель зова не достаёт модульную функцию в обход двери.
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.FunctionDef) or fn.name not in callers:
+                continue
+            bypass = [ast.unparse(c) for c in ast.walk(fn)
+                      if isinstance(c, ast.Call)
+                      and isinstance(c.func, ast.Attribute)
+                      and c.func.attr == "get"
+                      and isinstance(c.func.value, ast.Name)
+                      and c.func.value.id == "funcs"]
+            self.assertEqual([], bypass, f"{fn.name} судит зов в обход двери")
+
+    def test_two_binding_forms_at_once_claim_neither_of_their_causes(self):
+        """Имя, связанное ДВУМЯ формами, причины ОДНОЙ из них не получает.
+
+        Тот же порядок, что у `BLOCK_MIXED` у родов: выбери любую — и мера
+        ответит о форме, которой половины связываний не видела. Это ЖИВАЯ форма:
+        `worker_axis` на дереве связан и параметром, и присваиванием.
+        """
+        live = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(worker=None):\n"
+            "    worker = worker or fallback\n"
+            '    return {"thing_axis": worker()}\n')})
+        row = self.row(self.measure(live), "thing_axis")
+        self.assertEqual(census.BLOCK_BIND_FORM, row["block"])
+        self.assertIn(census.BIND_PARAM, row["why"])
+        self.assertIn(census.BIND_EXPR, row["why"])
+        # ⚠️ Сцена выше РАЗЛИЧАЕТ не всё: у неё первой формой по алфавиту идёт
+        # `выражение присваивания`, причины в словаре НЕ имеющее, — то есть
+        # «возьми причину первой формы» дало бы ТОТ ЖЕ ответ, и мутация этого
+        # порядка ВЫЖИЛА (замер #1502, M06). Различает только пара, чья ПЕРВАЯ
+        # форма причину имеет: `импорт` (и) стои́т до `параметр` (п).
+        picky = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(door=None):\n"
+            "    from elsewhere import door\n"
+            '    return {"thing_axis": door()}\n')})
+        mixed = self.row(self.measure(picky), "thing_axis")
+        self.assertEqual(census.BLOCK_BIND_FORM, mixed["block"])
+        self.assertIn(census.BIND_IMPORT, mixed["why"])
+        self.assertIn(census.BIND_PARAM, mixed["why"])
+
+    def test_a_parameter_shadowing_a_builtin_is_the_parameter(self):
+        """Местное связывание ПОБЕЖДАЕТ встроенное имя — иначе мера ответит о
+        двери, которой в этой области нет.
+
+        Обратная половина проверки «встроенная дверь» стои́т рядом: тот же
+        `next` БЕЗ параметра остаётся встроенным.
+        """
+        shadowed = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(next=None):\n"
+            '    return {"thing_axis": next()}\n')})
+        plain = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(votes):\n"
+            '    return {"thing_axis": next(votes, None)}\n')})
+        self.assertEqual(
+            census.BLOCK_PARAM,
+            self.row(self.measure(shadowed), "thing_axis")["block"])
+        self.assertEqual(
+            census.BLOCK_BUILTIN,
+            self.row(self.measure(plain), "thing_axis")["block"])
+
+    def test_both_new_causes_are_members_of_the_closed_vocabulary(self):
+        """Новые причины — ЧЛЕНЫ замкнутого словаря, а не вторая правда рядом."""
+        for block in (census.BLOCK_METHOD, census.BLOCK_BUILTIN):
+            self.assertIn(block, census.BLOCKS)
+        self.assertEqual(len(census.BLOCKS), len(set(census.BLOCKS)))
+
 if __name__ == "__main__":  # pragma: no cover - CLI
     unittest.main()

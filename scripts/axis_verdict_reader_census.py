@@ -159,6 +159,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins
 import json
 import pathlib
 import sys
@@ -231,8 +232,19 @@ BLOCK_NO_PRODUCER = "боевого производителя нет"
 #: объявлено формой, рода у которой нет (обход, контекст, захват, `+=`).
 BLOCK_PARAM = "имя связано параметром"
 BLOCK_BIND_FORM = "форма связывания не разобрана"
+#: `ADR-1322`: ярлык `BLOCK_FOREIGN` доставался ЛЮБОМУ зову, чьего имени нет
+#: среди модульных `def`, — то есть ПРЕДПОЛАГАЛСЯ, а не мерился. Замер 20.12
+#: разложил носившую его группу из ЧЕТЫРЁХ ключей: `day_axis` ввезён импортом
+#: (ярлык ВЕРЕН), а три остальных — `cause_axis` (`row.get(...)` — зов МЕТОДА),
+#: `schedule_axis` (`next(...)` — ВСТРОЕННАЯ дверь) и `worker_axis` (`worker`
+#: — ПАРАМЕТР окружающей функции) — носили ЛОЖНУЮ причину. Ошибка шла в
+#: ОПАСНУЮ сторону: она звала следующий цикл чинить «один хоп через
+#: помощника», которого у трёх из четырёх нет вовсе.
+BLOCK_METHOD = "зов метода — не местная дверь"
+BLOCK_BUILTIN = "дверь встроена в язык"
 BLOCKS = (BLOCK_HOP, BLOCK_FOREIGN, BLOCK_BINDING, BLOCK_INDEX, BLOCK_FORM,
-          BLOCK_MIXED, BLOCK_NO_PRODUCER, BLOCK_PARAM, BLOCK_BIND_FORM)
+          BLOCK_MIXED, BLOCK_NO_PRODUCER, BLOCK_PARAM, BLOCK_BIND_FORM,
+          BLOCK_METHOD, BLOCK_BUILTIN)
 
 #: Хвосты ключа, по которым набирается ПОВЕРХНОСТЬ (верхняя граница, не предмет).
 KEY_SUFFIXES = ("_axis", "_axis_measured")
@@ -264,6 +276,13 @@ BIND_AUG = "дополнение на месте (`+=`)"
 BIND_MATCH = "захват `match … as`"
 BIND_SCOPE = "объявление `global`/`nonlocal`"
 
+#: ФОРМА связывания → ПРИЧИНА, которой она объясняет невзятую дверь зова
+#: (`ADR-1322`). Словарь НЕ выдумывает новых причин: у параметра и у импорта
+#: они уже есть (`ADR-1320`), а всякая иная форма честно отвечает «форма
+#: связывания не разобрана» — у ДВЕРИ спрашивают не род значения, а кто её
+#: объявил.
+_CALLEE_FORM_BLOCK = {BIND_PARAM: BLOCK_PARAM, BIND_IMPORT: BLOCK_FOREIGN}
+
 VERDICT_SUBJECT = "ПРЕДМЕТ"
 VERDICT_MENTIONED = "упомянут, но не спрошен"
 VERDICT_READ = "читается"
@@ -293,6 +312,13 @@ _BOOL_CALLS = frozenset({"all", "any", "bool", "isinstance"})
 _STR_CALLS = frozenset({"str", "format", "repr"})
 _COLLECTION_CALLS = frozenset({"sorted", "list", "set", "tuple", "frozenset"})
 _NUMBER_CALLS = frozenset({"len", "sum", "min", "max", "round", "int", "float"})
+
+#: ВСТРОЕННЫЕ имена спрашиваются У ЯЗЫКА (`dir(builtins)`), а не набираются
+#: списком (`ADR-1322`). Набранный список отвечал бы «кто сегодня пришёл в
+#: голову автору», и всякое имя, забытое в нём, получало бы ЛОЖНУЮ причину
+#: «объявлен не в этом модуле» — ровно тот дефект, против которого эта причина
+#: и заведена.
+_BUILTIN_NAMES = frozenset(dir(builtins))
 
 
 def is_test_path(rel: str) -> bool:
@@ -436,6 +462,55 @@ def _name_bindings(scope: ast.AST) -> dict:
     return out
 
 
+def callee_block(func_node: ast.AST, name: str, funcs: dict,
+                 names: dict) -> tuple[str, str] | None:
+    """ПРИРОДА двери, которую прибор не взял, — ИЗМЕРЕННАЯ, а не предполагаемая.
+
+    Отдаёт `(почему, ПРИЧИНА)` либо `None`, когда дверь МЕСТНАЯ и её можно
+    открыть. Дверь ОДНА на обоих читателей зова (`value_kind` и
+    `_element_kind`): разойдись они — один и тот же производитель получал бы
+    РАЗНУЮ причину в зависимости от того, записал автор `f()` или `a, b = f()`,
+    а `ADR-1322` нашёл предмет именно во второй форме (`worker_axis`).
+
+    Порядок вопросов — не вкусовой, каждый шаг покупает своё различение:
+
+    1. **Зов МЕТОДА** (`obj.name()`) к модульным `def` отношения не имеет
+       вовсе. Прежде `.attr` искали среди них, и это ошибалось В ДВЕ СТОРОНЫ:
+       имени не нашлось ⇒ ЛОЖНАЯ причина «объявлен не в этом модуле»
+       (`cause_axis`: `row.get(...)`), имя совпало с местной функцией ⇒ ответ
+       о СОВСЕМ ДРУГОЙ двери, уверенно ложный род. Замер 20.12: совпадений
+       имени метода с модульной функцией в дереве **40 051**, и ни одно из них
+       не есть та дверь, которую зовут.
+    2. **Местная `def`** — её и открываем (`None`), поведение не меняется ни
+       одним вердиктом.
+    3. **Имя, связанное В ЭТОЙ ОБЛАСТИ** — причину даёт ФОРМА связывания:
+       параметр и импорт имеют свои (`ADR-1320`), прочее названо как форма.
+       Карта имён уже набрана, и не спросить её значило бы объявить чужой
+       дверью то, что объявлено двумя строками выше.
+    4. **Встроенная дверь языка** (`next`, `getattr`, …) не объявлена НИ ОДНИМ
+       модулем дерева — звать «иди за импортом» тут не за чем, и это отдельное
+       состояние, а не частный случай чужого модуля.
+    5. Иначе — дверь и правда в другом модуле.
+    """
+    if isinstance(func_node, ast.Attribute):
+        return (f"зов МЕТОДА `.{name}()` — имя взято у объекта, "
+                "а не у модульной двери", BLOCK_METHOD)
+    if name in funcs:
+        return None
+    bound = names.get(name) if names else None
+    if bound:
+        forms = sorted({form for form, _payload in bound})
+        block = (_CALLEE_FORM_BLOCK.get(forms[0], BLOCK_BIND_FORM)
+                 if len(forms) == 1 else BLOCK_BIND_FORM)
+        return (f"дверь `{name}()` связана в этой области формой "
+                f"«{' · '.join(forms)}» — где она объявлена, форма не говорит",
+                block)
+    if name in _BUILTIN_NAMES:
+        return (f"`{name}()` — ВСТРОЕННАЯ дверь языка, её не объявляет "
+                "ни один модуль дерева", BLOCK_BUILTIN)
+    return (f"`{name}()` объявлен не в этом модуле", BLOCK_FOREIGN)
+
+
 def _binding_kind(binding: tuple, funcs: dict, depth: int, names: dict,
                   max_hops: int) -> tuple[str, str, str | None]:
     """РОД значения, которым имя связано ЭТОЙ формой.
@@ -488,12 +563,18 @@ def _element_kind(base: ast.AST, index: int, funcs: dict, depth: int,
         if index < len(base.elts):
             return value_kind(base.elts[index], funcs, depth, names, max_hops)
         return (KIND_UNPARSED, f"в перечне нет элемента {index}", BLOCK_FORM)
-    if isinstance(base, ast.Call) and isinstance(base.func, ast.Name):
-        func = funcs.get(base.func.id)
-        if func is None:
-            return (KIND_UNPARSED,
-                    f"`{base.func.id}()` объявлен не в этом модуле",
-                    BLOCK_FOREIGN)
+    if isinstance(base, ast.Call) and isinstance(base.func,
+                                                 (ast.Name, ast.Attribute)):
+        # Зов МЕТОДА в базе выборки прежде падал в общий ответ «база индекса не
+        # является зовом местной двери» (`BLOCK_FORM`), которым та же ветвь
+        # отвечает и про имя, и про вложенную выборку. `ADR-1322`: природа у
+        # него СВОЯ, и спрашивает её та же единственная дверь.
+        cname = (base.func.id if isinstance(base.func, ast.Name)
+                 else base.func.attr)
+        blocked = callee_block(base.func, cname, funcs, names)
+        if blocked is not None:
+            return (KIND_UNPARSED, blocked[0], blocked[1])
+        func = funcs[cname]
         picked: list = []
         for ret in _returns_of(func):
             if isinstance(ret, ast.Tuple) and index < len(ret.elts):
@@ -502,19 +583,19 @@ def _element_kind(base: ast.AST, index: int, funcs: dict, depth: int,
                                          max_hops))
             else:
                 picked.append((KIND_UNPARSED,
-                               f"возврат `{base.func.id}()` не кортеж "
+                               f"возврат `{cname}()` не кортеж "
                                f"длиной > {index}", BLOCK_FORM))
         kinds = {kind for kind, _why, _b in picked}
         if kinds == {KIND_VERDICT}:
             return (KIND_VERDICT,
-                    f"`{base.func.id}()[{index}]` — элемент "
+                    f"`{cname}()[{index}]` — элемент "
                     "возвращаемого кортежа вердиктов", None)
         if KIND_UNPARSED in kinds or len(kinds) != 1:
             return (KIND_UNPARSED,
-                    f"элемент {index} возврата `{base.func.id}()` "
+                    f"элемент {index} возврата `{cname}()` "
                     f"не разобран: {_inner_why(picked)}",
                     _deepest_block(picked) or BLOCK_MIXED)
-        return (kinds.pop(), f"`{base.func.id}()[{index}]` — элемент "
+        return (kinds.pop(), f"`{cname}()[{index}]` — элемент "
                 "возвращаемого кортежа", None)
     return (KIND_UNPARSED, "база индекса не является зовом местной двери",
             BLOCK_FORM)
@@ -605,13 +686,18 @@ def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
             return KIND_COLLECTION, f"`{name}()` отвечает коллекцией", None
         if name in _NUMBER_CALLS:
             return KIND_NUMBER, f"`{name}()` отвечает числом", None
+        # ПРИРОДА двери спрашивается ПРЕЖДЕ предела хопа, и порядок несёт
+        # смысл (`ADR-1322`): предел объясняет только ту дверь, которую прибор
+        # МОГ БЫ открыть. Зову метода, встроенной двери и имени, связанному
+        # параметром, не поможет никакая глубина, и ярлык «предел хопа» на них
+        # звал бы поднять предел — покупку, которая не куплена ничем.
+        blocked = callee_block(node.func, name, funcs, names)
+        if blocked is not None:
+            return (KIND_UNPARSED, blocked[0], blocked[1])
         if depth >= max_hops:
             return (KIND_UNPARSED, _hop_why(f"зов `{name}()`", max_hops),
                     BLOCK_HOP)
-        func = funcs.get(name)
-        if func is None:
-            return (KIND_UNPARSED, f"`{name}()` объявлен не в этом модуле",
-                    BLOCK_FOREIGN)
+        func = funcs[name]
         returns = _returns_of(func)
         if not returns:
             return (KIND_UNPARSED,

@@ -450,6 +450,7 @@
 | ADR-1319 | Предел ХОПА у переписи ADR-1313 стал ВХОДОМ, а причина блокировки — ПОЛЕМ | Accepted | [ADR-1319](ADR-1319-hop-limit-is-an-input-and-the-blocking-cause-is-a-field.md) |
 | ADR-1320 | Карту имён переписи ADR-1313 набирают ВСЕ формы связывания, а не только присваивание | Accepted | [ADR-1320](ADR-1320-name-binding-forms.md) |
 | ADR-1321 | Умолчание предела хопа у переписи ADR-1313 возвращено НА НАСЫЩЕНИЕ: 2 → 3 | Accepted | [ADR-1321](ADR-1321-the-hop-default-stands-on-a-remeasured-saturation.md) |
+| ADR-1322 | ПРИРОДА невзятой двери зова ИЗМЕРЯЕТСЯ, а не предполагается: ярлык «дверь не в этом модуле» был ложен у трёх ключей из четырёх | Accepted | [ADR-1322](ADR-1322-callee-door-nature-is-measured.md) |
 
 ## Соглашения
 
