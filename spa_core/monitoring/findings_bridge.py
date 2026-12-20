@@ -3911,7 +3911,7 @@ def main(argv=None) -> int:
             # него «НЕ выдерживаем 139» читается как 139 недостижимых сроков,
             # тогда как замер 25.10 насчитал таких 69, а у 70 такт срок держит
             # и нарушил его один разрыв. Лечатся эти два состояния разным.
-            _slcad = observed(_slokdoc, "cadence_axis", kind=dict) or {}
+            _slcad = observed(_slokdoc, "cadence_axis_tally", kind=dict) or {}
             print(f"slo_keepability: объявленный срок годности — выдерживаем "
                   f"{observed_number(_sltally, slo_keepability.KEEPABLE)} · НЕ выдерживаем "
                   f"{observed_number(_sltally, slo_keepability.UNKEEPABLE)} · такт не наблюдён "

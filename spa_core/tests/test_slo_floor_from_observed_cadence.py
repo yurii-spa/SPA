@@ -206,7 +206,7 @@ class AbsentObservationIsItsOwnOutcome(unittest.TestCase):
         row = next(r for r in doc["rows"] if r["artifact"] == "data/orphan.json")
         self.assertIsNone(row["derived_slo_hours"])
         self.assertEqual(row["curated_vs_floor"], sp.CURATED_UNMEASURED)
-        self.assertEqual(doc["curated_vs_floor"][sp.CURATED_UNMEASURED], 1)
+        self.assertEqual(doc["curated_vs_floor_tally"][sp.CURATED_UNMEASURED], 1)
 
 
 # ─────────── 3. «ниже пола» — ДВА состояния, не одно ───────────
@@ -287,13 +287,13 @@ class TheInstrumentCarriesTheDerivedNumber(_Scene):
         self.assertEqual(row["observed_max_hours"], 23.349)
         self.assertEqual(row["derived_slo_hours"], _DERIVED)
         self.assertEqual(row["curated_vs_floor"], sp.CURATED_BELOW)
-        self.assertEqual(doc["curated_vs_floor"][sp.CURATED_BELOW], 1)
+        self.assertEqual(doc["curated_vs_floor_tally"][sp.CURATED_BELOW], 1)
 
     def test_raising_the_slo_to_the_derived_number_empties_the_ADR_506_class(self):
         """Лекарство ДЕЙСТВУЕТ — и это измеряется, а не утверждается."""
         doc, row = self.scene(_DERIVED)
         self.assertEqual(row["cadence_axis"], sk.CADENCE_OUTLIER)
-        self.assertEqual(doc["cadence_axis"][sk.CADENCE_CANNOT_KEEP], 0)
+        self.assertEqual(doc["cadence_axis_tally"][sk.CADENCE_CANNOT_KEEP], 0)
         self.assertEqual(row["curated_vs_floor"], sp.CURATED_ABOVE)
         self.assertEqual(row["periods_over_slo"], 2)
 
@@ -321,7 +321,7 @@ class TheInstrumentCarriesTheDerivedNumber(_Scene):
     def test_every_row_carries_the_axis_so_the_tally_cannot_silently_shrink(self):
         doc, _ = self.scene(_DECLARED)
         self.assertTrue(all("curated_vs_floor" in r for r in doc["rows"]))
-        self.assertEqual(sum(doc["curated_vs_floor"].values()), len(doc["rows"]))
+        self.assertEqual(sum(doc["curated_vs_floor_tally"].values()), len(doc["rows"]))
 
 
 # ─────────── 5. отчёт: число печатается ТОМУ, кого оно лечит ───────────
@@ -351,7 +351,7 @@ class TheReportOffersTheNumberOnlyWhereItCures(_Scene):
     def test_a_report_written_before_this_ADR_is_unmeasured_not_clean(self):
         """Отчёт бегуна ДО ADR-814 про пол не говорит ничего — и это не ноль."""
         doc, _ = self.scene(_DECLARED)
-        doc.pop("curated_vs_floor")
+        doc.pop("curated_vs_floor_tally")
         body = "\n".join(sk.report(doc))
         self.assertIn("НЕ ИЗМЕРЕНО", body)
         self.assertIn("ДО ADR-814", body)

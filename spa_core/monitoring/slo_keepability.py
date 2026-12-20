@@ -2681,10 +2681,16 @@ def measure(manifest_path: Optional[Path] = None, *, log_dir: Path = Path("/tmp"
         "population": len(rows),
         "tally": tally,
         "unmeasured_causes": causes,
-        "schedule_axis": axes,
-        "cadence_axis": cadence_axes,
+        # ПЕРЕПИСЬ оси — имя со СВОИМ родом (ADR-1326). Прежде шапка звала её
+        # `schedule_axis`/`cadence_axis` — теми же именами, под которыми СТРОКА
+        # несёт ВЕРДИКТ оси (строкой), и один документ отвечал под одним именем
+        # двумя родами сразу. Читатель не мог узнать, что получил, не заглянув в
+        # производителя, а перепись ADR-1325 назвала это `рода РАЗНЫЕ у ОДНОГО
+        # производителя` и починить не успела.
+        "schedule_axis_tally": axes,
+        "cadence_axis_tally": cadence_axes,
         "cadence_min_periods": CADENCE_MIN_PERIODS,
-        "curated_vs_floor": curated_axes,
+        "curated_vs_floor_tally": curated_axes,
         "worst_schedule_ratio": worst_ratio or None,
         "slo_disagreements": disagreements,
         "no_margin_for_one_miss": no_margin,
@@ -2936,17 +2942,27 @@ def report(doc: dict, max_rows: int = 12) -> list:
     # числа, она КВАЛИФИЦИРУЕТ все числа ниже, и прочитанная после них она
     # опоздала бы ровно на тот разбор, который и должна предотвратить.
     lines.append(measured_from_line(doc))
-    cadence = observed(doc, "cadence_axis", kind=dict) or {}
+    # Перепись оси спрашивается под именем СВОЕГО рода (ADR-1326), и `or {}`
+    # здесь НЕ ставится: пустая перепись прочлась бы как «у каждого состояния
+    # ноль», тогда как у отчёта старого образца переписи нет ВОВСЕ. Три исхода
+    # обязаны быть различимы (инв. #17).
+    cadence = observed(doc, "cadence_axis_tally", kind=dict)
     if tally.get(UNKEEPABLE):
         # Разрез находки ДО перечня: 139 одинаковых строк разбирать дороже, чем
         # 69 настоящих, и до #936 читатель не мог их отличить вовсе.
-        lines.append(
-            f"  из них ТАКТ не способен выдержать срок: "
-            f"{cadence.get(CADENCE_CANNOT_KEEP, 'НЕ ИЗМЕРЕНО')} (чинится сроком или "
-            f"расписанием) · срок нарушил ОДИН разрыв при годном такте: "
-            f"{cadence.get(CADENCE_OUTLIER, 'НЕ ИЗМЕРЕНО')} · периодов меньше "
-            f"{doc.get('cadence_min_periods')}, различать нечем: "
-            f"{cadence.get(CADENCE_UNMEASURED, 'НЕ ИЗМЕРЕНО')}")
+        if cadence is None:
+            lines.append(
+                "  из них разрез по ОСИ ТАКТА: НЕ ИЗМЕРЕНО — отчёт написан "
+                "производителем ДО ADR-1326 и переписи оси под именем своего "
+                "рода не несёт")
+        else:
+            lines.append(
+                f"  из них ТАКТ не способен выдержать срок: "
+                f"{cadence.get(CADENCE_CANNOT_KEEP, 'НЕ ИЗМЕРЕНО')} (чинится сроком или "
+                f"расписанием) · срок нарушил ОДИН разрыв при годном такте: "
+                f"{cadence.get(CADENCE_OUTLIER, 'НЕ ИЗМЕРЕНО')} · периодов меньше "
+                f"{doc.get('cadence_min_periods')}, различать нечем: "
+                f"{cadence.get(CADENCE_UNMEASURED, 'НЕ ИЗМЕРЕНО')}")
     #: Слово про КАЖДОЕ состояние — своё. Прежняя строка говорила «протухает ПО
     #: ПОСТРОЕНИЮ» всем находкам подряд, и на замере 25.10 это было неверно у
     #: 70 из 139: у них медиана периода срок ДЕРЖИТ.
@@ -2984,10 +3000,11 @@ def report(doc: dict, max_rows: int = 12) -> list:
     extra = len(doc.get("findings") or []) - max_rows
     if extra > 0:
         lines.append(f"  … ещё {extra} пар(ы) того же вида (полный перечень — `--json`)")
-    curated = observed(doc, "curated_vs_floor", kind=dict)
+    curated = observed(doc, "curated_vs_floor_tally", kind=dict)
     if curated is None:
         lines.append("  курированный срок против ВЫВЕДЕННОГО пола: НЕ ИЗМЕРЕНО — отчёт "
-                     "написан производителем ДО ADR-814 и про пол не говорит ничего")
+                     "написан производителем ДО ADR-814 (либо ДО ADR-1326, давшего "
+                     "переписи имя своего рода) и про пол не говорит ничего")
     else:
         lines.append(
             f"  курированный срок против ВЫВЕДЕННОГО пола (ADR-814, в сумму вердиктов НЕ "
@@ -3017,10 +3034,15 @@ def report(doc: dict, max_rows: int = 12) -> list:
     if causes:
         lines.append("  такт НЕ наблюдён, по причинам: " + " · ".join(
             f"{key} {value}" for key, value in sorted(causes.items())))
-    axes = observed(doc, "schedule_axis", kind=dict) or {}
+    # То же имя своего рода (ADR-1326). И `or {}` снято по той же причине, что у
+    # оси такта: пустая перепись печаталась ПУСТОЙ СТРОКОЙ после ярлыка, то есть
+    # «не измерено» выглядело как «измерено и нечего сказать».
+    axes = observed(doc, "schedule_axis_tally", kind=dict)
     worst = observed(doc, "worst_schedule_ratio", kind=dict) or {}
-    lines.append("  ось «расписание против наблюдения» (в сумму НЕ входит): " + " · ".join(
-        f"{key} {value}" for key, value in sorted(axes.items())))
+    lines.append("  ось «расписание против наблюдения» (в сумму НЕ входит): " + (
+        "НЕ ИЗМЕРЕНО — отчёт написан производителем ДО ADR-1326 и переписи оси "
+        "под именем своего рода не несёт" if axes is None else " · ".join(
+            f"{key} {value}" for key, value in sorted(axes.items()))))
     lines.append(
         "  ВЕЛИЧИНА расхождения (сам факт почти всегда верен — launchd считает от "
         "завершения): худшее отношение "

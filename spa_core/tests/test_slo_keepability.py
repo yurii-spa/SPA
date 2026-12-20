@@ -624,7 +624,7 @@ class TheArtifactCarriesItsOwnTally(_StandCase):
         doc = json.loads(out.read_text())
         self.assertEqual(doc["status"], "OK")
         for field in ("tally", "population", "verdict", "unmeasured_causes",
-                      "schedule_axis", "window_hours", "findings"):
+                      "schedule_axis_tally", "window_hours", "findings"):
             self.assertIn(field, doc, field)
         self.assertEqual(doc["tally"][sk.UNKEEPABLE], 1)
 
@@ -671,7 +671,7 @@ class TheReportRefusesToClaimHealth(_StandCase):
 
     def test_a_tally_with_a_missing_key_prints_НЕ_ИЗМЕРЕНО_not_zero(self):
         lines = sk.report({"status": "OK", "tally": {}, "population": 3,
-                           "unmeasured_causes": {}, "schedule_axis": {},
+                           "unmeasured_causes": {}, "schedule_axis_tally": {},
                            "findings": [], "not_reported": []})
         self.assertIn("НЕ ИЗМЕРЕНО", "\n".join(lines))
 
@@ -932,8 +932,8 @@ class TheCadenceAxisSeparatesTwoStatesBehindOneVerdict(_StandCase):
         doc = self._outlier()
         text = "\n".join(sk.report(doc))
         self.assertIn("ТАКТ не способен выдержать срок", text)
-        self.assertEqual(doc["cadence_axis"][sk.CADENCE_OUTLIER], 1)
-        self.assertEqual(doc["cadence_axis"][sk.CADENCE_CANNOT_KEEP], 0)
+        self.assertEqual(doc["cadence_axis_tally"][sk.CADENCE_OUTLIER], 1)
+        self.assertEqual(doc["cadence_axis_tally"][sk.CADENCE_CANNOT_KEEP], 0)
 
     def test_the_axis_tally_counts_FINDINGS_only_not_the_whole_population(self):
         """У пары без находки вопрос «какое состояние её подняло» предмета не
@@ -945,7 +945,8 @@ class TheCadenceAxisSeparatesTwoStatesBehindOneVerdict(_StandCase):
         self.stand.runs("loop", [0, 1, 2, 3, 13])
         doc = self.stand.measure()
         self.assertEqual(doc["tally"][sk.KEEPABLE], 1)
-        self.assertEqual(sum(doc["cadence_axis"].values()), doc["tally"][sk.UNKEEPABLE])
+        self.assertEqual(sum(doc["cadence_axis_tally"].values()),
+                         doc["tally"][sk.UNKEEPABLE])
 
     def test_findings_put_the_ACTIONABLE_class_first(self):
         """Прежний порядок по одному отношению ставил первыми самые громкие
@@ -971,9 +972,9 @@ class TheCadenceAxisSeparatesTwoStatesBehindOneVerdict(_StandCase):
         разбираемый дефект на один этаж выше — там, где его уже починили.
         """
         doc = self._outlier()
-        stale = {**doc, "cadence_axis": {},
-                 "findings": [{k: v for k, v in row.items() if k != "cadence_axis"}
-                              for row in doc["findings"]]}
+        stale = {k: v for k, v in doc.items() if k != "cadence_axis_tally"}
+        stale["findings"] = [{k: v for k, v in row.items() if k != "cadence_axis"}
+                             for row in doc["findings"]]
         text = "\n".join(sk.report(stale))
         self.assertIn("ДО ADR-813", text)
         self.assertNotIn("периодов меньше порога", text)
