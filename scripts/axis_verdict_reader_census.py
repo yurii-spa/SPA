@@ -46,6 +46,12 @@ ADR-1313 по 69 переписям `scripts/` дал ею 7 позиций, и�
 Род `unparsed` нулём не считается и в предмет не складывается: он даёт ВЕРХНИЙ
 край вилки (инв. #17).
 
+**ВЫБОР (`a or b`, `a if c else b`) разбирается ПОВЕТВЕННО, и не разобранная
+ветвь есть ТРЕТИЙ ИСХОД всего выбора** (`ADR-1318`). Отбросить её и объявить род
+по оставшимся значило бы ответить о выражении, половины которого мера не видела;
+цена этого ИЗМЕРЕНА — на вершине `a6dd32b1c` такой отброс РОДИЛ находку
+«производители `cause_axis` кладут РАЗНЫЕ рода», которой в мире не было.
+
 ## Кто здесь считается ПРОИЗВОДИТЕЛЕМ, и почему СЦЕНА им не является
 
 Ключ кладут в ДВУХ разных смыслах, и склеить их нельзя. `measure()` боевого
@@ -272,8 +278,22 @@ def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
     if isinstance(node, (ast.BoolOp, ast.IfExp)):
         parts = (node.values if isinstance(node, ast.BoolOp)
                  else [node.body, node.orelse])
-        kinds = {value_kind(p, funcs, depth, names)[0] for p in parts}
-        kinds.discard(KIND_UNPARSED)
+        seen = [value_kind(p, funcs, depth, names) for p in parts]
+        # НЕ РАЗОБРАННАЯ ВЕТВЬ ВЫБОРА — ТРЕТИЙ ИСХОД, а не слагаемое, которое
+        # отбрасывают (ADR-1318, инв. #17). До 20.12 здесь стояло
+        # `kinds.discard(KIND_UNPARSED)`, и мера объявляла род ВЫБОРА, не
+        # разобрав одну из его ветвей. Цена ИЗМЕРЕНА: `rep.get("cause_axis")
+        # if isinstance(...) else None` отвечал «выбор из вердиктов»,
+        # сталкивался с настоящим `nested` соседнего производителя того же
+        # ключа и РОЖДАЛ находку «производители кладут РАЗНЫЕ рода», которой в
+        # мире не было, — за ней заказ G1270 п. 5 послал следующий цикл. Три
+        # соседние ветви того же разбора (зов · имя · индекс) отказывают
+        # fail-CLOSED, и только эта — нет; асимметрия и была уликой.
+        blind = sorted({why for kind, why in seen if kind == KIND_UNPARSED})
+        if blind:
+            return KIND_UNPARSED, ("ветвь выбора не разобрана: "
+                                   + " · ".join(blind))
+        kinds = {kind for kind, _why in seen}
         if kinds == {KIND_VERDICT}:
             return KIND_VERDICT, "выбор из вердиктов"
         if len(kinds) == 1:

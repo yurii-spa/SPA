@@ -161,16 +161,28 @@ class OneHopTest(SceneMixin, unittest.TestCase):
                          self.row(self.measure(root), "thing_axis")["kind"])
 
     def test_a_door_returning_a_tuple_resolves_by_the_literal_index(self):
-        """Форма САМОЙ починки ADR-1313: `form_axis_verdict(why)[0]`.
+        """Форма САМОЙ починки ADR-1313: `form_axis_verdict(...)[0]`.
 
         Не разреши индекс — и ПОЧИНЕННЫЙ производитель читался бы
         «НЕ ИЗМЕРЕНО», то есть мера ослепла бы на образце класса.
+
+        ⚠️ **Сцена ПЕРЕПИСАНА циклом #1498 (ADR-1318), и предмет её не тронут.**
+        Здесь стояло `(why or "ось ИЗМЕРЕНА")`, где `why` — ПАРАМЕТР, то есть
+        ветвь выбора, которую мера разобрать не может; зелёной такая сцена была
+        ровно потому, что `value_kind` ОТБРАСЫВАЛ неразобранную ветвь и объявлял
+        род по оставшейся. Предмет пробы — разрешение ЛИТЕРАЛЬНОГО ИНДЕКСА
+        кортежа, а `or` в нём был случайностью; ветви разведены в
+        `if flag else`, обе стороны которого — строковые константы, и индекс
+        по-прежнему единственное, что отделяет вердикт от третьего исхода.
+        Настоящая живая форма (`параметр or "литерал"`) теперь имеет СВОЮ пробу
+        в :class:`ChoiceBranchTest`, где она — НАЗВАННОЕ «не измерено».
         """
         root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
-            "def thing_verdict(why):\n"
-            '    return (why or "ось ИЗМЕРЕНА"), not why\n\n\n'
-            "def measure(why):\n"
-            '    return {"thing_axis": thing_verdict(why)[0]}\n')})
+            "def thing_verdict(flag):\n"
+            '    return ("ось ИЗМЕРЕНА" if flag else "ось НЕ ИЗМЕРЕНА"), not flag'
+            "\n\n\n"
+            "def measure(flag):\n"
+            '    return {"thing_axis": thing_verdict(flag)[0]}\n')})
         self.assertEqual(census.KIND_VERDICT,
                          self.row(self.measure(root), "thing_axis")["kind"])
 
@@ -205,6 +217,123 @@ class OneHopTest(SceneMixin, unittest.TestCase):
             '    return {"thing_axis": outer(x)}\n')})
         self.assertEqual(census.KIND_UNPARSED,
                          self.row(self.measure(root), "thing_axis")["kind"])
+
+
+class ChoiceBranchTest(SceneMixin, unittest.TestCase):
+    """ВЫБОР (`a or b`, `a if c else b`) — ADR-1318.
+
+    Не разобранная ВЕТВЬ есть третий исход ВСЕГО выбора. До 20.12 мера
+    отбрасывала её (`kinds.discard(KIND_UNPARSED)`) и объявляла род по
+    оставшимся ветвям — то есть отвечала о выражении, половины которого не
+    видела. Каждая проба держит ОБЕ половины своей оси: без обратной она была
+    бы зелена и на мере, которая отвечает «не измерено» ВСЕГДА.
+    """
+
+    def test_an_unparsed_branch_makes_the_whole_choice_the_third_outcome(self):
+        """ПРЯМАЯ половина: слепая ветвь `if/else` красит ВЕСЬ выбор.
+
+        Форма взята с живого дерева: вторая ветвь — `None`, то есть по таблице
+        родов ВЕРДИКТ («названное отсутствие наблюдения»). Отбрось первую — и
+        мера уверенно скажет «выбор из вердиктов» про выражение, чья первая
+        половина ей неизвестна.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('outside.thing if flag else None')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+
+    def test_a_choice_of_parsed_verdicts_is_still_a_verdict(self):
+        """ОБРАТНАЯ половина той же оси: разобранный выбор вердиктом ОСТАЁТСЯ.
+
+        Без неё «не разобрано» стало бы ответом на ЛЮБОЙ выбор, и мера
+        перестала бы различать что бы то ни было.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): producer(
+            '"ось ИЗМЕРЕНА" if flag else "ось НЕ ИЗМЕРЕНА"')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_an_unparsed_branch_of_an_or_is_the_third_outcome_too(self):
+        """`or` — ВТОРАЯ форма того же узла, и живой член класса носит её.
+
+        `form_axis_verdict` возвращает `(labels_why or "род ЧИТАЕТСЯ у двери")`,
+        где `labels_why` — параметр: мера его не разрешает, и до ADR-1318
+        отвечала об этом возврате «вердикт». Сцена `if/else` этой формы не
+        покрывает: `ast.BoolOp` и `ast.IfExp` берут ветви РАЗНЫМИ полями узла.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('nowhere.at.all or "ось ИЗМЕРЕНА"')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+
+    def test_a_parsed_or_of_verdicts_is_still_a_verdict(self):
+        """ОБРАТНАЯ половина формы `or`: обе ветви разобраны ⇒ вердикт."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): producer(
+            'axis or "по умолчанию"', extra='    axis = "ось ИЗМЕРЕНА"\n')})
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_choice_of_homogeneous_non_verdicts_keeps_that_kind(self):
+        """Однородный НЕ-вердикт остаётся собой, а не уходит в «не измерено».
+
+        Звено «выбор из однородных значений» слепая ветвь не отменяет: словарь
+        в обеих ветвях есть ось-ОБЪЕКТ, и предметом она не является.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): producer(
+            '{"measured": True} if flag else {"measured": False}')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_NESTED, row["kind"])
+        self.assertEqual(census.VERDICT_NOT_A_VERDICT, row["verdict"])
+
+    def test_a_choice_of_different_parsed_kinds_keeps_its_own_reason(self):
+        """РАЗНЫЕ разобранные рода — СВОЯ причина, а не «ветвь не разобрана».
+
+        Два «не измерено» чинятся разным: слепую ветвь закрывает хоп меры,
+        разнородный выбор — правка ПРОИЗВОДИТЕЛЯ. Склей причины — и адресат
+        починки стал бы неизвестен.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): producer(
+            '{"measured": True} if flag else "ось ИЗМЕРЕНА"')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertIn("РАЗНЫХ родов", row["why"])
+        self.assertNotIn("ветвь выбора не разобрана", row["why"])
+
+    def test_the_blind_branch_carries_the_reason_of_that_branch(self):
+        """Причина НАЗВАНА, а не обобщена: третий исход без причины — ноль."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"):
+                             producer('door() if flag else None')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertIn("ветвь выбора не разобрана", row["why"])
+        self.assertIn("door()", row["why"],
+                      "причина слепой ветви не доехала до отчёта")
+
+    def test_the_cause_axis_shape_is_no_longer_a_fabricated_disagreement(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ аварии 20.12 — настоящие байты `cause_axis`.
+
+        Один производитель кладёт словарный литерал, второй —
+        `rep.get(...) if isinstance(...) else None`. До ADR-1318 второй
+        отвечал «выбор из вердиктов», сталкивался с `nested` первого, и мера
+        ОБЪЯВЛЯЛА находку «производители кладут РАЗНЫЕ рода», которой в мире не
+        было: за ней заказ G1270 п. 5 послал следующий цикл чинить код, где
+        чинить нечего. Исход обязан остаться третьим, но причина — СВОЕЙ.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"):
+                'def unmeasured():\n'
+                '    return {"thing_axis": {"status": "unmeasured"}}\n\n\n'
+                'def measured(rep):\n'
+                '    return {"thing_axis": (rep.get("thing_axis")\n'
+                '                           if isinstance(rep.get("thing_axis"),'
+                ' dict) else None)}\n',
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertIn("ветвь выбора не разобрана", row["why"])
+        self.assertNotIn("РАЗНЫЕ рода", row["why"],
+                         "мера снова ВЫДУМАЛА расхождение производителей")
 
 
 class ProducerIsNotASceneTest(SceneMixin, unittest.TestCase):
