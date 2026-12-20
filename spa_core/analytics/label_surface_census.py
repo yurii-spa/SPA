@@ -74,8 +74,25 @@ UNMEASURED = "unmeasured"
 #: Корень дерева кода по умолчанию. ПЕЧАТАЕТСЯ, когда достался умолчанием.
 REPO_ROOT = lbc.REPO_ROOT
 
+#: Оси слепоты, которые есть свойство ФАЙЛА: дверь не перечисляет его ВОВСЕ, и
+#: спрашивать о глубине его поля бессмысленно. Их проставляет `enumerate_surface`
+#: под именем ``file_axis`` — ЛИТЕРАЛОМ, и причина литерала измерена (см. комментарий
+#: у места присваивания). Совпадение двух написаний держит не вера, а ПОВЕДЕНЧЕСКИЙ
+#: контроль: сцена гоняет настоящий `enumerate_surface` и сверяет его вердикт с этими
+#: именами, поэтому расхождение краснеет, а не расходится молча.
+AXIS_NESTED = "nested"
+AXIS_NOT_JSON = "not_json"
+
 #: Оси слепоты канонической двери. Порядок — порядок печати, не важности.
-AXES: Tuple[str, ...] = ("nested", "not_json", "below_axis_c", "inside_list")
+AXES: Tuple[str, ...] = (AXIS_NESTED, AXIS_NOT_JSON, "below_axis_c", "inside_list")
+
+#: Чей это вердикт. Разделение НЕСУЩЕЕ: ось файла и ось поля отвечают на РАЗНЫЕ
+#: вопросы («дверь не видит файл» против «дверь не видит поле внутри файла»), а в
+#: отчёте до ADR-1317 они ехали под ОДНИМ именем ``axis`` — читатель не мог спросить,
+#: какого рода вердикт перед ним, и узнавал его, ЗНАЯ наизусть, какие из четырёх имён
+#: файловые. Это ровно жёсткий индекс ADR-1308, только по словарю имён.
+FILE_AXES: Tuple[str, ...] = (AXIS_NESTED, AXIS_NOT_JSON)
+FIELD_AXES: Tuple[str, ...] = tuple(a for a in AXES if a not in FILE_AXES)
 
 #: Расширения, которые дверь оси C не читает, а артефактами они являются.
 NOT_JSON_SUFFIXES: Tuple[str, ...] = (".jsonl",)
@@ -136,6 +153,13 @@ def enumerate_surface(data_dir: str) -> Dict[str, Any]:
         nested = os.sep in rel
         suffix = path.suffix.lower()
         if suffix == ".json":
+            # Литерал здесь НАМЕРЕННЫЙ, и причина измерена (ADR-1317): перепись класса
+            # «вердикт оси без читателя» разрешает род значения на ОДИН хоп и имени
+            # константы не раскрывает — подставь сюда `AXIS_NESTED`, и род вердикта
+            # станет «НЕ РАЗОБРАНО», то есть ключ уйдёт из предмета в неизмеримое,
+            # а это тише красного теста. Расхождение литерала с объявленным словарём
+            # держит ПОВЕДЕНЧЕСКИЙ контроль `test_the_file_axis_vocabulary_is_the_one
+            # _enumerate_surface_assigns`, а не вера в то, что копии совпадают.
             axis_of_file = "nested" if nested else None
         elif suffix in NOT_JSON_SUFFIXES:
             axis_of_file = "not_json"
@@ -369,7 +393,12 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
     for art in surface["artifacts"]:
         doc, why, meta = read_artifact(art)
         if doc is None:
-            rows.append({"artifact": art["rel"], "axis": art["file_axis"] or "-",
+            # Ось ФАЙЛА здесь уже снята, а ось ПОЛЯ не мерилась ВОВСЕ — артефакт не
+            # прочитан. Прежняя редакция печатала `art["file_axis"] or "-"`, и прочерк
+            # был неотличим от «файл дверь видит, слепоты файла нет»: «не измерено»
+            # выдавалось за измеренное отсутствие (инв. #17).
+            rows.append({"artifact": art["rel"],
+                         "axis": art["file_axis"] or UNMEASURED,
                          "label_kind": UNMEASURED,
                          "label_evidence": f"артефакт не прочитан: {why}",
                          "behaviour_kind": UNMEASURED,
@@ -454,6 +483,12 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
                                "declaration_fields (ось C §40, ADR-1196)"),
             "canonical_artifacts_scanned": canon.get("scanned"),
             "axes": list(AXES),
+            # Какая из четырёх осей есть свойство ФАЙЛА, а какая — ПОЛЯ. Объявлено
+            # здесь, чтобы читателю не приходилось знать это наизусть: имена ролей —
+            # предмет производителя, и читатель, их угадывающий, есть жёсткий индекс
+            # по словарю (ADR-1308/1316).
+            "axes_of_file": list(FILE_AXES),
+            "axes_of_field": list(FIELD_AXES),
             "walk_depth": WALK_DEPTH, "canonical_walk_depth": rsc.SCAN_DEPTH,
             "jsonl_max_lines": JSONL_MAX_LINES,
             "not_json_suffixes": list(NOT_JSON_SUFFIXES),
@@ -465,6 +500,13 @@ def run(root: str = REPO_ROOT, data_dir: Optional[str] = None,
             "money_path_unparsed": money["unparsed"],
             "money_path_dirs_absent": money["dirs_absent"],
         },
+        # Записи производителя ЕДУТ ЦЕЛИКОМ, со своим вердиктом оси ФАЙЛА под его
+        # СОБСТВЕННЫМ именем ``file_axis`` (ADR-1317). Перепечатывать его в строку
+        # отчёта было бы ВТОРЫМ производителем ключа, и род вердикта у переписи
+        # одного хопа обратился бы в «НЕ РАЗОБРАНО» — ключ ушёл бы из предмета в
+        # неизмеримое, что тише красного теста. Строка отчёта несёт ось ПОЛЯ, и
+        # join по ``rel`` — то, чем читатель спрашивает РОД, а не знает его наизусть.
+        "surface_artifacts": surface["artifacts"],
         "known_door": {"artifact": canon_door_artifact, "verdict": door_verdict},
         "labelled_rows": len(rows), "by_axis": by_axis,
         "canon_missed_its_own": canon_missed,
@@ -505,6 +547,10 @@ def _print(doc: Dict[str, Any], root_named: bool, data_named: bool) -> None:
               f"{', '.join(cov['walk_truncated'][:5])}")
     print(f"  строк с ярлыком ВНЕ канонической двери: {doc['labelled_rows']} · "
           f"по осям {doc['by_axis']}")
+    print(f"  РОД вердикта оси: свойство ФАЙЛА {cov['axes_of_file']} · "
+          f"свойство ПОЛЯ {cov['axes_of_field']} — у каждой строки вердикт файла "
+          f"едет под своим именем `file_axis`, и «не измерено» у непрочитанного "
+          f"артефакта есть отдельное значение, а не прочерк")
     missed = doc.get("canon_missed_its_own") or []
     print(f"  расхождение с каноном (поле на ЕГО поверхности, им НЕ снятое): "
           f"{len(missed)}"

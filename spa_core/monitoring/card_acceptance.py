@@ -34653,6 +34653,81 @@ def _label_surface_scene(tmp: str, body: str, *, broken: bool = False) -> str:
     return root
 
 
+def _surface_axis_rod(report: Any, row: Any) -> "tuple[str | None, str | None, str | None]":
+    """РОД вердикта оси у строки переписи широкой поверхности (ADR-1317).
+
+    Класс — ADR-1313: вердикт оси объявлен и не спрошен НИКЕМ. Производитель
+    (`label_surface_census.enumerate_surface`) проставляет ось ФАЙЛА полем
+    ``file_axis``, а в отчёт ехало только поле ``axis`` — то же, под которым едет ось
+    ПОЛЯ. Два рода вердикта под одним ярлыком: на непрочитанной строке ``axis`` есть
+    вердикт ФАЙЛА, на обычной — вердикт ПОЛЯ, и отличить их читатель мог, только ЗНАЯ
+    наизусть, какие из четырёх имён файловые. Это ровно жёсткий индекс ADR-1308,
+    только по словарю имён.
+
+    Дверь стои́т У ЧИТАТЕЛЯ намеренно: заведи её у производителя — и перепись одного
+    хопа (`scripts/axis_verdict_reader_census.py`) числила бы предмет открытым при
+    починенном дереве, потому что чтение ВНУТРИ производителя читателем не является
+    (ADR-1315 п. 4).
+
+    Возвращает ``(род, ось, причина_НЕ_ИЗМЕРЕНО)``. Исходы различимы (инв. #17):
+
+    * ``file`` — производитель назвал ось ФАЙЛА, и ``axis`` строки равен ей;
+    * ``field`` — вердикта файла нет (``None``), ось есть свойство ПОЛЯ;
+    * ``other`` — вердикта файла нет, и ось не из четырёх: артефакт не прочитан
+      (ось ПОЛЯ не мерилась) либо это расхождение с каноном. Имена этих двух
+      состояний дверь НЕ произносит: словарь ролей объявляет производитель, и
+      дописать сюда пятое имя значило бы завести ВТОРУЮ копию словаря;
+    * причина НАЗВАНА — рода спросить нечем (записей производителя в отчёте нет,
+      роли не объявлены, артефакта в записях нет, вердикт спорит с ролью).
+      Подставить род вместо отказа значило бы вернуть тот же дефект на шаг позже.
+
+    Never raises: отчёт не того рода — тоже отсутствие наблюдения, а не падение пробы.
+    """
+    cov = observed(report, "coverage", kind=dict)
+    of_file = observed(cov or {}, "axes_of_file", kind=list)
+    of_field = observed(cov or {}, "axes_of_field", kind=list)
+    if of_file is None or of_field is None:
+        return None, None, ("производитель НЕ ОБЪЯВИЛ роли осей: в охвате нет "
+                            "`axes_of_file`/`axes_of_field`, и какая ось есть свойство "
+                            "ФАЙЛА, а какая — ПОЛЯ, читатель может только ЗНАТЬ "
+                            "наизусть")
+    axis = observed(row, "axis", kind=str)
+    rel = observed(row, "artifact", kind=str)
+    if axis is None or rel is None:
+        return None, axis, "у строки отчёта нет поля `axis` либо `artifact` — судить нечего"
+    records = observed(report, "surface_artifacts", kind=list)
+    if records is None:
+        return None, axis, ("записей производителя в отчёте нет (`surface_artifacts`): "
+                            "вердикт оси ФАЙЛА не доехал под своим именем, и род "
+                            f"печатной оси «{axis}» можно только угадать по словарю имён")
+    mine = [a for a in records if isinstance(a, dict) and a.get("rel") == rel]
+    if len(mine) != 1:
+        return None, axis, (f"записей производителя про артефакт {rel!r} в отчёте "
+                            f"{len(mine)}, а не одна — чей вердикт перед нами, не "
+                            "известно")
+    if "file_axis" not in mine[0]:
+        return None, axis, ("вердикт оси ФАЙЛА не объявлен под своим именем: поля "
+                            f"`file_axis` у записи про {rel!r} нет ВОВСЕ, и род "
+                            f"печатной оси «{axis}» не спросить")
+    declared = mine[0]["file_axis"]
+    if declared is None:
+        if axis in of_file:
+            return None, axis, (f"род вердикта СПОРИТ: ось «{axis}» объявлена "
+                                f"свойством ФАЙЛА ({of_file}), а вердикта файла у "
+                                f"записи про {rel!r} нет (`file_axis` = None)")
+        return ("field" if axis in of_field else "other"), axis, None
+    if not isinstance(declared, str) or not declared.strip():
+        return None, axis, f"вердикт оси ФАЙЛА не есть имя оси: {declared!r}"
+    if declared not in of_file:
+        return None, axis, (f"вердикт оси ФАЙЛА «{declared}» не из объявленного "
+                            f"словаря файловых осей {of_file}")
+    if axis != declared:
+        return None, axis, (f"род вердикта СПОРИТ: вердикт ФАЙЛА «{declared}», а "
+                            f"напечатанная ось «{axis}» — под одним именем едут два "
+                            "разных ответа")
+    return "file", axis, None
+
+
 def _probe_label_surface_blindspot_population_is_measured(
         arg: str | None, *, repo_root: str | None = None,
         data_dir: str | None = None) -> tuple[str, str]:
@@ -34732,6 +34807,7 @@ def _probe_label_surface_blindspot_population_is_measured(
                                f"порвано: молчат оси {silent}; по осям "
                                f"{reads['by_axis']} — ось, которой прибор не видит "
                                "даже на нарочно построенной сцене, не измеряет ничего")
+
     members = {r["artifact"] for r in reads["members"]}
     honest = os.path.join("nested", "scene_honest.json")
     if honest in members:
@@ -34816,6 +34892,33 @@ def _probe_label_surface_blindspot_population_is_measured(
     if not door.get("artifact") or not door.get("verdict"):
         return NOT_SATISFIED, ("звено «видимость известной двери ПЕЧАТАЕТСЯ» порвано: "
                                f"в отчёте нет вердикта по двери ADR-1196 — {door!r}")
+
+    # ── звено 6: РОД вердикта оси СПРАШИВАЕТСЯ, а не знается наизусть (ADR-1317) ──
+    # Звено 1 читает `by_axis` — четыре имени в одном ряду. Ряд этот СМЕШАННЫЙ:
+    # две оси есть свойство ФАЙЛА, две — свойство ПОЛЯ, и до ADR-1317 отчёт не нёс
+    # ни рода, ни самого вердикта `file_axis`. Производитель, проставивший ось файла
+    # на строку поля (или наоборот), оставил бы все четыре имени непустыми, и звено 1
+    # осталось бы ЗЕЛЁНЫМ.
+    # Спрашиваются ОБЕ сцены: на сцене читателя непрочитанных артефактов нет вовсе,
+    # а именно их строка несёт ось ФАЙЛА там, где обычная несёт ось ПОЛЯ. Спроси одну
+    # сцену — и половина предмета осталась бы без вопроса.
+    rods: dict[str, int] = {}
+    for scene_name, report in (("читателя", reads), ("нечитаемого артефакта", torn)):
+        for r in report.get("rows", []):
+            rod, axis_named, why = _surface_axis_rod(report, r)
+            if why is not None:
+                return NOT_SATISFIED, (
+                    "звено «РОД вердикта оси СПРАШИВАЕТСЯ» порвано на сцене "
+                    f"{scene_name}, артефакт {r.get('artifact')!r} "
+                    f"(ось «{axis_named}»): {why}")
+            rods[rod] = rods.get(rod, 0) + 1
+    # Требования «оба рода засвидетельствованы» здесь НЕТ, и это ИЗМЕРЕННОЕ решение, а
+    # не забывчивость: мутация, снявшая его, ВЫЖИЛА при 53 зелёных — звено 1 («все
+    # четыре оси непусты») строго ПРЕДШЕСТВУЕТ ему, потому что род выводится из тех же
+    # четырёх имён, и пустой род означал бы пустую ось. Избыточный гейт СНИМАЮТ, когда
+    # равенство измерено, а не выдумывают ему сцену. Свидетельство обоих родов НА ДВЕРИ
+    # держит контроль `test_the_rod_is_named_on_a_whole_report`, где оно и осмысленно.
+    del rods
 
     # ── живой замер: о чём прибор говорит на РЕАЛЬНОМ дереве ──────────────────
     live_root = repo_root or getattr(lsc, "REPO_ROOT")

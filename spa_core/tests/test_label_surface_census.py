@@ -404,5 +404,276 @@ class CanonicalDoorsAreImportedNotCopiedTest(unittest.TestCase):
         self.assertGreater(doc["coverage"]["walk_depth"], rsc.SCAN_DEPTH)
 
 
+class AxisRodTest(unittest.TestCase):
+    """ADR-1317: РОД вердикта оси спрашивается, а не знается наизусть.
+
+    Производитель проставляет ось ФАЙЛА полем ``file_axis``, а в отчёт ехало только
+    поле ``axis`` — то же, под которым едет ось ПОЛЯ. Два рода вердикта под одним
+    ярлыком: перемерить, какой из них перед тобой, читатель мог, только ЗНАЯ наизусть,
+    какие из четырёх имён файловые.
+    """
+
+    def _report(self, tmp: str):
+        root = _scene(tmp)
+        return lsc.run(root=root, data_dir=os.path.join(root, "data"))
+
+    def test_the_roles_of_the_axes_partition_the_declared_four(self):
+        """Роли объявлены производителем и делят ровно объявленные оси."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cov = self._report(tmp)["coverage"]
+        of_file, of_field = cov["axes_of_file"], cov["axes_of_field"]
+        self.assertEqual(len(of_file) + len(of_field), len(lsc.AXES),
+                         "роли не делят объявленные оси: ось не может быть ни "
+                         "свойством и файла, и поля, ни ничьим")
+        self.assertEqual(set(of_file) | set(of_field), set(lsc.AXES))
+        self.assertEqual(set(of_file) & set(of_field), set())
+        self.assertTrue(of_file and of_field, f"пустая роль: {of_file} / {of_field}")
+
+    def test_the_file_axis_vocabulary_is_the_one_enumerate_surface_assigns(self):
+        """Две копии имён сверяются ПОВЕДЕНИЕМ настоящего производителя.
+
+        Литерал у места присваивания НАМЕРЕННЫЙ (перепись одного хопа имени константы
+        не разрешает, и подстановка имени унесла бы род вердикта в «НЕ РАЗОБРАНО»).
+        Цена литерала — вторая копия словаря, и держит её этот контроль, а не вера.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            data = os.path.join(tmp, "data")
+            os.makedirs(os.path.join(data, "nested"))
+            Path(os.path.join(data, "nested", "a.json")).write_text("{}", encoding="utf-8")
+            Path(os.path.join(data, "b.jsonl")).write_text("{}\n", encoding="utf-8")
+            Path(os.path.join(data, "c.json")).write_text("{}", encoding="utf-8")
+            got = {a["rel"]: a["file_axis"]
+                   for a in lsc.enumerate_surface(data)["artifacts"]}
+        self.assertEqual(got[os.path.join("nested", "a.json")], lsc.AXIS_NESTED)
+        self.assertEqual(got["b.jsonl"], lsc.AXIS_NOT_JSON)
+        self.assertIsNone(got["c.json"], "у файла, который дверь видит, оси ФАЙЛА нет")
+        for axis in (lsc.AXIS_NESTED, lsc.AXIS_NOT_JSON):
+            self.assertIn(axis, lsc.FILE_AXES)
+
+    def test_the_file_verdict_travels_under_its_own_name(self):
+        """Записи производителя доезжают ЦЕЛИКОМ, и у каждой строки есть своя."""
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        self.assertTrue(doc["rows"], "строк нет — судить нечего")
+        records = {a["rel"]: a for a in doc["surface_artifacts"]}
+        of_file = doc["coverage"]["axes_of_file"]
+        for row in doc["rows"]:
+            rec = records.get(row["artifact"])
+            self.assertIsNotNone(rec, f"{row['artifact']}: записи производителя нет")
+            self.assertIn("file_axis", rec,
+                          f"{row['artifact']}: вердикт оси ФАЙЛА не объявлен под своим "
+                          "именем — род печатной оси можно только угадать")
+            if rec["file_axis"] is None:
+                self.assertNotIn(row["axis"], of_file,
+                                 f"{row['artifact']}: строка без вердикта файла носит "
+                                 "ФАЙЛОВУЮ ось")
+            else:
+                self.assertEqual(row["axis"], rec["file_axis"],
+                                 f"{row['artifact']}: под одним именем едут два разных "
+                                 "ответа")
+
+    def test_an_unread_artifact_names_not_measured_instead_of_a_dash(self):
+        """Убийца мутации «прочерк вместо НЕ ИЗМЕРЕНО» (инв. #17).
+
+        У непрочитанного артефакта ВЕРХНЕГО уровня ось файла пуста, а ось ПОЛЯ не
+        мерилась вовсе. Прежняя редакция печатала прочерк, и он был неотличим от
+        «файл дверь видит, слепоты файла нет».
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _scene(tmp)
+            Path(os.path.join(root, "data", "scene_top_torn.json")).write_text(
+                "{не json", encoding="utf-8")
+            doc = lsc.run(root=root, data_dir=os.path.join(root, "data"))
+        rows = {r["artifact"]: r for r in doc["rows"]}
+        self.assertIn("scene_top_torn.json", rows)
+        records = {a["rel"]: a for a in doc["surface_artifacts"]}
+        self.assertIsNone(records["scene_top_torn.json"]["file_axis"])
+        self.assertEqual(rows["scene_top_torn.json"]["axis"], lsc.UNMEASURED,
+                         "ось непрочитанного артефакта обязана быть ОТДЕЛЬНЫМ значением, "
+                         "а не прочерком, который читается как измеренное отсутствие")
+        self.assertNotIn("-", {r["axis"] for r in doc["rows"]})
+
+    # ── дверь ЧИТАТЕЛЯ: исходы различимы, и каждый проверен в обе стороны ──────
+
+    def test_the_rod_is_named_on_a_whole_report(self):
+        """Обратная половина: на целом отчёте род НАЗВАН у каждой строки."""
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        rods: dict = {}
+        for row in doc["rows"]:
+            rod, axis, why = ca._surface_axis_rod(doc, row)
+            self.assertIsNone(why, f"{row['artifact']}: {why}")
+            self.assertEqual(axis, row["axis"])
+            rods[rod] = rods.get(rod, 0) + 1
+        self.assertTrue(rods.get("file"), f"род ФАЙЛА не засвидетельствован: {rods}")
+        self.assertTrue(rods.get("field"), f"род ПОЛЯ не засвидетельствован: {rods}")
+
+    def test_a_report_without_declared_roles_is_unmeasured_not_guessed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        row = doc["rows"][0]
+        doc["coverage"].pop("axes_of_file")
+        rod, _axis, why = ca._surface_axis_rod(doc, row)
+        self.assertIsNone(rod)
+        self.assertIn("НЕ ОБЪЯВИЛ роли", why)
+
+    def test_a_report_without_the_producers_records_is_unmeasured(self):
+        """Дословно состояние ДО ADR-1317: вердикт есть, в отчёт он не доезжает."""
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        row = doc["rows"][0]
+        doc.pop("surface_artifacts")
+        rod, _axis, why = ca._surface_axis_rod(doc, row)
+        self.assertIsNone(rod)
+        self.assertIn("не доехал под своим именем", why)
+
+    def test_a_record_without_the_file_verdict_is_unmeasured_not_guessed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        row = doc["rows"][0]
+        for rec in doc["surface_artifacts"]:
+            if rec["rel"] == row["artifact"]:
+                rec.pop("file_axis")
+        rod, _axis, why = ca._surface_axis_rod(doc, row)
+        self.assertIsNone(rod)
+        self.assertIn("не объявлен под своим именем", why)
+
+    def test_an_artifact_absent_from_the_records_is_unmeasured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        row = dict(doc["rows"][0], artifact="артефакта, которого нет.json")
+        rod, _axis, why = ca._surface_axis_rod(doc, row)
+        self.assertIsNone(rod)
+        self.assertIn("не известно", why)
+
+    def test_a_field_row_wearing_a_file_axis_is_a_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        of_file = doc["coverage"]["axes_of_file"]
+        row = next(r for r in doc["rows"]
+                   if _record_of(doc, r["artifact"])["file_axis"] is None)
+        rod, _axis, why = ca._surface_axis_rod(doc, dict(row, axis=of_file[0]))
+        self.assertIsNone(rod)
+        self.assertIn("СПОРИТ", why)
+
+    def test_a_file_row_whose_printed_axis_disagrees_is_a_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        of_file = doc["coverage"]["axes_of_file"]
+        row = next(r for r in doc["rows"]
+                   if _record_of(doc, r["artifact"])["file_axis"] == of_file[0])
+        rod, _axis, why = ca._surface_axis_rod(doc, dict(row, axis=of_file[1]))
+        self.assertIsNone(rod)
+        self.assertIn("СПОРИТ", why)
+
+    def test_a_file_verdict_outside_the_declared_vocabulary_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        row = doc["rows"][0]
+        _record_of(doc, row["artifact"])["file_axis"] = "ось, которой нет"
+        rod, _axis, why = ca._surface_axis_rod(doc, row)
+        self.assertIsNone(rod)
+        self.assertIn("не из объявленного", why)
+
+    def test_the_rod_door_never_raises_on_a_report_of_the_wrong_kind(self):
+        """Отчёт не того рода — тоже отсутствие наблюдения, а не падение пробы."""
+        for junk in (None, [], "строка", {"coverage": "не словарь"},
+                     {"coverage": {"axes_of_file": [], "axes_of_field": []},
+                      "surface_artifacts": "не список"}):
+            rod, _axis, why = ca._surface_axis_rod(
+                junk, {"axis": "nested", "artifact": "a.json"})
+            self.assertIsNone(rod)
+            self.assertIsNotNone(why)
+
+    def test_the_printed_report_names_the_roles(self):
+        """Человек тоже читатель: роли обязаны быть НАПЕЧАТАНЫ, а не только в JSON."""
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = self._report(tmp)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            lsc._print(doc, True, True)
+        printed = buf.getvalue()
+        self.assertIn("свойство ФАЙЛА", printed)
+        for axis in doc["coverage"]["axes_of_file"]:
+            self.assertIn(axis, printed)
+
+    def test_the_probe_calls_the_rod_door(self):
+        """Проводка меряется AST: записка о двери дверью не является."""
+        import ast
+        import inspect
+
+        tree = ast.parse(inspect.getsource(ca.PROBES[PROBE]))
+        called = {n.func.id for n in ast.walk(tree)
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertIn("_surface_axis_rod", called,
+                      "проба не ЗОВЁТ дверь рода — вердикт `file_axis` снова никем не "
+                      "читается, и перепись ADR-1315 назовёт его предметом верно")
+
+    def test_the_reader_asks_the_verdict_by_its_own_name(self):
+        """Читатель индексирует ИМЕННО `file_axis`, а не соседнее поле.
+
+        Это и есть то, чем перепись одного хопа отличает «ключ читают» от «ключ
+        объявлен и мёртв»: читатель, спросивший соседнее имя, её вердикт не меняет.
+        """
+        import ast
+        import inspect
+
+        tree = ast.parse(inspect.getsource(ca._surface_axis_rod))
+        keys = {n.slice.value for n in ast.walk(tree)
+                if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Constant)
+                and isinstance(n.slice.value, str)}
+        self.assertIn("file_axis", keys)
+
+
+def _record_of(doc, rel: str):
+    return next(a for a in doc["surface_artifacts"] if a["rel"] == rel)
+
+
+class AxisRodTornLinkTest(unittest.TestCase):
+    """Звено рода рвётся в КОПИИ настоящего прибора — проба обязана его назвать."""
+
+    def _red(self, old: str, new: str, *, label: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = _torn(tmp, old, new, label=label)
+            root = _scene(tmp)
+            with _Substituted(mod):
+                st, why = _probe(repo_root=root,
+                                 data_dir=os.path.join(root, "data"))
+        self.assertEqual(st, ca.NOT_SATISFIED, f"{label}: {st} — {why}")
+        self.assertIn("РОД вердикта оси", why, f"{label}: звено не названо — {why}")
+        return why
+
+    def test_dropping_the_producers_records_from_the_report_is_caught(self):
+        why = self._red('        "surface_artifacts": surface["artifacts"],', "",
+                        label="no_records")
+        self.assertIn("не доехал под своим именем", why)
+
+    def test_dropping_the_declared_roles_from_the_coverage_is_caught(self):
+        why = self._red('            "axes_of_file": list(FILE_AXES),', "",
+                        label="no_roles")
+        self.assertIn("НЕ ОБЪЯВИЛ роли", why)
+
+    def test_an_unread_row_lying_about_its_axis_is_caught(self):
+        """Настоящий вред класса: оба имени настоящие, ярлык один.
+
+        Строка НЕПРОЧИТАННОГО артефакта несёт ось ФАЙЛА, обычная — ось ПОЛЯ. Назови
+        здесь имя ПОЛЕВОЙ оси, и все четыре оси останутся непустыми: звено 1 зелено,
+        а под одним ярлыком поедут два разных ответа.
+        """
+        why = self._red('                         "axis": art["file_axis"] or UNMEASURED,',
+                        '                         "axis": "inside_list",',
+                        label="unread_row_lies")
+        self.assertIn("СПОРИТ", why)
+
+    def test_a_role_vocabulary_that_swallows_the_field_axes_is_caught(self):
+        """Словарь ролей, объявивший файловыми ВСЕ оси, различать перестаёт."""
+        why = self._red("FILE_AXES: Tuple[str, ...] = (AXIS_NESTED, AXIS_NOT_JSON)",
+                        "FILE_AXES: Tuple[str, ...] = AXES", label="roles_swallowed")
+        self.assertTrue("СПОРИТ" in why or "не засвидетельствован" in why, why)
+
+
 if __name__ == "__main__":
     unittest.main()
