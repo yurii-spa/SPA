@@ -9,6 +9,7 @@ acceptance_probe: delivery_door_refuses_a_placeholder_inside_prose
 status_trail:
   - "2026-12-15T15:29:15.637867+00:00 new -> in-progress · queue.set_status · cycle-8154"
   - "2026-12-15T16:06:04.190065+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1456/evidence:ADR-1283: проба delivery_door_refuses_a_placeholder_inside_prose unmeasured -> satisfied; население ИЗМЕРЕНО (вилка 10…530 на 3557 страницах, три редакции оси отвергнуты замером); батарея 39 passed пр · cycle-8154"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно

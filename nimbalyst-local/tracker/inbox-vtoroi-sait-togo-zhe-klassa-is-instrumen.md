@@ -9,6 +9,7 @@ acceptance_probe: the_call_door_tells_a_tool_from_a_mention
 status_trail:
   - "2026-12-18T01:20:56.244388+00:00 new -> in-progress · queue.set_status · cycle-24636"
   - "2026-12-18T01:56:33.427196+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1477 (ADR-1296)/evidence:проба the_call_door_tells_a_tool_from_a_mention satisfied в дереве доставки и not_satisfied на чистой вершине /private/tmp/c1477base (читана КРЕСТОМ, код ОДИН, деревья РАЗНЫЕ); население названо СВОИМ · cycle-24636"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно

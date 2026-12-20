@@ -11,6 +11,7 @@ acceptance_probe: reaper_path_history_asks_a_capable_clone
 status_trail:
   - "2026-12-11T08:18:11.344160+00:00 new -> in-progress · queue.set_status · cycle-8176"
   - "2026-12-11T08:49:03.245525+00:00 in-progress -> done · queue.set_status/closed_by:cycle-8176 (#1409)/evidence:ADR-1241: шов ADR-918/1240 ввезён во вторую дверь усечения (_origin_blob_history); проба приёмки reaper_path_history_asks_a_capable_clone = satisfied в дереве доставки и not_satisfied на чистом origin · cycle-8176"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно

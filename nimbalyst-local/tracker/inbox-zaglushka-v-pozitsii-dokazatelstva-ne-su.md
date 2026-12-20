@@ -10,6 +10,7 @@ acceptance_probe: delivery_door_refuses_an_evidence_placeholder
 status_trail:
   - "2026-12-11T03:35:46.236485+00:00 new -> in-progress · queue.set_status · cycle-96801"
   - "2026-12-11T04:08:22.684831+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1407 (orchestrator)/evidence:ADR-1239: проба delivery_door_refuses_an_evidence_placeholder = satisfied (исход у двери на одноразовой сцене git, 5 половин); батарея test_delivery_evidence_placeholder.py 32 passed; дифференциал на  · cycle-96801"
+intake_kind: task
 ---
 
 ## Что найдено

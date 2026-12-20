@@ -9,6 +9,7 @@ acceptance_probe: label_behaviour_class_population_is_measured
 status_trail:
   - "2026-12-06T02:35:27.176054+00:00 new -> in-progress · queue.set_status · cycle-18448"
   - "2026-12-06T03:17:50.277237+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1355 (ADR-1196)/evidence:проба label_behaviour_class_population_is_measured = satisfied: население класса ИЗМЕРЕНО вилкой 1…1 при охвате 764 артефакта / 33 с ярлыком / 166 модулей money-path; обе известные двери (ADR-1194, AD · cycle-18448"
+intake_kind: task
 ---
 
 ## Что это

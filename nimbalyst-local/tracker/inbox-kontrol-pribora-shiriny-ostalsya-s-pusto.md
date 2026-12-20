@@ -15,6 +15,7 @@ claimed_pid_start: Thu Dec 17 15:28:11 2026
 status_trail:
   - "2026-12-17T15:03:17.673051+00:00 new -> in-progress · queue.set_status · cycle-63509"
   - "2026-12-17T17:38:28.954334+00:00 in-progress -> done · queue.set_status/closed_by:cycle-1473/evidence:ADR-1294; проба the_width_probers_control_refuses_when_vacuous = satisfied в дереве доставки и not_satisfied на чистой вершине a51efb0d9 (читано КРЕСТОМ: код ОДИН, деревья РАЗНЫЕ); дифференциал полног · cycle-6294"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно

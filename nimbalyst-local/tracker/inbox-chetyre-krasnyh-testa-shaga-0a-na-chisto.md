@@ -11,6 +11,7 @@ acceptance_probe: step_0a_prompt_guards_are_green_on_base
 status_trail:
   - "2026-12-15T01:33:07.260586+00:00 new -> in-progress · queue.set_status · cycle-2718"
   - "2026-12-15T02:26:28.172187+00:00 in-progress -> done · queue.set_status/closed_by:цикл #1450 (ADR-1278)/evidence:проба step_0a_prompt_guards_are_green_on_base: not_satisfied на чистой базе 3ef9deb5 (все четыре имени поимённо) → satisfied в дереве доставки; дифференциал семьи 4 failed/544 passed → 0 failed/559 pa · cycle-2718"
+intake_kind: task
 ---
 
 ## Что случилось и почему это важно
