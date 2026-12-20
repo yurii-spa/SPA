@@ -2175,5 +2175,157 @@ class BuiltinDoorIsOpenedTest(SceneMixin, unittest.TestCase):
                  census.BIND_COMP]
         self.assertEqual(len(forms), len(set(forms)))
 
+class MixedProducerScopeTest(SceneMixin, unittest.TestCase):
+    """ЧЬИ производители разошлись — ОДНОГО файла или РАЗНЫХ (`ADR-1325`).
+
+    У оси обе половины, и они ПРОТИВОПОЛОЖНЫ: один файл, кладущий два рода,
+    обязан получить СВОЙ ярлык, а два файла, каждый согласованный с собой, —
+    ДРУГОЙ. Склей их — и заказ снова пошлёт цикл чинить код, где чинить
+    нечего (дословно авария `ADR-1318`, только на уровень выше).
+    """
+
+    #: Сцена ОДНОГО файла: вердикт строкой и словарь-перепись под тем же
+    #: ключом — форма живого `slo_keepability.py` (построчная ось + шапка).
+    SELF_CONTRADICTING = (
+        'def rows():\n'
+        '    return {"thing_axis": "ось ИЗМЕРЕНА"}\n\n\n'
+        'def head(axes):\n'
+        '    return {"thing_axis": {"ИЗМЕРЕНА": 1}}\n')
+
+    def test_one_file_putting_two_kinds_is_named_as_contradicting_itself(self):
+        """ПРЯМАЯ половина: отчёт, противоречащий САМ СЕБЕ, назван своим."""
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): self.SELF_CONTRADICTING})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertEqual(census.BLOCK_MIXED_IN_FILE, row["block"])
+        self.assertEqual(census.MIXED_IN_FILE, row["mixed_scope"])
+        self.assertIn(PRODUCER_REL, row["kind_why"],
+                      "противоречащий себе файл НЕ НАЗВАН поимённо")
+
+    def test_two_files_each_consistent_get_the_other_label(self):
+        """ОБРАТНАЯ половина — и она ПРОТИВОПОЛОЖНА, а не «находки нет».
+
+        Исход остаётся третьим (род ключа и правда не вычислим), но ярлык
+        ДРУГОЙ: это два РАЗНЫХ отчёта, делящих имя, и у них другая починка.
+        Живой пример — `run_axis`: `nested` во всех местах одного файла и
+        `collection` во всех местах другого.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"):
+                'def a():\n    return {"thing_axis": ["x"]}\n\n\n'
+                'def b():\n    return {"thing_axis": ["y"]}\n',
+            OTHER_REL.replace("/", "|"):
+                'def c():\n    return {"thing_axis": {"n": 1}}\n',
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_UNMEASURED, row["verdict"])
+        self.assertEqual(census.BLOCK_MIXED_ACROSS_FILES, row["block"])
+        self.assertEqual(census.MIXED_ACROSS_FILES, row["mixed_scope"])
+        self.assertIn(OTHER_REL, row["kind_why"],
+                      "второй отчёт НЕ НАЗВАН, и читателю нечего перемерить")
+
+    def test_a_file_contradicting_itself_wins_over_a_consistent_neighbour(self):
+        """СМЕШАННАЯ сцена: один файл противоречит себе, второй согласован.
+
+        Ярлык обязан назвать СИЛЬНЕЙШЕЕ утверждение — «кто-то противоречит
+        себе», потому что починка есть именно у него. Ответь «разные
+        производители» — и настоящая находка утонула бы в соседе, который
+        честен (тот же порядок, что у `_deepest_block`).
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): self.SELF_CONTRADICTING,
+            OTHER_REL.replace("/", "|"):
+                'def c():\n    return {"thing_axis": ["x"]}\n',
+        })
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_MIXED_IN_FILE, row["block"])
+        self.assertEqual(census.MIXED_IN_FILE, row["mixed_scope"])
+
+    def test_a_key_without_a_disagreement_carries_no_scope_at_all(self):
+        """ТРЕТЬЯ половина: у строки БЕЗ расхождения область — `None`.
+
+        Поставь сюда любой ярлык — и «расхождения нет» стало бы неотличимо от
+        «есть, но не измерено» (инв. #17).
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): producer('"ось ИЗМЕРЕНА"')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.VERDICT_SUBJECT, row["verdict"])
+        self.assertIsNone(row["mixed_scope"])
+
+    def test_both_scopes_keep_the_substring_two_live_probes_ask_for(self):
+        """Подстрока `РАЗНЫЕ рода` остаётся в ОБОИХ `why` (инв. #16).
+
+        Её спрашивают прямая и обратная половины класса `ADR-1318`
+        (`assertIn`/`assertNotIn` по `row["why"]`). Убери её у одной области —
+        и та проба замолчала бы, не покраснев: ослабление без единой красной
+        строки.
+
+        ⚠️ Спрашивать её у ЯРЛЫКА (`BLOCK_*`) значило бы утверждать о другом
+        тексте: ярлык несёт `рода РАЗНЫЕ`, а живые пробы читают `РАЗНЫЕ рода`
+        из `why` — порядок слов РАЗНЫЙ, и первая редакция этой пробы на том и
+        покраснела.
+        """
+        one = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): self.SELF_CONTRADICTING})
+        across = self.scene(**{
+            PRODUCER_REL.replace("/", "|"):
+                'def a():\n    return {"thing_axis": ["x"]}\n',
+            OTHER_REL.replace("/", "|"):
+                'def c():\n    return {"thing_axis": {"n": 1}}\n',
+        })
+        for root, scope in ((one, census.MIXED_IN_FILE),
+                            (across, census.MIXED_ACROSS_FILES)):
+            row = self.row(self.measure(root), "thing_axis")
+            self.assertEqual(scope, row["mixed_scope"])
+            self.assertIn("РАЗНЫЕ рода", row["why"],
+                          f"область `{scope}` потеряла подстроку, которую "
+                          f"спрашивают две живые пробы")
+
+    def test_the_two_scope_labels_are_members_of_the_closed_vocabulary(self):
+        """Оба ярлыка — ЧЛЕНЫ замкнутого словаря `BLOCKS`, а не проза рядом.
+
+        Ярлык вне словаря не попал бы в счёт `blocked_counts` по порядку
+        `BLOCKS`, и читатель отчёта увидел бы причину, которой мера не знает.
+        """
+        self.assertIn(census.BLOCK_MIXED_IN_FILE, census.BLOCKS)
+        self.assertIn(census.BLOCK_MIXED_ACROSS_FILES, census.BLOCKS)
+        self.assertEqual(len(census.BLOCKS), len(set(census.BLOCKS)))
+        self.assertNotEqual(census.MIXED_IN_FILE, census.MIXED_ACROSS_FILES)
+
+    def test_the_scope_reaches_the_tally_as_two_separate_causes(self):
+        """Счёт причин обязан РАЗДЕЛИТЬ области, а не сложить их в одну.
+
+        Сложи — и отчёт снова отвечал бы «рода РАЗНЫЕ: 3» на вопрос, ответ на
+        который ДВА РАЗНЫХ числа.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): self.SELF_CONTRADICTING,
+            OTHER_REL.replace("/", "|"):
+                'def c():\n    return {"other_axis": {"n": 1}}\n',
+            "scripts|third_report.py":
+                'def d():\n    return {"other_axis": ["x"]}\n',
+        })
+        tally = dict(census.blocked_counts(self.measure(root)))
+        self.assertEqual(1, tally.get(census.BLOCK_MIXED_IN_FILE))
+        self.assertEqual(1, tally.get(census.BLOCK_MIXED_ACROSS_FILES))
+
+    def test_the_expression_level_label_is_untouched_by_the_producer_axis(self):
+        """Ярлык ВЫРАЖЕНИЯ — ДРУГОЕ утверждение, и он не тронут.
+
+        `next(("да", 7), None)` не вычислим САМ ПО СЕБЕ, и у этого одного
+        производителя область расхождения отсутствует: подменить его ярлык
+        производительским значило бы ответить о числе файлов там, где вопрос
+        был о выражении.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": next(("да", "нет"), 0)}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_MIXED, row["block"])
+        self.assertIsNone(row["mixed_scope"])
+
+
 if __name__ == "__main__":  # pragma: no cover - CLI
     unittest.main()
