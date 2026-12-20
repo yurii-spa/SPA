@@ -48,9 +48,10 @@ class SceneMixin:
         import shutil
         shutil.rmtree(root, ignore_errors=True)
 
-    def measure(self, root: pathlib.Path, *parts: str) -> dict:
+    def measure(self, root: pathlib.Path, *parts: str,
+                max_hops: int = census.DEFAULT_MAX_HOPS) -> dict:
         roots = [root / p for p in (parts or ("scripts", "spa_core"))]
-        return census.measure(root, roots, "сцена")
+        return census.measure(root, roots, "сцена", max_hops)
 
     def row(self, got: dict, key: str) -> dict:
         rows = {r["key"]: r for r in got["rows"]}
@@ -186,7 +187,7 @@ class OneHopTest(SceneMixin, unittest.TestCase):
         self.assertEqual(census.KIND_VERDICT,
                          self.row(self.measure(root), "thing_axis")["kind"])
 
-    def test_a_name_inside_a_door_is_the_third_outcome_not_a_deeper_guess(self):
+    def test_a_name_inside_a_door_is_the_third_outcome_at_the_named_limit(self):
         """РАЗЛИЧАЮЩАЯ сцена границы хопа: глубже ответ БЫЛ БЫ вердиктом.
 
         Прежняя сцена ставила за вторым хопом заведомо неразрешимое значение —
@@ -194,6 +195,14 @@ class OneHopTest(SceneMixin, unittest.TestCase):
         снявшая границу, ВЫЖИВАЛА. Здесь имя за вторым хопом связано СТРОКОЙ:
         граница есть единственное, что отделяет честное «не измерено» от
         догадки о цепочке, которую мера не показала.
+
+        ⚠️ С `ADR-1319` предел стал ВХОДОМ, и сцена обязана его НАЗВАТЬ: до
+        того она молча опиралась на зашитую единицу и при любом другом пределе
+        утверждала бы не о границе, а об умолчании. Это НЕ ослабление
+        (инв. #16) — предпосылка переехала из константы в вход и теперь
+        предъявлена ОБЕИМИ половинами: на пределе 1 род НЕ РАЗОБРАН, на
+        пределе 2 ровно те же байты дают ВЕРДИКТ. Мера, игнорирующая вход,
+        краснеет у одной из двух.
         """
         root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
             "def door():\n"
@@ -201,8 +210,12 @@ class OneHopTest(SceneMixin, unittest.TestCase):
             "    return v\n\n\n"
             "def measure():\n"
             '    return {"thing_axis": door()}\n')})
-        self.assertEqual(census.KIND_UNPARSED,
-                         self.row(self.measure(root), "thing_axis")["kind"])
+        at_one = self.row(self.measure(root, max_hops=1), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, at_one["kind"])
+        self.assertEqual(census.BLOCK_HOP, at_one["block"])
+        at_two = self.row(self.measure(root, max_hops=2), "thing_axis")
+        self.assertEqual(census.KIND_VERDICT, at_two["kind"])
+        self.assertIsNone(at_two["block"])
 
     def test_a_second_hop_is_the_third_outcome_and_not_a_guess(self):
         """Граница хопа НАЗВАНА, а не растянута: имя за вторым хопом даёт
@@ -217,6 +230,269 @@ class OneHopTest(SceneMixin, unittest.TestCase):
             '    return {"thing_axis": outer(x)}\n')})
         self.assertEqual(census.KIND_UNPARSED,
                          self.row(self.measure(root), "thing_axis")["kind"])
+
+
+class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
+    """ПРЕДЕЛ ХОПА — ВХОД, и ПРИЧИНА блокировки — ПОЛЕ (ADR-1319).
+
+    До 20.12 предел был зашитой единицей, а «не разобрано» различалось только
+    ПРОЗОЙ. Цена ИЗМЕРЕНА: заказ G1271 п. 5 утверждал «все 17 „не разобрано"
+    упираются в предел хопа», а поле `block` отвечает — на пределе 1 их
+    ОДИННАДЦАТЬ, и подъём предела до 2 даёт вердикт ПЯТИ, оставив шестерым
+    ДРУГУЮ, более глубокую причину.
+    """
+
+    def _door_chain(self) -> pathlib.Path:
+        """Цепочка, длина которой и есть предмет: measure → outer → inner → строка."""
+        return self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def inner():\n"
+            '    return "ось ИЗМЕРЕНА"\n\n\n'
+            "def outer():\n"
+            "    return inner()\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": outer()}\n')})
+
+    def test_the_limit_bounds_how_deep_the_measure_goes(self):
+        """Один и тот же код отвечает РАЗНОЕ при разных пределах — и это вход.
+
+        Обратная половина обязательна: сцена, отвечающая одинаково при обоих
+        пределах, не различает ничего, и мутация «игнорировать вход» выжила бы.
+        """
+        root = self._door_chain()
+        self.assertEqual(census.KIND_UNPARSED,
+                         self.row(self.measure(root, max_hops=1),
+                                  "thing_axis")["kind"])
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root, max_hops=2),
+                                  "thing_axis")["kind"])
+
+    def test_the_reason_names_the_limit_it_actually_hit(self):
+        """Причина НАЗЫВАЕТ предел, а не говорит «за вторым хопом» всегда.
+
+        Проза, зашившая слово «второй», лгала бы при любом другом входе — ровно
+        тот дефект, который ADR-1305 нашёл у рода остатка.
+        """
+        root = self._door_chain()
+        why_one = self.row(self.measure(root, max_hops=1), "thing_axis")["why"]
+        self.assertIn("--max-hops=1", why_one)
+        self.assertNotIn("--max-hops=2", why_one)
+
+    def test_the_limit_is_carried_into_the_census_and_printed(self):
+        """Выбор ПЕЧАТАЕТСЯ: читатель обязан знать, о каком пределе ответ.
+
+        Молча подставить предел хуже ошибки — читатель не узнает, какую
+        глубину ему измерили (дословный урок § поправки #1031 про выбор клона).
+        """
+        root = self._door_chain()
+        got = self.measure(root, max_hops=3)
+        self.assertEqual(3, got["max_hops"])
+        self.assertTrue(any("--max-hops=3" in line
+                            for line in census.report(got)),
+                        "предел не назван ни одной строкой отчёта")
+
+    def test_a_negative_limit_is_the_third_outcome_not_a_silent_default(self):
+        """Отрицательный предел — ОТКАЗ код 2, а не молчаливый возврат к
+        умолчанию: «не измерено» обязано быть отличимо от «измерено».
+
+        ⚠️ Прежняя редакция этой пробы утверждала ТОЛЬКО код 2 и была
+        ТАВТОЛОГИЧНА: на сцене без известных членов код 2 даёт и потеря
+        известного члена, то есть мутация «молча подставить умолчание»
+        ПЕРЕЖИВАЛА её (замер #1499, мутация 7). Утверждать надо НАЗВАННУЮ
+        причину — её даёт только эта ветка.
+        """
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = census.main(["--repo-root", str(self._door_chain()),
+                                "--max-hops", "-1"])
+        self.assertEqual(2, code)
+        self.assertIn("--max-hops", err.getvalue())
+        self.assertIn("отрицател", err.getvalue())
+
+    def test_the_blocking_cause_is_a_field_with_a_closed_vocabulary(self):
+        """ПРИЧИНА — поле из `BLOCKS`, а не подстрока в прозе."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(flag):\n"
+            '    return {"thing_axis": flag.attribute}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertIn(row["block"], census.BLOCKS)
+
+    def test_an_unbound_name_is_told_apart_from_a_hop_limit(self):
+        """ДВЕ причины РАЗЛИЧАЮТСЯ, и это вся польза поля.
+
+        Слей их — и вопрос «что прячет предел» стал бы неотвечаем: ровно его
+        цикл #1499 задавал заказу и получил неверный ответ из прозы.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(given):\n"
+            '    return {"thing_axis": given}\n')})
+        self.assertEqual(census.BLOCK_BINDING,
+                         self.row(self.measure(root), "thing_axis")["block"])
+
+    def test_the_deepest_block_wins_over_the_outer_door(self):
+        """Причина берётся у САМОЙ ГЛУБОКОЙ двери, а не у внешнего узла.
+
+        Внешним узлом здесь всегда является зов местной двери, и ярлык «дверь
+        не в этом модуле» встал бы на ключ, который на деле упёрся в ПРЕДЕЛ
+        ХОПА уровнем ниже — то есть поле отвечало бы о чужой причине.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def inner():\n"
+            '    return "ось ИЗМЕРЕНА"\n\n\n'
+            "def outer():\n"
+            "    return inner()\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": outer()}\n')})
+        row = self.row(self.measure(root, max_hops=1), "thing_axis")
+        self.assertEqual(census.BLOCK_HOP, row["block"],
+                         "ярлык внешней двери затёр причину глубокой")
+
+    def test_the_tally_door_is_the_only_place_the_causes_are_counted(self):
+        """Счёт по причинам спрашивают у ЕДИНСТВЕННОЙ двери `blocked_counts`.
+
+        Своя копия счёта у читателя разошлась бы с полем, и «упирается в предел
+        хопа» стало бы вторым местом правды.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): (
+                "def measure(given):\n"
+                '    return {"thing_axis": given, "other_axis": given.attr}\n'),
+        })
+        tally = dict(census.blocked_counts(self.measure(root)))
+        self.assertEqual(1, tally.get(census.BLOCK_BINDING))
+        self.assertEqual(1, tally.get(census.BLOCK_FORM))
+
+    def test_a_row_without_the_field_is_named_and_not_counted_as_zero(self):
+        """Пропажа поля — отдельный ярлык, а не молчание (инв. #17)."""
+        census_doc = {"rows": [{"key": "thing_axis",
+                                "verdict": census.VERDICT_UNMEASURED,
+                                "why": "…"}]}
+        self.assertEqual([("причина НЕ НАЗВАНА", 1)],
+                         census.blocked_counts(census_doc))
+
+    def test_an_index_taken_value_hits_the_limit_like_every_other_door(self):
+        """Хоп у ИНДЕКСА — ТРЕТЬЯ дверь предела, и у неё своя сцена.
+
+        Замер #1499 (мутация 3): объявленным убийцей стояла проба о том, что
+        индекс РАЗРЕШАЕТСЯ, — она зелена и со снятым пределом, поэтому мутация
+        ВЫЖИЛА при 52 зелёных. Различает двери только сцена, где значение
+        берётся индексом ЗА пределом.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def leaf():\n"
+            '    return ("ось ИЗМЕРЕНА", 1)\n\n\n'
+            "def outer():\n"
+            "    return leaf()[0]\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": outer()}\n')})
+        at_one = self.row(self.measure(root, max_hops=1), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, at_one["kind"])
+        self.assertEqual(census.BLOCK_HOP, at_one["block"])
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root, max_hops=2),
+                                  "thing_axis")["kind"])
+
+    def test_the_hop_cause_wins_over_a_sibling_cause_of_the_same_door(self):
+        """РАЗЛИЧАЮЩАЯ сцена предпочтения: у двери ДВЕ слепых ветви РАЗНЫХ причин.
+
+        Замер #1499 (мутация 5): прежняя сцена давала список причин из ОДНОГО
+        элемента, и `blocks[0]` совпадал с предпочтением — мутация, снявшая
+        предпочтение, ВЫЖИЛА. Здесь у двери два возврата: один упирается в
+        чужой модуль, другой — в предел, и предпочтение есть ЕДИНСТВЕННОЕ, что
+        решает ярлык.
+
+        ⚠️ ДВЕ предпосылки сцены измерены, а не угаданы, и обе ломали её.
+        (а) ПОРЯДОК: `_returns_of` обходит функцию `ast.walk`-ом, то есть В
+        ШИРИНУ — возврат уровня тела виден РАНЬШЕ вложенного в `if`, поэтому
+        непредпочитаемая причина обязана стоять ПЕРВОЙ по построению, а не по
+        везению обхода. (б) РОД соседней причины: ЗОВ на самой границе хопа
+        получает ярлык предела, а НЕ «дверь не в этом модуле», и это ВЕРНО —
+        мера туда не ходила и о чужести двери ничего не знает. Две первые
+        редакции сцены ставили соседом чужой зов, обе дали `blocks[0] ==
+        BLOCK_HOP` и обе оставили мутацию ЭКВИВАЛЕНТНОЙ (замер #1499, прогоны
+        2 и 3: «убита НЕ ТЕМ»). Соседом обязана быть причина, которой предел НЕ
+        мешает, — форма значения.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def deeper():\n"
+            '    return "ось ИЗМЕРЕНА"\n\n\n'
+            "def door(flag):\n"
+            "    if flag:\n"
+            "        return deeper()\n"
+            "    return flag.attribute\n\n\n"
+            "def measure(flag):\n"
+            '    return {"thing_axis": door(flag)}\n')})
+        self.assertEqual(census.BLOCK_HOP,
+                         self.row(self.measure(root, max_hops=1),
+                                  "thing_axis")["block"])
+
+    def test_the_tally_skips_rows_that_are_not_unmeasured(self):
+        """Счёт причин спрашивают ТОЛЬКО у «не измерено».
+
+        Замер #1499 (мутация 10): на сцене, где все ключи неизмерены, отсев по
+        вердикту ничего не меняет и мутация ВЫЖИЛА. Различает его ключ с
+        ИЗМЕРЕННЫМ вердиктом рядом: без отсева он попал бы в счёт с ярлыком
+        «причина НЕ НАЗВАНА», то есть у прочитанного ключа завелась бы
+        несуществующая причина.
+        """
+        root = self.scene(**{
+            PRODUCER_REL.replace("/", "|"): (
+                "def measure(given):\n"
+                '    return {"thing_axis": given, "clear_axis": "вердикт"}\n'),
+            "scripts|reader.py": 'def read(doc):\n    return doc["clear_axis"]\n',
+        })
+        tally = dict(census.blocked_counts(self.measure(root)))
+        self.assertEqual({census.BLOCK_BINDING: 1}, tally)
+
+    def test_a_rows_cause_comes_from_the_deepest_of_its_producers(self):
+        """У ключа с НЕСКОЛЬКИМИ производителями причина берётся у глубокой двери.
+
+        Замер #1499 (мутация 13): сцена с ОДНИМ производителем не отличает
+        «первый» от «самый глубокий», и мутация ВЫЖИЛА. Здесь производителей
+        два, и первый по порядку упирается в ЧУЖОЙ модуль.
+        """
+        root = self.scene(**{
+            "scripts|aaa_first.py": (
+                "def measure():\n"
+                '    return {"thing_axis": foreign_thing()}\n'),
+            "scripts|zzz_second.py": (
+                "def deeper():\n"
+                '    return "ось ИЗМЕРЕНА"\n\n\n'
+                "def door():\n"
+                "    return deeper()\n\n\n"
+                "def measure():\n"
+                '    return {"thing_axis": door()}\n'),
+        })
+        self.assertEqual(census.BLOCK_HOP,
+                         self.row(self.measure(root, max_hops=1),
+                                  "thing_axis")["block"])
+
+    def test_the_default_limit_reaches_the_second_hop(self):
+        """УМОЛЧАНИЕ предела доходит до второго хопа — и это ЗАМЕР, не константа.
+
+        Замер #1499 (мутация 14): объявленным убийцей стояла проба, называющая
+        предел ЯВНО обоими зовами, — умолчания она не читает вовсе, и откат к
+        зашитой единице ВЫЖИЛ. Эта проба зовёт меру БЕЗ входа: умолчание
+        выбрано замером насыщения (1 → 2 меняет вердикт пяти ключей, 2 → 3 —
+        ни одного), и откат к единице её краснит.
+        """
+        root = self._door_chain()
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_the_hop_cause_is_reachable_and_its_absence_is_a_measured_zero(self):
+        """Ветка «предел хопа» ДОСТИЖИМА — иначе ноль на умолчании был бы
+        свойством меры, а не мира (урок «ветка третьего исхода может быть
+        НЕДОСТИЖИМА»)."""
+        root = self._door_chain()
+        self.assertIn(census.BLOCK_HOP,
+                      dict(census.blocked_counts(self.measure(root,
+                                                              max_hops=1))))
+        self.assertNotIn(census.BLOCK_HOP,
+                         dict(census.blocked_counts(self.measure(root,
+                                                                 max_hops=2))))
 
 
 class ChoiceBranchTest(SceneMixin, unittest.TestCase):
