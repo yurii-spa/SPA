@@ -324,10 +324,19 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
 
         Слей их — и вопрос «что прячет предел» стал бы неотвечаем: ровно его
         цикл #1499 задавал заказу и получил неверный ответ из прозы.
+
+        ⚠️ **Сцена ИСПРАВЛЕНА циклом #1500 (ADR-1320), и предмет её не тронут.**
+        Здесь стояло `def measure(given): … given`, то есть имя, связанное
+        ПАРАМЕТРОМ, — ярлык «не связано ни одним присваиванием» был ЛОЖЕН, и
+        ложной была ПРЕДПОСЫЛКА сцены, а не утверждение пробы. Свободное имя
+        (нигде в области не связанное) даёт тот же ярлык, и теперь это правда;
+        параметр получил СВОЮ пробу
+        (:meth:`test_a_parameter_is_bound_and_told_apart_from_a_free_name`).
+        Это НЕ ослабление (инв. #16): различений стало БОЛЬШЕ на одно.
         """
         root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
-            "def measure(given):\n"
-            '    return {"thing_axis": given}\n')})
+            "def measure():\n"
+            '    return {"thing_axis": nowhere}\n')})
         self.assertEqual(census.BLOCK_BINDING,
                          self.row(self.measure(root), "thing_axis")["block"])
 
@@ -357,8 +366,9 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
         """
         root = self.scene(**{
             PRODUCER_REL.replace("/", "|"): (
-                "def measure(given):\n"
-                '    return {"thing_axis": given, "other_axis": given.attr}\n'),
+                "def measure():\n"
+                '    return {"thing_axis": nowhere, '
+                '"other_axis": nowhere.attr}\n'),
         })
         tally = dict(census.blocked_counts(self.measure(root)))
         self.assertEqual(1, tally.get(census.BLOCK_BINDING))
@@ -439,8 +449,9 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
         """
         root = self.scene(**{
             PRODUCER_REL.replace("/", "|"): (
-                "def measure(given):\n"
-                '    return {"thing_axis": given, "clear_axis": "вердикт"}\n'),
+                "def measure():\n"
+                '    return {"thing_axis": nowhere, '
+                '"clear_axis": "вердикт"}\n'),
             "scripts|reader.py": 'def read(doc):\n    return doc["clear_axis"]\n',
         })
         tally = dict(census.blocked_counts(self.measure(root)))
@@ -474,9 +485,16 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
 
         Замер #1499 (мутация 14): объявленным убийцей стояла проба, называющая
         предел ЯВНО обоими зовами, — умолчания она не читает вовсе, и откат к
-        зашитой единице ВЫЖИЛ. Эта проба зовёт меру БЕЗ входа: умолчание
-        выбрано замером насыщения (1 → 2 меняет вердикт пяти ключей, 2 → 3 —
-        ни одного), и откат к единице её краснит.
+        зашитой единице ВЫЖИЛ. Эта проба зовёт меру БЕЗ входа, и откат к
+        единице её краснит.
+
+        ⚠️ **Число насыщения ПЕРЕМЕРЕНО циклом #1500 и здесь БОЛЬШЕ не
+        печатается.** Прежняя редакция говорила «1 → 2 меняет вердикт пяти
+        ключей, 2 → 3 — ни одного»; после `ADR-1320` (формы связывания)
+        замер на `e440ea18a` даёт 16 · 12 · 11 · 11, то есть насыщение
+        сместилось на ТРЕТИЙ хоп. Умолчание этим циклом НЕ двинуто
+        (прицепная починка ломает дифференциал) — живое число спрашивают у
+        прибора, а не у докстринга.
         """
         root = self._door_chain()
         self.assertEqual(census.KIND_VERDICT,
@@ -493,6 +511,213 @@ class HopLimitIsAnInputTest(SceneMixin, unittest.TestCase):
         self.assertNotIn(census.BLOCK_HOP,
                          dict(census.blocked_counts(self.measure(root,
                                                                  max_hops=2))))
+
+
+class BindingFormTest(SceneMixin, unittest.TestCase):
+    """ФОРМЫ СВЯЗЫВАНИЯ имени — `ADR-1320`.
+
+    До 20.12 карту имён набирали ровно `Assign` и `AnnAssign`, и имя,
+    связанное любой другой формой, получало ЛОЖНУЮ причину «в этой области не
+    связывается ни одним присваиванием». Замер на `e440ea18a`: ярлык несли
+    ЧЕТЫРЕ ключа, и не связан не был НИ ОДИН.
+    """
+
+    def test_a_name_bound_by_a_def_is_a_callable_and_never_a_verdict(self):
+        """ЖИВАЯ форма класса: реестр проб кладёт ФУНКЦИЮ.
+
+        `{"peg_axis": probe_peg_axis}` — дословный producer
+        `correlated_dependency_census.py:708`. Вердиктом это не станет ни на
+        каком хопе, поэтому честный ответ — НАЗВАННЫЙ род «не вердикт», а не
+        третий исход: третий исход обещал бы, что глубже ответ есть.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def probe_thing(policy):\n"
+            '    return {"kind": "ok"}\n\n\n'
+            "def measure():\n"
+            '    return {"thing_axis": probe_thing}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_CALLABLE, row["kind"])
+        self.assertEqual(census.VERDICT_NOT_A_VERDICT, row["verdict"])
+        self.assertIsNone(row["block"])
+
+    def test_a_name_bound_by_a_class_is_a_callable_too(self):
+        """ОБРАТНАЯ половина того же утверждения на другой форме."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "class Thing:\n"
+            "    pass\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": Thing}\n')})
+        self.assertEqual(census.KIND_CALLABLE,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_a_lambda_value_is_a_callable_and_not_the_third_outcome(self):
+        """Лямбда — то же утверждение, что `def`, но значением, а не именем."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    return {"thing_axis": lambda x: x}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_CALLABLE, row["kind"])
+        self.assertEqual(census.VERDICT_NOT_A_VERDICT, row["verdict"])
+
+    def test_a_parameter_is_bound_and_told_apart_from_a_free_name(self):
+        """ОБЕ половины: параметр СВЯЗАН, свободное имя — НЕТ.
+
+        Это и есть предмет находки: прежде обе формы получали ОДИН ярлык, и
+        «значение кладёт вызывающий» было неотличимо от «имени нет вовсе».
+        Ошибка шла в сторону «не измерено», то есть тише красного теста.
+        Известный член класса — `form_axis` (`ADR-1305`), чей `labels_why`
+        есть ровно параметр.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(given):\n"
+            '    return {"thing_axis": given, "free_axis": nowhere}\n')})
+        got = self.measure(root)
+        self.assertEqual(census.BLOCK_PARAM, self.row(got, "thing_axis")["block"])
+        self.assertEqual(census.BLOCK_BINDING, self.row(got, "free_axis")["block"])
+
+    def test_an_unpacked_name_is_resolved_by_its_place_in_the_tuple(self):
+        """РАСПАКОВКА разрешается ПО МЕСТУ, и место решает род.
+
+        Сложи места — и род одного элемента стал бы утверждением о другом:
+        здесь нулевой элемент вердикт, первый число, и перепутать их нечем.
+        Живая форма — `w_axis, w_why, w_ttl = worker(run_id)`
+        (`check_card_claim.py:981`).
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def door():\n"
+            '    return "ось ИЗМЕРЕНА", 7\n\n\n'
+            "def measure():\n"
+            "    verdict, count = door()\n"
+            '    return {"thing_axis": verdict, "other_axis": count}\n')})
+        got = self.measure(root)
+        self.assertEqual(census.KIND_VERDICT, self.row(got, "thing_axis")["kind"])
+        self.assertEqual(census.KIND_NUMBER, self.row(got, "other_axis")["kind"])
+
+    def test_a_tuple_literal_base_resolves_by_place_as_well(self):
+        """Та же дверь на перечне-литерале, без всякого зова."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            '    verdict, count = "ось ИЗМЕРЕНА", 7\n'
+            '    return {"thing_axis": verdict, "other_axis": count}\n')})
+        got = self.measure(root)
+        self.assertEqual(census.KIND_VERDICT, self.row(got, "thing_axis")["kind"])
+        self.assertEqual(census.KIND_NUMBER, self.row(got, "other_axis")["kind"])
+
+    def test_the_index_door_and_the_unpack_door_are_the_same_one(self):
+        """`f()[1]` и `a, b = f()` обязаны отвечать ОДНО И ТО ЖЕ.
+
+        Своя копия разбора у распаковки разошлась бы с индексом, и один
+        производитель читался бы по-разному в зависимости от того, как автор
+        записал выборку, — второе место правды о том же месте в кортеже.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def door():\n"
+            '    return "ось ИЗМЕРЕНА", ["a"]\n\n\n'
+            "def measure():\n"
+            "    _head, tail = door()\n"
+            '    return {"thing_axis": tail, "other_axis": door()[1]}\n')})
+        got = self.measure(root)
+        self.assertEqual(self.row(got, "other_axis")["kind"],
+                         self.row(got, "thing_axis")["kind"])
+        self.assertEqual(census.KIND_COLLECTION,
+                         self.row(got, "thing_axis")["kind"])
+
+    def test_a_starred_unpack_target_is_always_a_collection(self):
+        """Звёздная цель — список по грамматике, а не по догадке."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(rows):\n"
+            "    first, *rest = rows\n"
+            '    return {"thing_axis": rest}\n')})
+        self.assertEqual(census.KIND_COLLECTION,
+                         self.row(self.measure(root), "thing_axis")["kind"])
+
+    def test_the_unpack_element_hits_the_hop_limit_like_every_other_door(self):
+        """У распаковки СВОЙ предел, и РАЗЛИЧАЕТ его только эта сцена.
+
+        Живой член — `pairing_axis` (`acceptance_tree_capability.py:755`): на
+        пределе 2 он упирается в хоп, на 3 разрешается. Но упирается он там в
+        предел ЗОВА внутри двери, а не в предел САМОЙ распаковки.
+
+        ⚠️ **Предпосылка сцены ИЗМЕРЕНА мутацией (замер #1500, мутация 12).**
+        Первая редакция ставила распаковку в области САМОГО производителя и
+        прятала за ней ЗОВ — такая сцена зелена и без предела у распаковки:
+        ярлык предела ставит ЗОВ, стоящий на границе (дословно урок #1499 (б)).
+        Различает только двойная глубина: распаковка внутри двери, а за нею —
+        значение, разрешимое БЕЗ единого хопа (строковая константа). Сними
+        предел у распаковки — и мера объявит ВЕРДИКТ о цепочке, которой не
+        показала; оставь — третий исход с НАЗВАННЫМ пределом.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def source():\n"
+            '    return "ось ИЗМЕРЕНА", 1\n\n\n'
+            "def door():\n"
+            "    head, _tail = source()\n"
+            "    return head\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": door()}\n')})
+        at_two = self.row(self.measure(root, max_hops=2), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, at_two["kind"])
+        self.assertEqual(census.BLOCK_HOP, at_two["block"])
+        self.assertEqual(census.KIND_VERDICT,
+                         self.row(self.measure(root, max_hops=3),
+                                  "thing_axis")["kind"])
+
+    def test_an_imported_name_is_the_foreign_door_not_an_unbound_name(self):
+        """Импорт — та же чужесть, что у чужого зова, и ярлык у них ОДИН."""
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "from elsewhere import verdict_of\n\n\n"
+            "def measure():\n"
+            '    return {"thing_axis": verdict_of}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.BLOCK_FOREIGN, row["block"])
+
+    def test_a_loop_target_names_its_form_instead_of_claiming_it_is_unbound(self):
+        """Форма, рода не объявляющая, НАЗЫВАЕТСЯ — и это не «имя не связано».
+
+        Обе половины рядом: цель обхода получает `форма связывания не
+        разобрана` с НАЗВАННОЙ формой в прозе, а свободное имя — свой ярлык.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure(rows):\n"
+            "    for row in rows:\n"
+            "        pass\n"
+            '    return {"thing_axis": row, "free_axis": nowhere}\n')})
+        got = self.measure(root)
+        row = self.row(got, "thing_axis")
+        self.assertEqual(census.BLOCK_BIND_FORM, row["block"])
+        self.assertIn(census.BIND_LOOP, row["why"])
+        self.assertEqual(census.BLOCK_BINDING,
+                         self.row(got, "free_axis")["block"])
+
+    def test_an_unparsed_binding_among_several_makes_the_whole_name_unmeasured(self):
+        """Неразобранное связывание — ТРЕТИЙ ИСХОД, а не слагаемое к отбросу.
+
+        Тот же порядок, что у ветви выбора (`ADR-1318`): объяви род по
+        разобранной половине — и мера ответит о выражении, половины которого
+        не видела. Цена ИЗМЕРЕНА на живом дереве: `artifact_axis` и
+        `pairing_axis` до `ADR-1320` читались родом, выведенным из ОДНОГО из
+        ДВУХ своих связываний.
+
+        ⚠️ **Предпосылка сцены ИЗМЕРЕНА, а не задумана.** Первая редакция
+        связывала имя ДВУМЯ ОБЫЧНЫМИ присваиваниями — такую сцену видит и
+        СТАРЫЙ прибор, и она была зелена на `e440ea18a`, то есть не различала
+        ничего (положительный контроль назвал её единственной из тринадцати).
+        Различает только связывание формой, СТАРОМУ прибору НЕВИДИМОЙ, —
+        распаковкой, и это дословно форма обоих живых членов.
+        """
+        root = self.scene(**{PRODUCER_REL.replace("/", "|"): (
+            "def measure():\n"
+            "    _head, thing = foreign_door()\n"
+            '    thing = "ось ИЗМЕРЕНА"\n'
+            '    return {"thing_axis": thing}\n')})
+        row = self.row(self.measure(root), "thing_axis")
+        self.assertEqual(census.KIND_UNPARSED, row["kind"])
+        self.assertEqual(census.BLOCK_FOREIGN, row["block"])
+
+    def test_every_named_block_stays_inside_the_closed_vocabulary(self):
+        """Новые причины — ЧЛЕНЫ замкнутого словаря, а не вторая правда рядом."""
+        for block in (census.BLOCK_PARAM, census.BLOCK_BIND_FORM):
+            self.assertIn(block, census.BLOCKS)
 
 
 class ChoiceBranchTest(SceneMixin, unittest.TestCase):

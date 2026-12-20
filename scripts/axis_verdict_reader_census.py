@@ -40,6 +40,8 @@ ADR-1313 по 69 переписям `scripts/` дал ею 7 позиций, и�
 `collection`           список · множество · кортеж · включение      нет
 `nested`               словарь (ось-ОБЪЕКТ, а не её вердикт)        нет
 `number`               число · `len(...)` · арифметика              нет
+`callable`             функция · класс · лямбда (РЕЕСТР кладёт       нет
+                       вызываемое, а не вердикт)
 `unparsed`             разобрать не вышло — ПРИЧИНА НАЗВАНА         НЕ ИЗМЕРЕНО
 ====================== =========================================== ==============
 
@@ -51,6 +53,41 @@ ADR-1313 по 69 переписям `scripts/` дал ею 7 позиций, и�
 по оставшимся значило бы ответить о выражении, половины которого мера не видела;
 цена этого ИЗМЕРЕНА — на вершине `a6dd32b1c` такой отброс РОДИЛ находку
 «производители `cause_axis` кладут РАЗНЫЕ рода», которой в мире не было.
+
+## СВЯЗЫВАНИЕ ИМЕНИ — форма, а не только присваивание (`ADR-1320`)
+
+Хоп «имя → род значения» спрашивает карту имён области, и до 20.12 эту карту
+набирали РОВНО две формы — `Assign` и `AnnAssign`. Всё остальное, чем Python
+связывает имя (`def`, `class`, ПАРАМЕТР, РАСПАКОВКА, `for`, `with … as`,
+`except … as`, `import`, `+=`, `:=`, `case … as`, `global`), карте было
+невидимо, и мера отвечала про такое имя **«в этой области не связывается ни
+одним присваиванием»**. Претензия ЛОЖНА: имя связано, просто другой формой, —
+и ошибается она в сторону «не измерено», то есть тише красного.
+
+Цена ИЗМЕРЕНА на вершине `e440ea18a`: из 12 ключей «НЕ ИЗМЕРЕНО» ярлык «имя не
+связано в этой области» несли **4**, и ни один из четырёх не был не связан —
+`peg_axis`/`bridge_axis` связаны `def` (реестр проб кладёт ФУНКЦИЮ),
+`worker_axis` — РАСПАКОВКОЙ присваивания, `form_axis` — ПАРАМЕТРОМ.
+
+Поэтому форма связывания — **ПОЛЕ описателя**, и у каждой формы СВОЙ исход:
+
+* `def` · `class` · лямбда ⇒ род `callable` — **«не вердикт»**, а не слепота:
+  реестр кладёт вызываемое, и вердиктом оно не станет ни на каком хопе;
+* РАСПАКОВКА (`a, b = f()`) ⇒ тот же разбор, что у индекса (`f()[1]`), —
+  **дверь ОДНА** (:func:`_element_kind`); своя копия разошлась бы с первой, и
+  один производитель читался бы по-разному в зависимости от записи автора;
+* ПАРАМЕТР ⇒ третий исход с ПРИЧИНОЙ `имя связано параметром`: значение кладёт
+  вызывающий, и угадать его за него — ровно та догадка, против которой стои́т
+  предел хопа;
+* `import` ⇒ `дверь не в этом модуле` — тот же ярлык, что у чужого зова;
+* остальные формы ⇒ `форма связывания не разобрана`, С НАЗВАННОЙ формой.
+
+**«Имя не связано» остаётся — но теперь это ПРАВДА:** ярлык получает только имя,
+которого в области не связывает НИ ОДНА форма (свободная переменная, глобаль без
+присваивания). Обе половины предъявлены пробами, и прежние сцены трёх проб были
+ИСПРАВЛЕНЫ, а не ослаблены (инв. #16): они брали «несвязанным» имя `given`,
+которое на деле было ПАРАМЕТРОМ, — ложной была предпосылка сцены, а не
+утверждение пробы.
 
 ## Кто здесь считается ПРОИЗВОДИТЕЛЕМ, и почему СЦЕНА им не является
 
@@ -142,6 +179,14 @@ DEFAULT_SURFACE = ("scripts", "spa_core", "tests", "studio_shell", "research")
 #: меняет вердикт 5 ключей из 17, а 2 → 3 → 4 не меняет НИ ОДНОГО, то есть
 #: класс НАСЫЩАЕТСЯ на втором хопе; умолчание выбрано ЗАМЕРОМ, а не круглым
 #: числом.
+#:
+#: ⚠️ **Насыщение ПЕРЕМЕРЕНО после `ADR-1320` и СМЕСТИЛОСЬ:** с формами
+#: связывания тот же замер даёт «НЕ ИЗМЕРЕНО» **16 · 12 · 11 · 11** на хопах
+#: 1 · 2 · 3 · 4, то есть насыщает класс ТРЕТИЙ хоп, а не второй. Умолчание
+#: тем циклом НЕ двинуто намеренно (прицепная починка смешала бы два
+#: дифференциала) — сдвиг объявлен НАЗВАННЫМ долгом ADR-1320. Строка выше
+#: оставлена дословно: она верна КАК ЗАМЕР СВОЕГО ДНЯ и как причина, по
+#: которой умолчание равно 2 сегодня.
 DEFAULT_MAX_HOPS = 2
 
 #: ПРИЧИНА, по которой род не разобран, — ПОЛЕ с замкнутым словарём, а не
@@ -156,8 +201,14 @@ BLOCK_INDEX = "индекс не разрешается"
 BLOCK_FORM = "форма значения не разобрана"
 BLOCK_MIXED = "рода РАЗНЫЕ"
 BLOCK_NO_PRODUCER = "боевого производителя нет"
+#: `ADR-1320`: имя, связанное НЕ присваиванием, прежде получало ярлык
+#: `BLOCK_BINDING` — то есть ЛОЖНУЮ причину. Две новые причины различают то,
+#: что склеивала одна: значение кладёт ВЫЗЫВАЮЩИЙ (параметр) и значение
+#: объявлено формой, рода у которой нет (обход, контекст, захват, `+=`).
+BLOCK_PARAM = "имя связано параметром"
+BLOCK_BIND_FORM = "форма связывания не разобрана"
 BLOCKS = (BLOCK_HOP, BLOCK_FOREIGN, BLOCK_BINDING, BLOCK_INDEX, BLOCK_FORM,
-          BLOCK_MIXED, BLOCK_NO_PRODUCER)
+          BLOCK_MIXED, BLOCK_NO_PRODUCER, BLOCK_PARAM, BLOCK_BIND_FORM)
 
 #: Хвосты ключа, по которым набирается ПОВЕРХНОСТЬ (верхняя граница, не предмет).
 KEY_SUFFIXES = ("_axis", "_axis_measured")
@@ -166,7 +217,28 @@ KIND_VERDICT = "verdict"
 KIND_COLLECTION = "collection"
 KIND_NESTED = "nested"
 KIND_NUMBER = "number"
+#: `ADR-1320`: реестр (`{"peg_axis": probe_peg_axis}`) кладёт ВЫЗЫВАЕМОЕ.
+#: Вердиктом оно не станет ни на каком хопе, поэтому это НАЗВАННЫЙ род «не
+#: вердикт», а не третий исход: третий исход обещал бы, что глубже ответ есть.
+KIND_CALLABLE = "callable"
 KIND_UNPARSED = "unparsed"
+
+#: ФОРМЫ СВЯЗЫВАНИЯ имени (`ADR-1320`). Поле описателя, а не проза: без него
+#: вопрос «связано ли имя вообще» отвечался подстрокой «присваивание».
+BIND_EXPR = "выражение присваивания"
+BIND_FUNC = "def"
+BIND_CLASS = "class"
+BIND_PARAM = "параметр"
+BIND_UNPACK = "распаковка присваивания"
+BIND_UNPACK_NESTED = "вложенная распаковка"
+BIND_STAR = "звёздная цель распаковки"
+BIND_IMPORT = "импорт"
+BIND_LOOP = "элемент обхода `for`"
+BIND_WITH = "контекст `with … as`"
+BIND_EXCEPT = "пойманное исключение"
+BIND_AUG = "дополнение на месте (`+=`)"
+BIND_MATCH = "захват `match … as`"
+BIND_SCOPE = "объявление `global`/`nonlocal`"
 
 VERDICT_SUBJECT = "ПРЕДМЕТ"
 VERDICT_MENTIONED = "упомянут, но не спрошен"
@@ -246,27 +318,182 @@ def _returns_of(func: ast.AST) -> list[ast.AST]:
             if isinstance(n, ast.Return) and n.value is not None]
 
 
+def _target_names(target: ast.AST) -> list[str]:
+    """Имена, которые связывает цель присваивания/обхода (вложенные тоже)."""
+    return [node.id for node in ast.walk(target) if isinstance(node, ast.Name)]
+
+
 def _name_bindings(scope: ast.AST) -> dict:
-    """Имя → выражения, которыми его связывают В ЭТОЙ области.
+    """Имя → ОПИСАТЕЛИ связываний В ЭТОЙ области: `(форма, нагрузка)`.
 
     Нужен ОДИН хоп: производитель сплошь и рядом кладёт `{"x_axis": verdict}`,
     где `verdict` связан строкой двумя строками выше. Без этого хопа мера
     отвечала «значение связано именем» у двадцати с лишним ключей, то есть
     прятала за третьим исходом ровно ту форму, которая в классе преобладает.
+
+    **ФОРМА связывания — часть описателя** (`ADR-1320`). До 20.12 карту имён
+    набирали ровно две формы, и имя, связанное `def`, ПАРАМЕТРОМ или
+    РАСПАКОВКОЙ, получало ЛОЖНУЮ причину «не связывается ни одним
+    присваиванием»: замер на `e440ea18a` нашёл такой ярлык у ЧЕТЫРЁХ ключей из
+    четырёх носивших его. Теперь каждая форма НАЗВАНА, и ярлык «имя не связано»
+    достаётся только имени, которого не связывает НИ ОДНА форма.
     """
     out: dict = {}
+
+    def put(name: str, form: str, payload: object = None) -> None:
+        out.setdefault(name, []).append((form, payload))
+
+    def unpack(target: ast.AST, value: ast.AST) -> None:
+        """Цели распаковки — ПО МЕСТУ: `a, b = f()` даёт `b` элементом 1.
+
+        Место есть единственное, что отличает `a` от `b`; сложи их — и род
+        одного элемента стал бы утверждением о другом.
+        """
+        for index, elt in enumerate(target.elts):
+            if isinstance(elt, ast.Name):
+                put(elt.id, BIND_UNPACK, (value, index))
+            elif isinstance(elt, ast.Starred):
+                for name in _target_names(elt.value):
+                    put(name, BIND_STAR)
+            else:
+                # Вложенная распаковка: место внешнего элемента известно, а
+                # разбор его внутренностей — нет. Форма НАЗВАНА, а не молчит.
+                for name in _target_names(elt):
+                    put(name, BIND_UNPACK_NESTED)
+
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        args = scope.args
+        for arg in (list(getattr(args, "posonlyargs", [])) + list(args.args)
+                    + list(args.kwonlyargs)
+                    + [a for a in (args.vararg, args.kwarg) if a is not None]):
+            put(arg.arg, BIND_PARAM)
+
     for node in ast.walk(scope):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
-                and node is not scope:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef)) and node is not scope:
+            put(node.name,
+                BIND_CLASS if isinstance(node, ast.ClassDef) else BIND_FUNC,
+                node)
             continue
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name):
-                    out.setdefault(target.id, []).append(node.value)
+                    put(target.id, BIND_EXPR, node.value)
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    unpack(target, node.value)
+                elif isinstance(target, ast.Starred):
+                    for name in _target_names(target.value):
+                        put(name, BIND_STAR)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) \
                 and node.value is not None:
-            out.setdefault(node.target.id, []).append(node.value)
+            put(node.target.id, BIND_EXPR, node.value)
+        elif isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name):
+            put(node.target.id, BIND_EXPR, node.value)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            put(node.target.id, BIND_AUG)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            for name in _target_names(node.target):
+                put(name, BIND_LOOP)
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            for name in _target_names(node.optional_vars):
+                put(name, BIND_WITH)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            put(node.name, BIND_EXCEPT)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                put(alias.asname or alias.name.split(".")[0], BIND_IMPORT)
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            for name in node.names:
+                put(name, BIND_SCOPE)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            put(node.name, BIND_MATCH)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            put(node.rest, BIND_MATCH)
     return out
+
+
+def _binding_kind(binding: tuple, funcs: dict, depth: int, names: dict,
+                  max_hops: int) -> tuple[str, str, str | None]:
+    """РОД значения, которым имя связано ЭТОЙ формой.
+
+    У каждой формы свой исход, и склеить их нельзя: `def` даёт НАЗВАННЫЙ род
+    «не вердикт», параметр — третий исход с причиной «значение кладёт
+    вызывающий», распаковка — тот же разбор, что индекс.
+    """
+    form, payload = binding
+    if form == BIND_EXPR:
+        return value_kind(payload, funcs, depth, names, max_hops)
+    if form in (BIND_FUNC, BIND_CLASS):
+        return (KIND_CALLABLE,
+                f"имя связано `{form}` — реестр кладёт ВЫЗЫВАЕМОЕ, а не вердикт",
+                None)
+    if form == BIND_STAR:
+        return (KIND_COLLECTION,
+                "звёздная цель распаковки — всегда список", None)
+    if form == BIND_UNPACK:
+        value, index = payload
+        if depth >= max_hops:
+            return (KIND_UNPARSED,
+                    _hop_why(f"элемент {index} распаковки", max_hops), BLOCK_HOP)
+        kind, why, block = _element_kind(value, index, funcs, depth, names,
+                                         max_hops)
+        return kind, f"{BIND_UNPACK}, элемент {index}: {why}", block
+    if form == BIND_IMPORT:
+        return (KIND_UNPARSED,
+                "имя ввезено импортом — объявлено не в этом модуле",
+                BLOCK_FOREIGN)
+    if form == BIND_PARAM:
+        return (KIND_UNPARSED,
+                "имя связано ПАРАМЕТРОМ — значение кладёт вызывающий",
+                BLOCK_PARAM)
+    return (KIND_UNPARSED,
+            f"имя связано формой «{form}» — рода значения она не объявляет",
+            BLOCK_BIND_FORM)
+
+
+def _element_kind(base: ast.AST, index: int, funcs: dict, depth: int,
+                  names: dict, max_hops: int) -> tuple[str, str, str | None]:
+    """РОД элемента №`index` у значения `base`. Дверь ОДНА.
+
+    Индекс (`f()[0]`) и РАСПАКОВКА (`a, b = f()`) спрашивают ровно одно и то
+    же — «что лежит на этом месте». Своя копия разбора у второй формы
+    разошлась бы с первой, и один и тот же производитель читался бы
+    по-разному в зависимости от того, как автор записал выборку.
+    """
+    if isinstance(base, (ast.Tuple, ast.List)):
+        if index < len(base.elts):
+            return value_kind(base.elts[index], funcs, depth, names, max_hops)
+        return (KIND_UNPARSED, f"в перечне нет элемента {index}", BLOCK_FORM)
+    if isinstance(base, ast.Call) and isinstance(base.func, ast.Name):
+        func = funcs.get(base.func.id)
+        if func is None:
+            return (KIND_UNPARSED,
+                    f"`{base.func.id}()` объявлен не в этом модуле",
+                    BLOCK_FOREIGN)
+        picked: list = []
+        for ret in _returns_of(func):
+            if isinstance(ret, ast.Tuple) and index < len(ret.elts):
+                picked.append(value_kind(ret.elts[index], funcs,
+                                         depth + 1, _name_bindings(func),
+                                         max_hops))
+            else:
+                picked.append((KIND_UNPARSED,
+                               f"возврат `{base.func.id}()` не кортеж "
+                               f"длиной > {index}", BLOCK_FORM))
+        kinds = {kind for kind, _why, _b in picked}
+        if kinds == {KIND_VERDICT}:
+            return (KIND_VERDICT,
+                    f"`{base.func.id}()[{index}]` — элемент "
+                    "возвращаемого кортежа вердиктов", None)
+        if KIND_UNPARSED in kinds or len(kinds) != 1:
+            return (KIND_UNPARSED,
+                    f"элемент {index} возврата `{base.func.id}()` "
+                    f"не разобран: {_inner_why(picked)}",
+                    _deepest_block(picked) or BLOCK_MIXED)
+        return (kinds.pop(), f"`{base.func.id}()[{index}]` — элемент "
+                "возвращаемого кортежа", None)
+    return (KIND_UNPARSED, "база индекса не является зовом местной двери",
+            BLOCK_FORM)
 
 
 def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
@@ -310,6 +537,8 @@ def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
         return KIND_COLLECTION, "коллекция — население оси, а не её вердикт", None
     if isinstance(node, ast.BinOp):
         return KIND_NUMBER, "арифметика", None
+    if isinstance(node, ast.Lambda):
+        return (KIND_CALLABLE, "лямбда — ВЫЗЫВАЕМОЕ, а не вердикт", None)
     if isinstance(node, (ast.BoolOp, ast.IfExp)):
         parts = (node.values if isinstance(node, ast.BoolOp)
                  else [node.body, node.orelse])
@@ -386,10 +615,15 @@ def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
                     BLOCK_HOP)
         bound = names.get(node.id)
         if not bound:
+            # ТЕПЕРЬ ЭТО ПРАВДА (ADR-1320): карту имён набирают ВСЕ формы
+            # связывания, поэтому ярлык достаётся только свободному имени.
+            # Прежде его получало и имя, связанное `def`/параметром/
+            # распаковкой, — ложная причина, ошибавшаяся в сторону
+            # «не измерено», то есть тише красного.
             return (KIND_UNPARSED,
-                    f"имя `{node.id}` в этой области не связывается ни одним "
-                    "присваиванием", BLOCK_BINDING)
-        seen = [value_kind(b, funcs, depth + 1, names, max_hops)
+                    f"имя `{node.id}` в этой области не связывается НИ ОДНОЙ "
+                    "формой", BLOCK_BINDING)
+        seen = [_binding_kind(b, funcs, depth + 1, names, max_hops)
                 for b in bound]
         kinds = {kind for kind, _why, _b in seen}
         if KIND_UNPARSED in kinds:
@@ -413,37 +647,8 @@ def value_kind(node: ast.AST, funcs: dict, depth: int = 0,
         if depth >= max_hops:
             return (KIND_UNPARSED, _hop_why("значение, взятое индексом",
                                             max_hops), BLOCK_HOP)
-        base = node.value
-        if isinstance(base, ast.Call) and isinstance(base.func, ast.Name):
-            func = funcs.get(base.func.id)
-            if func is None:
-                return (KIND_UNPARSED,
-                        f"`{base.func.id}()` объявлен не в этом модуле",
-                        BLOCK_FOREIGN)
-            picked: list = []
-            for ret in _returns_of(func):
-                if isinstance(ret, ast.Tuple) and index.value < len(ret.elts):
-                    picked.append(value_kind(ret.elts[index.value], funcs,
-                                             depth + 1, _name_bindings(func),
-                                             max_hops))
-                else:
-                    picked.append((KIND_UNPARSED,
-                                   f"возврат `{base.func.id}()` не кортеж "
-                                   f"длиной > {index.value}", BLOCK_FORM))
-            kinds = {kind for kind, _why, _b in picked}
-            if kinds == {KIND_VERDICT}:
-                return (KIND_VERDICT,
-                        f"`{base.func.id}()[{index.value}]` — элемент "
-                        "возвращаемого кортежа вердиктов", None)
-            if KIND_UNPARSED in kinds or len(kinds) != 1:
-                return (KIND_UNPARSED,
-                        f"элемент {index.value} возврата `{base.func.id}()` "
-                        f"не разобран: {_inner_why(picked)}",
-                        _deepest_block(picked) or BLOCK_MIXED)
-            return (kinds.pop(), f"`{base.func.id}()[{index.value}]` — элемент "
-                    "возвращаемого кортежа", None)
-        return (KIND_UNPARSED, "база индекса не является зовом местной двери",
-                BLOCK_FORM)
+        return _element_kind(node.value, index.value, funcs, depth, names,
+                             max_hops)
     if isinstance(node, (ast.Attribute, ast.Starred)):
         return (KIND_UNPARSED,
                 f"значение связано именем ({type(node).__name__})", BLOCK_FORM)
@@ -763,7 +968,7 @@ def report(census: dict) -> list[str]:
         f"  ◻️ упомянут, но не спрошен (слабое чтение есть, сильного нет): "
         f"{mentioned}",
         f"  ✅ читается: {_count(rows, VERDICT_READ)}",
-        f"  ▫️ не вердикт (коллекция · словарь · число): "
+        f"  ▫️ не вердикт (коллекция · словарь · число · вызываемое): "
         f"{_count(rows, VERDICT_NOT_A_VERDICT)}",
         f"  ▫️ кладут только сцены: {_count(rows, VERDICT_SCENE_ONLY)}",
         f"  НЕ ИЗМЕРЕНО: {unmeasured} ключ(а/ей) + {len(unparsed)} файл(ов)",
