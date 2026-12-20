@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-19T18:57:35Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-20T00:15:00Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (7cf2ad014) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (0315a2163) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1826** · ждёт владельца: **24** · занято сессиями: **13**.
+> Всего карточек: **1827** · ждёт владельца: **24** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -55,9 +55,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1826 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1806 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1827 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1807 · НЕ ИЗМЕРЕНО 0.
 
-- **76.6% хроники** · 174400 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **76.0% хроники** · 170065 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -475,7 +475,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1106)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1107)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1551,6 +1551,7 @@
 - Цикл заканчивается раньше своего прогона — вердикт теряется, а работа лежит недоставленной  ·  `inbox-tsikl-zakanchivaetsya-ranshe-svoego-prog.md` · 2026-10-06
 - Тяжёлый прогон из необъявленного дерева занимает слот допуска, и заказчика назвать нечем  ·  `inbox-tyazhelyi-progon-iz-neobyavlennogo-derev.md` · 2026-10-07
 - У AST-сторожа инварианта №3 нет своей ступени: артефакт есть, наблюдения за ним нет  ·  `inbox-u-ast-storozha-invarianta-3-net-svoei-st.md` · 2026-10-07
+- У батч-двери доставки нет рычага --allow-stale-base, который называет её же отказ  ·  `inbox-u-batch-dveri-dostavki-net-rychaga-allow.md` · 2026-12-20
 - У фразы «незамеренную половину прогона меряет CI» нет читателя: вердикта полного набора нет с 21 октября  ·  `inbox-u-frazy-nezamerennuyu-polovinu-progona-m.md` · 2026-10-23
 - У исходящих приёма нет квитанции доставки: «отдали каналу» не означает «владелец прочитал»  ·  `inbox-u-ishodyaschih-priema-net-kvitantsii-dos.md` · 2026-10-29
 - У ОБЪЯВЛЕННОГО критерия третьего исхода нет читателя: 12 мест python и 2 оболочки судятся прозой  ·  `inbox-u-obyavlennogo-kriteriya-tretego-ishoda.md` · 2026-10-31
