@@ -1113,3 +1113,415 @@ class TheSubjectScopeIsAnInput(_GateCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# ADR-1333 — ВЕРШИНА ЧИТАЕТСЯ ОДНИМ ЗОВОМ, а не страницей за зов
+# ══════════════════════════════════════════════════════════════════════════════
+# ЗАЧЕМ. ADR-1332 сделал охват предмета ВХОДОМ и тут же вывел из умолчания
+# `docs/decisions/*.md` — ПО ЦЕНЕ: вершина читалась ПО СТРАНИЦЕ ЗА ЗОВ, по ДВА
+# подпроцесса на путь (`cat-file -e` про существование, `cat-file blob` про
+# содержимое), и на 1250 страницах это стоило десятки секунд КАЖДОГО пуша. То
+# есть ОХВАТ МЕРЫ покупался ценой ЧТЕНИЯ, а не наоборот.
+#
+# ЦЕНА ИЗМЕРЕНА секундомером ОДНОЙ двери на чистом `origin/main` (`6205e2c85`),
+# тем же гейтом и тем же набором доставки:
+#
+#     охват                      ДО         ПОСЛЕ
+#     умолчание (61 страница)    4,00 с     1,98 с
+#     поверхность (1250)        40,32 с     3,09 с
+#
+# ВЕРДИКТ при этом тот же до строки (давних находок 4, претензий без названного
+# адреса 46) — починка сменила ЦЕНУ, а не ОТВЕТ, и ровно это утверждают сцены
+# ниже. Член `docs/decisions/*.md` ВОЗВРАЩЁН в умолчание гейта.
+
+#: Страница РЕШЕНИЯ — член, ВЫВЕДЕННЫЙ из умолчания #1515 и ВОЗВРАЩЁННЫЙ #1516.
+DECISION_REL = "docs/decisions/ADR-0001-scene-1333.md"
+DECISION_CLEAN = (
+    "# ADR-0001 — сцена ADR-1333\n\n"
+    "Ротация доставлена целиком. Живой заказ — **G1280** в карточке.\n"
+)
+DECISION_DANGLING = (
+    "# ADR-0001 — сцена ADR-1333\n\n"
+    "Тело снято в архив. Живой заказ — **G1998** в карточке.\n"
+)
+
+
+class TheTipIsReadInOneCall(_GateCase):
+    """Зовов git на ЧТЕНИЕ вершины — РОВНО ОДИН, сколько бы ни было страниц.
+
+    Мерка — РУНТАЙМНАЯ, а не «в коде нет цикла»: счётчик на единственной двери
+    :func:`_cat_file_batch`. Утверждение «ровно один» на сцене из одной
+    страницы не значит ничего (один зов там и у поштучного чтения), поэтому у
+    сцены есть ВТОРАЯ половина — та же проверка при БОЛЬШЕМ числе страниц.
+    Растёт число зовов вместе со страницами ⇒ чтение снова поштучное.
+    """
+
+    def _count(self, scene, paths, **kw):
+        calls = {"n": 0, "asked": []}
+        real = self.p._cat_file_batch
+
+        def counting(revpaths, cwd, *a, **kwargs):
+            calls["n"] += 1
+            calls["asked"].extend(revpaths)
+            return real(revpaths, cwd, *a, **kwargs)
+
+        self.p._cat_file_batch = counting
+        try:
+            self._call(paths, **kw)
+        finally:
+            self.p._cat_file_batch = real
+        return calls
+
+    def test_one_page_one_call(self):
+        scene = _Scene()
+        try:
+            got = self._count(scene, scene.deliver(archive=ARCHIVE_BEFORE))
+            self.assertEqual(got["n"], 1, f"зовов git: {got['n']}")
+        finally:
+            scene.close()
+
+    def test_many_pages_still_one_call(self):
+        """ОБРАТНАЯ половина: страниц больше — зов по-прежнему ОДИН.
+
+        Без неё «ровно один» было бы свойством СЦЕНЫ, а не кода: на одной
+        странице поштучное чтение даёт тот же единственный зов, и мутация
+        «вернуть зов на страницу» пережила бы проверку выше.
+        """
+        extra = {f"docs/journal/CARD-archive-scene-1333-{i}.md":
+                 f"# архив {i}\n\nЖивой заказ — **G1280** в карточке.\n"
+                 for i in range(12)}
+        scene = _Scene(extra=extra)
+        try:
+            got = self._count(scene, scene.deliver(archive=ARCHIVE_BEFORE))
+            self.assertEqual(got["n"], 1,
+                             f"зовов git {got['n']} при 13+ страницах — "
+                             f"чтение снова поштучное")
+            #: И зов обязан СПРОСИТЬ про все страницы, а не про первую: один
+            #: зов о ОДНОЙ странице был бы той же поштучностью с другой
+            #: стороны — просто молчащей о остальных.
+            for rel in extra:
+                self.assertTrue(any(rp.endswith(f":{rel}")
+                                    for rp in got["asked"]),
+                                f"про {rel} вершину не спросили вовсе")
+            self.assertTrue(any(rp.endswith(f":{NOTEBOOK_REL}")
+                                for rp in got["asked"]),
+                            "тетрадь спрошена ОТДЕЛЬНЫМ зовом, а не этим")
+        finally:
+            scene.close()
+
+
+class TheBatchDoorKeepsTheThreeOutcomes(unittest.TestCase):
+    """Исходы те же, что были до ADR-1333, и их ТРИ (инв. #17).
+
+    Сцена — НАСТОЯЩЕЕ git-дерево, а не подмена `subprocess`: вопрос «что
+    отвечает git» нельзя задать своей фантазии о его ответе.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = pusher()
+        cls.dir = Path(tempfile.mkdtemp(prefix="batch1333_"))
+        subprocess.run(["git", "init", "-b", SCENE_BRANCH, str(cls.dir)],
+                       check=True, capture_output=True)
+        (cls.dir / "docs").mkdir()
+        (cls.dir / "docs" / "page.md").write_text("страница\n",
+                                                  encoding="utf-8")
+        #: Блоб, чьё СОДЕРЖИМОЕ выглядит заголовком ответа `cat-file --batch`.
+        #: Мерка «найти следующий перевод строки» на нём ответила бы о ТЕКСТЕ,
+        #: а не о границе объекта.
+        (cls.dir / "docs" / "liar.md").write_bytes(
+            b"%s blob 999999\n\xd0\xbd\xd0\xb5 \xd0\xb7\xd0\xb0\xd0\xb3\n"
+            % (b"a" * 40))
+        for cmd in (("config", "user.email", "s@spa"),
+                    ("config", "user.name", "s"), ("add", "-A"),
+                    ("commit", "-m", "сцена")):
+            subprocess.run(["git", "-C", str(cls.dir), *cmd], check=True,
+                           capture_output=True)
+        cls.sha = subprocess.run(
+            ["git", "-C", str(cls.dir), "rev-parse", "HEAD"],
+            capture_output=True, text=True, check=True).stdout.strip()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def test_a_present_blob_is_read_byte_exact(self):
+        """Байты пакета обязаны СОВПАСТЬ с байтами поштучного чтения.
+
+        Это и есть положительный контроль самой замены: «быстрее» без «то же
+        самое» было бы отчётом о СВОЁМ вопросе.
+        """
+        got = self.p.cards_on_origin(["docs/page.md"], self.dir, self.sha)
+        raw, whence, why = got["docs/page.md"]
+        single = subprocess.run(
+            ["git", "-C", str(self.dir), "cat-file", "blob",
+             f"{self.sha}:docs/page.md"], capture_output=True, check=True)
+        self.assertIsNone(why)
+        self.assertEqual(raw, single.stdout)
+        self.assertIn("лежит в", whence)
+
+    def test_the_body_is_cut_by_declared_size_not_by_a_separator(self):
+        """Блоб, прикинувшийся заголовком ответа, читается ТОЧНО.
+
+        Положительный контроль разбора по размеру: порежь поток по первому
+        переводу строки — и эта страница «кончится» на своей первой строке, а
+        остаток уедет соседу.
+        """
+        rels = ["docs/liar.md", "docs/page.md"]
+        got = self.p.cards_on_origin(rels, self.dir, self.sha)
+        for rel in rels:
+            single = subprocess.run(
+                ["git", "-C", str(self.dir), "cat-file", "blob",
+                 f"{self.sha}:{rel}"], capture_output=True, check=True)
+            self.assertIsNone(got[rel][2], rel)
+            self.assertEqual(got[rel][0], single.stdout, rel)
+
+    def test_an_absent_path_is_a_measurement_not_a_failure(self):
+        got = self.p.cards_on_origin(["docs/нет.md"], self.dir, self.sha)
+        raw, whence, why = got["docs/нет.md"]
+        self.assertEqual(raw, b"", "«пути НЕТ» обязан быть ЗАМЕРОМ, не сбоем")
+        self.assertIsNone(why)
+        self.assertIn("карточка НОВАЯ", whence)
+
+    def test_a_non_blob_object_is_unmeasured_with_a_named_reason(self):
+        """Каталог по пути страницы — причина, а не ответ.
+
+        Предшественник звал `cat-file blob` и на дереве ПАДАЛ; сохраняем ровно
+        это, иначе двоичное тело каталога прошло бы в разбор как текст.
+        """
+        got = self.p.cards_on_origin(["docs"], self.dir, self.sha)
+        raw, whence, why = got["docs"]
+        self.assertIsNone(raw)
+        self.assertIsNone(whence)
+        self.assertIn("блобом не является", why or "")
+
+    def test_a_broken_call_is_unmeasured_for_every_path(self):
+        """git не ответил ⇒ вердикта о НАБОРЕ нет вовсе (fail-CLOSED).
+
+        Частично разобранный поток дал бы «пути НЕТ» там, где поток просто
+        оборвался, — то есть превратил бы «не измерено» в ЗАМЕР.
+        """
+        nowhere = self.dir / "нет-такого-каталога"
+        got = self.p.cards_on_origin(["docs/page.md", "docs/liar.md"],
+                                     nowhere, self.sha)
+        self.assertEqual(len(got), 2)
+        for rel, (raw, whence, why) in got.items():
+            self.assertIsNone(raw, rel)
+            self.assertTrue(why, f"{rel}: причина не названа")
+            self.assertIn("НЕ ПРОЧИТАНА", why, rel)
+
+    def test_a_path_with_a_newline_is_its_own_outcome(self):
+        """Такой путь спросить НЕЧЕМ: вход `--batch` разделён переводами строк.
+
+        Молчаливый пропуск превратил бы «не спросили» в «пути нет».
+        """
+        got = self.p.cards_on_origin(["docs/page.md", "docs/зло\nпуть.md"],
+                                     self.dir, self.sha)
+        self.assertIsNone(got["docs/page.md"][0],
+                          "вердикта о НАБОРЕ быть не может")
+        self.assertIn("перевод строки", got["docs/page.md"][2] or "")
+
+    def test_a_body_shorter_than_its_declared_size_is_refused(self):
+        """Поток, усечённый на ПОСЛЕДНЕМ теле, счётом ответов НЕ ловится.
+
+        Дыру нашла мутация M05 цикла #1516, а не рассуждение: снятая проверка
+        `len(body) != size` ПЕРЕЖИЛА первый прогон, потому что ни одна сцена
+        не давала короткого тела при СОВПАВШЕМ счёте. Оборвись поток раньше —
+        следующий заголовок не разберётся или ответов станет меньше запросов;
+        оборвись он на последнем — ответ ОДИН на ОДИН запрос, и укороченные
+        байты уехали бы в разбор как ПОЛНАЯ страница, молча.
+        """
+        real = subprocess.run
+
+        class _Cut:
+            returncode = 0
+            stderr = b""
+            #: объявлено 40 Б, прислано 5 — ровно форма обрыва на последнем теле
+            stdout = b"%s blob 40\nshort" % (b"a" * 40)
+
+        def cut(args, *a, **kw):
+            if "cat-file" in args and "--batch" in args:
+                return _Cut()
+            return real(args, *a, **kw)
+
+        self.p.subprocess.run = cut
+        try:
+            got = self.p.cards_on_origin(["docs/page.md"], self.dir, self.sha)
+        finally:
+            self.p.subprocess.run = real
+        raw, _whence, why = got["docs/page.md"]
+        self.assertIsNone(raw, "усечённое тело выдано за полную страницу")
+        self.assertIn("прочитано", why or "")
+        self.assertIn("НЕ ПРОЧИТАНА", why or "")
+
+    def test_fewer_answers_than_requests_is_refused(self):
+        """Соответствие «ответ ↔ путь» держится ПОРЯДКОМ — и страхуется счётом.
+
+        Сдвиг на один приписал бы байты одной страницы другой, и выглядело бы
+        это как обычное чтение. Сцена подменяет ЕДИНСТВЕННУЮ дверь к git —
+        своей фантазии об ответе здесь ровно столько, сколько нужно, чтобы
+        поток оказался КОРОЧЕ запроса.
+        """
+        real = subprocess.run
+
+        class _Short:
+            returncode = 0
+            stderr = b""
+            stdout = (b"%s blob 9\n%s\n" % (b"a" * 40, b"strokaaa"))
+
+        def short(args, *a, **kw):
+            if "cat-file" in args and "--batch" in args:
+                return _Short()
+            return real(args, *a, **kw)
+
+        self.p.subprocess.run = short
+        try:
+            got = self.p.cards_on_origin(["docs/page.md", "docs/liar.md"],
+                                         self.dir, self.sha)
+        finally:
+            self.p.subprocess.run = real
+        for rel, (raw, _whence, why) in got.items():
+            self.assertIsNone(raw, rel)
+            self.assertIn("держится ПОРЯДКОМ", why or "", rel)
+
+
+class ThereIsOnlyOneReadImplementation(unittest.TestCase):
+    """У `card_on_origin` своей реализации чтения НЕТ ни одной строки.
+
+    Две копии одного чтения суть ДВА правила: правка одной делает меру
+    внутренне противоречивой МОЛЧА (находка мутации #1511, ADR-1330 п. 4).
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tree = ast.parse(PUSHER.read_text(encoding="utf-8"))
+
+    def _fn(self, name):
+        return next(n for n in ast.walk(self.tree)
+                    if isinstance(n, ast.FunctionDef) and n.name == name)
+
+    def _calls(self, fn):
+        out = []
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call):
+                f = node.func
+                if isinstance(f, ast.Name):
+                    out.append(f.id)
+                elif isinstance(f, ast.Attribute):
+                    out.append(f.attr)
+        return out
+
+    def test_card_on_origin_delegates_and_spawns_nothing(self):
+        calls = self._calls(self._fn("card_on_origin"))
+        self.assertIn("cards_on_origin", calls,
+                      "одиночная дверь обязана ЗВАТЬ пакетную")
+        for forbidden in ("run", "_git_bytes", "check_output", "Popen"):
+            self.assertNotIn(forbidden, calls,
+                             f"у одиночной двери своё чтение: {forbidden}")
+
+    def test_the_plural_door_spawns_nothing_either(self):
+        calls = self._calls(self._fn("cards_on_origin"))
+        self.assertIn("_cat_file_batch", calls)
+        for forbidden in ("run", "_git_bytes", "check_output", "Popen"):
+            self.assertNotIn(forbidden, calls, forbidden)
+
+    def test_exactly_one_site_spawns_cat_file_batch(self):
+        """Второй зов `cat-file --batch`, набранный рядом, краснит сцену.
+
+        Мерка — ПРИСУТСТВИЕ литерала в AST, а не совпадение строк: набранная
+        рядом копия равна имени до байта и сверку равенством ПЕРЕЖИЛА БЫ.
+        """
+        sites = []
+        for fn in ast.walk(self.tree):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Call):
+                    continue
+                args = [a.value for a in getattr(node, "args", [])
+                        if isinstance(a, ast.Constant)]
+                lists = [e.value for a in getattr(node, "args", [])
+                         if isinstance(a, (ast.List, ast.Tuple))
+                         for e in a.elts if isinstance(e, ast.Constant)]
+                if "--batch" in args + lists:
+                    sites.append(fn.name)
+        self.assertEqual(sites, ["_cat_file_batch"],
+                         f"зовов `--batch` больше одного: {sites}")
+
+    def test_both_doors_see_the_same_object(self):
+        b = _load(BATCH, "_batch_1333")
+        self.assertIs(b.cards_on_origin, b._root_push.cards_on_origin)
+        self.assertIs(b.card_on_origin, b._root_push.card_on_origin)
+
+
+class ThePricedOutMemberIsBackInTheGateDefault(_GateCase):
+    """ADR-1333: цена кончилась ⇒ член ВОЗВРАЩЁН, и дверь его ВИДИТ."""
+
+    def test_the_priced_out_list_is_empty_by_measurement(self):
+        c = census()
+        self.assertEqual(c.PRICED_OUT_OF_GATE_DEFAULT, (),
+                         "вывод члена по цене обязан быть ПУСТ после ADR-1333")
+        self.assertEqual(tuple(c.GATE_DEFAULT_GLOBS), tuple(c.SURFACE_GLOBS),
+                         "умолчание гейта обязано накрыть ВСЮ поверхность")
+
+    def test_the_default_stays_a_derivation_and_not_a_second_typed_list(self):
+        """Механизм вывода НЕ СНЯТ: `GATE_DEFAULT_GLOBS` остаётся ПРОИЗВОДНЫМ.
+
+        Равенство множеств сегодня — ЗАМЕР, а не тождество: набери умолчание
+        вторым списком — и оно разойдётся с поверхностью молча, когда цена
+        снова заставит кого-то вывести член.
+        """
+        node = next(n for n in ast.walk(ast.parse(
+            CENSUS.read_text(encoding="utf-8")))
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "GATE_DEFAULT_GLOBS"
+                    for t in n.targets))
+        names = {x.id for x in ast.walk(node.value)
+                 if isinstance(x, ast.Name)}
+        self.assertIn("SURFACE_GLOBS", names,
+                      "умолчание набрано вторым списком, а не выведено")
+        self.assertIn("PRICED_OUT_OF_GATE_DEFAULT", names,
+                      "вычитание снято — вывести член станет нечем")
+        self.assertEqual([c for c in ast.walk(node.value)
+                          if isinstance(c, ast.Constant)], [],
+                         "в умолчании набран литерал охвата")
+
+    def test_a_dangling_claim_in_a_decision_page_is_growth(self):
+        """НЕСУЩАЯ сцена возврата: страница РЕШЕНИЯ судится умолчанием.
+
+        До ADR-1333 этот член был выведен по цене, и дверь молчала бы здесь
+        ВЕРНО. Обратную половину утверждает сцена НИЖЕ.
+        """
+        scene = _Scene(extra={DECISION_REL: DECISION_CLEAN})
+        try:
+            with self.assertRaises(
+                    self.p.DeliveryGrowsArchiveForwardRefs) as cm:
+                self._call(scene.deliver(**{DECISION_REL: DECISION_DANGLING}))
+            head = str(cm.exception).split("\n")[0]
+            self.assertIn("### Заказ G1998", head, f"голова отказа: {head}")
+            self.assertIn(DECISION_REL, head, f"голова отказа: {head}")
+        finally:
+            scene.close()
+
+    def test_the_same_page_is_invisible_under_the_previous_default(self):
+        """ОБРАТНАЯ половина: прежнее умолчание этой страницы НЕ ВИДЕЛО.
+
+        Без неё «дверь отказала» не утверждало бы ничего о ВОЗВРАТЕ члена:
+        отказ мог бы приходить и на прежнем умолчании. Прежнее умолчание
+        собирается ИЗ ПРИБОРА вычитанием того самого члена — своей копии
+        списка сцена не набирает.
+        """
+        c = census()
+        previous = ",".join(g for g in c.SURFACE_GLOBS
+                            if g != "docs/decisions/*.md")
+        scene = _Scene(extra={DECISION_REL: DECISION_CLEAN})
+        try:
+            verdicts = self._call(
+                scene.deliver(**{DECISION_REL: DECISION_DANGLING}),
+                scope=previous)
+            self.assertEqual(verdicts, [])
+            self.assertIn("судить нечего",
+                          self.p.delivery_archive_forward_summary())
+        finally:
+            scene.close()

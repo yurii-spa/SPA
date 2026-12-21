@@ -292,6 +292,7 @@ enforce_delivery_order_heading_unique = \
     _root_push.enforce_delivery_order_heading_unique
 delivery_order_heading_summary = _root_push.delivery_order_heading_summary
 card_on_origin = _root_push.card_on_origin
+cards_on_origin = _root_push.cards_on_origin
 DeliveryGrowsAmbiguousOrderHeadings = \
     _root_push.DeliveryGrowsAmbiguousOrderHeadings
 ORDER_HEADING_AMBIGUITY_EXIT = _root_push.ORDER_HEADING_AMBIGUITY_EXIT

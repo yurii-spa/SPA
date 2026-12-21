@@ -4802,6 +4802,139 @@ def _order_census(runner_file: Optional[str] = None):
     return mod, None
 
 
+#: Ответ `git cat-file --batch` на ЗАПРОС, которого в дереве вершины нет.
+#: Значение-страж, а не ``None`` и не ``b""``: «пути НЕТ» есть ЗАМЕР, и
+#: смешать его с «не прочитано» значило бы выдать чужой давний долг за рост
+#: МОЕЙ доставки (урок ADR-1112 п. 4, он же ADR-1220 п. 6).
+_BATCH_MISSING = object()
+
+
+def _cat_file_batch(revpaths: list, cwd, timeout: int = 300) -> tuple:
+    """МНОГО объектов вершины за ОДИН зов git → ``(словарь, причина|None)``.
+
+    Словарь: ``{"<sha>:<путь>": байты | _BATCH_MISSING}``. Причина не ``None``
+    ⇒ вердикта о НАБОРЕ нет вовсе (fail-CLOSED): частично разобранный поток
+    дал бы «пути НЕТ» там, где поток просто оборвался.
+
+    **Зачем дверь вообще.** До ADR-1333 вершина читалась ПО СТРАНИЦЕ ЗА ЗОВ —
+    два подпроцесса на путь (`cat-file -e` про существование и `cat-file blob`
+    про содержимое). На охвате `SURFACE_GLOBS` это 1250 страниц = 2500
+    порождений процесса, и цена ИЗМЕРЕНА секундомером одной двери на чистом
+    `origin/main` (`6205e2c85`): умолчание гейта **4,00 с**, полная поверхность
+    **40,32 с**. Из-за этих 36 секунд `docs/decisions/*.md` и был ВЫВЕДЕН из
+    умолчания 21-й двери (ADR-1332, `PRICED_OUT_OF_GATE_DEFAULT`) — то есть
+    цена покупалась ОХВАТОМ меры, а не наоборот.
+
+    **Разбор идёт ПО ОБЪЯВЛЕННОМУ РАЗМЕРУ, а не поиском разделителя.**
+    Содержимое блоба двоично и вправе нести любую строку — в том числе такую,
+    которая выглядит заголовком ответа. Мерка «найти следующий перевод строки»
+    на блобе с переводами строк отвечает на вопрос «как выглядит текст», а не
+    «где кончается объект» (дословно урок § «ОКНО МУТАЦИОННОГО ПРИБОРА» п. 6:
+    живость спрашивали у ТЕКСТОВОГО ФОРМАТА).
+
+    **Порядок ответов есть КОНТРАКТ git** (по запросу на строку входа, в том же
+    порядке), и найденный объект своего пути НЕ называет — заголовок несёт
+    только `<oid> <тип> <размер>`. Поэтому соответствие держится порядком, а
+    страховка у него ОДНА и ГРУБАЯ: ответов обязано быть РОВНО столько же,
+    сколько запросов. Разошлось ⇒ причина названа, вердикта нет (сдвиг на один
+    приписал бы байты одной страницы другой — ошибка в ОПАСНУЮ сторону, потому
+    что выглядела бы как обычное чтение).
+
+    **Путь с переводом строки спрашивать НЕЧЕМ:** вход `--batch` разделён
+    переводами строк, и такой путь расщепился бы на два запроса. Это третий
+    исход с названной причиной, а не молчаливый пропуск.
+    """
+    bad = [rp for rp in revpaths if "\n" in rp or "\r" in rp]
+    if bad:
+        return None, (f"запрос несёт перевод строки ({bad[0]!r}) — вход "
+                      f"`git cat-file --batch` разделён переводами строк, "
+                      f"такой путь спросить НЕЧЕМ: НЕ ИЗМЕРЕНО")
+    if not revpaths:
+        return {}, None
+    payload = ("\n".join(revpaths) + "\n").encode("utf-8")
+    try:
+        r = subprocess.run(["git", "-C", str(cwd), "cat-file", "--batch"],
+                           input=payload, capture_output=True, timeout=timeout)
+    except Exception as exc:                                        # noqa: BLE001
+        return None, (f"`git cat-file --batch` не запустился "
+                      f"({type(exc).__name__}: {exc}) — вершина НЕ ПРОЧИТАНА")
+    if r.returncode != 0:
+        tail = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+        return None, (f"`git cat-file --batch` отказал (код {r.returncode}: "
+                      f"{tail[-1][:160] if tail else 'без текста'}) — вершина "
+                      f"НЕ ПРОЧИТАНА")
+    out, pos, answers = r.stdout, 0, []
+    while pos < len(out):
+        nl = out.find(b"\n", pos)
+        if nl < 0:
+            return None, (f"поток `cat-file --batch` оборвался на заголовке "
+                          f"ответа №{len(answers) + 1} — вершина НЕ ПРОЧИТАНА")
+        head = out[pos:nl]
+        pos = nl + 1
+        parts = head.split(b" ")
+        if parts[-1] == b"missing":
+            answers.append(_BATCH_MISSING)
+            continue
+        if len(parts) != 3:
+            return None, (f"заголовок ответа №{len(answers) + 1} не разобран "
+                          f"({head[:120]!r}) — вершина НЕ ПРОЧИТАНА")
+        kind = parts[1]
+        try:
+            size = int(parts[2])
+        except ValueError:
+            return None, (f"размер в заголовке ответа №{len(answers) + 1} не "
+                          f"число ({head[:120]!r}) — вершина НЕ ПРОЧИТАНА")
+        body = out[pos:pos + size]
+        if len(body) != size:
+            return None, (f"объявлено {size} Б, прочитано {len(body)} Б в "
+                          f"ответе №{len(answers) + 1} — вершина НЕ ПРОЧИТАНА")
+        pos += size + 1                      # за телом git ставит перевод строки
+        #: `cat-file blob` у предшественника ТРЕБОВАЛ блоб и падал на дереве;
+        #: сохраняем ровно это: каталог по пути файла — не ответ, а причина.
+        answers.append(body if kind == b"blob" else None)
+    if len(answers) != len(revpaths):
+        return None, (f"запросов {len(revpaths)}, ответов {len(answers)} — "
+                      f"соответствие «ответ ↔ путь» держится ПОРЯДКОМ, и при "
+                      f"расхождении байты одной страницы легли бы на другую: "
+                      f"НЕ ИЗМЕРЕНО")
+    return dict(zip(revpaths, answers)), None
+
+
+def cards_on_origin(repo_rels: list, cwd, sha: str,
+                    sha_whence: str = "") -> dict:
+    """Копии МНОГИХ путей в ВЕРШИНЕ origin за ОДИН зов git.
+
+    ``{путь: (байты | None, откуда, причина)}`` — та же тройка, что у
+    :func:`card_on_origin`, и та же, что была до ADR-1333: ПУТЬ ЕСТЬ и прочитан
+    · пути НЕТ (``b""``, карточка НОВАЯ — ЗАМЕР, а не сбой) · объект НЕ
+    ПРОЧИТАН (``None`` с названной причиной).
+
+    Вершина приходит ГОТОВОЙ и спрошена у СЕРВЕРА (:func:`origin_tip_sha`), а
+    существование самого объекта вершины там же и гейтится кодом возврата
+    `cat-file -e <sha>^{commit}` — поэтому ответ ``missing`` здесь означает
+    РОВНО «пути нет в дереве вершины», а не «вершины нет в клоне». Склей эти
+    два — и отсутствие объекта читалось бы как «все карточки НОВЫЕ», то есть
+    сторона «до» схлопнулась бы в пустоту МОЛЧА.
+    """
+    where = f"вершина {sha[:9]}" + (f" ({sha_whence})" if sha_whence else "")
+    rels = list(dict.fromkeys(repo_rels))
+    found, why = _cat_file_batch([f"{sha}:{rel}" for rel in rels], cwd)
+    if found is None:
+        return {rel: (None, None, why) for rel in rels}
+    out = {}
+    for rel in rels:
+        got = found.get(f"{sha}:{rel}")
+        if got is _BATCH_MISSING:
+            out[rel] = (b"", f"{where}: пути НЕТ — карточка НОВАЯ", None)
+        elif got is None:
+            out[rel] = (None, None, (f"объект `{sha[:9]}:{rel}` есть, но "
+                                     f"блобом не является — сторона «до "
+                                     f"доставки» НЕ ИЗМЕРЕНА"))
+        else:
+            out[rel] = (got, f"лежит в {where}", None)
+    return out
+
+
 def card_on_origin(repo_rel: str, cwd, sha: str,
                    sha_whence: str = "") -> tuple:
     """Копия пути в ВЕРШИНЕ origin → ``(байты | None, откуда, причина)``.
@@ -4824,23 +4957,14 @@ def card_on_origin(repo_rel: str, cwd, sha: str,
     ПУСТА, и это ЗАМЕР, а не сбой) · объект НЕ ПРОЧИТАН (`unmeasured`).
     Склей последние два — и давний долг чужой карточки читался бы как рост
     МОЕЙ доставки, то есть отказ пришёл бы на ВЕРНОМ состоянии.
+
+    Реализации у этой двери СВОЕЙ НЕТ ни одной строки: она спрашивает
+    :func:`cards_on_origin` об одном пути. Так — потому что вторая копия
+    чтения означала бы ДВА правила на одно утверждение, и правка одного из них
+    делала бы меру внутренне противоречивой МОЛЧА (находка мутации #1511,
+    ADR-1330 п. 4: «два объявления одного тождества суть ДВА правила»).
     """
-    where = f"вершина {sha[:9]}" + (f" ({sha_whence})" if sha_whence else "")
-    try:
-        r = subprocess.run(["git", "-C", str(cwd), "cat-file", "-e",
-                            f"{sha}:{repo_rel}"], capture_output=True,
-                           timeout=10)
-        exists = r.returncode == 0
-    except Exception as e:
-        return None, None, (f"существование `{sha[:9]}:{repo_rel}` не спрошено "
-                            f"({type(e).__name__}: {e}) — НЕ ИЗМЕРЕНО")
-    if not exists:
-        return b"", f"{where}: пути НЕТ — карточка НОВАЯ", None
-    raw = _git_bytes(["cat-file", "blob", f"{sha}:{repo_rel}"], cwd)
-    if raw is None:
-        return None, None, (f"объект `{sha[:9]}:{repo_rel}` есть, но не "
-                            f"прочитан — сторона «до доставки» НЕ ИЗМЕРЕНА")
-    return raw, f"лежит в {where}", None
+    return cards_on_origin([repo_rel], cwd, sha, sha_whence)[repo_rel]
 
 
 def _order_verdict(mod, raw: bytes, source: str) -> tuple:
@@ -6456,12 +6580,19 @@ def enforce_delivery_archive_forward_reference(
     #: Страница, которой на origin ЕЩЁ НЕТ, — штатный член стороны «после»:
     #: новый архив рождается ровно той доставкой, что судится.
     universe = sorted(set(origin_names) | set(archives_mine))
+    #: ВЕРШИНА ЧИТАЕТСЯ ОДНИМ ЗОВОМ (ADR-1333), а не страницей за зов. До этого
+    #: гейт порождал по ДВА подпроцесса на путь, и на полной поверхности
+    #: (1250 страниц) стоил 40,32 с против 4,00 с на умолчании — ровно из-за
+    #: этих секунд `docs/decisions/*.md` и был выведен из умолчания ADR-1332.
+    #: Тетрадь спрашивается ТЕМ ЖЕ зовом: вопрос один, и дробить его значило бы
+    #: оставить себе второй секундомер там, где нужен ответ.
+    tip_pages = cards_on_origin([r for r in universe if r in origin_names]
+                                + [notebook_rel], root, tip, tip_whence or "")
     before_pages, after_pages = [], []
     for rel in universe:
         origin_text = origin_why = None
         if rel in origin_names:
-            raw, _whence, why = card_on_origin(rel, root, tip,
-                                               tip_whence or "")
+            raw, _whence, why = tip_pages[rel]
             if raw is None:
                 origin_why = why
             else:
@@ -6479,8 +6610,7 @@ def enforce_delivery_archive_forward_reference(
 
     card_before = card_after = None
     card_before_why = card_after_why = None
-    raw, _whence, why = card_on_origin(notebook_rel, root, tip,
-                                       tip_whence or "")
+    raw, _whence, why = tip_pages[notebook_rel]
     if raw is None:
         card_before_why = card_after_why = why
     elif raw == b"":
