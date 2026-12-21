@@ -36,68 +36,21 @@ if str(_REPO) not in sys.path:
 from spa_core.monitoring import slo_keepability as sk  # noqa: E402
 from spa_core.tests.test_slo_keepability import _StandCase  # noqa: E402
 
-#: Рода, которыми значение отвечает читателю. Имена — те же слова, которыми о
-#: роде говорит перепись `scripts/axis_verdict_reader_census.py`, чтобы находку
-#: этой меры можно было прочитать её словарём, а не переводить.
-NESTED = "nested"
-COLLECTION = "collection"
-VERDICT = "verdict"
-NUMBER = "number"
-#: НЕ род, а его отсутствие. Отдельным значением, а не пустотой (инв. #17).
-ABSENT = "absent"
-
-
-def kind_of(value) -> str:
-    """Род ОДНОГО значения. `None` — не род, а отсутствие наблюдения."""
-    if value is None:
-        return ABSENT
-    if isinstance(value, dict):
-        return NESTED
-    if isinstance(value, (list, tuple)):
-        return COLLECTION
-    if isinstance(value, str):
-        return VERDICT
-    if isinstance(value, (bool, int, float)):
-        return NUMBER
-    return ABSENT
-
-
-def _row_lists(doc) -> list:
-    """Все перечни строк документа. Их ДВА (`rows` и `findings`), и спрашивать
-    один значило бы мерить половину: шапка спорит с обоими одинаково."""
-    out = []
-    for key in ("rows", "findings"):
-        value = doc.get(key)
-        if isinstance(value, list):
-            out.extend(r for r in value if isinstance(r, dict))
-    return out
-
-
-def one_name_two_kinds(doc) -> dict:
-    """Имена, под которыми ОДИН документ отвечает ДВУМЯ родами.
-
-    Отдаёт три РАЗЛИЧИМЫХ ответа (инв. #17), а не один:
-      * ``collisions`` — шапка и строка отвечают РАЗНЫМИ родами (ПРЕДМЕТ);
-      * ``agree``      — имя общее, рода СОШЛИСЬ (замер, а не молчание);
-      * ``unmeasured`` — хотя бы одна сторона отсутствует либо `None`.
-    """
-    rows = _row_lists(doc)
-    header = {k: kind_of(v) for k, v in doc.items()}
-    collisions: dict = {}
-    agree: dict = {}
-    unmeasured: dict = {}
-    for name, head_kind in header.items():
-        seen = {kind_of(row[name]) for row in rows if name in row}
-        if not seen:
-            continue                      # имя шапки строкой не используется
-        if head_kind == ABSENT or ABSENT in seen:
-            unmeasured[name] = {"header": head_kind, "rows": sorted(seen)}
-        elif seen != {head_kind}:
-            collisions[name] = {"header": head_kind, "rows": sorted(seen)}
-        else:
-            agree[name] = head_kind
-    return {"collisions": collisions, "agree": agree, "unmeasured": unmeasured,
-            "rows_seen": len(rows)}
+# Дверь ОДНА и живёт в `_one_name_two_kinds.py` — её ВВОЗИТ и перепись
+# `scripts/one_name_two_kinds_census.py` (ADR-1327). Своя копия у любой из
+# сторон означала бы, что перепись пускает через себя ровно те формы, из-за
+# которых понадобилась; разойдись они — зелёный тест отвечал бы о мерке,
+# которой никто не меряет.
+from spa_core.tests._one_name_two_kinds import (  # noqa: E402
+    ABSENT,
+    COLLECTION,
+    NESTED,
+    NUMBER,
+    VERDICT,
+    kind_of,
+    one_name_two_kinds,
+    row_lists,
+)
 
 
 class TheDoorFindsTheCollapseItWasWrittenFor(unittest.TestCase):
@@ -141,6 +94,54 @@ class TheDoorFindsTheCollapseItWasWrittenFor(unittest.TestCase):
             "findings": [{"cadence_axis": "x"}],
         })
         self.assertIn("cadence_axis", verdict["collisions"])
+
+    def test_rows_under_a_key_NOBODY_declared_are_found(self):
+        """Имена перечней СПРАШИВАЮТСЯ У ДОКУМЕНТА (ADR-1327).
+
+        Прежняя редакция двери перечисляла `rows` и `findings` руками, и это
+        было ДВА утверждения вместо вопроса: носитель, зовущий свои строки
+        `protocols`, проходил мимо МОЛЧА. Цена измерена — именами находится 2
+        носителя класса, вопросом к документу 7.
+        """
+        verdict = one_name_two_kinds({
+            "control": {"floor": 5},                       # ШАПКА: перепись
+            "protocols": [{"control": "cap_at_held"}],      # СТРОКА: вердикт
+        })
+        self.assertIn("control", verdict["collisions"])
+        self.assertEqual(verdict["collisions"]["control"],
+                         {"header": NESTED, "rows": [VERDICT]})
+
+
+class TheRowListsAreAskedOfTheDocumentNotNamed(unittest.TestCase):
+    """Обратные половины вопроса «что считается перечнем строк».
+
+    Без них дверь, объявившая перечнем ЛЮБОЙ список, была бы зелена на той же
+    сцене, что и дверь, спрашивающая документ: «нашла больше» и «нашла верно» —
+    разные утверждения.
+    """
+
+    def test_a_list_without_a_single_dict_is_NOT_a_row_list(self):
+        """Иначе перечнем стал бы любой список строк, и шапка сравнивалась бы
+        с элементами, у которых имён нет вовсе."""
+        self.assertEqual(row_lists({"markers": ["a", "b"], "n": 2}), [])
+
+    def test_a_list_of_dicts_under_any_name_IS_a_row_list(self):
+        self.assertEqual(row_lists({"records": [{"k": 1}, "junk", {"k": 2}]}),
+                         [{"k": 1}, {"k": 2}])
+
+    def test_a_nested_list_of_dicts_is_OUT_of_the_one_hop_surface(self):
+        """Объявленный предел двери, а не её молчаливая слепота: перечень,
+        лежащий ВНУТРИ словаря, не судится, и это сказано вслух."""
+        self.assertEqual(row_lists({"inner": {"rows": [{"k": 1}]}}), [])
+
+    def test_kind_of_names_each_kind_apart(self):
+        """Рода РАЗЛИЧИМЫ поимённо — иначе коллизия «число против списка»
+        читалась бы как совпадение."""
+        self.assertEqual(kind_of({"a": 1}), NESTED)
+        self.assertEqual(kind_of([1, 2]), COLLECTION)
+        self.assertEqual(kind_of("x"), VERDICT)
+        self.assertEqual(kind_of(3.0), NUMBER)
+        self.assertEqual(kind_of(None), ABSENT)
 
 
 class TheLiveDocumentAnswersOneKindPerName(_StandCase):
