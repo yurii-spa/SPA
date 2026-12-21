@@ -1,0 +1,616 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ДВЕРЬ ДОСТАВКИ ЧИТАЕТ ВЕРШИНУ origin ПО СТРАНИЦЕ ЗА ЗОВ.
+
+ЗАЧЕМ. Семейство дверей доставки растёт (`.claude/rules/deployment.md` — двадцать
+одна дверь), и всё больше из них задают свой вопрос ПРО ORIGIN ПОСЛЕ ДОСТАВКИ:
+«а что лежит по этому пути в вершине?». Цена такого вопроса — порождение процесса
+`git`, и она бывает ДВУХ РОДОВ: одна на ВЕСЬ набор (`cat-file --batch`) либо одна
+НА КАЖДУЮ страницу. Второе растёт ЛИНЕЙНО, и 21-я дверь это уже доказала живым
+секундомером: **40,32 с → 3,09 с** на 1250 страницах (ADR-1333, цикл #1516), то
+есть тринадцатикратно — при вердикте, совпавшем ДО СТРОКИ.
+
+ДОЛГ, ради которого прибор написан (заказ G1285 п. 6, ПЕРВЫЙ кандидат, дословно):
+«`card_on_origin` зовут ШЕСТЬ мест пушера, а пакетной дверью пользуется пока ОДНА
+(21-я); сколько ещё дверей читают вершину ПО СТРАНИЦЕ ЗА ЗОВ — **НЕ ИЗМЕРЕНО**, и
+нулём это не считается».
+
+ПОЧЕМУ МЕРКА ЭМПИРИЧЕСКАЯ, А НЕ ПО ФОРМЕ КОДА. «Зов стои́т внутри цикла» ошибается
+в ОБЕ стороны: зов в цикле бывает закэширован, а зов ВНЕ цикла порождает процесс на
+страницу внутри помощника ЗА ХОПОМ — та же граница одного хопа, о которую спотыкался
+сторож претензии ``injected-clock`` (ADR-897) и перепись ADR-1073. Поэтому дверь
+ЗОВЁТСЯ, а порождения СЧИТАЮТСЯ у настоящей двери к ОС.
+
+ДВЕРЬ СЧЁТА ОДНА, И ЭТО ИЗМЕРЕНО, А НЕ ОБЪЯВЛЕНО. Первая редакция замера считала И
+``subprocess.run``, И ``subprocess.Popen`` — и каждое число вышло РОВНО ВДВОЕ
+больше: ``run`` порождает процесс ЧЕРЕЗ ``Popen``, то есть две «двери» суть одна
+дверь, посчитанная дважды. Поэтому считается ``run``, а вопрос «нет ли у модуля
+ДРУГОЙ двери порождения» задаётся ОТДЕЛЬНО (AST), и находка там обращает весь
+замер в **НЕ ИЗМЕРЕНО**: счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта (инв. #17).
+
+РОДЫ (их ПЯТЬ, и третий во второй не схлопывается):
+
+===========================  ====================================================
+род                          когда
+===========================  ====================================================
+``page_per_call``            страниц ≥ 2 И порождений ≥ страниц — **ПРЕДМЕТ**
+``batched``                  страниц ≥ 2 И порождений < страниц
+``enumeration``              порождения есть, НИ ОДНОЙ страницы не НАЗВАНО
+                             (``ls-tree -r``/``archive`` — один зов на всю вершину)
+``no_tip_read``              порождений ноль — **ЗАМЕР НУЛЯ** на этой нагрузке
+``unmeasured``               прочтена РОВНО ОДНА страница (роды на ней
+                             НЕРАЗЛИЧИМЫ) · дверь подняла исключение · не та
+                             сигнатура · у модуля вторая дверь порождения
+===========================  ====================================================
+
+«Прочтена одна страница» — именно ``unmeasured``, а не ``batched``: на одной
+странице пакетный зов и зов-на-страницу дают ОДИН И ТОТ ЖЕ счёт по построению, и
+назвать это «батчем» значило бы выдать неразличимое за измеренное.
+
+ЧЕГО ПРИБОР НЕ ЗАКРЫВАЕТ. Он отвечает о НАГРУЗКЕ, которую ему дали: дверь, чьего
+предмета в наборе нет, честно получает ``no_tip_read``, и это ответ О НАБОРЕ, а не
+о двери. Поэтому население выходит ВИЛКОЙ: предмет + неразличённые. Охват (модуль
+доставки) и нагрузка — ВХОДЫ, и ВЫБОР ПЕЧАТАЕТСЯ (урок ADR-1219: константа охвата
+не даёт задать вопрос «а у соседа?»). Прибор только ЧИТАЕТ: карточек не двигает
+(инв. #14), ни risk-логики, ни ``data/``, ни одного пуша.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import contextlib
+import importlib.util
+import io
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+#: Умолчание охвата — модуль доставки. ВХОД, а не константа (`--delivery-module`).
+DEFAULT_DELIVERY_MODULE = "push_to_github.py"
+
+#: Умолчание нагрузки. ВХОД (`--payload`), и ВЫБОР ПЕЧАТАЕТСЯ.
+DEFAULT_PAYLOAD = (
+    # карточка приказа владельца — предмет дверей ADR-1220 и ADR-1243; в дереве
+    # она ОДНА (замер 21.12: из 1831 карточки трекера заголовок заказа несёт
+    # РОВНО одна), и без неё обе двери вышли бы «предмета в наборе нет».
+    "nimbalyst-local/tracker/inbox-task-portfolio-cio-*.md",
+    # прочие карточки — предмет двери ADR-1060. Образец НАМЕРЕННО не ловит
+    # `_BOARD.md`: доска, попав в набор, читается из слепка, а не из вершины,
+    # и дверь вышла бы «вершину не читает» по причине НАГРУЗКИ, а не кода.
+    "nimbalyst-local/tracker/inbox-*.md",
+    # свежие журналы недели — предмет дверей ADR-1126/1239/1283.
+    "docs/journal/2026-W5*.md",
+    "docs/journal/CARD-archive-*.md",
+    # страницы, НЕСУЩИЕ заглушку в прозе (замер ADR-1283: предмет 10) — без них
+    # дверь ADR-1283 вышла бы «вершину не читает», не имея ни одного кандидата.
+    "docs/studio_shell_visual_review/*.md",
+    "docs/rm_truth/*.md",
+    "spa_core/analytics/*.py",
+    "docs/decisions/INDEX.md",
+)
+
+#: Приставка имени двери доставки. Перечень дверей ИЗМЕРЯЕТСЯ по AST, не набран.
+DOOR_PREFIX = "enforce_delivery"
+
+#: Подкоманды `git`, которыми читают СОДЕРЖИМОЕ вершины.
+TIP_READ_SUBCOMMANDS = frozenset({"cat-file", "ls-tree", "archive", "show"})
+
+#: `<40 hex>:<путь>` — запрос содержимого у неизменяемой вершины.
+_REVPATH_RE = re.compile(r"^([0-9a-f]{40}):(.+)$")
+
+#: Подкоманды, обходящие вершину ЦЕЛИКОМ (цена со страницами не растёт).
+TREE_WALK_SUBCOMMANDS = frozenset({"ls-tree", "archive"})
+
+#: Метасимволы pathspec: `*.py` — ОБРАЗЕЦ, а не страница.
+_GLOB_CHARS = "*?["
+
+
+def _is_named_page(path: str) -> bool:
+    """Назван ли ОДИН путь вершины (а не образец и не каталог-голова)."""
+    path = path.strip()
+    if not path or path.endswith("/"):
+        return False
+    return not any(ch in path for ch in _GLOB_CHARS)
+
+#: Единственная дверь порождения, которую прибор СЧИТАЕТ.
+COUNTED_SPAWN_DOOR = "run"
+
+#: Двери порождения, наличие которых обращает замер в НЕ ИЗМЕРЕНО.
+FOREIGN_SPAWN_DOORS = frozenset({"Popen", "check_output", "check_call", "call"})
+
+CLEAN_EXIT, FOUND_EXIT, UNMEASURED_EXIT = 0, 1, 2
+
+
+def foreign_spawn_doors(src: str) -> set:
+    """Двери порождения модуля СВЕРХ посчитанной → множество имён.
+
+    Вопрос задаётся ОТДЕЛЬНО от счёта и ДО него: рабочий счёт по одной двери
+    ничего не говорит о том, не порождает ли модуль процессы ДРУГОЙ — ровно
+    дословный урок `pyflakes` (`.claude/rules/deployment.md` § про pid).
+    """
+    found = set()
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if isinstance(fn, ast.Attribute) and fn.attr in FOREIGN_SPAWN_DOORS:
+            base = fn.value
+            if isinstance(base, ast.Name) and base.id == "subprocess":
+                found.add(fn.attr)
+        elif isinstance(fn, ast.Name) and fn.id in FOREIGN_SPAWN_DOORS:
+            found.add(fn.id)
+    return found
+
+
+def declared_doors(src: str) -> list:
+    """Имена дверей доставки модуля ПО AST → список.
+
+    Набранный список был бы той же ошибкой, что константа охвата у прибора
+    ADR-1217 (ADR-1219): новая дверь выпала бы из замера молча.
+    """
+    names = []
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.FunctionDef) and node.name.startswith(DOOR_PREFIX):
+            names.append(node.name)
+    return sorted(names)
+
+
+def _git_subcommand(args) -> str:
+    """Подкоманда `git` из argv, минуя флаги и `-C <путь>`."""
+    items = [str(x) for x in list(args)[1:]]
+    i = 0
+    while i < len(items):
+        if items[i] == "-C":
+            i += 2
+            continue
+        if items[i].startswith("-"):
+            i += 1
+            continue
+        return items[i]
+    return "?"
+
+
+def observe_spawn(args, stdin_payload) -> tuple:
+    """Наблюдение об ОДНОМ порождении → ``(род, названные страницы)``.
+
+    Родов ТРИ, и третий в первые два не схлопывается:
+
+    * ``named`` — спрошена ИМЕНОВАННАЯ страница вершины (``<sha>:<путь>``);
+    * ``enumeration`` — вершина обойдена ЦЕЛИКОМ одним зовом (``ls-tree -r``,
+      ``archive`` по образцу) — цена со страницами НЕ РАСТЁТ;
+    * ``not_page`` — зов про САМУ вершину, а не про страницу
+      (``cat-file -e <sha>^{commit}`` спрашивает СУЩЕСТВОВАНИЕ коммита).
+
+    Первая редакция мерки знала только «читает вершину / не читает» — и
+    ПОКРАСНЕЛА НА СЕБЕ на первом же живом прогоне: ``cat-file -e`` про коммит
+    она зачла чтением страницы (четыре двери вышли «перечислением», не прочитав
+    ни одной), а pathspec ``*.py`` у ``git archive`` — НАЗВАННОЙ страницей, и
+    пакетная по построению дверь провенанса попала в ПРЕДМЕТ. Обход тут был бы
+    худшим ответом: он узаконил бы ложную находку внутри самой меры.
+
+    Пути берутся И из argv, И из входного потока: пакетный читатель
+    (``git cat-file --batch``, ADR-1333) подаёт запросы СТАНДАРТНЫМ ВВОДОМ, и
+    мерка, смотрящая только argv, назвала бы его перечислением. Половина двери
+    наблюдения — та же бомба, что половина инъекции.
+    """
+    items = [str(x) for x in list(args)]
+    if not items or items[0] != "git":
+        return "not_page", []
+    sub = _git_subcommand(items)
+    if sub not in TIP_READ_SUBCOMMANDS:
+        return "not_page", []
+    paths = []
+    tokens = list(items)
+    if stdin_payload:
+        text = (stdin_payload.decode("utf-8", "replace")
+                if isinstance(stdin_payload, (bytes, bytearray))
+                else str(stdin_payload))
+        tokens += text.splitlines()
+    for tok in tokens:
+        m = _REVPATH_RE.match(tok.strip())
+        if m and _is_named_page(m.group(2)):
+            paths.append(m.group(2))
+    if "--" in items:
+        for tok in items[items.index("--") + 1:]:
+            if not tok.startswith("-") and _is_named_page(tok):
+                paths.append(tok)
+    if paths:
+        return "named", paths
+    if sub in TREE_WALK_SUBCOMMANDS:
+        return "enumeration", []
+    return "not_page", []
+
+
+def verdict_for(named_spawns: int, walk_spawns: int, pages: int,
+                state: str, why: str) -> tuple:
+    """Род двери по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь рода.
+
+    Порядок осей существен. Страниц ≥ 2 — вопрос разрешим, и отвечают на него
+    порождения ПРОТИВ страниц. Страниц ≤ 1 при обходе вершины целиком — это
+    ``enumeration``: одна лишняя именованная страница рядом с одним обходом
+    цену со страницами не растит. Страница РОВНО ОДНА и обхода нет — роды
+    НЕРАЗЛИЧИМЫ по построению, и это ``unmeasured``, а не «пакетом».
+    """
+    if state != "ok":
+        return "unmeasured", why
+    if pages >= 2:
+        if named_spawns >= pages:
+            return "page_per_call", ""
+        return "batched", ""
+    if walk_spawns:
+        return "enumeration", ""
+    if pages == 1:
+        return "unmeasured", ("прочтена РОВНО ОДНА страница — пакетный зов и зов "
+                              "на страницу на ней НЕРАЗЛИЧИМЫ по построению")
+    return "no_tip_read", ""
+
+
+#: Приставка имени копии в сцене добора. Снимается ПОСЛЕ замера.
+REPLICA_MARK = "otrc-replica"
+
+
+def replica_scene(scene_root: Path, named_page: str, copies: int) -> tuple:
+    """K копий НАЗВАННОЙ САМОЙ ДВЕРЬЮ страницы в сцене → ``(пути, причина)``.
+
+    ЗАЧЕМ. На живом дереве предмет иных дверей существует в ЕДИНСТВЕННОМ
+    экземпляре — карточка приказа владельца ОДНА (замер 21.12: из 1831 карточки
+    трекера заголовок заказа несёт РОВНО одна). На одной странице пакетный зов
+    и зов-на-страницу НЕРАЗЛИЧИМЫ, и это честное ``unmeasured``; различить их
+    можно только нагрузкой, которой в дереве нет. Копии и есть такая нагрузка.
+
+    Страницу НАЗЫВАЕТ САМА ДВЕРЬ (прибор берёт её из своего же наблюдения), а
+    имя копии производится ИЗ НЕЁ — тот же каталог, то же расширение. Набранный
+    перечень «что судит какая дверь» был бы ровно ошибкой ADR-1219: новая дверь
+    выпала бы из добора молча.
+
+    Копии НЕ ЛОЖАТСЯ в дерево доставки: прогон, правящий дерево, в нём не живёт
+    (`.claude/rules/deployment.md` § «БАЙТЫ, КОТОРЫЕ НЕ ЯВЛЯЮТСЯ КОДОМ» п. 1).
+    Сцена — ОТДЕЛЬНОЕ дерево, и её отсутствие есть НЕ ИЗМЕРЕНО с причиной, а не
+    молчаливый возврат к своему дереву.
+    """
+    src = scene_root / named_page
+    if not src.is_file():
+        return [], (f"в сцене {scene_root} нет страницы {named_page}, которую "
+                    f"назвала дверь — добор НЕ ИЗМЕРЕН")
+    try:
+        body = src.read_bytes()
+    except OSError as exc:
+        return [], f"страница сцены не прочитана ({exc}) — добор НЕ ИЗМЕРЕН"
+    made = []
+    for i in range(copies):
+        dst = src.with_name(f"{src.stem}-{REPLICA_MARK}-{i}{src.suffix}")
+        try:
+            dst.write_bytes(body)
+        except OSError as exc:
+            for done in made:
+                Path(done).unlink(missing_ok=True)
+            return [], f"копия сцены не записана ({exc}) — добор НЕ ИЗМЕРЕН"
+        made.append(str(dst))
+    return made, ""
+
+
+def collect_payload(root: Path, globs, cap: int) -> list:
+    """Нагрузка из объявленных образцов → список абсолютных путей."""
+    seen, out = set(), []
+    for pattern in globs:
+        hits = sorted(str(p) for p in root.glob(pattern) if p.is_file())
+        for path in hits[:cap]:
+            if path not in seen:
+                seen.add(path)
+                out.append(path)
+    return out
+
+
+def measure(root: Path, module_rel: str, payload: list) -> dict:
+    """Позвать КАЖДУЮ дверь на нагрузке и посчитать порождения → отчёт."""
+    module_path = root / module_rel
+    try:
+        src = module_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return {"outcome": "unmeasured",
+                "why": f"модуль доставки не прочитан ({exc}) — НЕ ИЗМЕРЕНО"}
+    foreign = foreign_spawn_doors(src)
+    if foreign:
+        return {"outcome": "unmeasured",
+                "why": (f"у модуля доставки есть вторая дверь порождения "
+                        f"({', '.join(sorted(foreign))}) сверх посчитанной "
+                        f"`subprocess.{COUNTED_SPAWN_DOOR}` — счёт был бы НИЖНЕЙ "
+                        f"ГРАНИЦЕЙ под видом счёта: НЕ ИЗМЕРЕНО")}
+    names = declared_doors(src)
+    if not names:
+        return {"outcome": "unmeasured",
+                "why": (f"в модуле доставки нет ни одной функции с приставкой "
+                        f"`{DOOR_PREFIX}` — охват пуст, судить нечем: НЕ ИЗМЕРЕНО")}
+
+    sys.path.insert(0, str(root))
+    spec = importlib.util.spec_from_file_location("_otrc_delivery", module_path)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException as exc:                                    # noqa: BLE001
+        return {"outcome": "unmeasured",
+                "why": (f"модуль доставки не ввезён ({type(exc).__name__}: "
+                        f"{str(exc)[:160]}) — НЕ ИЗМЕРЕНО")}
+
+    tally = {"named": 0, "walk": 0, "paths": set()}
+    real_run = subprocess.run
+
+    def counting_run(args, *a, **k):
+        kind, paths = observe_spawn(args, k.get("input"))
+        if kind == "named":
+            tally["named"] += 1
+            tally["paths"].update(paths)
+        elif kind == "enumeration":
+            tally["walk"] += 1
+        return real_run(args, *a, **k)
+
+    rows, buf = [], io.StringIO()
+    try:
+        mod.subprocess.run = counting_run
+        with contextlib.redirect_stdout(buf):
+            mod.pin_delivery_bytes(payload)
+        for name in names:
+            fn = getattr(mod, name, None)
+            if fn is None:
+                rows.append({"door": name, "kind": "unmeasured", "spawns": 0,
+                             "walks": 0, "pages": 0,
+                             "why": "двери нет в ввезённом модуле"})
+                continue
+            tally["named"], tally["walk"], tally["paths"] = 0, 0, set()
+            state, why = "ok", ""
+            try:
+                with contextlib.redirect_stdout(buf):
+                    fn(payload)
+            except BaseException as exc:                            # noqa: BLE001
+                state = "raised"
+                why = (f"дверь подняла {type(exc).__name__}: "
+                       f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
+            kind, reason = verdict_for(tally["named"], tally["walk"],
+                                       len(tally["paths"]), state, why)
+            rows.append({"door": name, "kind": kind, "spawns": tally["named"],
+                         "walks": tally["walk"], "pages": len(tally["paths"]),
+                         "why": reason, "examples": sorted(tally["paths"])[:3]})
+    finally:
+        mod.subprocess.run = real_run
+
+    return {"outcome": "measured", "why": "", "rows": rows,
+            "doors": len(names), "counted_door": f"subprocess.{COUNTED_SPAWN_DOOR}"}
+
+
+def _child_rows(root: Path, module_rel: str, paths: list) -> tuple:
+    """Замер в ОТДЕЛЬНОМ процессе → ``(строки|None, причина)``.
+
+    Слепок байтов (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ, и это верно: второй пин
+    стёр бы наблюдение, ради которого пин и берётся. Значит ВТОРАЯ нагрузка
+    требует ВТОРОГО процесса — обойти инвариант подменой его флага значило бы
+    чинить прибор ценой предмета, который прибор же охраняет.
+    """
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
+                                     encoding="utf-8") as fh:
+        fh.write("\n".join(paths))
+        listing = fh.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()),
+             "--repo-root", str(root), "--delivery-module", module_rel,
+             "--payload-file", listing, "--replicas", "0", "--json"],
+            capture_output=True, text=True, timeout=1800)
+    except Exception as exc:                                        # noqa: BLE001
+        return None, f"дочерний замер не запустился ({type(exc).__name__}: {exc})"
+    finally:
+        Path(listing).unlink(missing_ok=True)
+    try:
+        data = json.loads(proc.stdout)
+    except Exception:                                               # noqa: BLE001
+        tail = (proc.stderr or "").strip().splitlines()
+        return None, (f"дочерний замер не отдал JSON (код {proc.returncode}: "
+                      f"{tail[-1][:160] if tail else 'без текста'})")
+    if data.get("outcome") != "measured":
+        return None, f"дочерний замер: {data.get('why', 'без причины')}"
+    return data.get("rows") or [], ""
+
+
+def top_up_by_replicas(root: Path, module_rel: str, rows: list,
+                       scene_root, copies: int) -> dict:
+    """Добор НЕРАЗЛИЧЁННЫХ дверей копиями их собственной страницы → отчёт.
+
+    Предмет добора — РОВНО те двери, у которых живое дерево дало ОДНУ страницу:
+    на ней роды неразличимы по построению. Остальные роды добор НЕ ТРОГАЕТ —
+    иначе он перемеривал бы уже измеренное и мог бы ПЕРЕПИСАТЬ вердикт.
+    """
+    subject = [r for r in rows
+               if r["kind"] == "unmeasured" and r["pages"] == 1]
+    out = {"candidates": [r["door"] for r in subject], "rows": [],
+           "scene_root": str(scene_root) if scene_root else None,
+           "copies": copies, "why": ""}
+    if not subject:
+        out["why"] = "неразличённых по ОДНОЙ странице дверей нет — добирать нечего"
+        return out
+    if not scene_root:
+        out["why"] = ("сцена не названа (`--scene-root`) — добор НЕ ИЗМЕРЕН; "
+                      "класть копии в дерево доставки ЗАПРЕЩЕНО")
+        return out
+    scene = Path(scene_root).resolve()
+    if scene == root:
+        out["why"] = ("сцена СОВПАЛА с деревом доставки — добор НЕ ИЗМЕРЕН: "
+                      "прогон, правящий дерево, в дереве доставки не живёт")
+        return out
+    if not (scene / module_rel).is_file():
+        out["why"] = (f"в сцене {scene} нет модуля доставки {module_rel} — "
+                      f"добор НЕ ИЗМЕРЕН")
+        return out
+    for row in subject:
+        page = (row.get("examples") or [None])[0]
+        if not page:
+            out["rows"].append({"door": row["door"], "kind": "unmeasured",
+                                "why": "дверь не назвала страницы — добор НЕ ИЗМЕРЕН"})
+            continue
+        made, why = replica_scene(scene, page, copies)
+        if why:
+            out["rows"].append({"door": row["door"], "kind": "unmeasured",
+                                "why": why})
+            continue
+        try:
+            child, why = _child_rows(scene, module_rel,
+                                     [str(scene / page)] + made)
+        finally:
+            for path in made:
+                Path(path).unlink(missing_ok=True)
+        if child is None:
+            out["rows"].append({"door": row["door"], "kind": "unmeasured",
+                                "why": why})
+            continue
+        hit = next((r for r in child if r["door"] == row["door"]), None)
+        if hit is None:
+            out["rows"].append({"door": row["door"], "kind": "unmeasured",
+                                "why": "дочерний замер не назвал эту дверь"})
+            continue
+        hit = dict(hit)
+        hit["seed"] = page
+        out["rows"].append(hit)
+    return out
+
+
+_LABEL = {
+    "page_per_call": "🚨 СТРАНИЦА ЗА ЗОВ",
+    "batched": "✅ ПАКЕТОМ        ",
+    "enumeration": "◻️ ПЕРЕЧИСЛЕНИЕМ  ",
+    "no_tip_read": "⬜ ВЕРШИНУ НЕ ЧИТАЕТ",
+    "unmeasured": "❔ НЕ ИЗМЕРЕНО    ",
+}
+
+
+def exit_code_for(report: dict) -> int:
+    """Вердикт прибора → код возврата. ЕДИНСТВЕННАЯ дверь кода.
+
+    Три исхода различимы (инв. #17): **0** — ЗАМЕР НУЛЯ предмета при полностью
+    разобранном охвате · **1** — предмет НАЗВАН · **2** — НЕ ИЗМЕРЕНО с
+    названной причиной. Находки И неизмеренное вместе дают **1** и СКАЗАННУЮ
+    нижнюю границу: выдать их за ноль значило бы потерять находку, а за два —
+    потерять её же под видом сбоя.
+
+    Добор копиями учитывается ЗДЕСЬ, а не рядом: дверь, разобранная добором,
+    есть ПРЕДМЕТ, и печатать её находкой, а выходить нулём было бы двумя
+    ответами на один вопрос.
+    """
+    if report.get("outcome") != "measured":
+        return UNMEASURED_EXIT
+    rows = list(report.get("rows") or [])
+    rows += list((report.get("replica_axis") or {}).get("rows") or [])
+    if any(r.get("kind") == "page_per_call" for r in rows):
+        return FOUND_EXIT
+    if any(r.get("kind") == "unmeasured" for r in rows):
+        return UNMEASURED_EXIT
+    return CLEAN_EXIT
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo-root", default=".")
+    ap.add_argument("--delivery-module", default=DEFAULT_DELIVERY_MODULE)
+    ap.add_argument("--payload", action="append", default=None,
+                    help="образец нагрузки (повторяемый); умолчание ПЕЧАТАЕТСЯ")
+    ap.add_argument("--pages", type=int, default=12,
+                    help="потолок страниц НА ОБРАЗЕЦ; ПЕЧАТАЕТСЯ")
+    ap.add_argument("--payload-file", default=None,
+                    help="нагрузка СПИСКОМ путей (по одному в строке); "
+                         "перекрывает образцы, ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--scene-root", default=None,
+                    help="ОТДЕЛЬНОЕ дерево для добора копиями; без него "
+                         "добор есть НЕ ИЗМЕРЕНО с причиной")
+    ap.add_argument("--replicas", type=int, default=4,
+                    help="сколько копий назвавшей себя страницы класть в "
+                         "сцену добора; 0 — добора нет")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    root = Path(args.repo_root).resolve()
+    if args.payload_file:
+        globs = [f"список {args.payload_file}"]
+        whence = "ВХОД-СПИСОК"
+        payload = [ln for ln in Path(args.payload_file)
+                   .read_text(encoding="utf-8").splitlines() if ln.strip()]
+    else:
+        globs = args.payload or list(DEFAULT_PAYLOAD)
+        whence = "ВХОД" if args.payload else "умолчание"
+        payload = collect_payload(root, globs, args.pages)
+
+    report = {"repo_root": str(root), "delivery_module": args.delivery_module,
+              "payload_globs": globs, "payload_whence": whence,
+              "pages_cap": args.pages, "payload_files": len(payload)}
+
+    if not payload:
+        report.update({"outcome": "unmeasured",
+                       "why": (f"нагрузка пуста: ни один образец ({', '.join(globs)}) "
+                               f"не дал файла в дереве {root} — НЕ ИЗМЕРЕНО")})
+    elif len(payload) < 2:
+        report.update({"outcome": "unmeasured",
+                       "why": ("нагрузка несёт МЕНЬШЕ ДВУХ страниц — роды "
+                               "«пакетом» и «страница за зов» на ней НЕРАЗЛИЧИМЫ "
+                               "по построению: НЕ ИЗМЕРЕНО")})
+    else:
+        report.update(measure(root, args.delivery_module, payload))
+        if report.get("outcome") == "measured" and args.replicas > 0:
+            report["replica_axis"] = top_up_by_replicas(
+                root, args.delivery_module, report["rows"],
+                args.scene_root, args.replicas)
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=list))
+        return exit_code_for(report)
+
+    print(f"охват: дерево {root} · модуль доставки {args.delivery_module} "
+          f"(умолчание) · нагрузка {whence}: {', '.join(globs)} · потолок "
+          f"{args.pages} страниц(ы) на образец ⇒ {len(payload)} файл(ов)")
+    if report["outcome"] != "measured":
+        print(f"❔ НЕ ИЗМЕРЕНО: {report['why']}")
+        return UNMEASURED_EXIT
+
+    rows = report["rows"]
+    print(f"ЧТЕНИЕ ВЕРШИНЫ origin ДВЕРЬМИ ДОСТАВКИ — дверей по AST: "
+          f"{report['doors']} · дверь счёта ОДНА: {report['counted_door']}")
+    tally = {}
+    for row in rows:
+        tally[row["kind"]] = tally.get(row["kind"], 0) + 1
+    print(f"  предмет (страница за зов): {tally.get('page_per_call', 0)} · "
+          f"пакетом: {tally.get('batched', 0)} · перечислением: "
+          f"{tally.get('enumeration', 0)} · вершину не читает: "
+          f"{tally.get('no_tip_read', 0)} · НЕ ИЗМЕРЕНО: "
+          f"{tally.get('unmeasured', 0)} (нулём не считается)")
+    for row in sorted(rows, key=lambda r: (r["kind"] != "page_per_call", r["door"])):
+        tail = f" — {row['why']}" if row["why"] else ""
+        ex = (f" [{', '.join(row.get('examples') or [])}]"
+              if row.get("examples") else "")
+        print(f"  {_LABEL[row['kind']]}  {row['door']}: порождений на "
+              f"именованную страницу {row['spawns']}, обходов вершины "
+              f"{row.get('walks', 0)}, страниц {row['pages']}{ex}{tail}")
+    extra_found = 0
+    axis = report.get("replica_axis")
+    if axis is not None:
+        print(f"  ДОБОР КОПИЯМИ (страницу назвала САМА дверь) — сцена "
+              f"{axis.get('scene_root') or 'НЕ НАЗВАНА'} · копий "
+              f"{axis.get('copies')} · кандидатов "
+              f"{len(axis.get('candidates') or [])}"
+              + (f" · {axis['why']}" if axis.get("why") else ""))
+        for row in axis.get("rows") or []:
+            tail = f" — {row['why']}" if row.get("why") else ""
+            seed = f" [семя {row['seed']}]" if row.get("seed") else ""
+            print(f"    {_LABEL[row['kind']]}  {row['door']}: порождений на "
+                  f"именованную страницу {row.get('spawns', 0)}, страниц "
+                  f"{row.get('pages', 0)}{seed}{tail}")
+            if row["kind"] == "page_per_call":
+                extra_found += 1
+    low = tally.get("page_per_call", 0) + extra_found
+    high = low + tally.get("unmeasured", 0) + tally.get("no_tip_read", 0) - extra_found
+    print(f"  ВИЛКА населения: {low} … {high} — неразличённое и «предмета в "
+          f"наборе нет» суть ВЕРХНЯЯ граница, а не находка")
+    print("— прибор только ЧИТАЕТ: ни карточек (инв. #14), ни risk-логики, "
+          "ни data/, ни одного пуша —")
+    return exit_code_for(report)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

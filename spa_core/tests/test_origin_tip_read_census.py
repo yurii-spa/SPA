@@ -1,0 +1,487 @@
+# -*- coding: utf-8 -*-
+"""Приёмка прибора «дверь доставки читает вершину origin ПО СТРАНИЦЕ ЗА ЗОВ».
+
+Каждая проба — ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: сцена воспроизводит то состояние, ради
+которого мера написана, И обратную половину, где мера обязана МОЛЧАТЬ. Мера,
+никогда не видевшая настоящей поломки, — украшение
+(`.claude/rules/deployment.md` § «Проверка сторожа сторожей»).
+
+Два дефекта САМОЙ меры, найденных её первым живым прогоном и закреплённых
+здесь, чтобы не вернулись:
+
+* ``cat-file -e <sha>^{commit}`` спрашивает СУЩЕСТВОВАНИЕ коммита, а не
+  страницу, — первая редакция зачла его чтением, и ЧЕТЫРЕ двери вышли
+  «перечислением», не прочитав ни одной страницы;
+* pathspec ``*.py`` у ``git archive`` — ОБРАЗЕЦ, а не страница; зачтённый
+  страницей, он поставил пакетную по построению дверь провенанса в ПРЕДМЕТ.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_SCRIPT = (Path(__file__).resolve().parents[2]
+           / "scripts" / "origin_tip_read_census.py")
+_SPEC = importlib.util.spec_from_file_location("origin_tip_read_census", _SCRIPT)
+otrc = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(otrc)
+
+SHA = "a" * 40
+OTHER = "b" * 40
+
+
+# ─────────────────────────── наблюдение об ОДНОМ порождении ──────────────────
+
+def test_a_named_revpath_is_a_named_page():
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "cat-file", "blob", f"{SHA}:docs/STATE.md"], None)
+    assert (kind, paths) == ("named", ["docs/STATE.md"])
+
+
+def test_the_batch_reader_names_its_pages_on_standard_input():
+    """Пакетный читатель (ADR-1333) подаёт запросы СТАНДАРТНЫМ ВВОДОМ.
+
+    Мерка, смотрящая только argv, назвала бы его перечислением — то есть
+    СКРЫЛА БЫ починку, которую ADR-1333 и доставил.
+    """
+    payload = f"{SHA}:a.md\n{SHA}:b.md\n{SHA}:c.md\n".encode("utf-8")
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "cat-file", "--batch"], payload)
+    assert kind == "named"
+    assert paths == ["a.md", "b.md", "c.md"]
+
+
+def test_the_batch_reader_is_seen_through_a_text_payload_too():
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "cat-file", "--batch"], f"{SHA}:a.md\n")
+    assert (kind, paths) == ("named", ["a.md"])
+
+
+def test_asking_whether_the_commit_exists_is_not_a_page_read():
+    """ОБРАТНАЯ половина: `cat-file -e` про коммит страницей НЕ является."""
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "cat-file", "-e", SHA + "^{commit}"], None)
+    assert (kind, paths) == ("not_page", [])
+
+
+def test_a_pathspec_glob_is_not_a_named_page():
+    """ОБРАТНАЯ половина: `archive <sha> -- '*.py'` — ОДИН зов на всю тень."""
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "archive", SHA, "--", "*.py"], None)
+    assert (kind, paths) == ("enumeration", [])
+
+
+def test_a_whole_tree_walk_is_enumeration():
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "ls-tree", "-r", "--name-only", SHA], None)
+    assert (kind, paths) == ("enumeration", [])
+
+
+def test_ls_tree_of_one_path_is_a_named_page():
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "ls-tree", SHA, "--", "docs/STATE.md"], None)
+    assert (kind, paths) == ("named", ["docs/STATE.md"])
+
+
+def test_a_directory_head_is_not_a_named_page():
+    kind, paths = otrc.observe_spawn(
+        ["git", "-C", "/t", "ls-tree", SHA, "--", "docs/journal/"], None)
+    assert (kind, paths) == ("enumeration", [])
+
+
+def test_a_foreign_binary_is_not_a_tip_read():
+    assert otrc.observe_spawn(["python3", "-c", "1"], None) == ("not_page", [])
+
+
+def test_a_foreign_binary_speaking_git_words_is_still_not_a_tip_read():
+    """РАЗЛИЧАЮЩАЯ сцена: `python3 -c 1` подкоманды чтения не несёт, поэтому на
+    ней снятие проверки `argv[0] == "git"` НЕЗАМЕТНО — мутация ВЫЖИЛА (первый
+    прогон, M06). Чужой исполняемый ВПРАВЕ нести те же слова.
+    """
+    assert otrc.observe_spawn(
+        ["python3", "cat-file", "blob", f"{SHA}:docs/STATE.md"],
+        None) == ("not_page", [])
+
+
+def test_a_git_subcommand_outside_the_reading_set_is_not_a_tip_read():
+    assert otrc.observe_spawn(
+        ["git", "-C", "/t", "ls-remote", "origin"], None) == ("not_page", [])
+
+
+def test_a_foreign_subcommand_naming_a_path_is_still_not_a_tip_read():
+    """РАЗЛИЧАЮЩАЯ сцена: `ls-remote` путей не называет ВООБЩЕ, поэтому на ней
+    снятие отбора подкоманд НЕЗАМЕТНО — мутация ВЫЖИЛА (первый прогон, M05).
+
+    `git log <sha> -- <путь>` называет путь так же, как `ls-tree <sha> -- <путь>`,
+    и отличает их РОВНО отбор подкоманд. Без этой сцены отбор был бы избыточным
+    гейтом по виду и несущим по сути.
+    """
+    assert otrc.observe_spawn(
+        ["git", "-C", "/t", "log", "--oneline", SHA, "--", "docs/STATE.md"],
+        None) == ("not_page", [])
+
+
+def test_the_subcommand_is_read_past_the_c_flag_and_its_argument():
+    """`-C <путь>` — ФЛАГ С АРГУМЕНТОМ: путь подкомандой не является."""
+    assert otrc._git_subcommand(["git", "-C", "/t", "cat-file", "blob"]) == "cat-file"
+    assert otrc._git_subcommand(["git", "--no-pager", "show"]) == "show"
+    assert otrc._git_subcommand(["git"]) == "?"
+
+
+@pytest.mark.parametrize("path,named", [
+    ("docs/STATE.md", True),
+    ("*.py", False),
+    ("docs/?.md", False),
+    ("docs/[ab].md", False),
+    ("docs/journal/", False),
+    ("   ", False),
+    ("", False),
+])
+def test_what_counts_as_a_named_page(path, named):
+    assert otrc._is_named_page(path) is named
+
+
+# ───────────────────────────────── роды вердикта ─────────────────────────────
+
+def test_more_spawns_than_pages_is_the_subject():
+    assert otrc.verdict_for(72, 0, 36, "ok", "")[0] == "page_per_call"
+
+
+def test_one_spawn_for_many_pages_is_batched():
+    assert otrc.verdict_for(1, 1, 1253, "ok", "")[0] == "batched"
+
+
+def test_exactly_one_page_is_unmeasured_not_batched():
+    """Ось, схлопнувшая это в «пакетом», выдала бы НЕРАЗЛИЧИМОЕ за измеренное."""
+    kind, why = otrc.verdict_for(1, 0, 1, "ok", "")
+    assert kind == "unmeasured"
+    assert "НЕРАЗЛИЧИМ" in why
+
+
+def test_a_single_page_beside_a_whole_tree_walk_is_enumeration():
+    assert otrc.verdict_for(1, 2, 1, "ok", "")[0] == "enumeration"
+
+
+def test_a_whole_tree_walk_beside_many_named_pages_is_still_batched():
+    """Порядок осей: страниц ≥ 2 разрешает вопрос РАНЬШЕ обхода.
+
+    Двадцать первая дверь (ADR-1333) делает ровно это — один обход вершины
+    (`ls-tree -r`) плюс ОДИН пакетный зов на 1253 страницы. Ось, спросившая про
+    обход первой, назвала бы её «перечислением» и СКРЫЛА БЫ, что пакетный зов
+    работает: «перечислением» и «пакетом» — разные ответы.
+    """
+    assert otrc.verdict_for(1, 1, 1253, "ok", "")[0] == "batched"
+
+
+def test_no_spawn_at_all_is_a_measurement_of_zero():
+    assert otrc.verdict_for(0, 0, 0, "ok", "") == ("no_tip_read", "")
+
+
+def test_a_door_that_raised_is_unmeasured_with_its_own_reason():
+    kind, why = otrc.verdict_for(5, 0, 5, "raised", "дверь подняла TypeError")
+    assert kind == "unmeasured"
+    assert "TypeError" in why
+
+
+# ─────────────────────── вторая дверь порождения = НЕ ИЗМЕРЕНО ───────────────
+
+def test_a_second_spawn_door_is_found_by_ast():
+    src = "import subprocess\ndef f():\n    subprocess.Popen(['git'])\n"
+    assert otrc.foreign_spawn_doors(src) == {"Popen"}
+
+
+def test_counting_one_door_when_only_one_exists_is_clean():
+    src = "import subprocess\ndef f():\n    subprocess.run(['git'])\n"
+    assert otrc.foreign_spawn_doors(src) == set()
+
+
+def test_check_output_counts_as_a_foreign_spawn_door():
+    src = "import subprocess\ndef f():\n    subprocess.check_output(['git'])\n"
+    assert otrc.foreign_spawn_doors(src) == {"check_output"}
+
+
+# ──────────────────────────── охват дверей по AST ────────────────────────────
+
+def test_doors_are_read_from_the_tree_not_typed():
+    src = ("def enforce_delivery_two():\n    pass\n"
+           "def enforce_delivery_one():\n    pass\n"
+           "def helper():\n    pass\n")
+    assert otrc.declared_doors(src) == ["enforce_delivery_one",
+                                        "enforce_delivery_two"]
+
+
+def test_a_nested_function_is_not_a_door():
+    src = ("def helper():\n"
+           "    def enforce_delivery_inner():\n        pass\n")
+    assert otrc.declared_doors(src) == []
+
+
+# ──────────────────────────────── нагрузка ───────────────────────────────────
+
+def test_the_payload_cap_is_per_pattern_and_duplicates_are_dropped(tmp_path):
+    (tmp_path / "d").mkdir()
+    for i in range(5):
+        (tmp_path / "d" / f"{i}.md").write_text("x", encoding="utf-8")
+    got = otrc.collect_payload(tmp_path, ["d/*.md", "d/0.md"], 3)
+    assert len(got) == 3
+    assert len(set(got)) == 3
+
+
+def test_a_pattern_matching_nothing_yields_nothing(tmp_path):
+    assert otrc.collect_payload(tmp_path, ["nope/*.md"], 3) == []
+
+
+# ───────────────────────────── сцена добора ──────────────────────────────────
+
+def test_replicas_keep_the_directory_and_the_suffix(tmp_path):
+    page = tmp_path / "nimbalyst-local" / "tracker"
+    page.mkdir(parents=True)
+    (page / "card.md").write_text("тело", encoding="utf-8")
+    made, why = otrc.replica_scene(tmp_path, "nimbalyst-local/tracker/card.md", 3)
+    assert why == ""
+    assert len(made) == 3
+    for path in made:
+        p = Path(path)
+        assert p.parent == page and p.suffix == ".md"
+        assert p.read_text(encoding="utf-8") == "тело"
+        assert otrc.REPLICA_MARK in p.name
+
+
+def test_a_missing_seed_page_is_unmeasured_with_a_named_reason(tmp_path):
+    made, why = otrc.replica_scene(tmp_path, "no/such.md", 2)
+    assert made == []
+    assert "НЕ ИЗМЕРЕН" in why
+
+
+def test_top_up_without_a_scene_is_unmeasured_not_the_delivery_tree(tmp_path):
+    rows = [{"door": "enforce_delivery_x", "kind": "unmeasured", "pages": 1,
+             "examples": ["a.md"]}]
+    out = otrc.top_up_by_replicas(tmp_path, "push_to_github.py", rows, None, 4)
+    assert out["rows"] == []
+    assert "НЕ ИЗМЕРЕН" in out["why"] and "ЗАПРЕЩЕНО" in out["why"]
+
+
+def test_a_scene_equal_to_the_delivery_tree_is_refused(tmp_path):
+    rows = [{"door": "enforce_delivery_x", "kind": "unmeasured", "pages": 1,
+             "examples": ["a.md"]}]
+    out = otrc.top_up_by_replicas(tmp_path, "push_to_github.py", rows,
+                                  str(tmp_path), 4)
+    assert out["rows"] == []
+    assert "СОВПАЛА" in out["why"]
+
+
+def test_top_up_takes_only_the_doors_that_read_exactly_one_page(tmp_path):
+    rows = [{"door": "a", "kind": "page_per_call", "pages": 9, "examples": ["x"]},
+            {"door": "b", "kind": "batched", "pages": 9, "examples": ["x"]},
+            {"door": "c", "kind": "no_tip_read", "pages": 0, "examples": []},
+            {"door": "d", "kind": "unmeasured", "pages": 0, "examples": []}]
+    out = otrc.top_up_by_replicas(tmp_path, "m.py", rows, None, 4)
+    assert out["candidates"] == []
+    assert "добирать нечего" in out["why"]
+
+
+def test_a_scene_without_the_delivery_module_is_unmeasured(tmp_path):
+    scene = tmp_path / "scene"
+    scene.mkdir()
+    rows = [{"door": "enforce_delivery_x", "kind": "unmeasured", "pages": 1,
+             "examples": ["a.md"]}]
+    out = otrc.top_up_by_replicas(tmp_path / "tree", "push_to_github.py", rows,
+                                  str(scene), 4)
+    assert out["rows"] == []
+    assert "нет модуля доставки" in out["why"]
+
+
+# ─────────────────────────── коды возврата ───────────────────────────────────
+
+def test_exit_code_names_the_three_outcomes_apart():
+    assert otrc.exit_code_for({"outcome": "unmeasured", "why": "x"}) == 2
+    assert otrc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "batched"}]}) == 0
+    assert otrc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "unmeasured"}]}) == 2
+    assert otrc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "page_per_call"}, {"kind": "unmeasured"}]}) == 1
+
+
+def test_a_subject_found_only_by_the_top_up_still_yields_one():
+    """Иначе прибор печатал бы находку и выходил НУЛЁМ — два ответа на один
+    вопрос."""
+    report = {"outcome": "measured", "rows": [{"kind": "batched"}],
+              "replica_axis": {"rows": [{"kind": "page_per_call"}]}}
+    assert otrc.exit_code_for(report) == 1
+
+
+# ───────────── положительный контроль ЦЕЛОЙ меры на поддельном модуле ────────
+
+_FAKE_DELIVERY = '''
+import subprocess
+SHA = "{sha}"
+CWD = "{cwd}"
+
+
+def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
+    return {{"taken": True}}
+
+
+def _spawn(args):
+    subprocess.run(["git", "-C", CWD] + args, capture_output=True)
+
+
+def enforce_delivery_page_per_call(file_args, allow=False, runner_file=None,
+                                   branch="main"):
+    for path in file_args:
+        _spawn(["cat-file", "blob", SHA + ":" + path])
+
+
+def enforce_delivery_batched(file_args, allow=False, runner_file=None,
+                             branch="main"):
+    payload = "\\n".join(SHA + ":" + p for p in file_args)
+    subprocess.run(["git", "-C", CWD, "cat-file", "--batch"],
+                   input=payload.encode("utf-8"), capture_output=True)
+
+
+def enforce_delivery_enumerating(file_args, allow=False, runner_file=None,
+                                 branch="main"):
+    _spawn(["ls-tree", "-r", "--name-only", SHA])
+
+
+def enforce_delivery_silent(file_args, allow=False, runner_file=None,
+                            branch="main"):
+    return []
+
+
+def enforce_delivery_raises(file_args, allow=False, runner_file=None,
+                            branch="main"):
+    raise RuntimeError("сцена отказа")
+'''
+
+
+def _fake_tree(tmp_path):
+    root = tmp_path / "tree"
+    (root / "pages").mkdir(parents=True)
+    pages = []
+    for i in range(4):
+        p = root / "pages" / f"{i}.md"
+        p.write_text("x", encoding="utf-8")
+        pages.append(str(p))
+    (root / "fake_delivery.py").write_text(
+        _FAKE_DELIVERY.format(sha=SHA, cwd=str(root)), encoding="utf-8")
+    return root, pages
+
+
+def test_the_measure_tells_the_four_kinds_apart_on_a_fake_module(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    got = otrc.measure(root, "fake_delivery.py", pages)
+    assert got["outcome"] == "measured", got.get("why")
+    kinds = {r["door"]: r["kind"] for r in got["rows"]}
+    assert kinds["enforce_delivery_page_per_call"] == "page_per_call"
+    assert kinds["enforce_delivery_batched"] == "batched"
+    assert kinds["enforce_delivery_enumerating"] == "enumeration"
+    assert kinds["enforce_delivery_silent"] == "no_tip_read"
+    assert kinds["enforce_delivery_raises"] == "unmeasured"
+    per = next(r for r in got["rows"]
+               if r["door"] == "enforce_delivery_page_per_call")
+    assert per["spawns"] == len(pages) and per["pages"] == len(pages)
+    batched = next(r for r in got["rows"]
+                   if r["door"] == "enforce_delivery_batched")
+    assert batched["spawns"] == 1 and batched["pages"] == len(pages)
+
+
+def test_the_counting_door_is_put_back_after_the_measure(tmp_path):
+    """Подмена, пережившая сцену, — дефект, даже когда она зелена (ADR-1075)."""
+    root, pages = _fake_tree(tmp_path)
+    before = subprocess.run
+    otrc.measure(root, "fake_delivery.py", pages)
+    assert subprocess.run is before
+
+
+def test_a_module_with_a_second_spawn_door_turns_the_whole_measure_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "fake_delivery.py").write_text(
+        _FAKE_DELIVERY.format(sha=SHA, cwd=str(root))
+        + "\n\ndef helper():\n    subprocess.Popen(['git', 'status'])\n",
+        encoding="utf-8")
+    got = otrc.measure(root, "fake_delivery.py", pages)
+    assert got["outcome"] == "unmeasured"
+    assert "вторая дверь порождения" in got["why"]
+    assert "НИЖНЕЙ ГРАНИЦЕЙ" in got["why"]
+
+
+def test_an_unreadable_delivery_module_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    got = otrc.measure(root, "no_such_module.py", pages)
+    assert got["outcome"] == "unmeasured"
+    assert "не прочитан" in got["why"]
+
+
+def test_a_module_without_a_single_door_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "empty.py").write_text("import subprocess\n", encoding="utf-8")
+    got = otrc.measure(root, "empty.py", pages)
+    assert got["outcome"] == "unmeasured"
+    assert "охват пуст" in got["why"]
+
+
+def test_a_module_that_will_not_import_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "broken.py").write_text(
+        "import subprocess\nraise SystemError('сцена')\n"
+        "def enforce_delivery_x(file_args):\n    pass\n", encoding="utf-8")
+    got = otrc.measure(root, "broken.py", pages)
+    assert got["outcome"] == "unmeasured"
+    assert "не ввезён" in got["why"]
+
+
+# ────────────────────────────── CLI, три исхода ──────────────────────────────
+
+def _cli(args):
+    proc = subprocess.run([sys.executable, str(_SCRIPT)] + args,
+                          capture_output=True, text=True, timeout=600)
+    return proc
+
+
+def test_cli_refuses_with_two_when_the_payload_is_empty(tmp_path):
+    proc = _cli(["--repo-root", str(tmp_path), "--payload", "nope/*.md",
+                 "--replicas", "0"])
+    assert proc.returncode == 2
+    assert "НЕ ИЗМЕРЕНО" in proc.stdout
+    assert "нагрузка пуста" in proc.stdout
+
+
+def test_cli_refuses_with_two_when_the_payload_carries_one_page(tmp_path):
+    (tmp_path / "a.md").write_text("x", encoding="utf-8")
+    proc = _cli(["--repo-root", str(tmp_path), "--payload", "*.md",
+                 "--replicas", "0"])
+    assert proc.returncode == 2
+    assert "НЕРАЗЛИЧИМЫ" in proc.stdout
+
+
+def test_cli_prints_the_payload_choice_and_finds_the_subject(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    listing = tmp_path / "payload.txt"
+    listing.write_text("\n".join(pages), encoding="utf-8")
+    proc = _cli(["--repo-root", str(root), "--delivery-module",
+                 "fake_delivery.py", "--payload-file", str(listing),
+                 "--replicas", "0"])
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "ВХОД-СПИСОК" in proc.stdout
+    assert "enforce_delivery_page_per_call" in proc.stdout
+    assert "ВИЛКА населения" in proc.stdout
+
+
+def test_cli_json_carries_the_same_verdict_as_the_text(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    listing = tmp_path / "payload.txt"
+    listing.write_text("\n".join(pages), encoding="utf-8")
+    proc = _cli(["--repo-root", str(root), "--delivery-module",
+                 "fake_delivery.py", "--payload-file", str(listing),
+                 "--replicas", "0", "--json"])
+    assert proc.returncode == 1
+    data = json.loads(proc.stdout)
+    assert data["outcome"] == "measured"
+    assert data["payload_whence"] == "ВХОД-СПИСОК"
