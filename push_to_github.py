@@ -6129,6 +6129,18 @@ def _forward_tail(abs_path: str, *patterns: str) -> str:
     return abs_path.replace(os.sep, "/")
 
 
+def _forward_scope_match_any(rel: str, globs) -> bool:
+    """Подошёл ли путь ХОТЯ БЫ ОДНОМУ образцу ОХВАТА (ADR-1332).
+
+    Охват у гейта — НАБОР образцов, а не один: до ADR-1332 он был константой
+    `ARCHIVE_GLOB`, и 66 претензий объявленной формы (замер #1515: всего 107
+    против 41 в прежнем охвате) не судил в момент доставки НИКТО. «Хотя бы
+    один» — не послабление: член охвата добавляет СТРАНИЦЫ в предмет, а не
+    снимает их, поэтому любое ИЛИ здесь только расширяет судимое.
+    """
+    return any(_forward_scope_match(rel, g) for g in globs)
+
+
 def _forward_scope_match(rel: str, glob: str) -> bool:
     """Лежит ли относительный путь в ОБЪЯВЛЕННОМ охвате прибора ADR-1329.
 
@@ -6162,7 +6174,7 @@ def _forward_glob_prefix(glob: str) -> str:
     return "/".join(head) + "/" if head else ""
 
 
-def _forward_origin_archives(root, glob: str, tip: str) -> tuple:
+def _forward_origin_archives(root, globs, tip: str) -> tuple:
     """``([относительные пути], причина)`` — архивы охвата в ВЕРШИНЕ origin.
 
     Спрашивается у НЕИЗМЕНЯЕМОГО sha, уже спрошенного у СЕРВЕРА (ADR-1112
@@ -6174,17 +6186,29 @@ def _forward_origin_archives(root, glob: str, tip: str) -> tuple:
     члена, и вопрос «что здесь ЯВЛЯЕТСЯ архивом» остаётся НЕ ИЗМЕРЕННЫМ. Ровно
     поэтому отдаётся причина, а не `[]` молча.
     """
-    prefix = _forward_glob_prefix(glob)
+    #: Головы ВСЕХ образцов охвата (ADR-1332). Перечисляется объединение: один
+    #: `ls-tree` на каталог-голову, а отбор идёт `_forward_scope_match_any`-ем.
+    #: Пустая голова хотя бы у одного образца (`docs/STATE.md` головы не имеет
+    #: вовсе) означает перечисление всего дерева — дороже, но честнее, чем
+    #: выдумать каталог.
+    prefixes = []
+    for g in globs:
+        p = _forward_glob_prefix(g)
+        if p == "":
+            prefixes = []
+            break
+        if p not in prefixes:
+            prefixes.append(p)
     cmd = ["ls-tree", "-r", "--name-only", tip]
-    if prefix:
-        cmd += ["--", prefix]
+    if prefixes:
+        cmd += ["--"] + prefixes
     raw = _git_bytes(cmd, root)
     if raw is None:
-        return None, (f"перечень архивов охвата `{glob}` в вершине "
+        return None, (f"перечень архивов охвата `{','.join(globs)}` в вершине "
                       f"{tip[:9]} НЕ ПРОЧИТАН — сторона «до доставки» НЕ "
                       f"ИЗМЕРЕНА")
     names = [line for line in raw.decode("utf-8", "replace").splitlines()
-             if line.strip() and _forward_scope_match(line.strip(), glob)]
+             if line.strip() and _forward_scope_match_any(line.strip(), globs)]
     #: Перечень ПУСТ — это ЗАМЕР НУЛЯ, а не сбой: `ls-tree` ответил, и в
     #: вершине архивов охвата действительно нет. Объявить это «не измерено»
     #: значило бы пропустить РОВНО тот случай, ради которого дверь написана, —
@@ -6211,7 +6235,8 @@ def _forward_scope_candidates(file_args: list) -> list:
 
 def enforce_delivery_archive_forward_reference(
         file_args: list, allow: bool = False,
-        runner_file: Optional[str] = None, branch: str = "main") -> list:
+        runner_file: Optional[str] = None, branch: str = "main",
+        scope: Optional[str] = None) -> list:
     """Ссылка ВПЕРЁД из архива не вправе вести в пустоту ПОСЛЕ этого пуша.
 
     Девятнадцатая дверь (ADR-1243) судит цепь ВНУТРИ тетради: заглушка назвала
@@ -6249,6 +6274,28 @@ def enforce_delivery_archive_forward_reference(
     же названный выбор, что у десятой…девятнадцатой двери: сбой git остановил
     бы доставку КОДА, ничего не измерив). Отдельно различимы «судить нечего»
     (ни архива, ни тетради в наборе) и «судили, чисто».
+
+    **ОХВАТ ПРЕДМЕТА — ВХОД, а не КОНСТАНТА (ADR-1332).** До 21.12 гейт читал
+    `mod.ARCHIVE_GLOB`, то есть ОДИН образец, и 66 претензий объявленной формы
+    за этим охватом не судил в момент доставки НИКТО (замер #1514, заказ G1283
+    п. 4: `docs/journal/2026-W*.md` 51 · `docs/decisions/*.md` 11 ·
+    `.claude/rules/*.md` 3 · `docs/STATE.md` ЗАМЕР НУЛЯ). ADR-1331 сделал
+    входом ВСЕЛЕННУЮ РАЗРЕШЕНИЯ — другой вопрос того же прибора; ПРЕДМЕТ
+    остался константой. Цена расширения ИЗМЕРЕНА #1515 и названа в ADR-1332:
+    претензий 41 → **107**, страниц 30 → **1250**, СТОЯЧИХ находок **0** (то
+    есть ни одного нового отказа сегодня), о ПРОШЛОМ 3 → **4** — названный
+    долг, доставку НЕ держащий (мерка ДИФФЕРЕНЦИАЛЬНАЯ, урок ADR-1073).
+    Умолчание — `mod.GATE_DEFAULT_GLOBS`, ПРОИЗВОДНОЕ от `SURFACE_GLOBS`
+    (первый член — САМ `ARCHIVE_GLOB`, второй копии строки нет) вычитанием
+    `PRICED_OUT_OF_GATE_DEFAULT`: `docs/decisions/*.md` приносит 11 претензий
+    и НОЛЬ находок, а гейт дорожает 4,4 с → 30,6 с (61 → 1250 страниц
+    вершины) — цена НАЗВАНА у самого списка, член остаётся доступен входом.
+    Вход — `--archive-forward-scope`
+    (`SPA_PUSH_ARCHIVE_FORWARD_SCOPE`), и **ВЫБОР ПЕЧАТАЕТСЯ**: молча
+    подставить охват хуже ошибки — читатель не узнает, о чьих страницах ему
+    ответили. Разбор — ЕДИНСТВЕННОЙ дверью `mod.parse_scope`, своей копии нет
+    ни одной; вход, не назвавший НИ ОДНОГО образца, — **НЕ ИЗМЕРЕНО** с
+    причиной, а не молчаливый возврат к умолчанию.
     """
     _ARCHIVE_FORWARD_VERDICTS.clear()
     _ARCHIVE_FORWARD_GATE["called"] = True
@@ -6267,7 +6314,22 @@ def enforce_delivery_archive_forward_reference(
             print(f"  {delivery_archive_forward_summary()}")
         return list(_ARCHIVE_FORWARD_VERDICTS)
 
-    glob = mod.ARCHIVE_GLOB
+    #: ОХВАТ — ВХОД (ADR-1332), и ВЫБОР ПЕЧАТАЕТСЯ. Разбор ЕДИНСТВЕННОЙ дверью
+    #: прибора: своя копия означала бы, что гейт судит ДРУГОЕ множество
+    #: страниц, чем прибор, которым его велено перемерять.
+    if scope is None:
+        globs = tuple(mod.GATE_DEFAULT_GLOBS)
+        scope_whence = "умолчание"
+    else:
+        globs, scope_why = mod.parse_scope(scope)
+        scope_whence = "вход"
+        if globs is None:
+            _ARCHIVE_FORWARD_VERDICTS.append({"state": "unmeasured",
+                                              "reason": scope_why})
+            print(f"  {delivery_archive_forward_summary()}")
+            print(f"    НЕ ИЗМЕРЕНО   {scope_why}")
+            return list(_ARCHIVE_FORWARD_VERDICTS)
+    print(f"  охват предмета ({scope_whence}): {','.join(globs)}")
     notebook_rel = mod.NOTEBOOK_REL
     root, root_why = _delivery_repo_root(file_args)
 
@@ -6286,10 +6348,10 @@ def enforce_delivery_archive_forward_reference(
             #: Корня нет ⇒ относительного пути нет, но предмет опознать надо:
             #: иначе дерево без git молча выпадало бы из охвата с вердиктом
             #: «судить нечего» вместо «НЕ ИЗМЕРЕНО».
-            rel = _forward_tail(key, glob, notebook_rel)
+            rel = _forward_tail(key, *globs, notebook_rel)
         if not rel.endswith(".md"):
             continue
-        is_archive = _forward_scope_match(rel, glob)
+        is_archive = _forward_scope_match_any(rel, globs)
         is_tracker = any(f"/{p}" in rel or rel.startswith(p)
                          for p in TRACKER_PREFIXES) and \
             os.path.basename(rel) not in GENERATED_TRACKER_DOCS
@@ -6377,7 +6439,8 @@ def enforce_delivery_archive_forward_reference(
             print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
         return list(_ARCHIVE_FORWARD_VERDICTS)
 
-    origin_names, names_why = _forward_origin_archives(root, glob, tip)
+    origin_names, names_why = _forward_origin_archives(root, globs,
+                                                       tip)
     if origin_names is None:
         #: Перечень НЕ ПРОЧИТАН ⇒ вселенная НЕПОЛНА: номер, лежащий в
         #: непрочитанном архиве, назвали бы «нет НИГДЕ». Поэтому причина
@@ -8805,6 +8868,14 @@ def main():
                              "отклоняется: по этой ссылке следующий цикл и "
                              "находит живой заказ — ADR-1330; находка, уже "
                              "лежащая на origin, отказа не вызывает)")
+    parser.add_argument("--archive-forward-scope", default=None,
+                        help="ОХВАТ ПРЕДМЕТА двадцать первой двери "
+                             "(ADR-1332): образцы через запятую. Умолчание — "
+                             "ИЗМЕРЕННАЯ поверхность "
+                             "`archive_forward_reference_census.SURFACE_GLOBS`"
+                             " (ВЫБОР ПЕЧАТАЕТСЯ). Вход, не назвавший ни "
+                             "одного образца, даёт НЕ ИЗМЕРЕНО с причиной, а "
+                             "не возврат к умолчанию")
     args = parser.parse_args()
 
     allow_overwrite = bool(args.allow_overwrite) or \
@@ -8843,6 +8914,10 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_DANGLING_SUCCESSOR") == "1"
     allow_archive_forward_ref = bool(args.allow_archive_forward_ref) or \
         os.environ.get("SPA_PUSH_ALLOW_ARCHIVE_FORWARD_REF") == "1"
+    #: Охват предмета 21-й двери: флаг СТАРШЕ переменной окружения (тот же
+    #: порядок, что у всех обходов выше), `None` = ИЗМЕРЕННОЕ умолчание.
+    archive_forward_scope = args.archive_forward_scope or \
+        os.environ.get("SPA_PUSH_ARCHIVE_FORWARD_SCOPE") or None
     allow_owner_choice = bool(args.allow_owner_choice_write) or \
         os.environ.get("SPA_PUSH_ALLOW_OWNER_CHOICE_WRITE") == "1"
     allow_ce_unmeasured = bool(args.allow_change_evidence_unmeasured) or \
@@ -9148,7 +9223,8 @@ def main():
     # Реализация ОДНА, её же зовёт batch-CLI.
     try:
         enforce_delivery_archive_forward_reference(
-            all_files, allow=allow_archive_forward_ref, runner_file=__file__)
+            all_files, allow=allow_archive_forward_ref, runner_file=__file__,
+            scope=archive_forward_scope)
     except DeliveryGrowsArchiveForwardRefs as e:
         print(f"\nОТКАЗ (доставка растит ссылку вперёд в пустоту): {e}",
               file=sys.stderr)

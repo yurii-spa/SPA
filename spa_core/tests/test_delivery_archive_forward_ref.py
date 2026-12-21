@@ -447,9 +447,18 @@ class TheIdentityIsThePairPageAndNumber(_GateCase):
 class TheSubjectIsChosenByBytesAndDeclaredScope(_GateCase):
 
     def test_a_set_without_archive_or_notebook_is_judged_as_nothing(self):
+        #: ⚠️ Страница сцены ПЕРЕИМЕНОВАНА 21.12 (ADR-1332), и это НЕ
+        #: ослабление: прежняя `docs/journal/2026-W99-scene.md` лежала ВНЕ
+        #: охвата, пока охватом была одна константа `ARCHIVE_GLOB`, а с
+        #: расширением умолчания до измеренной поверхности недельный журнал
+        #: стал ПРЕДМЕТОМ — то есть тест честно покраснел на ВЕРНОМ новом
+        #: поведении. Вопрос теста («набор без страницы охвата судится как
+        #: ничто») не тронут ни байтом; сменился лишь путь, которым он
+        #: задаётся. Запись об изменении — `docs/journal/2026-W51.md`, цикл
+        #: #1515 (инв. #16).
         scene = _Scene()
         try:
-            paths = scene.deliver(**{"docs/journal/2026-W99-scene.md":
+            paths = scene.deliver(**{"docs/research/RS-scene-1332.md":
                                      "# обычная страница\n"})
             self.assertEqual(self._call(paths), [])
             self.assertIn("судить нечего",
@@ -761,6 +770,345 @@ class TheGateItselfKeepsTheHouseRules(unittest.TestCase):
             self.assertNotIn(f"{own} = ", block,
                              f"у двери своя копия разбора: {own}")
         self.assertIn("ARCHIVE_FORWARD_CENSUS_REL", block)
+
+
+#: Страница НЕДЕЛЬНОГО ЖУРНАЛА — член ИЗМЕРЕННОЙ поверхности (ADR-1332),
+#: которого прежний охват гейта (`ARCHIVE_GLOB`) не видел ПО ПОСТРОЕНИЮ.
+WEEK_REL = "docs/journal/2026-W51.md"
+WEEK_CLEAN = (
+    "# Журнал недели (сцена ADR-1332)\n\n"
+    "## Цикл #1511\n"
+    "Ротация доставлена целиком. Живой заказ — **G1280** в карточке.\n"
+)
+#: Та же страница с ссылкой ВПЕРЁД в пустоту: номера нет НИГДЕ.
+WEEK_DANGLING = (
+    WEEK_CLEAN
+    + "\n## Цикл #1512\n"
+      "Тело снято в архив. Живой заказ — **G1999** в карточке.\n"
+)
+
+
+class TheSubjectScopeIsAnInput(_GateCase):
+    """ADR-1332: охват ПРЕДМЕТА у двери — ВХОД, а не КОНСТАНТА.
+
+    До 21.12 гейт читал `mod.ARCHIVE_GLOB`, то есть ОДИН образец. Замер #1514
+    (заказ G1283 п. 4) назвал население ЗА этим охватом: 65 претензий
+    объявленной формы, которых в момент доставки не судил НИКТО. Цена
+    расширения ИЗМЕРЕНА #1515 тем же гейтом на том же наборе: претензий
+    41 → 96, страниц вершины 30 → 61, СТОЯЧИХ находок 0, о ПРОШЛОМ 3 → 4
+    (названный долг, доставку не держит).
+    """
+
+    def test_the_default_scope_is_derived_from_the_measured_surface(self):
+        """Второй НАБРАННОЙ копии охвата нет: умолчание ПРОИЗВОДНО.
+
+        Первый член поверхности обязан быть САМИМ `ARCHIVE_GLOB` — иначе та
+        же строка жила бы в двух местах и расходилась бы молча (урок ADR-1329
+        о своей копии правила), а проверка равенства здесь ловит ровно это.
+        """
+        c = census()
+        self.assertEqual(c.SURFACE_GLOBS[0], c.ARCHIVE_GLOB)
+        #: РАВЕНСТВО СТРОК вторую копию не ловит: набранный рядом литерал
+        #: равен имени до байта и сверку ПЕРЕЖИВАЕТ. Копия измеряется AST-ом
+        #: — сколько раз литерал охвата вообще НАБРАН в приборе (урок
+        #: «имя функции есть ПРЕФИКС её переименования»: мерить присутствие,
+        #: а не совпадение).
+        literals = [n for n in ast.walk(ast.parse(
+            CENSUS.read_text(encoding="utf-8")))
+            if isinstance(n, ast.Constant) and n.value == c.ARCHIVE_GLOB]
+        self.assertEqual(len(literals), 1,
+                         "литерал охвата НАБРАН дважды — это второе правило")
+        #: Умолчание гейта — ПОДМНОЖЕСТВО измеренной поверхности, и разница с
+        #: ней ОБЪЯВЛЕНА поимённо, а не получается случайно.
+        self.assertTrue(set(c.GATE_DEFAULT_GLOBS) <= set(c.SURFACE_GLOBS))
+        self.assertEqual(
+            sorted(set(c.SURFACE_GLOBS) - set(c.GATE_DEFAULT_GLOBS)),
+            sorted(c.PRICED_OUT_OF_GATE_DEFAULT))
+        #: Выведенный по цене член НЕ ПОТЕРЯН: прибор его по-прежнему мерит.
+        for g in c.PRICED_OUT_OF_GATE_DEFAULT:
+            self.assertIn(g, c.SURFACE_GLOBS)
+        #: И умолчание гейта ШИРЕ прежней константы — иначе ADR-1332 не сделал
+        #: бы ничего, и все сцены ниже были бы зелены на ПРЕЖНЕМ коде.
+        self.assertGreater(len(c.GATE_DEFAULT_GLOBS), 1)
+        self.assertIn(c.ARCHIVE_GLOB, c.GATE_DEFAULT_GLOBS)
+
+    def test_a_dangling_claim_in_a_week_journal_is_growth(self):
+        """НЕСУЩАЯ сцена: предмет расширился, и дверь это ВИДИТ.
+
+        Страница недельного журнала лежала на origin ЧИСТОЙ, доставка приносит
+        в неё ссылку вперёд в пустоту. Прежний охват об этой странице не знал
+        вовсе — обратную половину утверждает сцена НИЖЕ.
+        """
+        scene = _Scene(extra={WEEK_REL: WEEK_CLEAN})
+        try:
+            with self.assertRaises(
+                    self.p.DeliveryGrowsArchiveForwardRefs) as cm:
+                self._call(scene.deliver(**{WEEK_REL: WEEK_DANGLING}))
+            head = str(cm.exception).split("\n")[0]
+            self.assertIn("### Заказ G1999", head, f"голова отказа: {head}")
+            self.assertIn(WEEK_REL, head, f"голова отказа: {head}")
+        finally:
+            scene.close()
+
+    def test_the_old_constant_scope_is_blind_to_the_same_page(self):
+        """ОБРАТНАЯ половина: вход сужает охват, и слепота ВОСПРОИЗВОДИТСЯ.
+
+        Без неё «дверь отказала» не утверждало бы НИЧЕГО об охвате: отказ мог
+        бы приходить и на прежней константе. Эта сцена и есть замер того, что
+        ADR-1332 изменил — она зелена ТОЛЬКО если охват действительно ВХОД.
+        """
+        scene = _Scene(extra={WEEK_REL: WEEK_CLEAN})
+        try:
+            verdicts = self._call(scene.deliver(**{WEEK_REL: WEEK_DANGLING}),
+                                  scope=ARCHIVE_GLOB)
+            self.assertEqual(verdicts, [])
+            self.assertIn("судить нечего",
+                          self.p.delivery_archive_forward_summary())
+        finally:
+            scene.close()
+
+    def test_the_gate_default_is_exactly_the_probers_gate_default(self):
+        """Умолчание ГЕЙТА и `GATE_DEFAULT_GLOBS` — ОДНО И ТО ЖЕ множество.
+
+        Сцена роста ниже краснеет и на «умолчание расширено ДАЛЬШЕ, чем
+        посчитана цена», и на «умолчание сужено», но НЕ РАЗЛИЧАЕТ их: она
+        спрашивает исход, а не состав. Здесь спрашивается СОСТАВ — иначе
+        мутация «брать всю поверхность вместо умолчания» убивалась бы чужим
+        тестом (замер #1515: M02 «УБИТА НЕ ТЕМ»), то есть о ней никто бы не
+        утверждал.
+        """
+        import contextlib
+        import io
+        c = census()
+        scene = _Scene()
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self._call(scene.deliver(archive=ARCHIVE_BEFORE))
+            line = next(ln for ln in buf.getvalue().splitlines()
+                        if "охват предмета" in ln)
+            printed = line.split(":", 1)[1].strip()
+            self.assertEqual(printed, ",".join(c.GATE_DEFAULT_GLOBS), line)
+        finally:
+            scene.close()
+
+    def test_a_standing_finding_under_another_glob_head_is_not_read_as_growth(
+            self):
+        """Сторона «ДО» собирается по ГОЛОВАМ ВСЕХ образцов, а не первого.
+
+        Голова `docs/journal/` накрывает ДВА образца умолчания сразу, поэтому
+        сцена с недельным журналом не различает «перечислены все головы» от
+        «только первая» (замер #1515: M08/M09 так и ВЫЖИЛИ). Различает её
+        страница под ЧУЖОЙ головой: давняя находка в `.claude/rules/` обязана
+        приехать в сторону «до» и остаться ДОЛГОМ. Потеряй гейт эту голову —
+        страницы не стало бы ни в «до», ни в «после», и давняя находка либо
+        исчезла бы вовсе, либо приехала бы РОСТОМ, то есть отказом на ВЕРНОМ
+        состоянии (урок ADR-1073).
+        """
+        rules_rel = ".claude/rules/scene-1332.md"
+        rules_text = ("# Правило (сцена ADR-1332)\n\n"
+                      "Живой заказ — **G1777** в карточке.\n")
+        scene = _Scene(extra={rules_rel: rules_text})
+        try:
+            verdicts = self._call(scene.deliver(
+                archive=ARCHIVE_BEFORE + "\nДописана строка.\n"))
+            kinds = {(v["state"], v.get("page")) for v in verdicts}
+            self.assertIn(("debt", rules_rel), kinds, verdicts)
+            self.assertNotIn("grown", {v["state"] for v in verdicts}, verdicts)
+        finally:
+            scene.close()
+
+    def test_the_scope_choice_is_printed_both_ways(self):
+        """ВЫБОР ПЕЧАТАЕТСЯ: «умолчание» и «вход» РАЗЛИЧИМЫ в выводе.
+
+        Молча подставить охват хуже ошибки — читатель не узнает, о чьих
+        страницах ему ответили (урок поправки #1031 о выборе клона).
+        """
+        import contextlib
+        import io
+        scene = _Scene(extra={WEEK_REL: WEEK_CLEAN})
+        try:
+            printed = {}
+            for label, kw in (("умолчание", {}),
+                              ("вход", {"scope": ARCHIVE_GLOB})):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self._call(scene.deliver(archive=ARCHIVE_BEFORE), **kw)
+                printed[label] = buf.getvalue()
+                self.assertIn(f"охват предмета ({label})", printed[label],
+                              printed[label])
+            self.assertNotEqual(printed["умолчание"], printed["вход"])
+        finally:
+            scene.close()
+
+    def test_a_scope_naming_no_pattern_is_unmeasured_not_the_default(self):
+        """Вход без образца — НЕ ИЗМЕРЕНО с причиной, а не возврат к умолчанию.
+
+        Доказывается ИСХОДОМ, а не словом: на той же сцене умолчание ОТКАЗЫВАЕТ
+        (сцена выше), поэтому молчаливый возврат к нему дал бы здесь отказ.
+        Вердикт `unmeasured` доставку не держит — тот же названный выбор, что
+        у десятой…двадцать первой двери.
+        """
+        scene = _Scene(extra={WEEK_REL: WEEK_CLEAN})
+        try:
+            verdicts = self._call(scene.deliver(**{WEEK_REL: WEEK_DANGLING}),
+                                  scope=" , ,")
+            self.assertEqual([v["state"] for v in verdicts], ["unmeasured"])
+            self.assertIn("не назвала НИ ОДНОГО образца",
+                          verdicts[0]["reason"])
+            self.assertIn("НЕ ИЗМЕРЕНО",
+                          self.p.delivery_archive_forward_summary())
+        finally:
+            scene.close()
+
+    def test_the_universe_is_the_union_over_every_pattern(self):
+        """Предмет — ОБЪЕДИНЕНИЕ образцов, и дедуплицированное.
+
+        Мутация «брать только первый образец» краснеет ПЕРВОЙ половиной,
+        мутация «читать страницу на каждый подошедший образец» — ВТОРОЙ:
+        претензии удвоились бы, и `claims` вышло бы 2 вместо 1.
+        """
+        p = self.p
+        globs = ("docs/journal/CARD-archive-*.md", "docs/journal/2026-W*.md")
+        self.assertTrue(p._forward_scope_match_any(ARCHIVE_REL, globs))
+        self.assertTrue(p._forward_scope_match_any(WEEK_REL, globs))
+        self.assertFalse(p._forward_scope_match_any("docs/STATE.md", globs))
+        scene = _Scene(extra={WEEK_REL: WEEK_CLEAN})
+        try:
+            #: Страница подходит ОБОИМ образцам набора — читаться обязана ОДИН
+            #: раз. `claims` у чистой недели ровно одна.
+            verdicts = self._call(
+                scene.deliver(**{WEEK_REL: WEEK_CLEAN}),
+                scope="docs/journal/2026-W*.md,docs/journal/2026-W5*.md")
+            self.assertEqual([v["state"] for v in verdicts], ["clean"])
+            self.assertEqual(verdicts[0]["claims"], 1, verdicts)
+        finally:
+            scene.close()
+
+    @staticmethod
+    def _claims(c, root, scope) -> int:
+        """Число претензий ОБЪЯВЛЕННОЙ формы, снятое зовом CLI прибора."""
+        import contextlib
+        import io
+        import json as _json
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            c.main(["--repo-root", str(root), "--json",
+                    "--archive-glob", scope])
+        return _json.loads(buf.getvalue())["claims"]
+
+    def test_the_prober_reads_an_overlapping_page_once(self):
+        """У ПРИБОРА своя дедупликация, и у неё своя сцена.
+
+        Сцена гейта выше дедуплицирует страницы МНОЖЕСТВОМ по построению,
+        поэтому мутация «читать страницу на каждый подошедший образец» в
+        ПРИБОРЕ ею не убивается: претензии удвоились бы в ЗАМЕРЕ, а не в
+        вердикте доставки. Меряется исходом — числом претензий.
+        """
+        c = census()
+        root = Path(tempfile.mkdtemp(prefix="probe1332_"))
+        try:
+            page = root / "docs" / "journal" / "2026-W51.md"
+            page.parent.mkdir(parents=True, exist_ok=True)
+            page.write_text(WEEK_CLEAN, encoding="utf-8")
+            card = root / NOTEBOOK_REL
+            card.parent.mkdir(parents=True, exist_ok=True)
+            card.write_text(CARD_LIVE_1280, encoding="utf-8")
+            one = self._claims(c, root, "docs/journal/2026-W*.md")
+            two = self._claims(
+                c, root, "docs/journal/2026-W*.md,docs/journal/2026-W5*.md")
+            #: Утверждается ЧИСЛО, а не код возврата: коды совпали бы и при
+            #: удвоенных претензиях, то есть были бы тавтологией.
+            self.assertEqual(one, 1, "сцена не обеспечила предпосылку")
+            self.assertEqual(two, one)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_the_prober_covers_every_pattern_not_just_the_first(self):
+        """У прибора предмет — ОБЪЕДИНЕНИЕ, и образцы бьют по РАЗНЫМ страницам.
+
+        Сцена перекрытия выше оба образца наводит на ОДНУ страницу, поэтому
+        мутация «брать только первый образец» её ПЕРЕЖИВАЛА (замер #1515:
+        M17). Здесь страницы РАЗНЫЕ, и предмет обязан собрать обе.
+        """
+        c = census()
+        root = Path(tempfile.mkdtemp(prefix="probe1332b_"))
+        try:
+            for rel, text in ((("docs/journal/2026-W51.md"), WEEK_CLEAN),
+                              (".claude/rules/scene-1332.md",
+                               "# Правило\n\nЖивой заказ — **G1280** в "
+                               "карточке.\n")):
+                page = root / rel
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(text, encoding="utf-8")
+            card = root / NOTEBOOK_REL
+            card.parent.mkdir(parents=True, exist_ok=True)
+            card.write_text(CARD_LIVE_1280, encoding="utf-8")
+            first = self._claims(c, root, "docs/journal/2026-W*.md")
+            both = self._claims(
+                c, root, "docs/journal/2026-W*.md,.claude/rules/*.md")
+            self.assertEqual(first, 1, "сцена не обеспечила предпосылку")
+            self.assertEqual(both, 2, "предмет собрал не все образцы")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_the_prober_cli_refuses_a_scope_naming_no_pattern(self):
+        """У CLI прибора третий исход — КОД 2, а не тихое умолчание.
+
+        `parse_scope` проверяется отдельно, но проводка CLI — своё
+        утверждение: мутация «неразобранный охват молча становится
+        умолчанием» пережила проверку самой двери (замер #1515: M18).
+        """
+        c = census()
+        root = Path(tempfile.mkdtemp(prefix="probe1332c_"))
+        try:
+            card = root / NOTEBOOK_REL
+            card.parent.mkdir(parents=True, exist_ok=True)
+            card.write_text(CARD_LIVE_1280, encoding="utf-8")
+            import contextlib
+            import io
+            for empty in ("", " , ,"):
+                buf, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(buf), \
+                        contextlib.redirect_stderr(err):
+                    code = c.main(["--repo-root", str(root), "--json",
+                                   "--archive-glob", empty])
+                self.assertEqual(code, 2, f"охват {empty!r}: код {code}")
+                self.assertIn("НЕ ИЗМЕРЕНО", err.getvalue())
+                self.assertEqual(buf.getvalue(), "",
+                                 "вердикт напечатан там, где не измерено")
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_the_prober_parses_the_scope_through_the_same_single_door(self):
+        """Один образец без запятой — кортеж из одного: расширение СТРОГОЕ."""
+        c = census()
+        self.assertEqual(c.parse_scope(ARCHIVE_GLOB), ((ARCHIVE_GLOB,), None))
+        self.assertEqual(c.parse_scope("a/*.md, b/*.md")[0],
+                         ("a/*.md", "b/*.md"))
+        for empty in ("", "  ", ",", " , ,", None):
+            globs, why = c.parse_scope(empty)
+            self.assertIsNone(globs, empty)
+            self.assertTrue(why)
+
+    def test_the_gate_does_not_parse_the_scope_itself(self):
+        """Разбор охвата у двери — ЕДИНСТВЕННЫЙ, прибора. Меряется AST.
+
+        Вопрос «есть ли у двери своя копия разбора» разрешим AST-ом; вопрос
+        «встречается ли запятая» — нет: запятые стоя́т в прозе отказа.
+        """
+        fn = next(
+            n for n in ast.walk(ast.parse(PUSHER.read_text(encoding="utf-8")))
+            if isinstance(n, ast.FunctionDef)
+            and n.name == "enforce_delivery_archive_forward_reference")
+        splits = [n for n in ast.walk(fn)
+                  if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute)
+                  and n.func.attr == "split"]
+        self.assertEqual(splits, [], "у двери своя копия разбора охвата")
+        attrs = {n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)}
+        self.assertIn("parse_scope", attrs)
+        self.assertIn("GATE_DEFAULT_GLOBS", attrs)
 
 
 if __name__ == "__main__":

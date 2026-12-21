@@ -457,6 +457,13 @@ def main():
                              "неверному адресу; по умолчанию такой пуш "
                              "ОТКЛОНЯЕТСЯ (ADR-1330), давняя находка отказа "
                              "не вызывает")
+    parser.add_argument("--archive-forward-scope", default=None,
+                        help="ОХВАТ ПРЕДМЕТА двадцать первой двери "
+                             "(ADR-1332): образцы через запятую. Умолчание — "
+                             "ИЗМЕРЕННАЯ поверхность (ВЫБОР ПЕЧАТАЕТСЯ). "
+                             "Рычаг объявлен и у ЭТОЙ двери: вход, которого "
+                             "нет у batch-CLI, означал бы, что два пути "
+                             "доставки судят РАЗНЫЕ множества страниц")
     parser.add_argument("--allow-prod-root-relative", action="store_true",
                         help="ОСОЗНАННО читать ОТНОСИТЕЛЬНЫЕ пути от ПРОД-дерева, даже "
                              "когда позвали из другого дерева; по умолчанию такой путь "
@@ -734,7 +741,9 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_ARCHIVE_FORWARD_REF") == "1"
     try:
         enforce_delivery_archive_forward_reference(
-            all_files, allow=allow_archive_forward_ref, runner_file=__file__)
+            all_files, allow=allow_archive_forward_ref, runner_file=__file__,
+            scope=getattr(args, "archive_forward_scope", None)
+            or os.environ.get("SPA_PUSH_ARCHIVE_FORWARD_SCOPE") or None)
     except DeliveryGrowsArchiveForwardRefs as e:
         print(f"\nОТКАЗ (доставка растит ссылку вперёд в пустоту): {e}",
               file=sys.stderr)

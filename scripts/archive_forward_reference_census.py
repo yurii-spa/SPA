@@ -101,9 +101,78 @@ from pathlib import Path
 #: `--archive-glob`, не правкой прибора.
 ARCHIVE_GLOB = "docs/journal/CARD-archive-*.md"
 
+#: ИЗМЕРЕННАЯ поверхность класса — охват, который судит ГЕЙТ ДОСТАВКИ
+#: (ADR-1330/1332), а не прибор. Первый член — САМ :data:`ARCHIVE_GLOB`, и
+#: это НЕ косметика: вторая копия той же строки была бы ВТОРЫМ правилом
+#: охвата, то есть ровно тем дефектом, который ADR-1219 нашёл у прибора
+#: ADR-1217. Состав — ЗАМЕР #1514 (заказ G1283 п. 4), а не список из головы:
+#: `docs/journal/2026-W*.md` 51 претензия · `docs/decisions/*.md` 11 ·
+#: `.claude/rules/*.md` 3 · `docs/STATE.md` ЗАМЕР НУЛЯ. Цена расширения
+#: ИЗМЕРЕНА #1515 и равна НУЛЮ отказов: СТОЯЧИХ находок во всём населении 0,
+#: о ПРОШЛОМ 1 (`2026-W49.md:1416`) — названный долг, доставку не держит.
+#: Охват остаётся ВХОДОМ (`--archive-forward-scope`), и ВЫБОР ПЕЧАТАЕТСЯ.
+SURFACE_GLOBS = (
+    ARCHIVE_GLOB,
+    "docs/journal/2026-W*.md",
+    "docs/decisions/*.md",
+    ".claude/rules/*.md",
+    "docs/STATE.md",
+)
+
+#: Член поверхности, ВЫВЕДЕННЫЙ из умолчания ГЕЙТА по ИЗМЕРЕННОЙ ЦЕНЕ, а не
+#: по вкусу. Замер #1515 на вершине `684bb9d3a`, тем же гейтом, тем же
+#: набором доставки: `docs/decisions/*.md` приносит **11** претензий
+#: объявленной формы (из них ЦИТАТ 10, разрешена 1) и **НОЛЬ** находок —
+#: ни стоячих, ни о прошлом, — а вселенная разрешения вырастает 61 → **1250**
+#: страниц, то есть гейт дорожает **4,4 с → 30,6 с** на КАЖДОМ пуше,
+#: несущем страницу охвата. Это ЦЕНА, а не догадка, и она названа здесь, а не
+#: спрятана: «1189 страниц ради нуля находок» есть решение, которое обязано
+#: быть видно. Член НЕ ПОТЕРЯН — он остаётся в :data:`SURFACE_GLOBS`, его
+#: мерит прибор, и гейту он доступен входом
+#: `--archive-forward-scope "<…>,docs/decisions/*.md"`. Подешевеет чтение
+#: вершины (одним `git cat-file --batch` вместо 1250 зовов) — член вернётся в
+#: умолчание, и это НАЗВАННЫЙ следующий шаг, а не забытый.
+PRICED_OUT_OF_GATE_DEFAULT = ("docs/decisions/*.md",)
+
+#: Умолчание ГЕЙТА — ПРОИЗВОДНОЕ от поверхности, а не вторая её копия: второй
+#: набранный список расходился бы с первым молча (урок ADR-1329 о своей копии
+#: правила). Вычитание ОБЪЯВЛЕНО и его причина названа ВЫШЕ.
+GATE_DEFAULT_GLOBS = tuple(g for g in SURFACE_GLOBS
+                           if g not in PRICED_OUT_OF_GATE_DEFAULT)
+
 #: Тетрадь — ЕДИНСТВЕННЫЙ член класса (ADR-1206); тоже вход (`--card`).
 NOTEBOOK_REL = ("nimbalyst-local/tracker/"
                 "inbox-task-portfolio-cio-dynamic-capital-alloc.md")
+
+
+def parse_scope(spec):
+    """``спецификация охвата → кортеж образцов``. ЕДИНСТВЕННАЯ дверь разбора.
+
+    Охват объявляется ОДНОЙ строкой с запятыми, потому что у гейта доставки
+    (ADR-1332) входом служит флаг CLI и переменная окружения, а у прибора —
+    ``--archive-glob``; две копии разбора означали бы, что гейт судит ДРУГОЕ
+    множество страниц, чем прибор, которым его велено перемерять, и
+    расхождение было бы МОЛЧАЛИВЫМ (дословно урок ADR-1329 о своей копии
+    правила).
+
+    Один образец без запятой даёт кортеж из одного члена, то есть прежний
+    зов прибора отвечает ДО БАЙТА тем же — расширение здесь строгое.
+
+    ``None`` возвращается НЕ как «пусто», а как ОТКАЗ: спецификация, в
+    которой не осталось ни одного образца (пустая строка, одни запятые,
+    одни пробелы), есть вход, НЕ НАЗВАВШИЙ охвата, и подставить ему
+    умолчание значило бы ответить о ДРУГОМ охвате, чем просили (инв. #17 —
+    «не названо» не есть «умолчание»). Пара ``(кортеж, None)`` — разобрано;
+    ``(None, причина)`` — нет.
+    """
+    if spec is None:
+        return None, "охват не назван вовсе"
+    globs = tuple(part.strip() for part in str(spec).split(",")
+                  if part.strip())
+    if not globs:
+        return None, (f"спецификация охвата `{spec}` не назвала НИ ОДНОГО "
+                      f"образца — это вход без охвата, а не умолчание")
+    return globs, None
 
 #: Дверь разбора заголовков заказа. ЕДИНСТВЕННАЯ: `ANY_ORDER_RE` (любой
 #: заголовок, ADR-1243) и `LIVE_ORDER_RE` (живая форма, ADR-1220) берутся у
@@ -487,7 +556,9 @@ def main(argv=None) -> int:
                     help="корень дерева для умолчаний; по умолчанию дерево "
                          "ЗАПУЩЕННОГО прибора (ВЫБОР ПЕЧАТАЕТСЯ)")
     ap.add_argument("--archive-glob", default=None,
-                    help=f"охват архивов; умолчание {ARCHIVE_GLOB}")
+                    help=f"охват архивов (несколько — через запятую, разбор "
+                         f"ЕДИНСТВЕННОЙ дверью parse_scope); умолчание "
+                         f"{ARCHIVE_GLOB}")
     ap.add_argument("--resolve-glob", default=None,
                     help="ВСЕЛЕННАЯ РАЗРЕШЕНИЯ: где ИЩЕТСЯ заголовок адресата "
                          f"(претензии оттуда НЕ читаются); умолчание — предмет "
@@ -499,7 +570,17 @@ def main(argv=None) -> int:
 
     root = (Path(args.repo_root) if args.repo_root
             else Path(__file__).resolve().parents[1])
-    glob = args.archive_glob or ARCHIVE_GLOB
+    #: Охват разбирается ЕДИНСТВЕННОЙ дверью — той же, которой его читает гейт
+    #: доставки (ADR-1332). Неразобранный вход — ОТКАЗ код 2 с названной
+    #: причиной, а не молчаливый возврат к умолчанию.
+    if args.archive_glob is None:
+        globs = (ARCHIVE_GLOB,)
+    else:
+        globs, scope_why = parse_scope(args.archive_glob)
+        if globs is None:
+            print(f"НЕ ИЗМЕРЕНО: {scope_why}", file=sys.stderr)
+            return 2
+    glob = ",".join(globs)
     card = Path(args.card) if args.card else root / NOTEBOOK_REL
 
     #: ВСЕЛЕННАЯ РАЗРЕШЕНИЯ (ADR-1331). Умолчание — предмет ПЛЮС объявленный
@@ -517,15 +598,32 @@ def main(argv=None) -> int:
 
     door, door_why = _successor_door(Path(__file__).resolve().parent)
 
+    #: Объединение по ВСЕМ образцам охвата, дедуплицированное: страница,
+    #: подошедшая двум образцам, иначе была бы прочитана дважды и её
+    #: претензии удвоились бы в замере.
+    seen_subject = set()
     archives = []
-    for path in sorted(root.glob(glob)):
-        text, why = read_text(path)
-        archives.append((str(path.relative_to(root)), text, why))
+    for pattern in globs:
+        for path in sorted(root.glob(pattern)):
+            rel = str(path.relative_to(root))
+            if rel in seen_subject:
+                continue
+            seen_subject.add(rel)
+            text, why = read_text(path)
+            archives.append((rel, text, why))
+    archives.sort(key=lambda row: row[0])
 
     resolve = []
-    for path in sorted(root.glob(resolve_glob)):
-        text, why = read_text(path)
-        resolve.append((str(path.relative_to(root)), text, why))
+    seen_resolve = set()
+    for pattern in parse_scope(resolve_glob)[0] or ():
+        for path in sorted(root.glob(pattern)):
+            rel = str(path.relative_to(root))
+            if rel in seen_resolve:
+                continue
+            seen_resolve.add(rel)
+            text, why = read_text(path)
+            resolve.append((rel, text, why))
+    resolve.sort(key=lambda row: row[0])
 
     card_numbers, card_why = None, None
     card_text, card_read_why = read_text(card)
