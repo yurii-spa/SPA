@@ -293,15 +293,43 @@ def weak_claims(text: str, door) -> int:
     return n
 
 
-def verdict(archives, card_numbers, *, door=None, card_why=None) -> dict:
+def verdict(archives, card_numbers, *, door=None, card_why=None,
+            resolve=()) -> dict:
     """Вердикт по НАБОРУ архивов. ``archives`` = ``[(имя, текст|None, причина)]``.
 
     ``card_numbers`` — ``(все, живые)`` номера заголовков тетради либо
     ``None``, если тетрадь не измерена.
+
+    ``resolve`` — ВСЕЛЕННАЯ РАЗРЕШЕНИЯ: страницы ``[(имя, текст|None,
+    причина)]``, чьи ЗАГОЛОВКИ пополняют индекс ``where``, но чьи ПРЕТЕНЗИИ не
+    читаются. Умолчание ``()`` — поведение прежнее ДО БАЙТА (ADR-1331).
+
+    **Зачем роль отделена (ADR-1331, замер #1514).** До неё охват служил ДВУМ
+    вопросам сразу: чьи претензии ЧИТАЮТСЯ и ГДЕ ВООБЩЕ лежит заголовок. Пока
+    предмет совпадал с умолчанием, вопросы не расходились; стоило спросить
+    население за охватом (долг G1282 п. 6) — и архивы уходили из ВСЕЛЕННОЙ
+    вместе с предметом, а номер, чей заголовок лежит в архиве, объявлялся
+    ``dangling`` («нет НИГДЕ»).
+
+    **Ошибка шла в ОПАСНУЮ сторону — мера РОЖДАЛА находку, а не прятала.**
+    ``dangling`` есть САМЫЙ тяжёлый род (форма аварии 21.12), и он ЕЩЁ и
+    ставит ``standing = True`` принудительно: «номера, которого нет НИГДЕ, не
+    было никогда». Замер #1514 на ``0202fbbf6``, претензия
+    ``docs/journal/2026-W49.md:1416`` за ``G1112``, ОДНИ И ТЕ ЖЕ БАЙТЫ:
+
+    ====================================  ===================================
+    охват                                 род
+    ====================================  ===================================
+    ``docs/journal/2026-W*.md``           🚨 СТОЯЧАЯ ВИСЯЧАЯ, «НЕТ НИГДЕ»
+    ``docs/journal/*.md``                 о ПРОШЛОМ НЕ ТОТ АДРЕС (заголовок
+                                          лежит в двух НАЗВАННЫХ архивах)
+    ====================================  ===================================
+
+    Это дословно класс ADR-918: «усечение не прячет дефект, а РОЖДАЕТ его».
     """
-    base = {"archives": 0, "claims": 0, "weak": 0, "resolved": [],
-            "dangling": [], "misaddressed": [], "address_unnamed": [],
-            "cited": [], "unmeasured": []}
+    base = {"archives": 0, "resolve_pages": 0, "claims": 0, "weak": 0,
+            "resolved": [], "dangling": [], "misaddressed": [],
+            "address_unnamed": [], "cited": [], "unmeasured": []}
     if door is None:
         base["unmeasured"].append("дверь разбора заголовков не передана — "
                                   "ссылки вперёд НЕ ИЗМЕРЕНЫ")
@@ -331,6 +359,26 @@ def verdict(archives, card_numbers, *, door=None, card_why=None) -> dict:
         self_all, self_live = headings(text, door)
         readable.append((name, text, self_all, self_live))
         for number in self_all:
+            where.setdefault(number, []).append(name)
+
+    #: ВСЕЛЕННАЯ РАЗРЕШЕНИЯ сверх предмета: заголовки читаются, претензии — НЕТ.
+    #: Страница, уже прочитанная как предмет, второй раз в индекс не идёт —
+    #: иначе `elsewhere` называл бы её сам себе соседом и `resolved`
+    #: превращался бы в `misaddressed` на ровном месте.
+    seen = {name for name, _t, _a, _l in readable}
+    for name, text, why in resolve:
+        if name in seen:
+            continue
+        #: Нечитаемая страница ВСЕЛЕННОЙ — `unmeasured` с названной причиной, а
+        #: НЕ молчаливый пропуск: номер, чей заголовок лежит именно в ней, иначе
+        #: был бы объявлен `dangling`, то есть мера СНОВА родила бы самый
+        #: тяжёлый род из собственной слепоты (инв. #17).
+        if text is None:
+            base["unmeasured"].append(
+                why or f"{name} вселенной разрешения НЕ ИЗМЕРЕНА")
+            continue
+        base["resolve_pages"] += 1
+        for number in headings(text, door)[0]:
             where.setdefault(number, []).append(name)
 
     for name, text, self_all, self_live in readable:
@@ -399,6 +447,11 @@ def _render(v: dict, whence: str) -> None:
     print(f"  адрес НЕ НАЗВАН: {len(v['address_unnamed'])} (НЕ ИЗМЕРЕНО, "
           f"нулём не считается) · ЦИТАТА формы: {len(v['cited'])} "
           f"(названный род, НЕ находка)")
+    #: Печатается ВСЕГДА, в том числе нулём: «0 страниц сверх предмета» есть
+    #: ЗАМЕР совпадения предмета со вселенной, а молчание было бы неотличимо от
+    #: «вселенную не спрашивали вовсе» (ADR-1331, инв. #17).
+    print(f"  вселенная разрешения сверх предмета: {v['resolve_pages']} "
+          f"страниц(ы) — их заголовки ИЩУТСЯ, претензии НЕ читаются")
     acute = [r for r in v["dangling"] + v["misaddressed"] if r.get("standing")]
     past = [r for r in v["dangling"] + v["misaddressed"]
             if not r.get("standing")]
@@ -435,6 +488,10 @@ def main(argv=None) -> int:
                          "ЗАПУЩЕННОГО прибора (ВЫБОР ПЕЧАТАЕТСЯ)")
     ap.add_argument("--archive-glob", default=None,
                     help=f"охват архивов; умолчание {ARCHIVE_GLOB}")
+    ap.add_argument("--resolve-glob", default=None,
+                    help="ВСЕЛЕННАЯ РАЗРЕШЕНИЯ: где ИЩЕТСЯ заголовок адресата "
+                         f"(претензии оттуда НЕ читаются); умолчание — предмет "
+                         f"плюс {ARCHIVE_GLOB} (ВЫБОР ПЕЧАТАЕТСЯ)")
     ap.add_argument("--card", default=None,
                     help="путь к тетради; умолчание — карточка ADR-1206")
     ap.add_argument("--json", action="store_true")
@@ -444,8 +501,17 @@ def main(argv=None) -> int:
             else Path(__file__).resolve().parents[1])
     glob = args.archive_glob or ARCHIVE_GLOB
     card = Path(args.card) if args.card else root / NOTEBOOK_REL
+
+    #: ВСЕЛЕННАЯ РАЗРЕШЕНИЯ (ADR-1331). Умолчание — предмет ПЛЮС объявленный
+    #: охват архивов: при предмете-умолчании объединение равно ему самому, то
+    #: есть прежний зов отвечает ДО БАЙТА тем же; при расширенном предмете
+    #: архивы из вселенной больше НЕ УХОДЯТ, и `misaddressed` перестаёт
+    #: схлопываться в `dangling`.
+    resolve_glob = args.resolve_glob or ARCHIVE_GLOB
     whence = (f"дерево {root} · архивы {glob}"
               f"{' (умолчание)' if args.archive_glob is None else ' (вход)'}"
+              f" · вселенная разрешения {resolve_glob}"
+              f"{' (умолчание)' if args.resolve_glob is None else ' (вход)'}"
               f" · тетрадь {card}"
               f"{' (умолчание)' if args.card is None else ' (вход)'}")
 
@@ -455,6 +521,11 @@ def main(argv=None) -> int:
     for path in sorted(root.glob(glob)):
         text, why = read_text(path)
         archives.append((str(path.relative_to(root)), text, why))
+
+    resolve = []
+    for path in sorted(root.glob(resolve_glob)):
+        text, why = read_text(path)
+        resolve.append((str(path.relative_to(root)), text, why))
 
     card_numbers, card_why = None, None
     card_text, card_read_why = read_text(card)
@@ -468,7 +539,8 @@ def main(argv=None) -> int:
         else:
             card_numbers = (allnum, live)
 
-    v = verdict(archives, card_numbers, door=door, card_why=card_why)
+    v = verdict(archives, card_numbers, door=door, card_why=card_why,
+                resolve=resolve)
     if door is None:
         v["unmeasured"] = [door_why]
 
