@@ -1,0 +1,174 @@
+{
+  "title": "ADR-1329 FWDREF — цикл #1512: население класса «ссылка ВПЕРЁД из архива в карточку не судится ничем» ИЗМЕРЕНО; адрес — ЧАСТЬ претензии, висячая ссылка ВСЕГДА стоячая, запись о прошлом — названный род",
+  "tests": [
+    "spa_core/tests/test_archive_forward_reference_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01 висячая ссылка судится осью совпадения с живым номером — САМА АВАРИЯ 21.12 читается как «о ПРОШЛОМ»",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "                row[\"standing\"] = True\n                base[\"dangling\"].append(row)",
+      "new": "                base[\"dangling\"].append(row)",
+      "killer": "test_the_named_order_exists_nowhere_is_a_standing_dangling_finding"
+    },
+    {
+      "name": "M02 индекс «где ВООБЩЕ лежит заголовок» обнулён — НЕ ТОТ АДРЕС схлопывается в ВИСЯЧУЮ (непустой неверный ответ)",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            elsewhere = [place for place in where.get(number, [])\n                         if place != addr_name]",
+      "new": "            elsewhere = []",
+      "killer": "test_number_found_in_another_archive_is_misaddressed_not_dangling"
+    },
+    {
+      "name": "M03 адрес в ГОЛОВЕ претензии больше не читается — «живой заказ карточки — G1210» уходит в тишину",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            if CARD_ADDRESS_RE.search(tail) or \\\n                    CARD_ADDRESS_HEAD_RE.search(m.group(0)):",
+      "new": "            if CARD_ADDRESS_RE.search(tail):",
+      "killer": "test_card_address_is_read_from_the_head_in_genitive"
+    },
+    {
+      "name": "M04 неназванный адрес ДОГАДЫВАЕТСЯ как тетрадь — догадка выдана за замер",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            else:\n                address = None",
+      "new": "            else:\n                address = \"card\"",
+      "killer": "test_an_unnamed_address_is_unmeasured_not_clean"
+    },
+    {
+      "name": "M05 адресатом считается только ЖИВАЯ форма — находкой объявляется ВЕРНАЯ работа цикла",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            if number in here:\n                row[\"live_at_address\"] = number in here_live",
+      "new": "            if number in here_live:\n                row[\"live_at_address\"] = number in here_live",
+      "killer": "test_a_stub_in_the_card_counts_as_the_addressee"
+    },
+    {
+      "name": "M06 НЕ ТОТ АДРЕС перестаёт быть находкой — род «о прошлом» подменяет отмену",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    return bool(v[\"dangling\"]) or bool(v[\"misaddressed\"])",
+      "new": "    return bool(v[\"dangling\"])",
+      "killer": "test_misaddressed_about_the_past_is_named_debt_not_acute"
+    },
+    {
+      "name": "M07 нечитаемый файл отдаётся ПУСТОЙ СТРОКОЙ — «не прочитали» становится вердиктом",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "        return None, f\"{path} не прочитан ({type(e).__name__}: {e})\"",
+      "new": "        return \"\", f\"{path} не прочитан ({type(e).__name__}: {e})\"",
+      "killer": "test_a_missing_file_is_not_an_empty_string"
+    },
+    {
+      "name": "M08 находка прячется за кодом «не измерено» — читатель $? её теряет",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    if has_findings(v):\n        return 1",
+      "new": "    if has_findings(v):\n        return 2",
+      "killer": "test_a_finding_exits_one"
+    },
+    {
+      "name": "M09 «не измерено» выдаётся за «чисто» кодом 0 — инв. #17 наизнанку",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    return 2 if (v[\"unmeasured\"] or v[\"address_unnamed\"]) else 0",
+      "new": "    return 0",
+      "killer": "test_unmeasured_without_findings_exits_two"
+    },
+    {
+      "name": "M10 пустой охват объявляется чистым — «архивов нет» перестаёт отличаться от «ссылок нет»",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    if not archives:\n        base[\"unmeasured\"].append(",
+      "new": "    if False:\n        base[\"unmeasured\"].append(",
+      "killer": "test_no_archives_in_scope_is_unmeasured"
+    },
+    {
+      "name": "M11 тетрадь без единого заголовка заказа считается ИЗМЕРЕННОЙ пустотой",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "        if not allnum:\n            card_why = ",
+      "new": "        if False:\n            card_why = ",
+      "killer": "test_a_card_without_any_order_heading_is_unmeasured"
+    },
+    {
+      "name": "M12 живая форма заголовка берётся СВОЕЙ копией шаблона, а не дверью ADR-1220",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    mod.LIVE_ORDER_RE = collision.LIVE_ORDER_RE",
+      "new": "    mod.LIVE_ORDER_RE = re.compile(r\"^### Заказ (G\\d+) \\(следующему циклу\\)\\s*$\")",
+      "killer": "test_the_heading_patterns_are_the_very_objects_of_the_neighbours"
+    },
+    {
+      "name": "M13 тире выброшено из объявленной формы — проза с номером считается претензией",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    r\"жив\\w*(?:\\s+из\\s+него)?\\s+заказ\\w*[^—\\n]{0,48}?—\\s*\\**(G\\d+)\\**\",",
+      "new": "    r\"жив\\w*(?:\\s+из\\s+него)?\\s+заказ\\w*[^\\n]{0,48}?\\s*\\**(G\\d+)\\**\",",
+      "killer": "test_prose_naming_a_number_without_a_where_claim_is_not_a_claim"
+    },
+    {
+      "name": "M14 слабая ось считает ровно претензии — ВЕРХНЯЯ граница схлопывается в нижнюю",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "        if door.LIVE_CLAIM_RE.search(seg) and re.search(r\"G\\d+\", seg):\n            n += 1",
+      "new": "        if CLAIM_RE.search(seg):\n            n += 1",
+      "killer": "test_the_weak_axis_is_STRICTLY_wider_than_the_declared_form"
+    },
+    {
+      "name": "M15 выбор охвата перестаёт ПЕЧАТАТЬСЯ — умолчание молча выдаётся за вход",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "              f\"{' (умолчание)' if args.archive_glob is None else ' (вход)'}\"",
+      "new": "              f\"\"",
+      "killer": "test_the_scope_is_an_input_and_the_choice_is_printed"
+    },
+    {
+      "name": "M16 дверь без разбора принимается молча — прибор судил бы о другом множестве заголовков",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    if collision is None:\n        return None, why",
+      "new": "    if collision is None:\n        return mod, None",
+      "killer": "test_a_tree_with_the_successor_door_but_WITHOUT_the_live_form_is_refused"
+    },
+    {
+      "name": "M17 неизмеренная тетрадь молчит — «не измерено» неотличимо от «измерено и пусто»",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    if card_numbers is None:\n        base[\"unmeasured\"].append(card_why or \"тетрадь НЕ ИЗМЕРЕНА\")",
+      "new": "    if False:\n        base[\"unmeasured\"].append(card_why or \"тетрадь НЕ ИЗМЕРЕНА\")",
+      "killer": "test_an_unmeasured_card_is_named_and_does_not_silence_archives"
+    },
+    {
+      "name": "M18 недекодируемые байты отдаются ПУСТОЙ СТРОКОЙ",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "        return None, f\"байты {path} не декодируются как UTF-8 ({e})\"",
+      "new": "        return \"\", f\"байты {path} не декодируются как UTF-8 ({e})\"",
+      "killer": "test_undecodable_bytes_are_not_an_empty_string"
+    },
+    {
+      "name": "M19 стоячая претензия к ЖИВОМУ заказу теряет род — «НЕ ТОТ АДРЕС» о сегодняшнем заказе читается как долг",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            row[\"standing\"] = number in card_live",
+      "new": "            row[\"standing\"] = False",
+      "killer": "test_misaddressed_naming_todays_live_order_is_standing"
+    },
+    {
+      "name": "M20 адрес «выше/ниже/сюда» больше не опознаётся — свой архив перестаёт быть адресом",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            elif SELF_ADDRESS_RE.search(tail):\n                address = \"self\"",
+      "new": "            elif False:\n                address = \"self\"",
+      "killer": "test_self_address_words"
+    },
+    {
+      "name": "M21 ЦИТАТА формы снова считается претензией — пересказ класса даёт ЛОЖНУЮ находку",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "            if _in_quotes(seg, m.start()):",
+      "new": "            if False:",
+      "killer": "test_a_quoted_form_is_not_a_finding_even_when_the_number_is_absent"
+    },
+    {
+      "name": "M22 нечётная обратная кавычка закрывается КОНЦОМ предложения — одна опечатка глушит настоящие претензии",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    for a, b in zip(marks[0::2], marks[1::2]):\n        spans.append((a, b + 1))",
+      "new": "    for a in marks:\n        spans.append((a, len(seg)))",
+      "killer": "test_an_unpaired_quote_does_not_swallow_the_rest_of_the_sentence"
+    },
+    {
+      "name": "M23 регистронезависимость снята — «ЖИВОЙ заказ — G1204» перестаёт быть претензией (ошибка в сторону ТИШИНЫ)",
+      "file": "scripts/archive_forward_reference_census.py",
+      "old": "    re.IGNORECASE)",
+      "new": "    0)",
+      "killer": "test_the_declared_form_is_read_in_upper_case_too"
+    }
+  ],
+  "_runs": {
+    "run1": "дерево c1512mut, 20 мутаций: убито 17 · ВЫЖИЛО 3 (M11, M13, M16) · убито НЕ ТЕМ 0 · НЕ ПРИМЕНЕНО 0 — все три были ДЫРАМИ СЦЕН, дефектом кода ни одна",
+    "run2": "дерево c1512mut2 (СВЕЖЕЕ, после починки сцен и расширения до 23): применено 22/23 · убито 21 · ВЫЖИЛО 1 (M22 — сцена не различала: кавычка и претензия стояли в РАЗНЫХ предложениях) · НЕ ПРИМЕНЕНО 1 (M13 — якорь устарел от починки ТОГО ЖЕ цикла, «НЕ ПРИМЕНЕНА» ≠ «убита»)",
+    "run3": "дерево c1512mut3 (СВЕЖЕЕ): повтор РОВНО двух — M13 с починенным якорем и M22 с различающей сценой"
+  }
+}
