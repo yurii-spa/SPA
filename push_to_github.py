@@ -39,6 +39,7 @@ import json
 import base64
 import hashlib
 import argparse
+import fnmatch
 import shutil
 import subprocess
 import time
@@ -6010,6 +6011,584 @@ def delivery_order_successor_summary() -> str:
     return "цепь преемников: цела в уезжающих байтах"
 
 
+# ── ДВАДЦАТЬ ПЕРВАЯ ДВЕРЬ СЕМЕЙСТВА: ССЫЛКА ВПЕРЁД ИЗ АРХИВА (ADR-1330) ──────
+ARCHIVE_FORWARD_EXIT = 27
+
+#: Прибор ADR-1329 — ЕДИНСТВЕННАЯ дверь разбора ссылок ВПЕРЁД. Своей копии
+#: здесь нет НАМЕРЕННО: правило непростое (что есть ПРЕТЕНЗИЯ объявленной формы ·
+#: где её АДРЕС · что есть ЦИТАТА формы · чем «висячая» отличается от «не тот
+#: адрес»), и у прибора оно уже ошибалось ТРИЖДЫ в РАЗНЫЕ стороны (ADR-1329
+#: п. 4). Разойдись копия с прибором — гейт пускал бы через себя ровно те
+#: ссылки, из-за которых понадобился.
+ARCHIVE_FORWARD_CENSUS_REL = "scripts/archive_forward_reference_census.py"
+
+_ARCHIVE_FORWARD_VERDICTS: list = []
+_ARCHIVE_FORWARD_GATE: dict = {"called": False}
+
+
+class DeliveryGrowsArchiveForwardRefs(RuntimeError):
+    """Доставка оставила бы на origin ссылку ВПЕРЁД, ведущую в пустоту."""
+
+
+def _archive_forward_census(runner_file: Optional[str] = None):
+    """Ввозит ЕДИНСТВЕННУЮ дверь разбора ссылок вперёд → ``(модуль, причина)``.
+
+    Прибор берётся из дерева ЗАПУЩЕННОГО CLI (ADR-796), как у соседей: судья и
+    его инструмент приходят из одного дерева, иначе «что уедет» и «чем мерено»
+    разошлись бы молча.
+    """
+    import importlib.util as _ilu
+
+    base = Path(os.path.abspath(runner_file or __file__)).parent
+    path = base / ARCHIVE_FORWARD_CENSUS_REL
+    try:
+        spec = _ilu.spec_from_file_location("_archive_forward_for_gate", path)
+        if spec is None or spec.loader is None:
+            return None, (f"прибор ссылок вперёд `{ARCHIVE_FORWARD_CENSUS_REL}`"
+                          f" не ввезён из {base} — ссылки вперёд НЕ ИЗМЕРЕНЫ")
+        mod = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:                        # noqa: BLE001 — причина важнее
+        return None, (f"прибор ссылок вперёд `{ARCHIVE_FORWARD_CENSUS_REL}` не "
+                      f"ввезён ({type(e).__name__}: {e}) — ссылки вперёд НЕ "
+                      f"ИЗМЕРЕНЫ")
+    for attr in ("verdict", "headings", "_successor_door", "ARCHIVE_GLOB",
+                 "NOTEBOOK_REL"):
+        if not hasattr(mod, attr):
+            return None, (f"прибор `{ARCHIVE_FORWARD_CENSUS_REL}` ввезён, но "
+                          f"двери разбора (`{attr}`) в нём НЕТ — ссылки вперёд "
+                          f"НЕ ИЗМЕРЕНЫ")
+    return mod, None
+
+
+def _forward_decode(raw: bytes, source: str) -> tuple:
+    """``(текст | None, причина)``. Декодирование РОВНО ОДИН раз и БЕЗ подстановки.
+
+    `errors="replace"` дал бы разбор КАЛЕКИ, а вердикт о нём читался бы как
+    вердикт о странице. Нечитаемые байты — НЕ пустой текст, а названная
+    причина (инв. #17): пустой текст прошёл бы разбор и дал «претензий 0».
+    """
+    try:
+        return raw.decode("utf-8"), None
+    except UnicodeDecodeError as e:
+        return None, f"байты {source} не декодируются как UTF-8 ({e})"
+
+
+def _forward_key(row: dict) -> tuple:
+    """ЕДИНСТВЕННАЯ дверь тождества находки → ``(страница, номер)``.
+
+    Своей копии у классификации нет НАМЕРЕННО, и это находка МУТАЦИИ M4 (замер
+    21.12): пока правило жило в ДВУХ местах — здесь и строкой
+    `if (row["archive"], row["number"]) in was` — мутация, сменившая тождество в
+    ОДНОМ из них, делала дверь внутренне противоречивой: `was` собиралось по
+    одному правилу, а принадлежность спрашивалась по другому. Мутант при этом
+    ВЫЖИВАЛ у объявленного убийцы, потому что отказ всё равно приходил — но по
+    НЕВЕРНОЙ причине. Два объявления одного правила суть два правила.
+    """
+    return (row["archive"], row["number"])
+
+
+def _forward_finding_keys(v: dict) -> set:
+    """``{(архив, номер)}`` — ссылки вперёд, ведущие НЕ ТУДА.
+
+    Тождество — ПАРА «страница + номер», и у каждой альтернативы ошибка своя.
+    **Номер строки** назвал бы РОСТОМ обычный переезд текста: архив дописывают
+    каждым циклом, и все ссылки ниже съезжают. **Кратность** здесь ничего не
+    добавляет — второе предложение о ТОМ ЖЕ номере в ТОМ ЖЕ архиве есть тот же
+    один сломанный указатель, а не второй (в отличие от двери ADR-1239, где
+    второй токен есть второй неотвеченный блок).
+
+    **РОД в тождество НЕ входит, и это НАЗВАННЫЙ выбор.** Включи его — и
+    починка наполовину (`dangling` → `misaddressed`: номер нашёлся, но в
+    соседнем архиве) читалась бы как НОВАЯ находка, то есть отказ пришёл бы на
+    УЛУЧШЕНИИ. Ошибаться эта мерка обязана в сторону «не держать чужую
+    починку» (урок ADR-1073), а не в сторону лишнего отказа.
+    """
+    return {_forward_key(row)
+            for row in v["dangling"] + v["misaddressed"]}
+
+
+def _forward_tail(abs_path: str, *patterns: str) -> str:
+    """Хвост пути длиной в число компонент одного из ОБЪЯВЛЕННЫХ образцов.
+
+    Нужен ровно там, где корень дерева НЕ ОПРЕДЕЛЁН (git в дереве нет): без
+    него страница, которая ПО ИМЕНИ есть архив охвата, молча выпадала бы из
+    предмета, и «судить нечего» подменило бы «НЕ ИЗМЕРЕНО» (инв. #17, замер
+    21.12 — дефект первой редакции двери, найденный собственной сценой).
+    Ни один образец не подошёл ⇒ путь отдаётся целиком: угадывать длину
+    хвоста хуже, чем назвать то, что есть.
+    """
+    parts = abs_path.replace(os.sep, "/").strip("/").split("/")
+    for pattern in patterns:
+        depth = pattern.count("/") + 1
+        if len(parts) < depth:
+            continue
+        tail = "/".join(parts[-depth:])
+        if _forward_scope_match(tail, pattern) or tail == pattern:
+            return tail
+    return abs_path.replace(os.sep, "/")
+
+
+def _forward_scope_match(rel: str, glob: str) -> bool:
+    """Лежит ли относительный путь в ОБЪЯВЛЕННОМ охвате прибора ADR-1329.
+
+    Охват объявлен прибором как `glob` для `Path.glob`, а здесь судится дерево
+    GIT — объект, по которому `Path.glob` ходить не умеет. Поэтому выражение
+    читается `fnmatch`-ем, а условие «число компонент совпало» воспроизводит
+    ровно то свойство `Path.glob`, которого у `fnmatch` нет: `*` НЕ переходит
+    через `/`. Это ЧТЕНИЕ чужого охвата, а не второе правило охвата — что
+    оба чтения дают одно и то же множество, меряется положительным контролем
+    на НАСТОЯЩЕМ дереве (`test_delivery_archive_forward_ref.py`), а не
+    утверждается прозой.
+    """
+    return (fnmatch.fnmatchcase(rel, glob)
+            and rel.count("/") == glob.count("/"))
+
+
+def _forward_glob_prefix(glob: str) -> str:
+    """Буквальная голова охвата — каталог, который достаточно перечислить.
+
+    `git ls-tree` подстановку в pathspec НЕ выполняет (замер 21.12: с
+    `docs/journal/CARD-archive-*.md` он молча отдал ПУСТО, и гейт объявил «НЕ
+    ИЗМЕРЕНО» там, где архивов тридцать). Поэтому перечисляется каталог, а
+    отбор идёт :func:`_forward_scope_match`-ем. Головы нет ⇒ перечисляется
+    всё дерево: это дороже, но честнее, чем выдумать каталог.
+    """
+    head = []
+    for part in glob.split("/")[:-1]:
+        if any(ch in part for ch in "*?["):
+            break
+        head.append(part)
+    return "/".join(head) + "/" if head else ""
+
+
+def _forward_origin_archives(root, glob: str, tip: str) -> tuple:
+    """``([относительные пути], причина)`` — архивы охвата в ВЕРШИНЕ origin.
+
+    Спрашивается у НЕИЗМЕНЯЕМОГО sha, уже спрошенного у СЕРВЕРА (ADR-1112
+    п. 4): ни одной ссылки ПО ИМЕНИ эта дверь не читает, и `git fetch` здесь
+    ЗАПРЕЩЁН — он сдвинул бы `refs/remotes/origin/<ветка>`, на которую в том же
+    прогоне опираются соседние гейты.
+
+    Пустой список — НЕ «архивов нет»: он значит, что охват не нашёл ни одного
+    члена, и вопрос «что здесь ЯВЛЯЕТСЯ архивом» остаётся НЕ ИЗМЕРЕННЫМ. Ровно
+    поэтому отдаётся причина, а не `[]` молча.
+    """
+    prefix = _forward_glob_prefix(glob)
+    cmd = ["ls-tree", "-r", "--name-only", tip]
+    if prefix:
+        cmd += ["--", prefix]
+    raw = _git_bytes(cmd, root)
+    if raw is None:
+        return None, (f"перечень архивов охвата `{glob}` в вершине "
+                      f"{tip[:9]} НЕ ПРОЧИТАН — сторона «до доставки» НЕ "
+                      f"ИЗМЕРЕНА")
+    names = [line for line in raw.decode("utf-8", "replace").splitlines()
+             if line.strip() and _forward_scope_match(line.strip(), glob)]
+    #: Перечень ПУСТ — это ЗАМЕР НУЛЯ, а не сбой: `ls-tree` ответил, и в
+    #: вершине архивов охвата действительно нет. Объявить это «не измерено»
+    #: значило бы пропустить РОВНО тот случай, ради которого дверь написана, —
+    #: архив, РОЖДАЮЩИЙСЯ этой доставкой и уже врущий (сцена
+    #: `test_a_brand_new_archive_with_a_dangling_claim_is_growth`). Сбой
+    #: чтения — ветка ВЫШЕ, и у неё своя причина.
+    return sorted(names), None
+
+
+def _forward_scope_candidates(file_args: list) -> list:
+    """`*.md`-пути набора, которые МОГЛИ БЫ оказаться в охвате.
+
+    Грубая мерка НАМЕРЕННО: она нужна ровно для одного вопроса — «молчать ли,
+    когда прибор не ввезён». Точный охват объявляет сам прибор, и подменять
+    его своей копией здесь значило бы завести вторую копию правила.
+    """
+    out = []
+    for fa in file_args:
+        rel = _delivery_abs(fa).replace(os.sep, "/")
+        if rel.endswith(".md"):
+            out.append(rel)
+    return out
+
+
+def enforce_delivery_archive_forward_reference(
+        file_args: list, allow: bool = False,
+        runner_file: Optional[str] = None, branch: str = "main") -> list:
+    """Ссылка ВПЕРЁД из архива не вправе вести в пустоту ПОСЛЕ этого пуша.
+
+    Девятнадцатая дверь (ADR-1243) судит цепь ВНУТРИ тетради: заглушка назвала
+    преемника, которого в тетради нет. Эта судит ОБРАТНОЕ направление —
+    претензию, написанную В АРХИВЕ про то, где лежит живой заказ («живой заказ
+    — **G1281** в карточке»), и у неё ДВА конца в РАЗНЫХ файлах, поэтому ни
+    один сосед её не видит ПО ПОСТРОЕНИЮ.
+
+    Авария 21.12 (ADR-1329): мёртвая сессия сняла тело заказа в архив, дописала
+    архиву «живой заказ — G1280 в карточке» и УМЕРЛА, не написав G1280 нигде.
+    Ротация доставлена НАПОЛОВИНУ, а молчали ВСЕ: пин байтов (ADR-774) сверил
+    ту же претензию с ней же, гейт разбора (ADR-886/1200) молчал верно (`*.md`
+    не объявлял себя Python), двойник заголовка (ADR-1220) судит КРАТНОСТЬ,
+    цепь преемников (ADR-1243) смотрит ТОЛЬКО внутрь тетради, а счёт
+    заголовков не меняется вовсе. Класс находился ПРОГОНОМ прибора — ровно та
+    разница, которую закрывали ADR-889, ADR-1060, ADR-1073, ADR-1112, ADR-1220
+    и ADR-1239.
+
+    **Вопрос — про origin ПОСЛЕ доставки, а НЕ про дерево, и это несущая
+    половина.** У претензии два конца в РАЗНЫХ файлах, поэтому «починено в
+    рабочем дереве» ничего не значит: архив, пересобранный рядом и НЕ
+    включённый в `--files`, на origin не попадёт. Вселенная разрешения
+    собирается так: архивы охвата и тетрадь берутся из ВЕРШИНЫ origin, а те из
+    них, что УЕЗЖАЮТ в наборе, подменяются уезжающими БАЙТАМИ (ЕДИНСТВЕННОЙ
+    дверью `read_delivery_bytes`, ADR-774 — своего чтения нет ни одного).
+
+    **Мерка ДИФФЕРЕНЦИАЛЬНАЯ.** Замер 21.12 на чистом `origin/main` нашёл ТРИ
+    записи «о ПРОШЛОМ НЕ ТОТ АДРЕС» и СЕМЬ претензий без названного адреса,
+    поэтому порог «находок нет» запер бы ЧУЖУЮ починку краснотой на ВЕРНОМ
+    состоянии (урок ADR-1073). Давняя находка НАЗЫВАЕТСЯ и доставку НЕ держит.
+
+    **Исходы различимы** (инв. #17): ВЕДЁТ КУДА ПОСЛАЛИ · ДОСТАВКА РАСТИТ
+    (отказ, с архивом, номером, строкой и предложением) · ДАВНЯЯ НАХОДКА
+    (названа, не держит) · НЕ ИЗМЕРЕНО с названной причиной (не держит — тот
+    же названный выбор, что у десятой…девятнадцатой двери: сбой git остановил
+    бы доставку КОДА, ничего не измерив). Отдельно различимы «судить нечего»
+    (ни архива, ни тетради в наборе) и «судили, чисто».
+    """
+    _ARCHIVE_FORWARD_VERDICTS.clear()
+    _ARCHIVE_FORWARD_GATE["called"] = True
+
+    mod, parser_why = _archive_forward_census(runner_file)
+    if mod is None:
+        #: Прибора нет ⇒ даже «что есть архив» спросить НЕЧЕМ. Короткое
+        #: замыкание «в наборе нет архивов» здесь было бы подменой: охват
+        #: объявляет сам прибор, и без него молчание неотличимо от чистоты.
+        if _forward_scope_candidates(file_args):
+            _ARCHIVE_FORWARD_VERDICTS.append({"state": "unmeasured",
+                                              "reason": parser_why})
+            print(f"  {delivery_archive_forward_summary()}")
+            print(f"    НЕ ИЗМЕРЕНО   {parser_why}")
+        else:
+            print(f"  {delivery_archive_forward_summary()}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    glob = mod.ARCHIVE_GLOB
+    notebook_rel = mod.NOTEBOOK_REL
+    root, root_why = _delivery_repo_root(file_args)
+
+    #: Кто из набора участвует в разрешении. Архив опознаётся ОБЪЯВЛЕННЫМ
+    #: охватом прибора (это граница ОХВАТА, а не замер пустоты за ним),
+    #: тетрадь — уезжающими БАЙТАМИ: список путей был бы той же ошибкой, что
+    #: константа охвата у прибора ADR-1217 (ADR-1219).
+    mine: dict = {}
+    archives_mine, notebook_mine, extra_notebooks = [], None, []
+    unmeasured_rows: list = []
+    for fa in file_args:
+        key = _delivery_abs(fa)
+        rel = _rel_within(root, key) if root is not None else None
+        inside = rel is not None
+        if rel is None:
+            #: Корня нет ⇒ относительного пути нет, но предмет опознать надо:
+            #: иначе дерево без git молча выпадало бы из охвата с вердиктом
+            #: «судить нечего» вместо «НЕ ИЗМЕРЕНО».
+            rel = _forward_tail(key, glob, notebook_rel)
+        if not rel.endswith(".md"):
+            continue
+        is_archive = _forward_scope_match(rel, glob)
+        is_tracker = any(f"/{p}" in rel or rel.startswith(p)
+                         for p in TRACKER_PREFIXES) and \
+            os.path.basename(rel) not in GENERATED_TRACKER_DOCS
+        if not (is_archive or is_tracker):
+            continue
+        try:
+            raw = read_delivery_bytes(key)
+        except OSError as e:
+            if is_archive or rel == notebook_rel:
+                unmeasured_rows.append({
+                    "state": "unmeasured", "page": rel,
+                    "reason": (f"байты уезжающей страницы не прочитаны "
+                               f"({type(e).__name__}: {e})")})
+            continue
+        text, why = _forward_decode(raw, f"уезжающая {rel}")
+        if text is None:
+            if is_archive or rel == notebook_rel:
+                unmeasured_rows.append({"state": "unmeasured", "page": rel,
+                                        "reason": why})
+            continue
+        if not inside and (is_archive or rel == notebook_rel):
+            unmeasured_rows.append({
+                "state": "unmeasured", "page": rel,
+                "reason": (f"путь {_display_path(key)} не лежит внутри дерева "
+                           f"доставки ({root_why or 'корень не определён'}) — "
+                           f"сторону «до доставки» спросить НЕЧЕМ")})
+            continue
+        mine[rel] = text
+        if is_archive:
+            archives_mine.append(rel)
+        elif rel == notebook_rel:
+            notebook_mine = rel
+        else:
+            #: Вторая тетрадь: охват ADR-1329 объявляет ОДНУ, и судить по
+            #: чужой значило бы выдумать охват, которого прибор не объявлял.
+            #: Тетрадь ли она — решают БАЙТЫ, а дверь разбора ввозится ниже,
+            #: поэтому здесь только КАНДИДАТ.
+            extra_notebooks.append(rel)
+
+    if not (archives_mine or notebook_mine or extra_notebooks
+            or unmeasured_rows):
+        print(f"  {delivery_archive_forward_summary()}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    door, door_why = mod._successor_door(
+        Path(os.path.abspath(mod.__file__)).parent)
+    if door is None:
+        unmeasured_rows.append({"state": "unmeasured", "page": None,
+                                "reason": door_why})
+        _ARCHIVE_FORWARD_VERDICTS.extend(unmeasured_rows)
+        print(f"  {delivery_archive_forward_summary()}")
+        for row in unmeasured_rows:
+            print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    #: Вторая тетрадь признаётся тетрадью только по БАЙТАМ (несёт ли заголовки
+    #: заказа), и дверь для этого вопроса уже есть — своей копии нет.
+    extra = [rel for rel in extra_notebooks if mod.headings(mine[rel], door)[0]]
+    for rel in extra:
+        unmeasured_rows.append({
+            "state": "unmeasured", "page": rel,
+            "reason": (f"{rel} несёт заголовки заказа, но охват ADR-1329 "
+                       f"объявляет ОДНУ тетрадь ({notebook_rel}) — ссылки "
+                       f"вперёд НА ЭТУ тетрадь НЕ ИЗМЕРЕНЫ (граница ОХВАТА, "
+                       f"а не замер пустоты)")})
+
+    if not (archives_mine or notebook_mine):
+        _ARCHIVE_FORWARD_VERDICTS.extend(unmeasured_rows)
+        print(f"  {delivery_archive_forward_summary()}")
+        for row in unmeasured_rows:
+            print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha.
+    tip = tip_whence = None
+    tip_why = root_why
+    if root is not None:
+        tip, tip_whence, tip_why = origin_tip_sha(root, branch)
+    if tip is None:
+        unmeasured_rows.append({"state": "unmeasured", "page": None,
+                                "reason": tip_why})
+        _ARCHIVE_FORWARD_VERDICTS.extend(unmeasured_rows)
+        print(f"  {delivery_archive_forward_summary()}")
+        for row in unmeasured_rows:
+            print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    origin_names, names_why = _forward_origin_archives(root, glob, tip)
+    if origin_names is None:
+        #: Перечень НЕ ПРОЧИТАН ⇒ вселенная НЕПОЛНА: номер, лежащий в
+        #: непрочитанном архиве, назвали бы «нет НИГДЕ». Поэтому причина
+        #: названа, а вердикт о классе не выдаётся.
+        unmeasured_rows.append({"state": "unmeasured", "page": None,
+                                "reason": names_why})
+        _ARCHIVE_FORWARD_VERDICTS.extend(unmeasured_rows)
+        print(f"  {delivery_archive_forward_summary()}")
+        for row in unmeasured_rows:
+            print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+
+    #: Страница, которой на origin ЕЩЁ НЕТ, — штатный член стороны «после»:
+    #: новый архив рождается ровно той доставкой, что судится.
+    universe = sorted(set(origin_names) | set(archives_mine))
+    before_pages, after_pages = [], []
+    for rel in universe:
+        origin_text = origin_why = None
+        if rel in origin_names:
+            raw, _whence, why = card_on_origin(rel, root, tip,
+                                               tip_whence or "")
+            if raw is None:
+                origin_why = why
+            else:
+                origin_text, origin_why = _forward_decode(raw,
+                                                          f"origin {rel}")
+            before_pages.append((rel, origin_text, origin_why))
+        #: Страница, которой на origin ЕЩЁ НЕТ, в сторону «до» не попадает
+        #: ВОВСЕ, а не лежит там пустой: пустой текст прошёл бы разбор и дал
+        #: «претензий 0», то есть превратил бы «страницы не было» в ЗАМЕР
+        #: (инв. #17). Новый архив рождается ровно той доставкой, что судится.
+        if rel in mine:
+            after_pages.append((rel, mine[rel], None))
+        else:
+            after_pages.append((rel, origin_text, origin_why))
+
+    card_before = card_after = None
+    card_before_why = card_after_why = None
+    raw, _whence, why = card_on_origin(notebook_rel, root, tip,
+                                       tip_whence or "")
+    if raw is None:
+        card_before_why = card_after_why = why
+    elif raw == b"":
+        card_before_why = card_after_why = (
+            f"тетради {notebook_rel} в вершине {tip[:9]} НЕТ — сторона «до» "
+            f"ПУСТА (ЗАМЕР, а не сбой)")
+    else:
+        text, decode_why = _forward_decode(raw, f"origin {notebook_rel}")
+        if text is None:
+            card_before_why = card_after_why = decode_why
+        else:
+            allnum, live = mod.headings(text, door)
+            if allnum:
+                card_before = (allnum, live)
+            else:
+                card_before_why = (f"в тетради {notebook_rel} на origin ни "
+                                   f"одного заголовка заказа — что ЯВЛЯЕТСЯ "
+                                   f"заказом, НЕ ИЗМЕРЕНО")
+    if notebook_mine is not None:
+        allnum, live = mod.headings(mine[notebook_mine], door)
+        if allnum:
+            card_after, card_after_why = (allnum, live), None
+        else:
+            card_after = None
+            card_after_why = (f"в уезжающей тетради {notebook_rel} ни одного "
+                              f"заголовка заказа — что ЯВЛЯЕТСЯ заказом, НЕ "
+                              f"ИЗМЕРЕНО")
+    else:
+        card_after, card_after_why = card_before, card_before_why
+
+    before = mod.verdict(before_pages, card_before, door=door,
+                         card_why=card_before_why)
+    after = mod.verdict(after_pages, card_after, door=door,
+                        card_why=card_after_why)
+    was, now = _forward_finding_keys(before), _forward_finding_keys(after)
+
+    grown_rows, debt_rows = [], []
+    for row in after["dangling"] + after["misaddressed"]:
+        payload = {"page": row["archive"], "number": row["number"],
+                   "line": row["line"], "sentence": row["sentence"],
+                   "kind": "dangling" if "found_at" not in row
+                           else "misaddressed",
+                   "found_at": row.get("found_at"),
+                   "address": row["address"], "whence": tip_whence or "",
+                   "standing": bool(row.get("standing"))}
+        if _forward_key(row) in was:
+            debt_rows.append({"state": "debt", **payload})
+        else:
+            grown_rows.append({"state": "grown", **payload})
+
+    #: Причины «не измерено» САМОГО прибора (нечитаемая страница вселенной,
+    #: тетрадь без заголовков) — не наши, но и не чужие: молча их проглотить
+    #: значило бы выдать неполную вселенную за полную.
+    for why in after.get("unmeasured", []):
+        unmeasured_rows.append({"state": "unmeasured", "page": None,
+                                "reason": f"прибор: {why}"})
+    #: Претензия, у которой АДРЕС не назван, не судится ни одной осью — и это
+    #: НЕ ноль. Число едет В САМОМ ИТОГЕ, а не отдельной строкой, которую легко
+    #: не прочесть: иначе «НЕ УХУДШЕНА» молча значило бы «всё разобрано».
+    unnamed = len(after.get("address_unnamed", []))
+    if not (grown_rows or debt_rows or unmeasured_rows):
+        _ARCHIVE_FORWARD_VERDICTS.append({
+            "state": "clean", "pages": len(after_pages),
+            "claims": after["claims"], "address_unnamed": unnamed})
+    else:
+        for row in grown_rows + debt_rows:
+            row["address_unnamed"] = unnamed
+    _ARCHIVE_FORWARD_VERDICTS.extend(grown_rows + debt_rows + unmeasured_rows)
+
+    print(f"  {delivery_archive_forward_summary()}")
+    for row in unmeasured_rows:
+        print(f"    НЕ ИЗМЕРЕНО   {row['reason']}")
+    for row in debt_rows:
+        print(f"    ДАВНЯЯ ССЫЛКА {row['page']}: {row['number']} ведёт не туда "
+              f"и на origin — долг не этой доставки, отказа по нему нет")
+    for row in grown_rows:
+        if row["kind"] == "dangling":
+            print(f"    ВЕДЁТ В ПУСТОТУ {row['page']} (строка {row['line']}) "
+                  f"называет {row['number']}, а заголовка `### Заказ "
+                  f"{row['number']}` НЕТ НИГДЕ в охвате ни в одной форме")
+        else:
+            print(f"    НЕ ТОТ АДРЕС  {row['page']} (строка {row['line']}) "
+                  f"посылает за {row['number']} не туда — заголовок лежит в: "
+                  f"{', '.join(row['found_at'] or [])}")
+
+    if grown_rows and allow:
+        print("    ⚠️  --allow-archive-forward-ref: доставка растит ссылку "
+              "вперёд, ведущую не туда, это НАЗВАНО, но доставку не остановит")
+        return list(_ARCHIVE_FORWARD_VERDICTS)
+    if grown_rows:
+        first = grown_rows[0]
+        if first["kind"] == "dangling":
+            what = (f"{first['page']}: пуш оставил бы на origin "
+                    f"{len(grown_rows)} ссылк(у/и) вперёд, ведущ(ую/их) в "
+                    f"ПУСТОТУ — первая: строка {first['line']} называет "
+                    f"{first['number']}, а заголовка `### Заказ "
+                    f"{first['number']}` нет НИ В ОДНОМ архиве охвата и НЕ в "
+                    f"тетради: «{first['sentence']}»")
+        else:
+            what = (f"{first['page']}: пуш оставил бы на origin "
+                    f"{len(grown_rows)} ссылк(у/и) вперёд по НЕВЕРНОМУ адресу "
+                    f"— первая: строка {first['line']} посылает за "
+                    f"{first['number']} "
+                    f"{'в тетрадь' if first['address'] == 'card' else 'в тот же архив'},"
+                    f" а заголовок лежит в: "
+                    f"{', '.join(first['found_at'] or [])}")
+        raise DeliveryGrowsArchiveForwardRefs(
+            f"{what}\n"
+            f"Мерено дифференциально: вселенная «архивы охвата + тетрадь» "
+            f"из ВЕРШИНЫ origin/{branch}, спрошенной у СЕРВЕРА "
+            f"({first['whence']}), с подменой уезжающими байтами; находка, "
+            f"уже лежащая там, отказа НЕ вызывает (замер 21.12 — их ТРИ).\n"
+            f"Почему это дефект, а не косметика: по этой ссылке следующий цикл "
+            f"и находит живой заказ. 21.12 мёртвая сессия сняла тело заказа в "
+            f"архив, дописала архиву «живой заказ — G1280 в карточке» и "
+            f"умерла, не написав G1280 НИГДЕ: ротация доставлена НАПОЛОВИНУ, "
+            f"и ни один сосед об этом не сказал.\n"
+            f"Соседи молчат ВЕРНО: пин байтов (ADR-774) сверил ту же "
+            f"претензию с ней же; гейт разбора (ADR-886/1200) — `*.md` не "
+            f"объявлял себя Python; двойник заголовка (ADR-1220) судит "
+            f"КРАТНОСТЬ и ТЕЛО; цепь преемников (ADR-1243) смотрит ТОЛЬКО "
+            f"внутрь тетради, а у этой претензии концы в РАЗНЫХ файлах; "
+            f"колонка реестра, строка доски, перепись и заглушка в "
+            f"доказательстве — другие проекции. И СЧЁТ заголовков молчит: "
+            f"заголовок становится заглушкой, итог не меняется.\n"
+            f"Что делать: довезти ОБЕ половины ротации ОДНИМ пушем — "
+            f"заголовок преемника в тетради И архив, который на него "
+            f"ссылается. Проверить одним зовом: `python3 scripts/"
+            f"archive_forward_reference_census.py --repo-root <своё>`.\n"
+            f"Осознанный обход — `--allow-archive-forward-ref` "
+            f"(`SPA_PUSH_ALLOW_ARCHIVE_FORWARD_REF=1`).")
+    return list(_ARCHIVE_FORWARD_VERDICTS)
+
+
+def delivery_archive_forward_summary() -> str:
+    """Одна строка итога по двадцать первой оси. Своя строка, а не слагаемое чужой.
+
+    Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
+    (библиотечный вызов минуя CLI), либо «звали, и ни архива, ни тетради в
+    наборе не было». Склеить их — тот же дефект, что склеить «не измерено» со
+    «сверено».
+    """
+    if not _ARCHIVE_FORWARD_VERDICTS:
+        if _ARCHIVE_FORWARD_GATE["called"]:
+            return ("ссылка вперёд из архива: ни архива охвата, ни тетради в "
+                    "наборе нет — судить нечего")
+        return "ссылка вперёд из архива: гейт не зван НИ РАЗУ"
+    unnamed = max((v.get("address_unnamed") or 0)
+                  for v in _ARCHIVE_FORWARD_VERDICTS)
+    tail = (f"; претензий без названного адреса {unnamed} — НЕ ИЗМЕРЕНЫ"
+            if unnamed else "")
+    grown = [v for v in _ARCHIVE_FORWARD_VERDICTS if v["state"] == "grown"]
+    if grown:
+        return (f"ссылка вперёд из архива: доставка РАСТИТ {len(grown)} — "
+                f"следующий цикл пойдёт по ней в пустоту{tail}")
+    unmeasured = [v for v in _ARCHIVE_FORWARD_VERDICTS
+                  if v["state"] == "unmeasured"]
+    if unmeasured:
+        return (f"ссылка вперёд из архива: НЕ ИЗМЕРЕНО "
+                f"({len(unmeasured)} причин(а)) — доставку не держит, но и "
+                f"«чисто» это не значит")
+    debt = [v for v in _ARCHIVE_FORWARD_VERDICTS if v["state"] == "debt"]
+    if debt:
+        return (f"ссылка вперёд из архива: НЕ УХУДШЕНА (давних находок "
+                f"{len(debt)}, они не этой доставки){tail}")
+    clean = _ARCHIVE_FORWARD_VERDICTS[0]
+    return (f"ссылка вперёд из архива: каждая ведёт туда, куда послали "
+            f"(страниц {clean.get('pages', 0)}, претензий "
+            f"{clean.get('claims', 0)}){tail}")
+
+
 
 def guard_card_section_loss(repo_path: str, remote_bytes: Optional[bytes],
                             content_bytes: bytes, remote_sha: Optional[str],
@@ -8219,6 +8798,13 @@ def main():
                              "пуш отклоняется: по этой ссылке следующий цикл "
                              "и находит, что ему делать — ADR-1243; обрыв, "
                              "уже лежащий на origin, отказа не вызывает)")
+    parser.add_argument("--allow-archive-forward-ref", action="store_true",
+                        help="ОСОЗНАННО доставить страницу, у которой ссылка "
+                             "ВПЕРЁД из архива ведёт в пустоту либо по "
+                             "неверному адресу (по умолчанию такой пуш "
+                             "отклоняется: по этой ссылке следующий цикл и "
+                             "находит живой заказ — ADR-1330; находка, уже "
+                             "лежащая на origin, отказа не вызывает)")
     args = parser.parse_args()
 
     allow_overwrite = bool(args.allow_overwrite) or \
@@ -8255,6 +8841,8 @@ def main():
         os.environ.get("SPA_PUSH_ALLOW_EVIDENCE_PLACEHOLDER") == "1"
     allow_dangling_successor = bool(args.allow_dangling_successor) or \
         os.environ.get("SPA_PUSH_ALLOW_DANGLING_SUCCESSOR") == "1"
+    allow_archive_forward_ref = bool(args.allow_archive_forward_ref) or \
+        os.environ.get("SPA_PUSH_ALLOW_ARCHIVE_FORWARD_REF") == "1"
     allow_owner_choice = bool(args.allow_owner_choice_write) or \
         os.environ.get("SPA_PUSH_ALLOW_OWNER_CHOICE_WRITE") == "1"
     allow_ce_unmeasured = bool(args.allow_change_evidence_unmeasured) or \
@@ -8543,6 +9131,28 @@ def main():
         print(f"\nОТКАЗ (доставка обрывает цепь преемников тетради): {e}",
               file=sys.stderr)
         sys.exit(DANGLING_SUCCESSOR_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ ВЕДЁТ ЛИ ССЫЛКА ВПЕРЁД ИЗ АРХИВА В ПУСТОТУ (ADR-1330) ─────────────
+    # Двадцать первая дверь семейства и ОБРАТНОЕ направление к соседу выше: та
+    # судит цепь ВНУТРИ тетради, эта — претензию, написанную В АРХИВЕ про то,
+    # где лежит живой заказ. У претензии ДВА конца в РАЗНЫХ файлах, поэтому ни
+    # один сосед её не видит по построению: 21.12 мёртвая сессия дописала
+    # архиву «живой заказ — G1280 в карточке» и умерла, не написав G1280
+    # НИГДЕ. Вопрос — про origin ПОСЛЕ доставки, а не про дерево: архив,
+    # пересобранный рядом и не включённый в `--files`, туда не попадёт. Мерка
+    # дифференциальная (замер 21.12 — ТРИ давних находки на чистом origin).
+    # Гейт идёт и в `--dry-run`: превью обязано показывать тот же отказ.
+    # Реализация ОДНА, её же зовёт batch-CLI.
+    try:
+        enforce_delivery_archive_forward_reference(
+            all_files, allow=allow_archive_forward_ref, runner_file=__file__)
+    except DeliveryGrowsArchiveForwardRefs as e:
+        print(f"\nОТКАЗ (доставка растит ссылку вперёд в пустоту): {e}",
+              file=sys.stderr)
+        sys.exit(ARCHIVE_FORWARD_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)

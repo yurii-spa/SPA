@@ -338,6 +338,20 @@ DeliveryGrowsDanglingSuccessors = \
 DANGLING_SUCCESSOR_EXIT = _root_push.DANGLING_SUCCESSOR_EXIT
 SUCCESSOR_CENSUS_REL = _root_push.SUCCESSOR_CENSUS_REL
 
+# Двадцать первая дверь — «не ведёт ли ссылка ВПЕРЁД из архива в пустоту»
+# (ADR-1330) — та же ОДНА реализация и тот же порядок, что у соседей: своя
+# копия означала бы, что одна дверь отказывает, а вторая молча везёт
+# наполовину доставленную ротацию, и следующий цикл идёт по ссылке в пустоту.
+# ⚠️ Имена ввозятся ВСЕ, какие упомянуты ниже в `except` и в вызове (урок #1217).
+enforce_delivery_archive_forward_reference = \
+    _root_push.enforce_delivery_archive_forward_reference
+delivery_archive_forward_summary = \
+    _root_push.delivery_archive_forward_summary
+DeliveryGrowsArchiveForwardRefs = \
+    _root_push.DeliveryGrowsArchiveForwardRefs
+ARCHIVE_FORWARD_EXIT = _root_push.ARCHIVE_FORWARD_EXIT
+ARCHIVE_FORWARD_CENSUS_REL = _root_push.ARCHIVE_FORWARD_CENSUS_REL
+
 # Дверь «дерево, из которого читаются байты, НАЗВАНО» (ADR-796) — та же ОДНА
 # реализация и то же согласие на модуле канона. Своей копии здесь нет по той же
 # причине, что у пина: две копии означали бы, что одна дверь отказывает, а
@@ -437,6 +451,12 @@ def main():
                              "либо которая остаётся БЕЗ ЕДИНОГО живого "
                              "заказа; по умолчанию такой пуш ОТКЛОНЯЕТСЯ "
                              "(ADR-1243), давний обрыв отказа не вызывает")
+    parser.add_argument("--allow-archive-forward-ref", action="store_true",
+                        help="ОСОЗНАННО доставить страницу, у которой ссылка "
+                             "ВПЕРЁД из архива ведёт в пустоту либо по "
+                             "неверному адресу; по умолчанию такой пуш "
+                             "ОТКЛОНЯЕТСЯ (ADR-1330), давняя находка отказа "
+                             "не вызывает")
     parser.add_argument("--allow-prod-root-relative", action="store_true",
                         help="ОСОЗНАННО читать ОТНОСИТЕЛЬНЫЕ пути от ПРОД-дерева, даже "
                              "когда позвали из другого дерева; по умолчанию такой путь "
@@ -701,6 +721,24 @@ def main():
         print(f"\nОТКАЗ (доставка обрывает цепь преемников тетради): {e}",
               file=sys.stderr)
         sys.exit(DANGLING_SUCCESSOR_EXIT)
+    except DeliveryBytesDrifted as e:
+        print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
+        sys.exit(BYTES_DRIFT_EXIT)
+
+    # ── НЕ ВЕДЁТ ЛИ ССЫЛКА ВПЕРЁД ИЗ АРХИВА В ПУСТОТУ (ADR-1330) ─────────────
+    # Тот же вызов и тот же порядок, что в push_to_github.py: реализация одна,
+    # дверей две. Направление ОБРАТНОЕ соседу выше — претензия живёт В АРХИВЕ,
+    # а её адресат в ТЕТРАДИ, и потому ни один сосед её не видит.
+    allow_archive_forward_ref = bool(
+        getattr(args, "allow_archive_forward_ref", False)) or \
+        os.environ.get("SPA_PUSH_ALLOW_ARCHIVE_FORWARD_REF") == "1"
+    try:
+        enforce_delivery_archive_forward_reference(
+            all_files, allow=allow_archive_forward_ref, runner_file=__file__)
+    except DeliveryGrowsArchiveForwardRefs as e:
+        print(f"\nОТКАЗ (доставка растит ссылку вперёд в пустоту): {e}",
+              file=sys.stderr)
+        sys.exit(ARCHIVE_FORWARD_EXIT)
     except DeliveryBytesDrifted as e:
         print(f"\nОТКАЗ (байты разошлись со слепком): {e}", file=sys.stderr)
         sys.exit(BYTES_DRIFT_EXIT)
