@@ -492,16 +492,41 @@ class SingleDoorToTheBytes(unittest.TestCase):
 
         Возьми её с диска — и «до» с «после» отличались бы не только моей
         доставкой, а рост приписался бы не тому (урок ADR-1112 п. 3).
+
+        ⚠️ **Мерка ПЕРЕНАВЕДЕНА ADR-1335, и это НЕ ослабление.** До ADR-1335
+        она искала у `_tip_blob_text` литералы `ls-tree` и `cat-file`, то есть
+        спрашивала «набрана ли здесь команда git». С переводом двери на
+        ЕДИНСТВЕННУЮ пакетную дверь ADR-1333 команда уехала НА ОДИН ХОП, и
+        прежняя форма краснела бы на ВЕРНОМ состоянии — ровно то, чего правило
+        не велит гасить, но и не велит мерить мимо. Теперь спрашивается сам
+        предмет, и ДВУМЯ половинами: (а) у двери НЕТ своего чтения с диска;
+        (б) до git она ДОХОДИТ — хоп прослеживается ДО `cards_on_origin`, и
+        команда ищется ТАМ, где её позвали. Без половины (б) мутация «читать
+        из воздуха» выжила бы: ни одного литерала git в самой двери больше
+        нет (память: «делегирование ПРЯЧЕТ долг от прибора одного хопа»).
         """
         src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
         tree = ast.parse(src)
-        fn = next(n for n in ast.walk(tree)
-                  if isinstance(n, ast.FunctionDef) and n.name == "_tip_blob_text")
-        text = ast.get_source_segment(src, fn) or ""
-        self.assertIn("ls-tree", text)
-        self.assertIn("cat-file", text)
-        self.assertNotIn("read_text", text)
-        self.assertNotIn("read_bytes", text)
+        defs = {n.name: n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef)}
+        hop = ["_tip_blob_text", "_tip_blob_texts", "cards_on_origin",
+               "_cat_file_batch"]
+        for name in hop:
+            self.assertIn(name, defs, f"двери `{name}` в модуле нет вовсе")
+        for name in hop[:-1]:
+            text = ast.get_source_segment(src, defs[name]) or ""
+            self.assertNotIn("read_text", text, f"`{name}` читает с диска")
+            self.assertNotIn("read_bytes", text, f"`{name}` читает с диска")
+            called = {n.func.id for n in ast.walk(defs[name])
+                      if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+            nxt = hop[hop.index(name) + 1]
+            self.assertIn(nxt, called,
+                          f"хоп оборвался: `{name}` не зовёт `{nxt}`, и "
+                          f"команда git ищется НЕ ТАМ, где её позвали")
+        # Конец хопа — та единственная дверь, что НАЗЫВАЕТ git.
+        tail = ast.get_source_segment(src, defs[hop[-1]]) or ""
+        self.assertIn("cat-file", tail)
+        self.assertIn("subprocess.run", tail)
 
     def test_the_tip_is_asked_of_the_server_and_fetch_is_forbidden(self):
         """Вершина спрашивается у СЕРВЕРА, и `fetch` в двери ЗАПРЕЩЁН.
@@ -545,8 +570,14 @@ class SingleDoorToTheBytes(unittest.TestCase):
         # «НЕ ИЗМЕРЕН» без хвоста: род у причины женский («сторона НЕ
         # ИЗМЕРЕНА»), и мерка, требующая среднего рода, краснела бы на ВЕРНОМ
         # сообщении.
-        self.assertIn("НЕ ИЗМЕРЕН", why)
-        self.assertIn("ls-tree", why)
+        self.assertTrue(why.strip(), "причина НЕ НАЗВАНА — «не измерено» без "
+                                      "причины неотличимо от «измерено»")
+        # ⚠️ ADR-1335: прежняя редакция требовала в тексте слова `ls-tree` —
+        # имени команды, которую дверь больше не набирает. Спрашивается то же
+        # самое, но у ПРЕДМЕТА: причина обязана НАЗЫВАТЬ отказавшую команду
+        # git, а какая это команда — свойство реализации, а не вердикта.
+        self.assertIn("git", why)
+        self.assertIn("cat-file", why)
 
     def test_a_path_absent_from_the_tip_is_a_measurement_not_a_failure(self):
         """Обратная половина той же пары: пути в вершине НЕТ — и это ЗАМЕР.
@@ -650,6 +681,161 @@ class BothDoorsCarryTheGate(unittest.TestCase):
         P2G._CI_CLAIM_GATE["called"] = True
         self.assertIn("файлов носителей в наборе нет",
                       P2G.delivery_ci_claim_summary())
+
+
+class TheTipIsReadInOneBatch(unittest.TestCase):
+    """ADR-1335: вершина читается ОДНИМ зовом на весь набор, а не страницей.
+
+    Каждая проба — положительный контроль того состояния, в котором дверь была
+    ДО ADR-1335: замер `scripts/origin_tip_read_census.py` на `origin/main`
+    `c03d1f135` назвал её худшей в семье — **56 порождений на 28 страниц**,
+    то есть 2,00 на страницу, единственная дверь с ДВОЙНОЙ ценой.
+    """
+
+    def test_reading_many_pages_spawns_exactly_one_process(self):
+        """Несущая проба: K страниц — ОДНО порождение, а не 2K.
+
+        Мерка ЭМПИРИЧЕСКАЯ, и это намеренно: форма кода врёт в обе стороны
+        (урок G1286 п. 4а — зов внутри цикла бывает закэширован, а зов вне
+        цикла порождает процесс на страницу ЗА ХОПОМ). Считается ЕДИНСТВЕННАЯ
+        дверь порождения — `subprocess.run` того же модуля; дверь `Popen` сюда
+        не добавляется, потому что `run` порождает процесс ЧЕРЕЗ `Popen`, и
+        счёт у обеих дал бы РОВНО вдвое (находка #1517).
+        """
+        pages = {f"docs/journal/2026-W{40 + i}.md": f"страница {i}\n"
+                 for i in range(6)}
+        sc = Scene(dict(pages, **{"README.md": "сцена\n"}))
+        self.addCleanup(sc.close)
+        sha = _git(sc.work, "rev-parse", "HEAD").stdout.strip()
+
+        real = P2G.subprocess.run
+        spawns = []
+
+        def counting(args, *a, **kw):
+            spawns.append(list(args))
+            return real(args, *a, **kw)
+
+        P2G.subprocess.run = counting
+        try:
+            got = P2G._tip_blob_texts(sc.work, sha, sorted(pages))
+        finally:
+            P2G.subprocess.run = real
+
+        self.assertEqual(len(pages), len(got), "прочитаны не все страницы")
+        for rel, text in pages.items():
+            self.assertEqual(text, got[rel][0])
+        self.assertEqual(1, len(spawns),
+                         f"страниц {len(pages)}, порождений {len(spawns)} — "
+                         f"пакет выродился обратно в страницу за зов: "
+                         f"{spawns}")
+
+    def test_the_gate_asks_the_tip_above_the_loop_not_inside_it(self):
+        """Обратная половина: зов ВНУТРИ цикла снова стал бы страницей за зов.
+
+        Пакетная дверь, позванная об одном пути за раз, стоит РОВНО столько
+        же, сколько страница за зов, — и выглядит при этом пакетной. Поэтому
+        меряется МЕСТО зова, а не его имя.
+        """
+        src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        fn = next(n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef)
+                  and n.name == "enforce_delivery_ci_claim_identity")
+        inside = set()
+        for loop in [n for n in ast.walk(fn) if isinstance(n, (ast.For,
+                                                              ast.While))]:
+            for n in ast.walk(loop):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                    inside.add(n.func.id)
+        allcalls = {n.func.id for n in ast.walk(fn)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertIn("_tip_blob_texts", allcalls,
+                      "гейт не зовёт пакетную дверь вовсе")
+        self.assertNotIn("_tip_blob_texts", inside,
+                         "пакетная дверь позвана ВНУТРИ цикла — это страница "
+                         "за зов под именем пакета")
+        self.assertNotIn("_tip_blob_text", inside,
+                         "гейт вернулся к чтению страницы за зов")
+
+    def test_all_three_outcomes_survive_the_batching(self):
+        """Три исхода инв. #17 приходят от соседа НЕИЗМЕННЫМИ.
+
+        Склей «пути в вершине нет» с «путь не прочитан» — и давний долг чужой
+        страницы прочёлся бы как рост МОЕЙ доставки, то есть отказ пришёл бы
+        на ВЕРНОМ состоянии (урок ADR-1073).
+        """
+        sc = Scene({"docs/journal/2026-W40.md": "страница\n",
+                    "README.md": "сцена\n"})
+        self.addCleanup(sc.close)
+        sha = _git(sc.work, "rev-parse", "HEAD").stdout.strip()
+        got = P2G._tip_blob_texts(sc.work, sha, [
+            "docs/journal/2026-W40.md",      # ЕСТЬ и прочитан
+            "docs/journal/его-нет.md",       # пути НЕТ — ЗАМЕР
+            "docs/journal",                  # КАТАЛОГ — не блоб
+        ])
+        self.assertEqual("страница\n", got["docs/journal/2026-W40.md"][0])
+        self.assertEqual(("", ""), got["docs/journal/его-нет.md"],
+                         "«пути нет» выдано за сбой — новый носитель перестал "
+                         "бы судиться вовсе")
+        text, why = got["docs/journal"]
+        self.assertIsNone(text, "каталог выдан за прочитанную страницу")
+        self.assertTrue(why.strip(), "причина НЕ НАЗВАНА")
+
+    def test_the_single_path_door_has_no_implementation_of_its_own(self):
+        """Вторая копия чтения = ДВА правила на одно утверждение.
+
+        Правка одного из них делала бы меру внутренне противоречивой МОЛЧА —
+        находка мутации #1511 (ADR-1330 п. 4).
+        """
+        src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        fn = next(n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef) and n.name == "_tip_blob_text")
+        body = [n for n in fn.body if not (isinstance(n, ast.Expr)
+                                           and isinstance(n.value, ast.Constant))]
+        self.assertEqual(1, len(body),
+                         "у однопутевой двери появилась СВОЯ реализация")
+        self.assertIsInstance(body[0], ast.Return)
+        text = ast.get_source_segment(src, fn) or ""
+        self.assertNotIn("subprocess", text)
+
+    def test_the_tip_is_still_asked_of_the_server(self):
+        """Пакет не отменяет ADR-1112: вершина спрошена у СЕРВЕРА, `fetch` нет.
+
+        `fetch` сдвинул бы `refs/remotes/origin/<ветка>`, на которую в том же
+        прогоне опираются соседние гейты.
+
+        ⚠️ **Мерка УСИЛЕНА находкой первого мутационного прогона #1518.** Её
+        первая редакция запрещала два ИМЕНИ команд (`fetch`, `rev-parse`) — и
+        мутация, подставившая в запрос СТРОКУ `origin/main:<путь>`, у этого
+        объявленного убийцы **ВЫЖИЛА** (красным вышел лишь весь файл, то есть
+        «убита НЕ ТЕМ»). Читать ссылку по имени можно и без обеих команд, и
+        запрет имён отвечал на вопрос «как это написано», а не «что
+        спрашивается». Теперь меряются СТРОКОВЫЕ ЛИТЕРАЛЫ тела — докстринг
+        исключён нарочно: он про `origin` РАССКАЗЫВАЕТ, и мерка, считающая
+        рассказ нарушением, краснела бы на ВЕРНОМ коде.
+        """
+        src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        for name in ("_tip_blob_texts", "cards_on_origin", "_cat_file_batch",
+                     "_tip_blob_text"):
+            fn = next(n for n in ast.walk(tree)
+                      if isinstance(n, ast.FunctionDef) and n.name == name)
+            text = ast.get_source_segment(src, fn) or ""
+            self.assertNotIn("fetch", text, f"`{name}` зовёт `git fetch`")
+            self.assertNotIn("rev-parse", text,
+                             f"`{name}` читает ссылку ПО ИМЕНИ")
+            doc = fn.body[0].value if (fn.body and isinstance(fn.body[0], ast.Expr)
+                                       and isinstance(fn.body[0].value, ast.Constant)
+                                       ) else None
+            for node in ast.walk(fn):
+                if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and node is not doc):
+                    self.assertNotIn(
+                        "origin/", node.value,
+                        f"`{name}` НАЗЫВАЕТ ссылку по имени в литерале "
+                        f"{node.value[:60]!r}: вершина обязана приходить "
+                        f"НЕИЗМЕНЯЕМЫМ sha (ADR-1112 п. 4)")
 
 
 class ProducerStepIsDeclared(unittest.TestCase):

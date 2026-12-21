@@ -400,8 +400,10 @@ class ProbeReddensOnEveryBrokenLink(_Base):
         """
         why = self._expect(
             self.ca.NOT_SATISFIED, "НЕ ДОБАВЛЯЛА",
-            mutation=("        before_text, why = _tip_blob_text(root, sha, "
-                      "rel)",
+            # ⚠️ ADR-1335: якорь ПЕРЕНАВЕДЁН — вершина читается пакетом ВЫШЕ
+            # цикла, и прежняя строка в двери больше не стои́т. Мутация та же:
+            # сторона «до» обнуляется, мерка становится АБСОЛЮТНОЙ.
+            mutation=("        before_text, why = before_by_rel[rel]",
                       '        before_text, why = "", None'))
         self.assertIn("ADR-1073", why)
 
@@ -483,16 +485,18 @@ class ProbeReddensOnEveryBrokenLink(_Base):
         """
         self._expect(
             self.ca.NOT_SATISFIED, "['unmeasured']",
+            # ⚠️ ADR-1335: якорь ПЕРЕНАВЕДЁН — между вопросом о вершине и
+            # счётчиками встал ПАКЕТНЫЙ зов, и прежние пять строк подряд в
+            # двери больше не стоя́т. Мутация та же: молчание вместо
+            # `unmeasured`.
             mutation=("    if sha is None:\n"
                       "        return _unmeasured(sha_why)\n"
                       "\n"
-                      "    grown: list = []\n"
-                      "    grown_undecided: list = []",
+                      "    # Вершина читается ОДНИМ зовом на ВЕСЬ набор",
                       "    if sha is None:\n"
                       "        return list(_CI_CLAIM_VERDICTS)\n"
                       "\n"
-                      "    grown: list = []\n"
-                      "    grown_undecided: list = []"))
+                      "    # Вершина читается ОДНИМ зовом на ВЕСЬ набор"))
 
     def test_a_door_whose_unmeasured_carries_no_reason_is_not_satisfied(self):
         """Род ``unmeasured`` пришёл БЕЗ причины — это молчание под видом замера."""
@@ -580,8 +584,11 @@ class ProbeReddensOnEveryBrokenLink(_Base):
         """
         self._expect(
             self.ca.NOT_SATISFIED, "ЗАМЕР нуля",
-            mutation=('        return "", ""',
-                      '        return None, "пути в вершине нет"'))
+            # ⚠️ ADR-1335: якорь ПЕРЕНАВЕДЁН на пакетную дверь — исход «пути
+            # в вершине НЕТ» теперь кладётся в словарь ответа, а не
+            # возвращается. Мутация та же: ЗАМЕР нуля выдан за «не измерено».
+            mutation=('            out[rel] = ("", "")',
+                      '            out[rel] = (None, "пути в вершине нет")'))
 
     def test_a_door_that_ignores_the_named_bypass_is_not_satisfied(self):
         """``--allow-unfalsifiable-ci-claim`` перестал снимать отказ.

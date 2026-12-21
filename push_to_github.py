@@ -4466,44 +4466,68 @@ def _ci_claims_of_text(mod, carrier: str, text: str) -> tuple:
     return subject, undecided, ""
 
 
-def _tip_blob_text(root, sha: str, rel: str) -> tuple:
-    """Текст пути в вершине origin → ``(text|None, причина)``; отсутствие — ``("", "")``.
+def _tip_blob_texts(root, sha: str, rels: list, sha_whence: str = "") -> dict:
+    """Текст МНОГИХ путей в вершине origin → ``{путь: (текст|None, причина)}``.
 
-    Сторона «до доставки» берётся ИЗ GIT, а не с диска: рабочее дерево несёт
-    ещё и незакоммиченное и недоставляемое, и тогда «до» с «после» отличались
-    бы не только моей доставкой (урок ADR-1112 п. 3).
+    Своего чтения git у этой двери НЕТ ни одной строки: она спрашивает
+    :func:`cards_on_origin`, то есть ЕДИНСТВЕННУЮ пакетную дверь ADR-1333, и
+    добавляет к её ответу РОВНО одно — декодирование в текст. Так — потому что
+    вторая копия чтения означала бы ДВА правила на одно утверждение, и правка
+    одного из них делала бы меру внутренне противоречивой МОЛЧА (урок мутации
+    #1511, ADR-1330 п. 4).
 
-    «Файла в вершине НЕТ» и «git не ответил» — РАЗНЫЕ состояния, и различает их
-    КОД ВОЗВРАТА `ls-tree`, а не пустота вывода: `ls-tree` на отсутствующем
-    пути выходит НУЛЁМ и молчит, поэтому «пусто ⇒ файла нет» было бы верно, а
-    «пусто ⇒ git сломан» — подменой «не измерено» вердиктом. Поэтому вопроса
-    два, и они заданы раздельно.
+    **Почему пакетом, а не страницей за зов (ADR-1335).** Предшественница этой
+    двери спрашивала КАЖДУЮ страницу ДВУМЯ подпроцессами — `ls-tree` про
+    существование и `cat-file blob` про содержимое, — и замер прибора
+    `scripts/origin_tip_read_census.py` на `origin/main` `c03d1f135` назвал её
+    худшей в семье дверей доставки: **56 порождений на 28 страниц = 2,00 на
+    страницу**, единственная дверь с ДВОЙНОЙ ценой. Цена эта не врала, она
+    была медленной — и ровно такую цену 21-я дверь уже перестала платить
+    (ADR-1333), а пакетная дверь к тому дню существовала и ждала читателя.
+
+    **Три исхода остаются различимы** (инв. #17) и приходят от соседа
+    неизменными: путь ЕСТЬ и прочитан · пути в вершине НЕТ (``""`` с пустой
+    причиной — файл НОВЫЙ, и это ЗАМЕР, а не сбой) · НЕ ПРОЧИТАН (``None`` с
+    названной причиной). Склей последние два — и давний долг чужой страницы
+    прочёлся бы как рост МОЕЙ доставки, то есть отказ пришёл бы на ВЕРНОМ
+    состоянии.
+
+    Декодирование — БЕЗ подстановки символов: `errors="replace"` дал бы разбор
+    КАЛЕКИ, а вердикт о нём читался бы как вердикт о странице.
     """
-    try:
-        probe = subprocess.run(["git", "-C", str(root), "ls-tree", sha,
-                                "--", rel], capture_output=True, text=True,
-                               timeout=30)
-    except Exception as exc:                                        # noqa: BLE001
-        return None, (f"`git ls-tree` не запустился ({type(exc).__name__}: "
-                      f"{exc}) — сторона «до доставки» НЕ ИЗМЕРЕНА")
-    if probe.returncode != 0:
-        tail = (probe.stderr or "").strip().splitlines()
-        return None, (f"`git ls-tree {sha[:9]} -- {rel}` отказал (код "
-                      f"{probe.returncode}: {tail[-1][:160] if tail else 'без текста'})"
-                      f" — сторона «до доставки» НЕ ИЗМЕРЕНА")
-    if not (probe.stdout or "").strip():
-        # Пути в вершине НЕТ — файл НОВЫЙ. Претензий «до» ноль, и это ЗАМЕР,
-        # а не отсутствие замера: вопрос задан и ответ получен.
-        return "", ""
-    raw = _git_bytes(["cat-file", "blob", f"{sha}:{rel}"], root)
-    if raw is None:
-        return None, (f"`git cat-file blob {sha[:9]}:{rel}` не отдал байтов — "
-                      f"сторона «до доставки» НЕ ИЗМЕРЕНА")
-    try:
-        return raw.decode("utf-8"), ""
-    except UnicodeDecodeError as exc:
-        return None, (f"версия `{rel}` в вершине {sha[:9]} не декодируется "
-                      f"({exc}) — сторона «до доставки» НЕ ИЗМЕРЕНА")
+    out = {}
+    for rel, (raw, _whence, why) in cards_on_origin(list(rels), root, sha,
+                                                    sha_whence).items():
+        if raw is None:
+            out[rel] = (None, why or (f"версия `{rel}` в вершине {sha[:9]} НЕ "
+                                      f"ПРОЧИТАНА — сторона «до доставки» НЕ "
+                                      f"ИЗМЕРЕНА"))
+            continue
+        if raw == b"":
+            # Пути в вершине НЕТ — файл НОВЫЙ. Претензий «до» ноль, и это
+            # ЗАМЕР, а не отсутствие замера: вопрос задан и ответ получен.
+            out[rel] = ("", "")
+            continue
+        try:
+            out[rel] = (raw.decode("utf-8"), "")
+        except UnicodeDecodeError as exc:
+            out[rel] = (None, (f"версия `{rel}` в вершине {sha[:9]} не "
+                               f"декодируется ({exc}) — сторона «до доставки» "
+                               f"НЕ ИЗМЕРЕНА"))
+    return out
+
+
+def _tip_blob_text(root, sha: str, rel: str) -> tuple:
+    """Текст ОДНОГО пути в вершине origin → ``(текст|None, причина)``.
+
+    Реализации своей НЕТ ни одной строки — спрашивает :func:`_tip_blob_texts`
+    об одном пути, ровно как :func:`card_on_origin` спрашивает
+    :func:`cards_on_origin`. Сторона «до доставки» берётся ИЗ GIT, а не с
+    диска: рабочее дерево несёт ещё и незакоммиченное и недоставляемое, и
+    тогда «до» с «после» отличались бы не только моей доставкой (урок
+    ADR-1112 п. 3).
+    """
+    return _tip_blob_texts(root, sha, [rel])[rel]
 
 
 def enforce_delivery_ci_claim_identity(file_args: list, allow: bool = False,
@@ -4571,12 +4595,20 @@ def enforce_delivery_ci_claim_identity(file_args: list, allow: bool = False,
     if sha is None:
         return _unmeasured(sha_why)
 
+    # Вершина читается ОДНИМ зовом на ВЕСЬ набор, а не страницей за зов
+    # (ADR-1335): замер прибора `scripts/origin_tip_read_census.py` назвал эту
+    # дверь худшей в семье — 2,00 порождения на страницу. Чтение стои́т ВЫШЕ
+    # цикла намеренно: внутри цикла пакетная дверь спрашивалась бы об одном
+    # пути за раз, то есть пакет выродился бы обратно в страницу за зов.
+    before_by_rel = _tip_blob_texts(root, sha, [rel for _k, rel, _c in surface],
+                                    sha_whence)
+
     grown: list = []
     grown_undecided: list = []
     debt = 0
     judged = 0
     for key, rel, carrier in surface:
-        before_text, why = _tip_blob_text(root, sha, rel)
+        before_text, why = before_by_rel[rel]
         if before_text is None:
             _CI_CLAIM_VERDICTS.append({"state": "unmeasured", "reason": why,
                                        "path": rel})
