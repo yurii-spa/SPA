@@ -68,10 +68,33 @@
 чей документ сегодня на диске не лежит, этой мерой не судится, и **население
 такой формы НЕ ИЗМЕРЕНО** — нулём это не считается. Поверхность — ОБЪЯВЛЕННЫЕ
 артефакты: документ, которого конституция не называет, вне охвата, и это
-граница ОХВАТА, а не замер его пустоты. Перечни строк дверь ищет на ОДИН ХОП
-(её собственный объявленный предел). И смысла рода прибор не знает: имя, под
+граница ОХВАТА, а не замер его пустоты. И смысла рода прибор не знает: имя, под
 которым оба рода верны по замыслу, он назовёт предметом — разрешает это
 читатель документа, а не мерка.
+
+## ГЛУБИНА ПЕРЕЧНЯ — ВХОД `--max-depth` (ADR-1328)
+
+Прежде здесь стояло «перечни строк дверь ищет на ОДИН ХОП (её собственный
+объявленный предел)». Предел был НАЗВАН и это честно, но жил КОНСТАНТОЙ, то
+есть спросить «а за хопом?» было НЕЧЕМ (урок `ADR-1219`). Теперь глубина —
+вход, умолчание — `DEPTH_ONE_HOP` САМОЙ ДВЕРИ (своей копии числа у прибора
+нет), и выбранное значение ПЕЧАТАЕТСЯ вместе с тем, вход это или умолчание.
+
+**Мерка за хопом ДИФФЕРЕНЦИАЛЬНАЯ.** При `--max-depth > 1` прибор меряет ДВАЖДЫ
+— на объявленной глубине и на одном хопе — и называет РАЗНИЦУ поимённо: какие
+документы и какие адреса пришли ТОЛЬКО из-за хопа. Одно число за хопом
+читалось бы как «стало хуже», тогда как предмет не вырос — вырос ВОПРОС.
+
+Замер #1510 (167 артефактов, прод-каталог): глубина 1 — носителей **7**,
+коллизий **10**; глубина 6 (насыщение) — **10** и **22**. Три носителя
+(`list_identity_census`, `rule_second_copy_census`, `claim_release_census`)
+живут ТОЛЬКО за первым хопом.
+
+Неразбираемая глубина, ноль и отрицательное — **ОТКАЗ код 2 с НАЗВАННОЙ
+причиной**, а не молчаливый возврат к умолчанию (инв. #17). Разбирает её сам
+прибор, а не `argparse type=int`: код выхода argparse тоже **2**, и тогда
+«вход не понят» стало бы неотличимо от «НЕ ИЗМЕРЕНО» (дословный урок ADR-897
+п. 2 — рассогласование докладывалось как находка о проводке).
 """
 from __future__ import annotations
 
@@ -114,6 +137,29 @@ def parse_now(raw):
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=_dt.timezone.utc)
     return moment, None
+
+
+def parse_max_depth(raw, default_depth: int):
+    """Глубина перечня — ВХОД (ADR-1328). Возвращает `(глубина, причина)`.
+
+    `None` на входе = умолчание САМОЙ ДВЕРИ: своей копии числа у прибора нет.
+    Неразбираемое, пустое, нулевое и отрицательное — ОШИБКА с НАЗВАННОЙ
+    причиной, а не молчаливый возврат к умолчанию (инв. #17).
+    """
+    if raw is None:
+        return default_depth, None
+    text = str(raw).strip()
+    if not text:
+        return None, "вход --max-depth пуст: это НЕ умолчание, а не названное значение"
+    try:
+        depth = int(text)
+    except ValueError:
+        return None, f"вход --max-depth не разобран как целое: {raw!r}"
+    if depth < 1:
+        return None, (f"вход --max-depth={depth} меньше одного хопа: областей "
+                      f"у документа не бывает ноль, и ноль здесь не «не искать», "
+                      f"а не названное намерение")
+    return depth, None
 
 
 def read_surface(manifest_path: Path):
@@ -169,7 +215,7 @@ def age_verdict(doc, declared_slo, now):
     return "stale", hours, None
 
 
-def measure(manifest_path: Path, data_dir: Path, now, door):
+def measure(manifest_path: Path, data_dir: Path, now, door, max_depth: int):
     """Перепись. Ничего не пишет и ничего не чинит."""
     surface, why = read_surface(manifest_path)
     if surface is None:
@@ -204,8 +250,11 @@ def measure(manifest_path: Path, data_dir: Path, now, door):
                              f"({type(doc).__name__}) — имён шапки у него нет")
             report["unmeasured"].append(record)
             continue
-        verdict = door(doc)
+        verdict = door(doc, max_depth)
         record["rows_seen"] = verdict["rows_seen"]
+        record["scopes_seen"] = verdict.get("scopes_seen")
+        record["by_scope"] = [b for b in verdict.get("by_scope", [])
+                              if b["verdict"] == "collisions"]
         if verdict["collisions"]:
             age, hours, why_age = age_verdict(doc, entry.get("slo_hours"), now)
             record["collisions"] = verdict["collisions"]
@@ -222,7 +271,35 @@ def measure(manifest_path: Path, data_dir: Path, now, door):
             report["nothing"].append(record)
     report["judged"] = (len(report["subjects"]) + len(report["agree"])
                         + len(report["nothing"]))
+    report["max_depth"] = max_depth
+    report["addresses"] = sum(len(r.get("by_scope", []))
+                              for r in report["subjects"])
     return report
+
+
+def beyond_one_hop(deep, shallow, one_hop: int):
+    """РАЗНИЦА между объявленной глубиной и одним хопом — поимённо.
+
+    Одно число за хопом читалось бы как «стало хуже»: предмет не вырос, вырос
+    ВОПРОС. Поэтому разница называет ДОКУМЕНТЫ и АДРЕСА, пришедшие только
+    из-за хопа, а при глубине в один хоп честно отвечает `None` — сравнивать
+    замер с самим собой значило бы объявить «роста нет» там, где ничего не
+    мерили (инв. #17).
+    """
+    if deep["max_depth"] <= one_hop:
+        return None
+    was = {r["path"] for r in shallow["subjects"]}
+    now_paths = {r["path"] for r in deep["subjects"]}
+    was_addr = {(r["path"], b["scope"], b["name"])
+                for r in shallow["subjects"] for b in r.get("by_scope", [])}
+    now_addr = {(r["path"], b["scope"], b["name"])
+                for r in deep["subjects"] for b in r.get("by_scope", [])}
+    return {"documents_came": sorted(now_paths - was),
+            "documents_left": sorted(was - now_paths),
+            "addresses_came": sorted(now_addr - was_addr),
+            "addresses_left": sorted(was_addr - now_addr),
+            "documents_one_hop": len(was), "documents_deep": len(now_paths),
+            "addresses_one_hop": len(was_addr), "addresses_deep": len(now_addr)}
 
 
 def verdict_of(report) -> int:
@@ -236,12 +313,15 @@ def verdict_of(report) -> int:
     return EXIT_CLEAN
 
 
-def render(report, manifest_path, data_dir, now, now_declared) -> list:
+def render(report, manifest_path, data_dir, now, now_declared,
+           depth_declared=False, delta=None) -> list:
     out = [
         f"поверхность: {manifest_path} (ВЫБОР НАПЕЧАТАН, не угадан)",
         f"документы:   {data_dir}",
         f"момент:      {now.isoformat()} "
         f"({'ВХОД --now' if now_declared else 'УМОЛЧАНИЕ: стенные часы'})",
+        f"глубина:     {report.get('max_depth')} хоп(ов) "
+        f"({'ВХОД --max-depth' if depth_declared else 'УМОЛЧАНИЕ двери'})",
     ]
     if report["unmeasured_surface"] is not None:
         out.append(f"🚨 НЕ ИЗМЕРЕНО: {report['unmeasured_surface']}")
@@ -269,14 +349,37 @@ def render(report, manifest_path, data_dir, now, now_declared) -> list:
                    if rec["age_hours"] is None
                    else f"возраст {rec['age_hours']} ч при сроке {rec['slo_hours']} ч")
             out.append(f"  🚨 {label}  {rec['path']} ← {rec['producer']} ({age})")
-            for name, kinds in sorted(rec["collisions"].items()):
-                out.append(f"       имя `{name}`: ШАПКА {kinds['header']} · "
-                           f"СТРОКА {', '.join(kinds['rows'])}")
+            for found in rec.get("by_scope") or []:
+                out.append(f"       область {found['scope']} · имя "
+                           f"`{found['name']}`: ШАПКА {found['header']} · "
+                           f"СТРОКА {', '.join(found['rows'])}")
     for rec in report["unmeasured"]:
         out.append(f"  ◻️ НЕ ИЗМЕРЕНО  {rec['path']}: {rec['why']}")
     low = len(subjects)
     out.append(f"ВИЛКА населения: {low} … {low + len(report['unmeasured'])} — "
                f"НЕ ИЗМЕРЕННОЕ нулём не считается (инв. #17)")
+    out.append(f"адресов (область+имя) у предмета: {report.get('addresses')} — "
+               f"документ и адрес суть РАЗНЫЕ счётчики: один документ несёт "
+               f"имя в нескольких областях")
+    if delta is None:
+        out.append("ЗА ХОПОМ: не мерено — глубина равна одному хопу, и "
+                   "сравнивать замер с самим собой было бы «роста нет» там, "
+                   "где ничего не мерили")
+    else:
+        out.append(
+            f"ЗА ХОПОМ (дифференциал к глубине 1): документов "
+            f"{delta['documents_one_hop']} → {delta['documents_deep']} "
+            f"(пришло {len(delta['documents_came'])}, ушло "
+            f"{len(delta['documents_left'])}) · адресов "
+            f"{delta['addresses_one_hop']} → {delta['addresses_deep']} "
+            f"(пришло {len(delta['addresses_came'])}, ушло "
+            f"{len(delta['addresses_left'])})")
+        for path in delta["documents_came"]:
+            out.append(f"  ➕ ТОЛЬКО ЗА ХОПОМ  {path} — одним хопом не судился "
+                       f"НИ ОДНИМ вопросом")
+        for path in delta["documents_left"]:
+            out.append(f"  ➖ УШЁЛ С ГЛУБИНОЙ  {path} — это НЕ починка, а смена "
+                       f"вопроса: разбирать поимённо")
     if not subjects and report["judged"]:
         out.append("✅ предмета нет среди СУДИМЫХ документов — это замер, "
                    "а не молчание")
@@ -299,6 +402,11 @@ def main(argv=None) -> int:
     parser.add_argument("--now", default=None,
                         help="якорь момента ISO-8601 (ADR-897); "
                              "умолчание — стенные часы, и оно ПЕЧАТАЕТСЯ")
+    parser.add_argument("--max-depth", default=None,
+                        help="глубина поиска перечней строк в хопах (ADR-1328); "
+                             "умолчание — DEPTH_ONE_HOP самой двери, и оно "
+                             "ПЕЧАТАЕТСЯ. Разбирает сам прибор, а не argparse: "
+                             "код выхода argparse тоже 2")
     parser.add_argument("--json", action="store_true",
                         help="машинный отчёт вместо текста")
     args = parser.parse_args(argv)
@@ -317,22 +425,36 @@ def main(argv=None) -> int:
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
     try:
-        from spa_core.tests._one_name_two_kinds import one_name_two_kinds as door
+        from spa_core.tests._one_name_two_kinds import (
+            one_name_two_kinds as door, DEPTH_ONE_HOP)
     except Exception as exc:                       # дверь не ввезена — третий исход
         print(f"🚨 НЕ ИЗМЕРЕНО: дверь вопроса не ввезена из {repo_root}: {exc}",
               file=sys.stderr)
         return EXIT_UNMEASURED
 
-    report = measure(manifest_path, data_dir, now, door)
+    max_depth, why = parse_max_depth(args.max_depth, DEPTH_ONE_HOP)
+    if max_depth is None:
+        print(f"🚨 НЕ ИЗМЕРЕНО: {why}", file=sys.stderr)
+        return EXIT_UNMEASURED
+
+    report = measure(manifest_path, data_dir, now, door, max_depth)
+    # Дифференциал к одному хопу — ВТОРОЙ зов той же меры, а не вычитание из
+    # памяти: «пришло/ушло» обязано быть сведено ПОИМЁННО (урок ADR-1298).
+    delta = None
+    if max_depth > DEPTH_ONE_HOP and report["unmeasured_surface"] is None:
+        shallow = measure(manifest_path, data_dir, now, door, DEPTH_ONE_HOP)
+        delta = beyond_one_hop(report, shallow, DEPTH_ONE_HOP)
     code = verdict_of(report)
     if args.json:
         print(json.dumps({**report, "exit_code": code,
                           "manifest": str(manifest_path),
-                          "data_dir": str(data_dir), "now": now.isoformat()},
+                          "data_dir": str(data_dir), "now": now.isoformat(),
+                          "beyond_one_hop": delta},
                          ensure_ascii=False, indent=2))
     else:
         print("\n".join(render(report, manifest_path, data_dir, now,
-                               args.now is not None)))
+                               args.now is not None,
+                               args.max_depth is not None, delta)))
     return code
 
 

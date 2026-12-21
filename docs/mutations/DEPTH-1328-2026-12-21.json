@@ -1,0 +1,183 @@
+{
+ "title": "ADR-1328 DEPTH — цикл #1511 (ПОДЪЁМ работы мёртвой cycle-60065/#1510): глубина перечня строк стала ВХОДОМ --max-depth, умолчание ВВОЗИТСЯ из двери, адрес области — часть находки, мерка за хопом ДИФФЕРЕНЦИАЛЬНАЯ",
+ "tests": [
+  "spa_core/tests/test_one_name_two_kinds_depth.py",
+  "spa_core/tests/test_one_name_two_kinds_census.py",
+  "spa_core/tests/test_one_name_one_kind_in_slo_document.py"
+ ],
+ "mutations": [
+  {
+   "name": "M01 умолчание двери сдвинуто на хоп — боевой путь молча меняет ответ",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "DEPTH_ONE_HOP = 1",
+   "new": "DEPTH_ONE_HOP = 2",
+   "killer": "test_the_default_depth_is_the_door_s_own_constant"
+  },
+  {
+   "name": "M02 предел хопа ослаблен до строгого — один хоп перестаёт останавливать обход",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "    if max_depth <= DEPTH_ONE_HOP:",
+   "new": "    if max_depth < DEPTH_ONE_HOP:",
+   "killer": "test_one_hop_yields_exactly_the_document_itself"
+  },
+  {
+   "name": "M03 адрес корня подменён — область перестаёт называться верно",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "    yield \"$\", doc",
+   "new": "    yield \"$.WRONG\", doc",
+   "killer": "test_scopes_names_the_address_of_every_dict_it_reaches"
+  },
+  {
+   "name": "M04 глубина не убавляется на хоп у словаря — вход становится ЯРЛЫКОМ",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "            for addr, nested in scopes(value, max_depth - 1):",
+   "new": "            for addr, nested in scopes(value, max_depth):",
+   "killer": "test_two_hops_stop_at_two_and_do_NOT_reach_the_third"
+  },
+  {
+   "name": "M05 индекс строки выброшен из адреса — две строки одного списка сливаются",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "                    head = f\"$.{key}[{index}]\"",
+   "new": "                    head = f\"$.{key}\"",
+   "killer": "test_a_carrier_inside_a_ROW_is_found_too_and_its_address_says_so"
+  },
+  {
+   "name": "M06 ветка СТРОК списка снята — вложенная область бывает только словарём",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "        elif isinstance(value, list):",
+   "new": "        elif False:",
+   "killer": "test_scopes_names_the_address_of_every_dict_it_reaches"
+  },
+  {
+   "name": "M07 счётчик строк ПЕРЕЗАПИСЫВАЕТСЯ вместо суммы — замер молча занижен",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "        rows_seen += len(rows)",
+   "new": "        rows_seen = len(rows)",
+   "killer": "test_rows_seen_is_SUMMED_across_scopes_not_overwritten"
+  },
+  {
+   "name": "M08 пост-проход согласия снят — имя становится предметом И согласием разом",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "        agree.pop(name, None)",
+   "new": "        None",
+   "killer": "test_the_subject_outranks_agreement_in_the_OTHER_order_too"
+  },
+  {
+   "name": "M09 пост-проход «не измерено» снят — третий словарь уживается с предметом",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "        unmeasured.pop(name, None)",
+   "new": "        None",
+   "killer": "test_the_unmeasured_name_also_yields_to_the_subject"
+  },
+  {
+   "name": "M10 гейт старшинства внутри обхода снят — согласие затирает найденный предмет",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "                if name not in collisions:",
+   "new": "                if True:",
+   "killer": "test_the_SUBJECT_outranks_agreement_in_a_neighbouring_scope",
+   "equivalent_measured_by_1511": "равенство ИЗМЕРЕНО: 5 сцен × 4 глубины, расхождений 0; и равенство СТРУКТУРНО — из collisions никто никогда не удаляет, поэтому пост-проход снимает ровно то, что предотвратил бы гейт"
+  },
+  {
+   "name": "M11 отсев имён, которых в строке нет, снят — дверь падает KeyError вместо ответа",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "            seen = {kind_of(row[name]) for row in rows if name in row}",
+   "new": "            seen = {kind_of(row[name]) for row in rows}",
+   "killer": "test_the_SAME_scene_at_two_hops_NAMES_the_carrier"
+  },
+  {
+   "name": "M12 дверь докладывает о СВОЕЙ глубине умолчание — дифференциал слепнет",
+   "file": "spa_core/tests/_one_name_two_kinds.py",
+   "old": "            \"by_scope\": by_scope, \"max_depth\": max_depth}",
+   "new": "            \"by_scope\": by_scope, \"max_depth\": DEPTH_ONE_HOP}",
+   "killer": "test_the_door_reports_back_the_depth_it_was_ASKED_with",
+   "killer_redeclared_by_1511": "test_the_door_reports_back_the_depth_it_was_ASKED_with",
+   "killer_previously_declared": "test_beyond_the_hop_the_newcomers_are_named_BY_NAME"
+  },
+  {
+   "name": "M13 у прибора заводится СВОЯ копия умолчания — дверь названного дерева перестаёт решать",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    if raw is None:\n        return default_depth, None",
+   "new": "    if raw is None:\n        return 1, None",
+   "killer": "test_the_printed_default_is_the_NAMED_tree_s_number"
+  },
+  {
+   "name": "M14 порог «меньше хопа» сдвинут — ноль перестаёт быть отказом",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    if depth < 1:",
+   "new": "    if depth < 0:",
+   "killer": "test_zero_hops_refuses_and_names_the_ground"
+  },
+  {
+   "name": "M15 пустой вход перестаёт быть отказом и молча становится умолчанием",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    if not text:\n        return None, \"вход --max-depth пуст",
+   "new": "    if False:\n        return None, \"вход --max-depth пуст",
+   "killer": "test_an_empty_depth_refuses_and_is_NOT_the_default"
+  },
+  {
+   "name": "M16 ловушка неразбираемого входа смотрит на ЧУЖОЕ исключение — прибор падает",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    except ValueError:",
+   "new": "    except KeyError:",
+   "killer": "test_a_non_integer_depth_refuses_and_names_the_ground"
+  },
+  {
+   "name": "M17 причины двух отказов сведены к общему слову — различимость исходов теряется",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "        return None, \"вход --max-depth пуст: это НЕ умолчание, а не названное значение\"",
+   "new": "        return None, \"вход --max-depth не разобран\"",
+   "killer": "test_the_grounds_of_the_three_refusals_are_DIFFERENT_words"
+  },
+  {
+   "name": "M18 внешний гейт второго прохода снят — на одном хопе платится ЛИШНИЙ проход (предмет находки #1510)",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    if max_depth > DEPTH_ONE_HOP and report[\"unmeasured_surface\"] is None:",
+   "new": "    if report[\"unmeasured_surface\"] is None:",
+   "killer": "test_at_one_hop_the_SECOND_PASS_is_not_paid_at_all"
+  },
+  {
+   "name": "M19 «не мерено» на одном хопе подменяется сравнением замера с самим собой",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    if deep[\"max_depth\"] <= one_hop:\n        return None",
+   "new": "    if False:\n        return None",
+   "killer": "test_the_differential_door_itself_refuses_to_compare_a_measure_to_itself",
+   "killer_redeclared_by_1511": "test_the_differential_door_itself_refuses_to_compare_a_measure_to_itself",
+   "killer_previously_declared": "test_at_one_hop_the_differential_is_NOT_MEASURED_not_zero"
+  },
+  {
+   "name": "M20 новичком дифференциала становится ВСЯКИЙ — поимённость подменяется списком",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "    return {\"documents_came\": sorted(now_paths - was),",
+   "new": "    return {\"documents_came\": sorted(now_paths),",
+   "killer": "test_a_carrier_ALREADY_seen_at_one_hop_is_NOT_a_newcomer"
+  },
+  {
+   "name": "M21 адреса считаются не у ПРЕДМЕТА, а у «судить нечего» — счётчик отвечает о другом",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "                              for r in report[\"subjects\"])",
+   "new": "                              for r in report[\"nothing\"])",
+   "killer": "test_the_address_count_is_reported_and_differs_from_the_document_count"
+  },
+  {
+   "name": "M22 отбор адресов перевёрнут — в находку попадает всё, КРОМЕ коллизий",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "                              if b[\"verdict\"] == \"collisions\"]",
+   "new": "                              if b[\"verdict\"] != \"collisions\"]",
+   "killer": "test_the_SAME_scene_at_two_hops_NAMES_the_carrier"
+  },
+  {
+   "name": "M23 печать всегда говорит ВХОД — умолчание перестаёт быть видимым (урок ADR-1219)",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "        f\"({'ВХОД --max-depth' if depth_declared else 'УМОЛЧАНИЕ двери'})\",",
+   "new": "        f\"(ВХОД --max-depth)\",",
+   "killer": "test_the_printed_line_says_DEFAULT_when_the_input_is_absent"
+  },
+  {
+   "name": "M24 глубина не доносится до двери — вход становится декорацией отчёта",
+   "file": "scripts/one_name_two_kinds_census.py",
+   "old": "        verdict = door(doc, max_depth)",
+   "new": "        verdict = door(doc)",
+   "killer": "test_the_SAME_scene_at_two_hops_NAMES_the_carrier"
+  }
+ ]
+}

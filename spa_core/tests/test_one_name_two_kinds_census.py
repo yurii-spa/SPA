@@ -367,8 +367,14 @@ class TheDoorIsTheSameObjectNotACopy(unittest.TestCase):
         дерева» пережила бы её. Сцена подкладывает в названное дерево ДРУГУЮ
         дверь и спрашивает прибор ОТДЕЛЬНЫМ процессом: следует ли вердикт ЕЙ."""
         with tempfile.TemporaryDirectory() as tmp:
+            # ADR-1328 расширил КОНТРАКТ двери на одно имя (`DEPTH_ONE_HOP`,
+            # глубина перечня стала ВХОДОМ), поэтому подложная дверь обязана
+            # нести его тоже: сцена изображает дверь ЦЕЛИКОМ, а не половину.
+            # Утверждение пробы не тронуто ни одним байтом, а обратная половина
+            # («двери нет вовсе») ниже по-прежнему доказывает отказ.
             tree, data, manifest = self._scene_tree(tmp, (
-                "def one_name_two_kinds(doc):\n"
+                "DEPTH_ONE_HOP = 1\n"
+                "def one_name_two_kinds(doc, max_depth=DEPTH_ONE_HOP):\n"
                 "    return {'collisions': {'ДВЕРЬ-ИЗ-НАЗВАННОГО-ДЕРЕВА':"
                 " {'header': 'nested', 'rows': ['verdict']}},\n"
                 "            'agree': {}, 'unmeasured': {}, 'rows_seen': 1}\n"))
@@ -393,7 +399,7 @@ class TheDoorIsTheSameObjectNotACopy(unittest.TestCase):
         ровно те формы, из-за которых написана. Меряется AST, а не подстрокой:
         слово встречается в докстринге, где ОБЪЯСНЯЕТ меру."""
         tree = ast.parse(_CENSUS_PATH.read_text(encoding="utf-8"))
-        owned = {"one_name_two_kinds", "kind_of", "row_lists"}
+        owned = {"one_name_two_kinds", "kind_of", "row_lists", "scopes"}
         defined = {n.name for n in ast.walk(tree)
                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.assertEqual(defined & owned, set(),
