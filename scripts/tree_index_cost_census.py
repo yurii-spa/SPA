@@ -72,6 +72,22 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
                              модуля · дифференциал не снят · набор < 2 страниц
 ===========================  ====================================================
 
+ОСЕЙ ДВЕ, И ВТОРАЯ НЕ СХЛОПЫВАЕТСЯ В ПЕРВУЮ (ADR-1338). Чтения и ОБХОДЫ
+КАТАЛОГОВ меряются РАЗНЫМИ единицами, поэтому складывать их нельзя — а молчать
+о второй значило бы выдавать «не открыл ни файла» за «ничего не стои́т». У
+КАЖДОЙ двери поэтому ДВА рода: род оси ЧТЕНИЯ (таблица выше, ключ ``kind``) и
+род оси ОБХОДА (ключ ``walk_kind``), и предмет прибора есть ОБЪЕДИНЕНИЕ:
+
+===========================  ====================================================
+род оси обхода               когда
+===========================  ====================================================
+``tree_walk``                ПОСТОЯННАЯ часть ОБХОДОВ ≥ порога — **ПРЕДМЕТ**
+``walk_small``               постоянная часть обходов есть, но порога не достигла
+``walk_scaled``              постоянной части нет — обход объясняет доставка
+``no_walk``                  не обойдено НИ ОДНОГО каталога — **ЗАМЕР НУЛЯ**
+``unmeasured``               дифференциал обходов НЕ СНЯТ либо дверь не измерена
+===========================  ====================================================
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -84,11 +100,13 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 пропорциональным — то есть находка превращается в чистое. Это ИЗМЕРЕНО на живом
 наборе 22.12, не предположено (``half_payload``).
 
-ЧЕГО ПРИБОР НЕ ЗАКРЫВАЕТ. Считаются ОТКРЫТИЯ, а не ОБХОД КАТАЛОГОВ
-(``os.scandir``): дверь, которая перечисляет дерево и не читает ни файла,
-выходит ``no_file_read`` — её цена НЕ ИЗМЕРЕНА, и нулём это не считается
-(второй столбец отчёта печатает обход отдельным числом, не складывая его со
-счётом). Чтение, выполненное ДОЧЕРНИМ процессом (`git`), этой дверью не видно
+ЧЕГО ПРИБОР НЕ ЗАКРЫВАЕТ. Обход считается ОДНОЙ дверью ``os.scandir``, и этого
+довольно ровно потому, что ``os.walk``/``Path.rglob``/``os.listdir`` зовут
+ИМЕННО ЕЁ, — но обход, выполненный ДРУГИМ именем (`glob.glob` через `os.fwalk`,
+обход в расширении), прибору не виден, и нулём это не считается. Счёт обходов
+есть счёт ЗОВОВ, а не каталогов: один зов отдаёт итератор любой длины, поэтому
+ось обхода отвечает «сколько раз дверь спросила каталог», а не «сколько имён
+прочла». Чтение, выполненное ДОЧЕРНИМ процессом (`git`), этой дверью не видно
 вовсе — это предмет соседа ADR-1336. Вопрос о второй двери чтения задаётся
 МОДУЛЮ ДОСТАВКИ, и дверь, спрятанная у помощника ЗА ХОПОМ, прибору не видна:
 та же граница одного хопа. Охват (модуль доставки) и нагрузка — ВХОДЫ, и ВЫБОР
@@ -252,6 +270,39 @@ def verdict_for(tree_full: int, tree_half, payload_reads: int, pages_full: int,
     return "payload_scaled", ""
 
 
+def walk_verdict_for(walks_full: int, walks_half, pages_full: int,
+                     pages_half, threshold: int, state: str) -> tuple:
+    """Род ОСИ ОБХОДА по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого у прибора не было до ADR-1338: «сколько
+    каталогов дверь перечислила, чтобы судить набор». До него обход считался и
+    ПЕЧАТАЛСЯ, но в род НЕ ВХОДИЛ, и дверь, перечисляющая дерево и не
+    открывающая ни файла, выходила ``no_file_read`` — род, который таблица
+    прибора называет «штатный чистый род, а не немота». То есть НЕ ИЗМЕРЕННАЯ
+    цена выдавалась за ЗАМЕР НУЛЯ (инв. #17), и ошибка шла в сторону «чисто».
+
+    Порядок осей тот же, что у оси чтения, и по той же причине: сперва НЕ
+    ИЗМЕРЕНО (дверь, поднявшая исключение, об обходе не сказала ничего), затем
+    ЗАМЕР НУЛЯ, и только потом ПОСТОЯННАЯ ЧАСТЬ — не прирост и не строгое
+    равенство. Порог берётся ТОТ ЖЕ, что у оси чтения: утверждение класса одно
+    — «цена, которой набор НЕ ОБЪЯСНЯЕТ», — и второй порог был бы второй
+    границей на одно утверждение.
+    """
+    if state != "ok":
+        return "unmeasured", ""
+    if walks_full == 0:
+        return "no_walk", ""
+    if walks_half is None:
+        return "unmeasured", ("дифференциал ОБХОДА НЕ СНЯТ — «обход от набора "
+                              "НЕ зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ")
+    fixed = fixed_component(walks_full, walks_half, pages_full, pages_half or 0)
+    if fixed >= threshold:
+        return "tree_walk", ""
+    if fixed >= 1:
+        return "walk_small", ""
+    return "walk_scaled", ""
+
+
 def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
     """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт."""
     module_path = root / module_rel
@@ -379,7 +430,13 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list) -> tuple:
                       f"{tail[-1][:160] if tail else 'без текста'})")
     if data.get("outcome") != "measured":
         return None, f"дочерний замер: {data.get('why', 'без причины')}"
-    return {r["door"]: r.get("tree", 0) for r in data.get("rows") or []}, ""
+    #: ОБЕ оси едут из дочернего замера вместе. Везти одну значило бы оставить
+    #: вторую с ОДНОЙ точкой, а по одной точке «цена от набора НЕ зависит» и
+    #: «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая редакция
+    #: оси чтения лечила дифференциалом.
+    return {r["door"]: {"tree": r.get("tree", 0),
+                        "walks": r.get("walks", 0)}
+            for r in data.get("rows") or []}, ""
 
 
 def kind_key(path: str) -> tuple:
@@ -439,8 +496,11 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                               "kinds_full": len({kind_key(p) for p in payload}),
                               "kinds_half": len({kind_key(p) for p in half})}
     for row in report.get("rows") or []:
-        half_tree = None if counts is None else counts.get(row["door"])
+        seen = None if counts is None else counts.get(row["door"])
+        half_tree = None if seen is None else seen.get("tree")
+        half_walks = None if seen is None else seen.get("walks")
         row["tree_half"] = half_tree
+        row["walks_half"] = half_walks
         kind, reason = verdict_for(
             row.get("tree", 0), half_tree, row.get("payload", 0), pages_full,
             len(half), threshold, row.get("state", "ok"),
@@ -448,6 +508,12 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["kind"] = kind
         if reason:
             row["why"] = reason
+        walk_kind, walk_why = walk_verdict_for(
+            row.get("walks", 0), half_walks, pages_full, len(half), threshold,
+            row.get("state", "ok"))
+        row["walk_kind"] = walk_kind
+        row["walk_why"] = walk_why or (
+            row.get("why", "") if walk_kind == "unmeasured" else "")
     return report
 
 
@@ -456,6 +522,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
     """Проставить род БЕЗ второй нагрузки (режим дочернего замера)."""
     for row in report.get("rows") or []:
         row["tree_half"] = None
+        row["walks_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
                                    threshold, row.get("state", "ok"),
@@ -463,6 +530,11 @@ def seal_rows_without_differential(report: dict, threshold: int,
         row["kind"] = kind
         if reason:
             row["why"] = reason
+        walk_kind, walk_why = walk_verdict_for(
+            row.get("walks", 0), None, pages_full, None, threshold,
+            row.get("state", "ok"))
+        row["walk_kind"] = walk_kind
+        row["walk_why"] = walk_why
     return report
 
 
@@ -473,6 +545,16 @@ _LABEL = {
     "payload_only": "✅ ТОЛЬКО НАБОР   ",
     "no_file_read": "⬜ НЕ ЧИТАЕТ ФАЙЛОВ",
     "unmeasured": "❔ НЕ ИЗМЕРЕНО    ",
+}
+
+#: Род оси ОБХОДА печатается СВОИМ словом, а не подмешивается к роду чтения:
+#: единицы разные, и общий ярлык сказал бы, что их сложили.
+_WALK_LABEL = {
+    "tree_walk": "🚨 ОБХОДИТ КАТАЛОГИ",
+    "walk_small": "◻️ обход мелкий",
+    "walk_scaled": "✅ обход по набору",
+    "no_walk": "⬜ не обходит",
+    "unmeasured": "❔ обход НЕ ИЗМЕРЕН",
 }
 
 
@@ -488,9 +570,14 @@ def exit_code_for(report: dict) -> int:
     if report.get("outcome") != "measured":
         return UNMEASURED_EXIT
     rows = list(report.get("rows") or [])
-    if any(r.get("kind") == "tree_index" for r in rows):
+    #: Предмет — ОБЪЕДИНЕНИЕ осей (ADR-1338). Спроси только ось чтения — и
+    #: дверь, перечисляющая дерево без единого открытия, вернула бы код 0,
+    #: то есть прибор объявил бы ЗАМЕРОМ НУЛЯ цену, которой не мерил.
+    if any(r.get("kind") == "tree_index"
+           or r.get("walk_kind") == "tree_walk" for r in rows):
         return FOUND_EXIT
-    if any(r.get("kind") == "unmeasured" for r in rows):
+    if any(r.get("kind") == "unmeasured"
+           or r.get("walk_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -524,26 +611,47 @@ def render(report: dict) -> str:
         mark = _LABEL.get(row["kind"], row["kind"])
         half = row.get("tree_half")
         half_txt = "—" if half is None else str(half)
+        walks_half = row.get("walks_half")
+        wh_txt = "—" if walks_half is None else str(walks_half)
+        walk_mark = _WALK_LABEL.get(row.get("walk_kind", "unmeasured"),
+                                    row.get("walk_kind", "?"))
         out.append(f"  {mark} {row['door']}: вне набора {row.get('tree', 0)} "
                    f"(на половине набора {half_txt}) · набор "
                    f"{row.get('payload', 0)} · обходов каталогов "
-                   f"{row.get('walks', 0)}")
+                   f"{row.get('walks', 0)} (на половине {wh_txt}) "
+                   f"[{walk_mark}]")
+        if row.get("walk_why"):
+            out.append(f"      обход: {row['walk_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
             out.append(f"      пример: …{ex}")
-    kinds = {}
+    kinds, walk_kinds = {}, {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
-    out.append("итог по родам: " + " · ".join(
+        wk = row.get("walk_kind", "unmeasured")
+        walk_kinds[wk] = walk_kinds.get(wk, 0) + 1
+    out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
-    subject = [r for r in rows if r["kind"] == "tree_index"]
-    unmeas = [r for r in rows if r["kind"] == "unmeasured"]
+    out.append("итог по родам ОБХОДА: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(walk_kinds.items())))
+    read_subject = [r for r in rows if r["kind"] == "tree_index"]
+    walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
+    #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
+    #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
+    #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
+    subject = {r["door"] for r in read_subject} | {r["door"] for r in walk_subject}
+    unmeas = {r["door"] for r in rows
+              if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
-               f"{len(subject) + len(unmeas)} — неизмеренное нулём НЕ считается")
-    out.append("⚠️ обход каталогов печатается ОТДЕЛЬНЫМ числом и в счёт НЕ "
-               "складывается: дверь, что перечисляет дерево и не читает файлов, "
-               "выходит «НЕ ЧИТАЕТ ФАЙЛОВ», и её цена НЕ ИЗМЕРЕНА")
+               f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
+               f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
+               f"{len(walk_subject)}")
+    out.append("⚠️ оси ДВЕ, и они НЕ СКЛАДЫВАЮТСЯ: чтения и обходы меряются "
+               "разными единицами. До ADR-1338 обход печатался, но в род НЕ "
+               "входил — дверь, перечисляющая дерево без единого открытия, "
+               "выходила «НЕ ЧИТАЕТ ФАЙЛОВ», то есть ЗАМЕРОМ НУЛЯ той цены, "
+               "которой прибор не мерил")
     out.append("— прибор только ЧИТАЕТ: карточек не двигает (инв. #14), ни "
                "risk-логики, ни data/ —")
     return "\n".join(out)

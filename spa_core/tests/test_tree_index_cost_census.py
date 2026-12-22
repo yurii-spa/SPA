@@ -286,18 +286,39 @@ def enforce_delivery_only_when_the_tail_kind_is_present(file_args, allow=False,
     return []
 
 
+def enforce_delivery_only_walks_the_whole_tree(file_args, allow=False,
+                                               runner_file=None,
+                                               branch="main"):
+    #: ПЕРЕЧИСЛЯЕТ дерево и НЕ ОТКРЫВАЕТ ни одного файла. До ADR-1338 такая
+    #: дверь выходила `no_file_read` — родом, который таблица прибора зовёт
+    #: «штатный ЧИСТЫЙ род»: цена НЕ ИЗМЕРЕНА, а вердикт — ЗАМЕР НУЛЯ.
+    for _dirpath, _dirnames, _files in os.walk(Path(TREE) / "walk"):
+        pass
+
+
+def enforce_delivery_walks_once_per_page(file_args, allow=False,
+                                         runner_file=None, branch="main"):
+    #: ОБРАТНАЯ половина: обход РАСТЁТ вместе с набором, постоянной части нет.
+    for _page in file_args:
+        list(os.scandir(Path(TREE) / "walk"))
+
+
 def enforce_delivery_raises(file_args, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
 '''
 
 
-def _fake_tree(tmp_path, pages=8, vocab=16, tail_py=False):
+def _fake_tree(tmp_path, pages=8, vocab=16, tail_py=False, walkdirs=12):
     root = tmp_path / "tree"
     (root / "pages").mkdir(parents=True)
     (root / "vocab").mkdir(parents=True)
     for i in range(vocab):
         (root / "vocab" / f"{i}.txt").write_text("NAME", encoding="utf-8")
+    #: Каталоги БЕЗ файлов: сцена оси ОБХОДА обязана быть отличима от сцены оси
+    #: чтения, иначе «обошёл» и «прочёл» в ней неразличимы по построению.
+    for i in range(walkdirs):
+        (root / "walk" / f"d{i}").mkdir(parents=True)
     made = []
     for i in range(pages):
         page = root / "pages" / f"{i}.md"
@@ -601,3 +622,192 @@ def test_the_prober_has_no_copy_of_the_neighbours_door_list():
            {"declared_doors", "collect_payload"}]
     assert own == []
     assert "DOOR_PREFIX =" not in src
+
+
+# ──────────────────────── ось ОБХОДА КАТАЛОГОВ (ADR-1338) ────────────────────
+#
+# До ADR-1338 обход СЧИТАЛСЯ и ПЕЧАТАЛСЯ, но в род НЕ ВХОДИЛ, и прибор сам
+# объявлял это своей границей. Цена границы: дверь, перечисляющая дерево и не
+# открывающая ни файла, выходила `no_file_read` — родом, который таблица зовёт
+# «ЗАМЕР НУЛЯ ... штатный чистый род, а не немота», и код возврата был 0.
+# То есть НЕ ИЗМЕРЕННАЯ цена выдавалась за измеренный ноль (инв. #17), и
+# ошибка шла в сторону «чисто» — ровно класс `.claude/rules/deployment.md`.
+
+def test_a_constant_tree_walk_is_the_subject_of_its_own_axis():
+    """ПРЯМАЯ половина: постоянный обход ≥ порога — ПРЕДМЕТ, а не чистый род."""
+    kind, why = ticc.walk_verdict_for(279, 279, 65, 32, 65, "ok")
+    assert kind == "tree_walk"
+    assert why == ""
+
+
+def test_a_walk_growing_with_the_payload_is_not_the_subject():
+    """ОБРАТНАЯ половина: обход, который объясняет доставка, находкой НЕ является."""
+    kind, _why = ticc.walk_verdict_for(65, 32, 65, 32, 65, "ok")
+    assert kind == "walk_scaled"
+
+
+def test_a_small_constant_walk_is_a_named_kind_not_the_subject():
+    """Третий род во второй НЕ схлопывается — у обхода так же, как у чтения."""
+    kind, _why = ticc.walk_verdict_for(1, 1, 65, 32, 65, "ok")
+    assert kind == "walk_small"
+
+
+def test_walking_nothing_at_all_is_a_measurement_of_zero():
+    kind, _why = ticc.walk_verdict_for(0, 0, 65, 32, 65, "ok")
+    assert kind == "no_walk"
+
+
+def test_a_walk_without_a_differential_is_unmeasured_not_the_subject():
+    """Одна точка не различает «постоянный» и «по набору» — как и у чтения."""
+    kind, why = ticc.walk_verdict_for(279, None, 65, None, 65, "ok")
+    assert kind == "unmeasured"
+    assert "дифференциал" in why
+
+
+def test_zero_walks_need_no_differential():
+    """ОБРАТНАЯ половина предыдущей: на нуле обходов второй прогон не нужен."""
+    kind, why = ticc.walk_verdict_for(0, None, 65, None, 65, "ok")
+    assert kind == "no_walk" and why == ""
+
+
+def test_the_raised_state_outranks_the_walk_count():
+    """Порядок осей тот же: «дверь упала» НИКОГДА не выдаётся за замер обхода."""
+    kind, _why = ticc.walk_verdict_for(279, 279, 65, 32, 65, "raised")
+    assert kind == "unmeasured"
+
+
+def test_a_raised_door_with_no_walks_is_unmeasured_not_a_measured_zero():
+    """РАЗЛИЧАЮЩАЯ сцена порядка осей: ИСТИННЫ ОБА условия сразу.
+
+    Сцена выше оставляет мутацию «ноль обходов выше немоты» ЖИВОЙ: при 279
+    обходах ветка нуля не срабатывает вовсе, и порядок осей ничего не решает.
+    Различает их только `walks_full == 0` ПРИ `state == "raised"` — ровно та
+    пара, на которой у соседней оси чтения сцена есть с самого начала. Правило,
+    взятое у соседа, обязано быть ПЕРЕМЕРЕНО на своём предмете.
+    """
+    kind, _why = ticc.walk_verdict_for(0, 0, 65, 32, 65, "raised")
+    assert kind == "unmeasured", "немота двери выдана за ЗАМЕР НУЛЯ обходов"
+
+
+def test_the_walk_axis_uses_the_same_threshold_as_the_reading_axis():
+    """Утверждение класса ОДНО, поэтому и граница одна — ВХОД, а не константа."""
+    assert ticc.walk_verdict_for(40, 40, 65, 32, 65, "ok")[0] == "walk_small"
+    assert ticc.walk_verdict_for(40, 40, 65, 32, 39, "ok")[0] == "tree_walk"
+
+
+def test_a_door_that_walks_the_tree_and_reads_nothing_is_found(tmp_path):
+    """ЖИВАЯ сцена предмета: обходит дерево, не открывает НИ ОДНОГО файла.
+
+    Положительный контроль самой аварии: до ADR-1338 эта дверь выходила
+    `no_file_read`, прибор отвечал кодом 0, и цена обхода НЕ ИЗМЕРЯЛАСЬ.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages))
+    row = _rows(got)["enforce_delivery_only_walks_the_whole_tree"]
+    assert row["tree"] == 0, "сцена обязана не читать НИ ОДНОГО файла"
+    assert row["walks"] >= 12
+    assert row["kind"] == "no_file_read", "ось ЧТЕНИЯ не тронута ни байтом"
+    assert row["walk_kind"] == "tree_walk"
+    assert ticc.exit_code_for(got) == ticc.FOUND_EXIT
+
+
+def test_a_door_whose_walk_scales_with_the_payload_stays_clean(tmp_path):
+    """ОБРАТНАЯ половина живой сцены: тот же нуль чтений, а обход — по набору."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages))
+    row = _rows(got)["enforce_delivery_walks_once_per_page"]
+    assert row["tree"] == 0
+    assert row["walk_kind"] in {"walk_scaled", "walk_small"}, row["walk_kind"]
+    assert row["walk_kind"] != "tree_walk"
+
+
+def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
+    """Вези одну ось — и у второй останется ОДНА точка, то есть НЕ ИЗМЕРЕНО."""
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_only_walks_the_whole_tree"]
+    assert set(seen) == {"tree", "walks"}, seen
+    assert seen["walks"] >= 12
+
+
+def test_a_walk_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает ОБЕ оси: иначе предмет обхода вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "tree_walk"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_walk_alone_yields_two_not_zero():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_a_clean_pair_of_axes_still_yields_zero():
+    """ОБРАТНАЯ половина обеих: чисто по ОБЕИМ осям — по-прежнему ноль."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "payload_only",
+                        "walk_kind": "no_walk"}]}
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+
+
+def test_a_door_in_both_subjects_is_counted_once_in_the_fork():
+    """Дверь — ОДНА, и сложить оси значило бы посчитать её ДВАЖДЫ (#1517)."""
+    report = {"outcome": "measured", "repo_root": "/t",
+              "delivery_module": "push_to_github.py",
+              "rows": [{"door": "d", "kind": "tree_index",
+                        "walk_kind": "tree_walk", "tree": 5000, "walks": 300}],
+              "differential": {"taken": True, "pages_half": 32,
+                               "kinds_half": 6, "kinds_full": 6}}
+    text = ticc.render(report)
+    assert "ВИЛКА населения предмета: 1 … 1" in text, text
+    assert "по оси ЧТЕНИЯ 1, по оси ОБХОДА 1" in text
+
+
+def test_the_report_names_the_walk_kind_of_every_door(tmp_path):
+    """Род обхода ПЕЧАТАЕТСЯ: ось, о которой отчёт молчит, читателю не видна."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "threshold": len(pages)})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages))
+    text = ticc.render(got)
+    assert "итог по родам ОБХОДА" in text
+    #: Ярлык спрашивается В СВОЕЙ ПОЗИЦИИ (в скобках у строки двери), а не
+    #: «где-нибудь в тексте»: подстрочная проба была зелена от ярлыка СОСЕДНЕЙ
+    #: оси и оставила мутацию «род обхода не печатается» ЖИВОЙ. Позиция и есть
+    #: то, что видит читатель (урок #1407 о голове сообщения).
+    assert f"[{ticc._WALK_LABEL['tree_walk']}]" in text, text
+    assert ticc._WALK_LABEL["tree_walk"] not in ticc._LABEL["tree_index"], (
+        "ярлык оси обхода — ПОДСТРОКА ярлыка оси чтения: любая проба на его "
+        "присутствие станет тавтологией")
+
+
+def test_the_walk_threshold_is_inclusive_at_the_boundary():
+    """РОВНО порог есть ПРЕДМЕТ: «цена, которой набор не объясняет» включает край."""
+    assert ticc.walk_verdict_for(65, 65, 65, 32, 65, "ok")[0] == "tree_walk"
+    assert ticc.walk_verdict_for(64, 64, 65, 32, 65, "ok")[0] == "walk_small"
+
+
+def test_the_child_mode_seals_the_walk_axis_as_unmeasured(tmp_path):
+    """В дочернем режиме второй нагрузки НЕТ — ось обхода НЕ ИЗМЕРЕНА, не ноль."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "state": "ok", "tree": 0, "walks": 279,
+                        "payload": 0}]}
+    sealed = ticc.seal_rows_without_differential(report, 65, 65)
+    row = sealed["rows"][0]
+    assert row["walks_half"] is None
+    assert row["walk_kind"] == "unmeasured"
+    assert "дифференциал" in row["walk_why"]
