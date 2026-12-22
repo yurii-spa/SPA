@@ -1,0 +1,603 @@
+# -*- coding: utf-8 -*-
+"""Приёмка прибора «дверь доставки платит ОБХОДОМ ДЕРЕВА, а не байтами набора».
+
+Каждая проба — ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: сцена воспроизводит то состояние, ради
+которого мера написана, И обратную половину, где мера обязана МОЛЧАТЬ. Мера,
+никогда не видевшая настоящей поломки, — украшение
+(`.claude/rules/deployment.md` § «Проверка сторожа сторожей»).
+
+Три свойства САМОЙ меры закреплены здесь, потому что без них она отвечала бы о
+другом:
+
+* ``io.open`` и ``builtins.open`` — ОДИН объект под ДВУМЯ именами, и подмена
+  только ``builtins`` чтения через ``Path.read_text`` НЕ ЛОВИТ. Половина
+  инъекции — та же бомба, что её отсутствие (`.claude/rules/deployment.md`
+  § «ЛИЧНОСТЬ ПРОЦЕССА», п. «Инъекция обязана доходить до ПРОВОДКИ»);
+* предмет класса — ПОСТОЯННАЯ часть цены (пересечение прямой по двум замерам),
+  а не прирост и не строгое равенство: дверь, читающая И дерево, И по файлу на
+  страницу, под обеими прежними мерками выходила «пропорциональной», то есть
+  предмет в пять тысяч чтений исчезал МОЛЧА. Эта проба и покраснела на первой
+  редакции мерки;
+* обход каталогов в счёт НЕ складывается и печатается отдельным числом — иначе
+  две разные операции сложились бы в одно число, как ``run`` и ``Popen``
+  складывались в одну дверь, посчитанную дважды.
+"""
+from __future__ import annotations
+
+import builtins
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT = _ROOT / "scripts" / "tree_index_cost_census.py"
+_SPEC = importlib.util.spec_from_file_location("tree_index_cost_census", _SCRIPT)
+ticc = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(ticc)
+
+
+# ────────────────────────────── дверь счёта ОДНА ─────────────────────────────
+
+def test_the_counted_door_is_one_object_under_two_names():
+    """ЗАМЕР, а не объявление: на нём стои́т вся мерка.
+
+    Разойдись объекты — подмена одного имени считала бы ПОЛОВИНУ чтений, и
+    «обходит дерево» стало бы неотличимо от «читает только набор».
+    """
+    assert io.open is builtins.open
+
+
+# ───────────────────────────────── род двери ─────────────────────────────────
+
+def test_many_fixed_reads_outside_the_payload_are_the_subject():
+    kind, why = ticc.verdict_for(5631, 5631, 0, 65, 32, 65, "ok", "")
+    assert (kind, why) == ("tree_index", "")
+
+
+def test_reads_growing_with_the_payload_are_not_the_subject():
+    """ОБРАТНАЯ половина: цену объясняет ДОСТАВКА, а не дерево."""
+    kind, _why = ticc.verdict_for(65, 32, 0, 65, 32, 10, "ok", "")
+    assert kind == "payload_scaled"
+
+
+def test_a_door_reading_the_tree_and_one_file_per_page_is_still_the_subject():
+    """РАЗЛИЧАЮЩАЯ сцена: прирост ЕСТЬ, но он МЕНЬШЕ прироста набора.
+
+    Под строгим равенством (`tree_full == tree_half`) такая дверь вышла бы
+    «пропорциональной» — предмет уменьшился бы молча, и ровно эта мутация
+    обязана краснеть ЗДЕСЬ.
+    """
+    kind, _why = ticc.verdict_for(5000 + 65, 5000 + 32, 0, 65, 32, 65, "ok", "")
+    assert kind == "tree_index"
+
+
+def test_the_fixed_component_is_the_intercept_of_two_measurements():
+    """Наклон — цена доставки, постоянная — цена дерева. Классу своя."""
+    assert ticc.fixed_component(16, 16, 8, 4) == 16        # чистое дерево
+    assert ticc.fixed_component(8, 4, 8, 4) == 0           # чистая доставка
+    assert ticc.fixed_component(5000 + 8, 5000 + 4, 8, 4) == 5000   # обе
+    assert ticc.fixed_component(5, 5, 8, 8) == 5           # деления на ноль нет
+
+
+def test_a_few_fixed_reads_below_the_threshold_are_a_named_kind():
+    """Третий род во второй НЕ схлопывается: постоянная МЕЛОЧЬ — не находка."""
+    kind, _why = ticc.verdict_for(3, 3, 0, 65, 32, 65, "ok", "")
+    assert kind == "fixed_small"
+
+
+def test_reading_only_the_payload_is_a_measurement():
+    kind, _why = ticc.verdict_for(0, 0, 12, 65, 32, 65, "ok", "")
+    assert kind == "payload_only"
+
+
+def test_reading_nothing_at_all_is_a_measurement_of_zero():
+    """Слепок ADR-774 отдаёт байты из памяти — это штатный ЧИСТЫЙ род."""
+    kind, _why = ticc.verdict_for(0, 0, 0, 65, 32, 65, "ok", "")
+    assert kind == "no_file_read"
+
+
+def test_a_door_that_raised_is_unmeasured_with_its_own_reason():
+    kind, why = ticc.verdict_for(0, 0, 0, 65, 32, 65, "raised",
+                                 "дверь подняла AttributeError — НЕ ИЗМЕРЕНО")
+    assert kind == "unmeasured"
+    assert "AttributeError" in why
+
+
+def test_tree_reads_without_a_differential_are_unmeasured_not_the_subject():
+    """Без второй нагрузки роды НЕРАЗЛИЧИМЫ — выдать их за предмет нельзя."""
+    kind, why = ticc.verdict_for(5631, None, 0, 65, None, 65, "ok", "")
+    assert kind == "unmeasured"
+    assert "дифференциал" in why
+
+
+def test_zero_tree_reads_need_no_differential():
+    """ОБРАТНАЯ половина: на нуле чтений вне набора второй прогон не нужен."""
+    kind, _why = ticc.verdict_for(0, None, 1, 65, None, 65, "ok", "")
+    assert _why == "" and kind == "payload_only"
+
+
+def test_the_raised_state_outranks_the_zero_reading():
+    """Порядок осей: «дверь упала» НИКОГДА не выдаётся за ЗАМЕР НУЛЯ."""
+    kind, _why = ticc.verdict_for(0, 0, 0, 65, 32, 65, "raised", "упала")
+    assert kind == "unmeasured"
+
+
+# ────────────────────────── разделение «набор / дерево» ──────────────────────
+
+def test_a_payload_path_reached_through_a_symlink_is_still_the_payload(tmp_path):
+    """Не косметика: на этой машине `/tmp` САМ есть ссылка на `/private/tmp`.
+
+    Сними разрешение пути — и файл набора, открытый дверью через ссылку, уйдёт
+    в «вне набора», то есть предмет ВЫРАСТЕТ на ровном месте.
+    """
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    page = real_dir / "page.md"
+    page.write_text("x", encoding="utf-8")
+    link_dir = tmp_path / "link"
+    os.symlink(str(real_dir), str(link_dir))
+    payload = {os.path.realpath(str(page))}
+    assert ticc.classify_open(link_dir / "page.md", payload) == "payload"
+    assert ticc.classify_open(Path(str(page)), payload) == "payload"
+
+
+def test_a_path_outside_the_payload_is_the_tree(tmp_path):
+    page = tmp_path / "page.md"
+    page.write_text("x", encoding="utf-8")
+    other = tmp_path / "vocab.py"
+    other.write_text("y", encoding="utf-8")
+    payload = {os.path.realpath(str(page))}
+    assert ticc.classify_open(other, payload) == "tree"
+
+
+def test_a_name_that_is_not_a_path_errs_toward_the_finding():
+    """Дескриптор именем не является; молча уменьшать предмет мера не вправе."""
+    assert ticc.classify_open(7, {"/t/page.md"}) == "tree"
+
+
+def test_a_bytes_name_is_resolved_and_not_counted_twice(tmp_path):
+    page = tmp_path / "page.md"
+    page.write_text("x", encoding="utf-8")
+    payload = {os.path.realpath(str(page))}
+    assert ticc.classify_open(os.fsencode(str(page)), payload) == "payload"
+
+
+# ─────────────────────── вторая дверь чтения (вопрос по AST) ─────────────────
+
+def test_a_second_read_door_is_found_by_ast():
+    assert ticc.foreign_read_doors("import os\nos.open('/t', 0)\n") == {"os.open"}
+
+
+def test_codecs_open_is_a_second_read_door():
+    assert ticc.foreign_read_doors(
+        "import codecs\ncodecs.open('/t')\n") == {"codecs.open"}
+
+
+def test_the_counted_door_alone_is_clean():
+    """ОБРАТНАЯ половина: `open`/`Path.read_text` — посчитанная дверь."""
+    src = "from pathlib import Path\nPath('/t').read_text()\nopen('/t').read()\n"
+    assert ticc.foreign_read_doors(src) == set()
+
+
+def test_a_same_named_attribute_on_another_base_is_not_a_read_door():
+    """РАЗЛИЧАЮЩАЯ сцена: `self.open()` — не `os.open()`."""
+    assert ticc.foreign_read_doors(
+        "class A:\n    def f(self):\n        self.open()\n        self.read()\n"
+    ) == set()
+
+
+# ──────────────────────────── сосед как ЕДИНСТВЕННАЯ дверь ───────────────────
+
+def test_the_real_neighbour_carries_every_door_this_prober_borrows():
+    """Положительный контроль на НАСТОЯЩЕМ дереве: перечень дверей — ЕГО."""
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    assert callable(mod.declared_doors) and callable(mod.collect_payload)
+
+
+def test_a_missing_neighbour_is_unmeasured_with_a_named_reason(tmp_path):
+    mod, why = ticc._neighbour(tmp_path)
+    assert mod is None
+    assert "НЕ ИЗМЕРЕНО" in why and ticc.NEIGHBOUR_PROBER in why
+
+
+def test_a_neighbour_without_the_borrowed_door_is_unmeasured(tmp_path):
+    (tmp_path / ticc.NEIGHBOUR_PROBER).write_text(
+        "DEFAULT_PAYLOAD = ()\nDEFAULT_DELIVERY_MODULE = 'x.py'\n"
+        "def collect_payload(root, globs, cap):\n    return []\n",
+        encoding="utf-8")
+    mod, why = ticc._neighbour(tmp_path)
+    assert mod is None
+    assert "declared_doors" in why
+
+
+def test_a_neighbour_that_will_not_import_is_unmeasured(tmp_path):
+    (tmp_path / ticc.NEIGHBOUR_PROBER).write_text("(", encoding="utf-8")
+    mod, why = ticc._neighbour(tmp_path)
+    assert mod is None
+    assert "не ввезён" in why
+
+
+# ─────────────────────────────── сцена-дерево ────────────────────────────────
+
+_FAKE_DELIVERY = '''
+import os
+from pathlib import Path
+
+TREE = "{tree}"
+
+
+def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
+    return {{"taken": True}}
+
+
+def enforce_delivery_walks_the_tree(file_args, allow=False, runner_file=None,
+                                    branch="main"):
+    #: ЧЕРЕЗ `Path.read_text` — то есть через `io.open`, а НЕ через `builtins`.
+    for path in sorted((Path(TREE) / "vocab").glob("*.txt")):
+        path.read_text(encoding="utf-8")
+
+
+def enforce_delivery_reads_the_payload(file_args, allow=False, runner_file=None,
+                                       branch="main"):
+    #: Голым `open(...)` — то есть через `builtins.open`.
+    for path in file_args:
+        with open(path, "r", encoding="utf-8") as fh:
+            fh.read()
+
+
+def enforce_delivery_one_outside_file_per_page(file_args, allow=False,
+                                               runner_file=None, branch="main"):
+    for i, _page in enumerate(file_args):
+        (Path(TREE) / "vocab" / ("%d.txt" % (i % 8))).read_text(encoding="utf-8")
+
+
+def enforce_delivery_two_fixed_files(file_args, allow=False, runner_file=None,
+                                     branch="main"):
+    for name in ("0.txt", "1.txt"):
+        (Path(TREE) / "vocab" / name).read_text(encoding="utf-8")
+
+
+def enforce_delivery_silent(file_args, allow=False, runner_file=None,
+                            branch="main"):
+    return []
+
+
+def enforce_delivery_only_walks(file_args, allow=False, runner_file=None,
+                                branch="main"):
+    for _entry in os.scandir(TREE):
+        pass
+
+
+def enforce_delivery_only_when_the_tail_kind_is_present(file_args, allow=False,
+                                                        runner_file=None,
+                                                        branch="main"):
+    #: Предмет двери — файл РОДА `.py`, и в умолчании он лежит в ХВОСТЕ набора.
+    #: На половине-ПРЕФИКСЕ такая дверь короткозамыкается, и обход дерева
+    #: читается как «ПО НАБОРУ» — ровно дефект, найденный замером 22.12.
+    if not any(str(p).endswith(".py") for p in file_args):
+        return []
+    for path in sorted((Path(TREE) / "vocab").glob("*.txt")):
+        path.read_text(encoding="utf-8")
+    return []
+
+
+def enforce_delivery_raises(file_args, allow=False, runner_file=None,
+                            branch="main"):
+    raise RuntimeError("сцена отказа")
+'''
+
+
+def _fake_tree(tmp_path, pages=8, vocab=16, tail_py=False):
+    root = tmp_path / "tree"
+    (root / "pages").mkdir(parents=True)
+    (root / "vocab").mkdir(parents=True)
+    for i in range(vocab):
+        (root / "vocab" / f"{i}.txt").write_text("NAME", encoding="utf-8")
+    made = []
+    for i in range(pages):
+        page = root / "pages" / f"{i}.md"
+        page.write_text("x", encoding="utf-8")
+        made.append(str(page))
+    if tail_py:
+        #: Род `.py` — ОДИН файл и В САМОМ ХВОСТЕ, как в живом умолчании.
+        tail = root / "pages" / "late.py"
+        tail.write_text("X = 1\n", encoding="utf-8")
+        made.append(str(tail))
+    (root / "fake_delivery.py").write_text(
+        _FAKE_DELIVERY.format(tree=str(root)), encoding="utf-8")
+    return root, made
+
+
+def _rows(report):
+    return {r["door"]: r for r in report.get("rows") or []}
+
+
+def test_the_measure_counts_reads_on_both_sides_of_the_split(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    rows = _rows(got)
+    assert rows["enforce_delivery_walks_the_tree"]["tree"] == 16
+    assert rows["enforce_delivery_walks_the_tree"]["payload"] == 0
+    assert rows["enforce_delivery_reads_the_payload"]["payload"] == len(pages)
+    assert rows["enforce_delivery_reads_the_payload"]["tree"] == 0
+    assert rows["enforce_delivery_silent"]["tree"] == 0
+    assert rows["enforce_delivery_raises"]["state"] == "raised"
+
+
+def test_a_door_reading_through_pathlib_is_counted(tmp_path):
+    """Подмена ОДНОГО имени этой двери НЕ ВИДИТ — половина инъекции.
+
+    Сцена читает ровно через `Path.read_text`, то есть через `io.open`: сними
+    подмену `io.open`, оставив `builtins.open`, и счёт станет НУЛЁМ при
+    неизменном коде двери.
+    """
+    root, pages = _fake_tree(tmp_path, vocab=5)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert _rows(got)["enforce_delivery_walks_the_tree"]["tree"] == 5
+
+
+def test_a_door_reading_through_bare_open_is_counted(tmp_path):
+    """Обратная половина: снятие подмены `builtins.open` обнулило бы ЭТОТ счёт."""
+    root, pages = _fake_tree(tmp_path, pages=3)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert _rows(got)["enforce_delivery_reads_the_payload"]["payload"] == 3
+
+
+def test_walking_directories_is_counted_apart_from_reading(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    only = _rows(got)["enforce_delivery_only_walks"]
+    assert only["walks"] >= 1 and only["tree"] == 0
+
+
+def test_the_counting_doors_are_put_back_after_the_measure(tmp_path):
+    """Подмена, пережившая сцену, — дефект, даже когда она зелена (ADR-1075)."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    before_open, before_scandir = io.open, os.scandir
+    ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert io.open is before_open
+    assert builtins.open is before_open
+    assert os.scandir is before_scandir
+
+
+def test_a_module_with_a_second_read_door_turns_the_whole_measure_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "fake_delivery.py").write_text(
+        _FAKE_DELIVERY.format(tree=str(root))
+        + "\n\ndef helper(p):\n    return os.read(os.open(p, 0), 10)\n",
+        encoding="utf-8")
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "unmeasured"
+    assert "вторая дверь чтения" in got["why"]
+    assert "НИЖНЕЙ ГРАНИЦЕЙ" in got["why"]
+
+
+def test_an_unreadable_delivery_module_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "no_such_module.py", pages, mod)
+    assert got["outcome"] == "unmeasured" and "не прочитан" in got["why"]
+
+
+def test_a_module_without_a_single_door_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "bare.py").write_text(
+        "def pin_delivery_bytes(file_args, allow_drift=False, "
+        "runner_file=None):\n    return {}\n", encoding="utf-8")
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "bare.py", pages, mod)
+    assert got["outcome"] == "unmeasured" and "охват пуст" in got["why"]
+
+
+def test_a_module_that_will_not_import_is_unmeasured(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    (root / "broken.py").write_text(
+        "def enforce_delivery_x(file_args):\n    pass\n\nraise SystemExit(7)\n",
+        encoding="utf-8")
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "broken.py", pages, mod)
+    assert got["outcome"] == "unmeasured" and "не ввезён" in got["why"]
+
+
+# ──────────────────────────────── дифференциал ───────────────────────────────
+
+def test_the_differential_tells_a_tree_walker_from_a_per_page_reader(tmp_path):
+    """Сердцевина прибора, и сцена РАЗЛИЧАЮЩАЯ по построению.
+
+    Обе двери читают файлы ВНЕ набора. Отличает их ТОЛЬКО вторая нагрузка:
+    у обходчика дерева счёт не меняется, у читателя-на-страницу падает вдвое.
+    Схлопни дифференциал — и обе вышли бы одним родом.
+    """
+    root, pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    assert got["differential"]["taken"], got["differential"]["why"]
+    rows = _rows(got)
+    assert rows["enforce_delivery_walks_the_tree"]["kind"] == "tree_index"
+    assert rows["enforce_delivery_walks_the_tree"]["tree_half"] == 16
+    assert rows["enforce_delivery_one_outside_file_per_page"]["kind"] == \
+        "payload_scaled"
+    assert rows["enforce_delivery_two_fixed_files"]["kind"] == "fixed_small"
+    assert rows["enforce_delivery_silent"]["kind"] == "no_file_read"
+    assert rows["enforce_delivery_raises"]["kind"] == "unmeasured"
+
+
+def test_the_half_is_a_stride_and_keeps_every_kind_the_full_payload_carries():
+    """Половина — ВЫБОРКА ЧЕРЕЗ ОДИН, и род из ХВОСТА она не теряет.
+
+    Префикс потерял бы единственный `.py`, лежащий последним: дверь, чей
+    предмет — этот род, на половине короткозамкнулась бы, и обход дерева
+    «0 → N» прошёл бы за пропорциональный рост.
+    """
+    #: Род `.py` стои́т на НЕЧЁТНОМ месте — выборка через один его ТЕРЯЕТ, и
+    #: вернуть его обязан именно добор родов.
+    payload = [f"/t/pages/{i}.md" for i in range(9)] + ["/t/pages/late.py"]
+    half = ticc.half_payload(payload)
+    assert len(half) < len(payload)
+    assert {ticc.kind_key(p) for p in half} == {ticc.kind_key(p) for p in payload}
+    assert "/t/pages/late.py" in half
+
+
+def test_the_kind_of_a_file_is_its_directory_too():
+    """Род — пара «каталог + расширение», и каталог в ней НЕСУЩИЙ.
+
+    `docs/decisions/INDEX.md` есть предмет СВОЕЙ двери (ADR-889), а расширение
+    у него то же, что у девяти соседних страниц. Сведи род к расширению — и
+    половина потеряет его молча, а дверь на ней короткозамкнётся: в живом
+    наборе родов **6**, по одному расширению их было бы **2**.
+    """
+    payload = [f"/t/pages/{i}.md" for i in range(9)] + ["/t/decisions/INDEX.md"]
+    half = ticc.half_payload(payload)
+    assert "/t/decisions/INDEX.md" in half
+    assert ticc.kind_key("/t/pages/0.md") != ticc.kind_key("/t/decisions/INDEX.md")
+
+
+def test_a_door_whose_subject_sits_in_the_tail_is_still_found(tmp_path):
+    """Тот же дефект НА НАСТОЯЩЕЙ двери, а не только на ключе рода."""
+    root, pages = _fake_tree(tmp_path, pages=9, vocab=16, tail_py=True)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    #: `.py` лежит на НЕЧЁТНОМ месте — без добора родов он выпадет из половины.
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=10)
+    row = _rows(got)["enforce_delivery_only_when_the_tail_kind_is_present"]
+    assert row["tree"] == 16 and row["tree_half"] == 16
+    assert row["kind"] == "tree_index"
+
+
+def test_a_half_that_is_not_smaller_leaves_the_differential_unmeasured(tmp_path):
+    """Один набор обеими сторонами — прирост нулевой, вопрос НЕРАЗРЕШИМ."""
+    root, pages = _fake_tree(tmp_path, pages=1, vocab=4)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=1)
+    assert got["differential"]["taken"] is False
+    assert "МЕНЬШЕ" in got["differential"]["why"]
+    assert _rows(got)["enforce_delivery_walks_the_tree"]["kind"] == "unmeasured"
+
+
+def test_the_child_mode_seals_kinds_without_a_second_payload(tmp_path):
+    root, pages = _fake_tree(tmp_path, pages=4, vocab=4)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.seal_rows_without_differential(got, threshold=4, pages_full=4)
+    rows = _rows(got)
+    assert rows["enforce_delivery_walks_the_tree"]["kind"] == "unmeasured"
+    assert rows["enforce_delivery_silent"]["kind"] == "no_file_read"
+
+
+# ───────────────────────────────── код возврата ──────────────────────────────
+
+def test_exit_code_names_the_three_outcomes_apart():
+    assert ticc.exit_code_for({"outcome": "unmeasured", "why": "x"}) == 2
+    assert ticc.exit_code_for(
+        {"outcome": "measured", "rows": [{"kind": "no_file_read"}]}) == 0
+    assert ticc.exit_code_for(
+        {"outcome": "measured", "rows": [{"kind": "tree_index"}]}) == 1
+
+
+def test_a_finding_beside_unmeasured_still_yields_one():
+    """Иначе находка потерялась бы под видом сбоя (инв. #17)."""
+    assert ticc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "tree_index"}, {"kind": "unmeasured"}]}) == 1
+
+
+def test_unmeasured_alone_yields_two_not_zero():
+    assert ticc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "no_file_read"}, {"kind": "unmeasured"}]}) == 2
+
+
+# ──────────────────────────────────── CLI ────────────────────────────────────
+
+def _cli(args):
+    return subprocess.run([sys.executable, str(_SCRIPT)] + args,
+                          capture_output=True, text=True, timeout=1800)
+
+
+def test_cli_refuses_with_two_when_the_payload_is_empty(tmp_path):
+    root, _pages = _fake_tree(tmp_path)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "nothing/*.md"])
+    assert got.returncode == 2
+    assert "нагрузка пуста" in got.stdout
+
+
+def test_cli_refuses_with_two_when_the_payload_carries_one_page(tmp_path):
+    root, pages = _fake_tree(tmp_path, pages=1)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md"])
+    assert got.returncode == 2
+    assert "МЕНЬШЕ ДВУХ" in got.stdout
+
+
+def test_cli_prints_every_choice_and_finds_the_subject(tmp_path):
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md"])
+    assert got.returncode == 1, got.stdout
+    assert "ВХОД" in got.stdout                      # выбор нагрузки НАПЕЧАТАН
+    assert "умолчание = размер набора" in got.stdout  # выбор порога НАПЕЧАТАН
+    assert ticc.COUNTED_READ_DOOR in got.stdout      # дверь счёта НАЗВАНА
+    assert "порог предмета: 8 (умолчание = размер набора)" in got.stdout
+    assert "ОБХОДИТ ДЕРЕВО" in got.stdout
+    assert "enforce_delivery_walks_the_tree" in got.stdout
+    assert "ВИЛКА населения предмета" in got.stdout
+
+
+def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
+    """Порог — ВХОД: с поднятым порогом та же дверь уходит из предмета.
+
+    Код при этом остаётся **2**, а не становится нулём: у сцены есть падающая
+    дверь, и «находка ушла» с «всё измерено» — РАЗНЫЕ утверждения (инв. #17).
+    """
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--tree-min", "9999"])
+    assert got.returncode == 2, got.stdout
+    assert "порог предмета: 9999 (ВХОД)" in got.stdout
+    assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
+    assert "ПОСТОЯННАЯ МЕЛОЧЬ enforce_delivery_walks_the_tree" in got.stdout
+
+
+def test_cli_json_carries_the_same_verdict_as_the_text(tmp_path):
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md", "--json"])
+    assert got.returncode == 1
+    data = json.loads(got.stdout)
+    assert data["outcome"] == "measured"
+    rows = {r["door"]: r["kind"] for r in data["rows"]}
+    assert rows["enforce_delivery_walks_the_tree"] == "tree_index"
+    assert data["threshold_whence"] == "умолчание = размер набора"
+
+
+def test_the_prober_has_no_copy_of_the_neighbours_door_list():
+    """Своей копии перечня дверей у прибора нет НИ ОДНОЙ (меряется AST).
+
+    Разойдись перечни — два прибора семейства отвечали бы о РАЗНЫХ множествах
+    дверей под одним словом «семейство» (урок ADR-1073 о двух копиях разбора).
+    """
+    import ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    own = [n.name for n in tree.body
+           if isinstance(n, ast.FunctionDef) and n.name in
+           {"declared_doors", "collect_payload"}]
+    assert own == []
+    assert "DOOR_PREFIX =" not in src
