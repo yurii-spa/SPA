@@ -601,5 +601,241 @@ class TheWiringIsOneImplementation(unittest.TestCase):
                          "общий код слил бы два разных отказа в один ответ")
 
 
+class _ManyPageScene:
+    """Одноразовая сцена git с НЕСКОЛЬКИМИ страницами на `origin/<ветка>`.
+
+    Односторонняя сцена `_Scene` выше несёт РОВНО ОДНУ страницу, и на ней
+    пакетный зов и зов на страницу НЕРАЗЛИЧИМЫ по построению — ровно так
+    прибор `scripts/origin_tip_read_census.py` и отвечает «НЕ ИЗМЕРЕНО» про
+    двери, прочитавшие одну страницу. Поэтому для этого класса нужна ДРУГАЯ
+    сцена, а не параметр к прежней.
+    """
+
+    def __init__(self, pages: dict):
+        self.dir = tempfile.mkdtemp(prefix="scene1336_")
+        self.work = Path(self.dir) / "work"
+        self.remote = Path(self.dir) / "remote.git"
+        subprocess.run(["git", "init", "--bare", "-b", SCENE_BRANCH,
+                        str(self.remote)], check=True, capture_output=True)
+        subprocess.run(["git", "init", "-b", SCENE_BRANCH, str(self.work)],
+                       check=True, capture_output=True)
+        for rel, text in pages.items():
+            page = self.work / rel
+            page.parent.mkdir(parents=True, exist_ok=True)
+            page.write_text(text, encoding="utf-8")
+        self._git("config", "user.email", "scene@spa")
+        self._git("config", "user.name", "scene")
+        self._git("add", "-A")
+        self._git("commit", "-m", "сцена: страницы ДО доставки")
+        self._git("remote", "add", "origin", str(self.remote))
+        self._git("push", "-u", "origin", SCENE_BRANCH)
+
+    def _git(self, *args):
+        return subprocess.run(["git", "-C", str(self.work), *args], check=True,
+                              capture_output=True)
+
+    def write(self, rel: str, text: str) -> str:
+        page = self.work / rel
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(text, encoding="utf-8")
+        return str(page)
+
+    def close(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+class TheTipIsReadInOneBatch(unittest.TestCase):
+    """ADR-1336: вершина читается ОДНИМ зовом на весь набор, а не страницей.
+
+    Каждая проба — положительный контроль состояния, в котором дверь была ДО
+    ADR-1336: замер `scripts/origin_tip_read_census.py` на `origin/main`
+    `9feaa2bf4` назвал её ЕДИНСТВЕННЫМ оставшимся предметом класса — **4
+    порождения процесса на 4 страницы**, при том что пакетная дверь
+    (`cards_on_origin`, ADR-1333) уже существовала и ждала читателя.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.p = pusher()
+
+    def _call(self, paths, **kw):
+        return self.p.enforce_delivery_no_prose_placeholder(
+            list(paths), runner_file=str(PUSHER), branch=SCENE_BRANCH, **kw)
+
+    def _spawns(self, paths, **kw):
+        """Порождения процесса за ОДИН зов гейта на данном наборе.
+
+        Считается ЕДИНСТВЕННАЯ дверь порождения — `subprocess.run` того же
+        модуля; дверь `Popen` сюда НЕ добавляется, потому что `run` порождает
+        процесс ЧЕРЕЗ `Popen`, и счёт у обеих дал бы РОВНО вдвое (находка
+        #1517).
+        """
+        real = self.p.subprocess.run
+        seen = []
+
+        def counting(args, *a, **kw):
+            seen.append(list(args))
+            return real(args, *a, **kw)
+
+        self.p.subprocess.run = counting
+        try:
+            verdicts = self._call(paths, **kw)
+        finally:
+            self.p.subprocess.run = real
+        return seen, verdicts
+
+    def test_the_cost_does_not_grow_with_the_number_of_pages(self):
+        """Несущая проба: шесть страниц стоя́т СТОЛЬКО ЖЕ, сколько одна.
+
+        Мерка ЭМПИРИЧЕСКАЯ и ДИФФЕРЕНЦИАЛЬНАЯ — абсолютное число порождений
+        несёт ещё и соседние вопросы (корень дерева, вершина у СЕРВЕРА), и
+        утверждать «ровно N» значило бы закрепить ИХ цену заодно. Предмет
+        класса — цена НА СТРАНИЦУ, и она обязана быть НОЛЬ.
+        """
+        rels = [f"docs/journal/2026-W9{i}-scene-1336.md" for i in range(6)]
+        scene = _ManyPageScene({rel: BEFORE for rel in rels})
+        try:
+            #: `allow=True` — потому что РОСТ здесь есть предмет СЦЕНЫ, а не
+            #: находка: без него дверь отказала бы прежде, чем проба успела
+            #: сосчитать порождения. Вердикты при обходе возвращаются те же.
+            one = [scene.write(rels[0], AFTER)]
+            few_spawns, _ = self._spawns(one, allow=True)
+            many = [scene.write(rel, AFTER) for rel in rels]
+            many_spawns, verdicts = self._spawns(many, allow=True)
+            self.assertEqual(
+                len(few_spawns), len(many_spawns),
+                f"страниц 1 → порождений {len(few_spawns)}, страниц "
+                f"{len(rels)} → {len(many_spawns)}: цена НА СТРАНИЦУ не ноль, "
+                f"пакет выродился в страницу за зов\n"
+                f"лишние: {many_spawns[len(few_spawns):]}")
+            self.assertEqual(len(rels),
+                             len([v for v in verdicts if v["state"] == "grown"]),
+                             f"суждены не все страницы: {verdicts}")
+        finally:
+            scene.close()
+
+    def test_the_gate_asks_the_tip_above_the_loop_not_inside_it(self):
+        """Обратная половина: зов ВНУТРИ цикла снова стал бы страницей за зов.
+
+        Пакетная дверь, позванная об одном пути за раз, стои́т РОВНО столько
+        же, сколько страница за зов, — и выглядит при этом пакетной. Поэтому
+        меряется МЕСТО зова, а не его имя (урок ADR-1335 п. 4).
+        """
+        src = PUSHER.read_text(encoding="utf-8")
+        fn = next(n for n in ast.walk(ast.parse(src))
+                  if isinstance(n, ast.FunctionDef)
+                  and n.name == "enforce_delivery_no_prose_placeholder")
+        inside = set()
+        for loop in [n for n in ast.walk(fn)
+                     if isinstance(n, (ast.For, ast.While))]:
+            for n in ast.walk(loop):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                    inside.add(n.func.id)
+        allcalls = {n.func.id for n in ast.walk(fn)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertIn("cards_on_origin", allcalls,
+                      "гейт не зовёт пакетную дверь вовсе")
+        self.assertNotIn("cards_on_origin", inside,
+                         "пакетная дверь позвана ВНУТРИ цикла — это страница "
+                         "за зов под именем пакета")
+        self.assertNotIn("card_on_origin", inside,
+                         "гейт вернулся к чтению страницы за зов")
+
+    def test_a_page_absent_from_the_tip_is_still_measured_as_growth(self):
+        """Исход «пути в вершине НЕТ» приходит от пакета НЕИЗМЕННЫМ.
+
+        `cards_on_origin` отвечает про отсутствующий путь ``b""`` — сторона
+        «до» ПУСТА, и это ЗАМЕР, а не сбой. Склей его с «не прочитан» — и
+        заглушка, РОЖДАЮЩАЯСЯ вместе со своей страницей, ушла бы на origin
+        как `unmeasured`, то есть молча.
+        """
+        scene = _ManyPageScene({"README.md": "сцена\n"})
+        try:
+            born = scene.write("docs/journal/2026-W97-scene-1336.md", AFTER)
+            verdicts = self._call([born], allow=True)
+            self.assertEqual(["grown"], [v["state"] for v in verdicts],
+                             f"новорождённая заглушка не названа РОСТОМ: "
+                             f"{verdicts}")
+            self.assertEqual(0, verdicts[0]["before"],
+                             "сторона «до» у нового пути обязана быть ЗАМЕРОМ "
+                             "нуля, а не отсутствием замера")
+        finally:
+            scene.close()
+
+    def test_a_set_with_nothing_to_judge_asks_git_nothing(self):
+        """Пустой `judged` вершину не спрашивает, и дверь не падает.
+
+        Это НЕ экономия: при наборе без предмета ВНЕ git-дерева `tip` остаётся
+        `None`, а пакетная дверь печатает `sha[:9]` ДО всякой проверки — зов на
+        пустом наборе уронил бы гейт `TypeError`-ом там, где судить нечего, и
+        «не измерено» стало бы ошибкой сбора.
+        """
+        tmp = tempfile.mkdtemp(prefix="nogit1336_")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        page = Path(tmp) / "docs" / "журнал.md"
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(BEFORE, encoding="utf-8")
+        seen, verdicts = self._spawns([str(page)])
+        self.assertFalse([a for a in seen if "cat-file" in a],
+                         f"вершину спросили, когда судить нечего: {seen}")
+        self.assertEqual([], [v for v in verdicts if v["state"] == "grown"],
+                         f"страница без предмета названа РОСТОМ: {verdicts}")
+
+    def test_each_page_is_judged_against_its_own_before_side(self):
+        """РАЗЛИЧАЮЩАЯ сцена: соответствие «ответ ↔ путь» держится ключом.
+
+        Это главный риск самого пакета, и БЕЗ этой сцены мутация, схлопнувшая
+        соответствие (например «взять первый ответ набора»), ВЫЖИЛА БЫ: во
+        всех прочих сценах стороны «до» у страниц ОДИНАКОВЫ, и перепутать их
+        незаметно (урок #1202 — мутация без различающей сцены выживает).
+
+        Здесь страницы РАЗНЫЕ намеренно: у одной токен на origin уже лежит
+        (ДАВНИЙ ПРЕДМЕТ, доставку не держит), у второй его там нет (РОСТ).
+        Перепутай ответы — и отказ пришёл бы на ВЕРНОЙ странице, а настоящий
+        рост уехал бы молча.
+        """
+        debt_rel = "docs/journal/2026-W95-scene-1336.md"
+        grow_rel = "docs/journal/2026-W96-scene-1336.md"
+        scene = _ManyPageScene({debt_rel: AFTER, grow_rel: BEFORE})
+        try:
+            paths = [scene.write(debt_rel, AFTER + "дописка\n"),
+                     scene.write(grow_rel, AFTER)]
+            verdicts = self._call(paths, allow=True)
+            by_page = {v.get("page"): v["state"] for v in verdicts}
+            self.assertEqual("debt", by_page.get(os.path.basename(debt_rel)),
+                             f"давний предмет назван РОСТОМ: {verdicts}")
+            self.assertEqual("grown", by_page.get(os.path.basename(grow_rel)),
+                             f"настоящий рост назван давним долгом: "
+                             f"{verdicts}")
+        finally:
+            scene.close()
+
+    def test_the_gate_has_no_git_reading_of_its_own(self):
+        """Второй копии чтения нет: ДВА правила на одно утверждение.
+
+        Хоп прослеживается `enforce_delivery_no_prose_placeholder` →
+        `cards_on_origin` → `_cat_file_batch`, и команда git ищется ТАМ. Без
+        второй половины мутация «читать вершину из воздуха» выжила бы (урок
+        ADR-1335 п. 5а).
+        """
+        src = PUSHER.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        by_name = {n.name: n for n in ast.walk(tree)
+                   if isinstance(n, ast.FunctionDef)}
+        gate = ast.get_source_segment(src, by_name[
+            "enforce_delivery_no_prose_placeholder"]) or ""
+        self.assertNotIn("cat-file", gate, "гейт ходит к git САМ")
+        self.assertNotIn("ls-tree", gate, "гейт ходит к git САМ")
+        hop = ["cards_on_origin", "_cat_file_batch"]
+        for a, b in zip(hop, hop[1:]):
+            calls = {getattr(n.func, "id", getattr(n.func, "attr", ""))
+                     for n in ast.walk(by_name[a]) if isinstance(n, ast.Call)}
+            self.assertIn(b, calls, f"хоп {a} → {b} оборван")
+        last = ast.get_source_segment(src, by_name["_cat_file_batch"]) or ""
+        self.assertIn("cat-file", last,
+                      "на конце хопа команды git НЕТ — вершина читается из "
+                      "воздуха")
+
+
 if __name__ == "__main__":
     unittest.main()
