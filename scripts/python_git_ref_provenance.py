@@ -101,6 +101,7 @@ remote-tracking ссылки, — ДВА. Всё остальное ходит �
 from __future__ import annotations
 
 import ast
+import os
 import re
 import sys
 import json
@@ -590,14 +591,33 @@ def _unconditional(stmt, chain) -> bool:
 
 # ───────────────────────────── перепись ─────────────────────────────
 
+def on_surface(rel: str) -> bool:
+    """Станет ли прибор ЧИТАТЬ путь ``rel`` (относительный, `*.py`) → bool.
+
+    ЕДИНСТВЕННАЯ дверь к правилу поверхности: :func:`python_files` зовёт её, а
+    не повторяет. Вторая копия правила означала бы, что читатель, спросивший
+    «посмотришь ли ты сюда», получает ответ от ДРУГОГО правила, чем то, по
+    которому прибор потом ходит, — и расхождение было бы невидимо до дня, когда
+    одно из двух поправят.
+
+    Отбор по расширению сюда НЕ входит: его делает вызывающий (у
+    :func:`python_files` — образец ``*.py``), и дублировать его здесь значило бы
+    завести третье правило рядом с двумя.
+    """
+    rel = rel.replace(os.sep, "/")
+    if any(s in "/" + rel for s in SKIP_PARTS):
+        return False
+    name = rel.rsplit("/", 1)[-1]
+    if name.startswith("test_") or name.endswith("_test.py"):
+        return False
+    return True
+
+
 def python_files(root: Path):
     out = []
     for p in sorted(root.rglob("*.py")):
         rel = str(p.relative_to(root))
-        full = "/" + rel
-        if any(s in full for s in SKIP_PARTS):
-            continue
-        if p.name.startswith("test_") or p.name.endswith("_test.py"):
+        if not on_surface(rel):
             continue
         out.append((p, rel))
     return out

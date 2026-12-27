@@ -512,23 +512,30 @@ class ProbeReddensOnEveryBrokenLink(_Base):
     def test_a_door_that_proceeds_on_a_path_outside_the_tree_is_caught(self):
         """Путь вне дерева доставки обязан давать третий исход, а не поломку."""
         self._expect(self.ca.NOT_SATISFIED, "дал отказ, а не третий исход",
-                     mutation=("            if rel is None:",
-                               "            if False and rel is None:"))
+                     mutation=(
+                         '        if rel is None:\n'
+                         '            return _unmeasured(\n'
+                         '                f"путь {_display_path(key)} не лежит '
+                         'внутри дерева {root} — "',
+                         '        if False and rel is None:\n'
+                         '            return _unmeasured(\n'
+                         '                f"путь {_display_path(key)} не лежит '
+                         'внутри дерева {root} — "'))
 
     def test_a_door_with_the_branch_hardcoded_is_caught(self):
         """Ветка — ВХОД, а не литерал `main`."""
         self._expect(
             self.ca.NOT_SATISFIED, "дверь рост НЕ НАШЛА",
-            mutation=('    root, root_why = _delivery_repo_root(file_args)\n'
-                      '    if root is None:\n'
-                      '        return _unmeasured(root_why)\n\n'
+            mutation=('    sha, sha_whence, sha_why = origin_tip_sha(root, '
+                      'branch)\n'
+                      '    if sha is None:\n'
+                      '        return _unmeasured(sha_why)\n\n'
+                      '    work = Path(_tmp.mkdtemp(prefix="refprov1112_"))',
                       '    sha, sha_whence, sha_why = origin_tip_sha(root, '
-                      'branch)',
-                      '    root, root_why = _delivery_repo_root(file_args)\n'
-                      '    if root is None:\n'
-                      '        return _unmeasured(root_why)\n\n'
-                      '    sha, sha_whence, sha_why = origin_tip_sha(root, '
-                      '"main")'))
+                      '"main")\n'
+                      '    if sha is None:\n'
+                      '        return _unmeasured(sha_why)\n\n'
+                      '    work = Path(_tmp.mkdtemp(prefix="refprov1112_"))'))
 
     def test_a_refusal_head_without_the_identity_is_caught(self):
         """Читатель видит ПЕРВУЮ строку отказа (урок #1407в)."""

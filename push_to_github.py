@@ -3936,7 +3936,7 @@ def _provenance_prober(runner_file: Optional[str] = None):
         return None, (f"{path} не ввезён ({type(exc).__name__}: {exc}) — рост "
                       f"долга непроверенных чтений НЕ ИЗМЕРЕН")
     for door in ("main", "census", "subject_keys", "unresolved_keys",
-                 "BASELINE_SCHEMA"):
+                 "BASELINE_SCHEMA", "on_surface"):
         if not hasattr(mod, door):
             return None, (f"{path} не несёт двери `{door}` — единственной двери "
                           f"разбора нет, свою здесь заводить ЗАПРЕЩЕНО")
@@ -4163,6 +4163,8 @@ def enforce_delivery_ref_provenance(file_args: list, allow: bool = False,
     тенью `origin/<branch>` ДО и той же тенью с уезжающими байтами.
 
     Исходы различимы (инв. #17): НЕ РАСТИТ · РАСТИТ (отказ, с личностями зовов) ·
+    СУДИТЬ НЕЧЕГО (`off_surface`: `*.py` в наборе ЕСТЬ, но прибор их не читает
+    ПО ПОСТРОЕНИЮ — тень не бралась вовсе, ADR-1340) ·
     ДАВНИЙ ДОЛГ (предмет непуст и до доставки — называется, доставку НЕ держит,
     иначе отказ запер бы чужую починку из-за чужого долга) · НЕ ИЗМЕРЕНО с
     названной причиной. Последний доставку НЕ останавливает, и это НАЗВАННЫЙ
@@ -4204,6 +4206,61 @@ def enforce_delivery_ref_provenance(file_args: list, allow: bool = False,
     if root is None:
         return _unmeasured(root_why)
 
+    # ── «а судить-то есть что?» — вопрос ОТДЕЛЬНЫЙ и задаётся ДО вершины ─────
+    # Прибор читает НЕ все `*.py`: `/tests/`, `/test_`, `node_modules` и прочее
+    # он пропускает ПО ПОСТРОЕНИЮ. Уезжающий файл вне его поверхности вердикт
+    # изменить НЕ МОЖЕТ, поэтому две переписи по 2756 файлов за него — цена,
+    # которую набор не объясняет (замер #1524: переписи суть 92,8 % цены двери,
+    # извлечения — 7,2 %).
+    #
+    # Правило поверхности СПРАШИВАЕТСЯ У ПРИБОРА (`on_surface`), своей копии
+    # здесь нет НИ ОДНОЙ: вторая копия означала бы, что гейт пропускает мимо
+    # себя ровно те пути, из-за которых он написан.
+    #
+    # ⚠️ «ГОДНЫЙ ЛИ ПРИБОР» СПРАШИВАЕТСЯ РОВНО ОДИН РАЗ — в
+    # :func:`_provenance_prober`, где `on_surface` стои́т в перечне обязательных
+    # дверей рядом с `main` и `census`. Своей проверки `callable` здесь НЕТ
+    # НАМЕРЕННО, и это находка пробы приёмки #1524: такая проверка ловила
+    # `mod is None` ВТОРОЙ сетью и докладывала «у прибора нет одной двери» там,
+    # где прибора не было ВОВСЕ — два разных состояния под одной причиной. Две
+    # сети на одно утверждение означают ещё и то, что мутация любой из них
+    # выживает (урок «избыточный гейт СНИМАЮТ»).
+    rels, on_surface_keys = {}, []
+    for key in delivered_py:
+        rel = _rel_within(root, key)
+        if rel is None:
+            return _unmeasured(
+                f"путь {_display_path(key)} не лежит внутри дерева {root} — "
+                f"куда его положить в тени origin, НЕ ИЗМЕРЕНО")
+        rels[key] = rel
+        try:
+            if mod.on_surface(rel):
+                on_surface_keys.append(key)
+        except Exception as exc:                                # noqa: BLE001
+            # ⚠️ ОТКАЗ ПРИБОРА и НАШ СОБСТВЕННЫЙ дефект — РАЗНЫЕ вещи, и
+            # склеить их тут особенно легко. Проба приёмки #1524 поймала
+            # именно это: со снятой проверкой `rel is None` сюда приходил
+            # `None`, дверь падала, и `except` одевал НАШУ поломку в «прибор
+            # отказал, поверхность НЕ ИЗМЕРЕНА» — то есть второй сетью прятал
+            # снятие первой. Путь не-строка ⇒ поднимаем ГРОМКО: это не третий
+            # исход, а отказ, и он обязан дойти до читателя как отказ.
+            if not isinstance(rel, str):
+                raise
+            return _unmeasured(
+                f"дверь `on_surface` прибора отказала на {rel!r} "
+                f"({type(exc).__name__}: {exc}) — поверхность НЕ ИЗМЕРЕНА")
+
+    if not on_surface_keys:
+        _REF_PROVENANCE_VERDICTS.append({
+            "state": "off_surface", "files": len(delivered_py),
+            "rels": sorted(rels.values())})
+        print(f"  {delivery_ref_provenance_summary()}")
+        print(f"    СУДИТЬ НЕЧЕГО  ни один из {len(delivered_py)} уезжающих "
+              f"`*.py` не на поверхности прибора "
+              f"({PROVENANCE_PROBER_REL}::on_surface) — вердикт изменить они "
+              f"не могут, и две переписи за них были бы ценой без вопроса")
+        return list(_REF_PROVENANCE_VERDICTS)
+
     sha, sha_whence, sha_why = origin_tip_sha(root, branch)
     if sha is None:
         return _unmeasured(sha_why)
@@ -4215,32 +4272,42 @@ def enforce_delivery_ref_provenance(file_args: list, allow: bool = False,
         if base_path is None:
             return _unmeasured(base_why)
 
-        before, why = origin_python_shadow(root, sha, work / "before")
-        if before is None:
+        # Тень извлекается РОВНО ОДИН РАЗ, и обе стороны снимаются с неё же:
+        # сначала вердикт ЧИСТОЙ тени, затем на неё накладываются уезжающие
+        # байты и снимается второй. Вторая `git archive`+`tar` была ценой без
+        # вопроса — тот же sha даёт те же байты.
+        #
+        # ⚠️ Почему НЕ копией дерева (как читался долг G1291 п. 10): замер #1524
+        # на 6091 файле говорит ПРОТИВ копии — `cp -al` 1,42 с против 1,04 с у
+        # переизвлечения (по 3 пробы), а `shutil.copytree` добавил бы ~2756
+        # ЧТЕНИЙ, то есть ухудшил бы РОВНО ту ось, ради которой долг назван.
+        #
+        # ⚠️ Между наложением и `finally` тень держит байты, которых никто не
+        # писал (класс § «ОКНО МУТАЦИОННОГО ПРИБОРА»). Это приемлемо здесь и
+        # только здесь: тень — приватный `mkdtemp`, деревом доставки она не
+        # является ни на одном пути, прочитать её может лишь этот гейт, и
+        # снимается она в `finally` целиком.
+        shadow, why = origin_python_shadow(root, sha, work / "shadow")
+        if shadow is None:
             return _unmeasured(why)
-        after, why = origin_python_shadow(root, sha, work / "after")
-        if after is None:
-            return _unmeasured(why)
+
+        new_before, why = _ratchet_verdict(mod, shadow, base_path)
+        if new_before is None:
+            return _unmeasured(f"сторона «до доставки»: {why}")
 
         # Уезжающие байты кладутся в тень ЕДИНСТВЕННОЙ дверью к ним: своё чтение
         # с диска вернуло бы предмет ADR-774 на новом месте — гейт судил бы одни
-        # байты, а уехали бы другие.
+        # байты, а уехали бы другие. Порядок «сначала вердикт чистой тени, потом
+        # наложение» НЕСУЩИЙ: переставь их — и обе стороны снялись бы с одного
+        # состояния, то есть дифференциал схлопнулся бы в вечное «не растит».
         placed = []
         for key in delivered_py:
-            rel = _rel_within(root, key)
-            if rel is None:
-                return _unmeasured(
-                    f"путь {_display_path(key)} не лежит внутри дерева {root} — "
-                    f"куда его положить в тени origin, НЕ ИЗМЕРЕНО")
-            dst = after / rel
+            dst = shadow / rels[key]
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(read_delivery_bytes(key))
-            placed.append(rel)
+            placed.append(rels[key])
 
-        new_before, why = _ratchet_verdict(mod, before, base_path)
-        if new_before is None:
-            return _unmeasured(f"сторона «до доставки»: {why}")
-        new_after, why = _ratchet_verdict(mod, after, base_path)
+        new_after, why = _ratchet_verdict(mod, shadow, base_path)
         if new_after is None:
             return _unmeasured(f"сторона «после доставки»: {why}")
     finally:
@@ -4307,6 +4374,11 @@ def delivery_ref_provenance_summary() -> str:
     Пустой перечень НЕ ЕСТЬ один исход: он значит либо «гейта не звали»
     (библиотечный вызов минуя CLI), либо «звали, и `*.py` в наборе не было».
     Склеить их — тот же дефект, что склеить «не измерено» со «сверено».
+
+    ⚠️ И `off_surface` — ТРЕТЬЕ «судить нечего», а не четвёртое «чисто»:
+    `*.py` в наборе ЕСТЬ, но прибор их не читает ПО ПОСТРОЕНИЮ. Слей его с
+    «долг не вырос» — и строка утверждала бы, что дверь что-то измерила, тогда
+    как она не открывала тени вовсе.
     """
     if not _REF_PROVENANCE_VERDICTS:
         if _REF_PROVENANCE_GATE["called"]:
@@ -4322,6 +4394,10 @@ def delivery_ref_provenance_summary() -> str:
     if unmeasured:
         return (f"свежесть ссылки: НЕ ИЗМЕРЕНО ({len(unmeasured)} причин(а)) — "
                 f"доставку не держит, но и «чисто» это не значит")
+    off = [v for v in _REF_PROVENANCE_VERDICTS if v["state"] == "off_surface"]
+    if off:
+        return (f"свежесть ссылки: судить нечего — все {off[0]['files']} "
+                f"уезжающих `*.py` вне поверхности прибора (тень не бралась)")
     debt = [v for v in _REF_PROVENANCE_VERDICTS if v["state"] == "debt"]
     if debt:
         return (f"свежесть ссылки: долг НЕ ВЫРОС (давних зовов "
