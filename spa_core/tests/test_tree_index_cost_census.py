@@ -226,6 +226,8 @@ def test_a_neighbour_that_will_not_import_is_unmeasured(tmp_path):
 
 _FAKE_DELIVERY = '''
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 TREE = "{tree}"
@@ -328,6 +330,43 @@ def enforce_delivery_iterdirs_one_directory(file_args: list, allow=False,
     #: `os.scandir`. Делегируй глоббер в то же имя — и одно перечисление
     #: считалось бы ДВАЖДЫ (урок `run`/`Popen`, #1517).
     list((Path(TREE) / "walk").iterdir())
+
+
+def enforce_delivery_asks_a_child_to_enumerate(file_args: list, allow=False,
+                                               runner_file=None, branch="main"):
+    #: ПЕРЕЧИСЛЯЕТ вершину ЧУЖИМ ПРОЦЕССОМ и не открывает ни файла, и ни одна
+    #: дверь интерпретатора этого не ловит ПО ПОСТРОЕНИЮ. До ADR-1343 такая
+    #: дверь выходила `no_walk` («не обходит») — родом, который таблица прибора
+    #: зовёт штатным ЧИСТЫМ: цена НЕ ИЗМЕРЕНА, а вердикт — ЗАМЕР НУЛЯ.
+    subprocess.run(["git", "ls-tree", "-r", "HEAD"], cwd=TREE,
+                   capture_output=True)
+
+
+def enforce_delivery_asks_a_child_one_point_question(file_args: list, allow=False,
+                                                     runner_file=None,
+                                                     branch="main"):
+    #: ОБРАТНАЯ половина: чужой процесс позван, но спрошен ТОЧЕЧНО. Свести его
+    #: с перечисляющим значило бы объявить предметом КАЖДУЮ дверь, спросившую
+    #: вершину о её существовании (находка `cat-file -e` у соседа, ADR-1339).
+    subprocess.run(["git", "rev-parse", "--git-dir"], cwd=TREE,
+                   capture_output=True)
+
+
+def enforce_delivery_asks_a_child_per_page(file_args: list, allow=False,
+                                           runner_file=None, branch="main"):
+    #: ОБРАТНАЯ половина по ПРОПОРЦИОНАЛЬНОСТИ: перечисление растёт вместе с
+    #: набором, постоянной части нет — предметом это не является.
+    for _page in file_args:
+        subprocess.run(["git", "ls-tree", "-r", "HEAD"], cwd=TREE,
+                       capture_output=True)
+
+
+def enforce_delivery_asks_a_stranger(file_args: list, allow=False,
+                                     runner_file=None, branch="main"):
+    #: ТРЕТИЙ ИСХОД: порождена не `git`-программа. Что делал чужой процесс,
+    #: мера не знает, и выдать это за «не перечисляет» значило бы объявить
+    #: нулём неизмеренное (инв. #17).
+    subprocess.run([sys.executable, "-c", "pass"], capture_output=True)
 
 
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
@@ -473,7 +512,7 @@ def test_the_pathlib_globber_holds_the_builtin_scandir_as_a_class_attribute():
     перечень `WALK_DOORS` объявит пропажу, а не промолчит.
     """
     import glob as _g
-    holder = ticc._walk_door_holder("glob._StringGlobber")
+    holder = ticc._door_holder("glob._StringGlobber")
     assert holder is not None, "носителя двери глоббера нет"
     raw = holder.__dict__["scandir"]
     real = raw.__func__ if isinstance(raw, staticmethod) else raw
@@ -602,13 +641,13 @@ def test_every_walk_door_is_put_back_after_the_measure(tmp_path):
     """
     root, pages = _fake_tree(tmp_path)
     mod, _why = ticc._neighbour(_ROOT / "scripts")
-    before = {name: ticc._walk_door_holder(dotted).__dict__.get(attr)
+    before = {name: ticc._door_holder(dotted).__dict__.get(attr)
               for name, dotted, attr in ticc.WALK_DOORS}
-    before_live = {name: getattr(ticc._walk_door_holder(dotted), attr)
+    before_live = {name: getattr(ticc._door_holder(dotted), attr)
                    for name, dotted, attr in ticc.WALK_DOORS}
     ticc.measure(root, "fake_delivery.py", pages, mod)
     for name, dotted, attr in ticc.WALK_DOORS:
-        holder = ticc._walk_door_holder(dotted)
+        holder = ticc._door_holder(dotted)
         assert holder.__dict__.get(attr) is before[name], name
         assert getattr(holder, attr) is before_live[name], name
 
@@ -641,13 +680,13 @@ def test_a_walk_door_whose_holder_is_absent_is_named_a_propage():
 def test_a_non_callable_walk_door_is_a_propage_not_a_patch():
     """Атрибут есть, но он не вызываем — тоже пропажа, а не дверь."""
     saved = ticc.WALK_DOORS
-    holders = dict(ticc._WALK_DOOR_HOLDERS)
+    holders = dict(ticc._DOOR_HOLDERS)
 
     class Holder:
         scandir = 17
 
     try:
-        ticc._WALK_DOOR_HOLDERS["probe"] = Holder
+        ticc._DOOR_HOLDERS["probe"] = Holder
         ticc.WALK_DOORS = (("probe.scandir", "probe", "scandir"),)
         restore, named, missing = ticc.install_walk_counters(lambda _n: None)
         restore()
@@ -656,8 +695,8 @@ def test_a_non_callable_walk_door_is_a_propage_not_a_patch():
         assert Holder.scandir == 17
     finally:
         ticc.WALK_DOORS = saved
-        ticc._WALK_DOOR_HOLDERS.clear()
-        ticc._WALK_DOOR_HOLDERS.update(holders)
+        ticc._DOOR_HOLDERS.clear()
+        ticc._DOOR_HOLDERS.update(holders)
 
 
 def test_the_missing_walk_door_reaches_the_differential_row(tmp_path):
@@ -720,9 +759,9 @@ def test_an_inherited_walk_door_is_put_back_by_removal_not_by_assignment():
         pass
 
     saved = ticc.WALK_DOORS
-    holders = dict(ticc._WALK_DOOR_HOLDERS)
+    holders = dict(ticc._DOOR_HOLDERS)
     try:
-        ticc._WALK_DOOR_HOLDERS["probe"] = Child
+        ticc._DOOR_HOLDERS["probe"] = Child
         ticc.WALK_DOORS = (("probe.scandir", "probe", "scandir"),)
         restore, named, missing = ticc.install_walk_counters(lambda _n: None)
         assert named == ["probe.scandir"] and missing == []
@@ -732,8 +771,8 @@ def test_an_inherited_walk_door_is_put_back_by_removal_not_by_assignment():
         assert Child.scandir is Base.__dict__["scandir"].__func__
     finally:
         ticc.WALK_DOORS = saved
-        ticc._WALK_DOOR_HOLDERS.clear()
-        ticc._WALK_DOOR_HOLDERS.update(holders)
+        ticc._DOOR_HOLDERS.clear()
+        ticc._DOOR_HOLDERS.update(holders)
 
 
 # ──────────────────────────────── дифференциал ───────────────────────────────
@@ -890,9 +929,13 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     дверь, и «находка ушла» с «всё измерено» — РАЗНЫЕ утверждения (инв. #17).
     """
     root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    #: ⚠️ Порога поднято ДВА, и это не ослабление: с ADR-1343 у сцены есть
+    #: предмет и на ТРЕТЬЕЙ оси (дверь, за которую перечисляет дочерний `git`),
+    #: а утверждение этой пробы — про ось ЧТЕНИЯ. Оставь один порог — и код
+    #: стал бы 1 по ЧУЖОЙ оси, то есть проба отвечала бы не о своём предмете.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
-                "--tree-min", "9999"])
+                "--tree-min", "9999", "--spawn-min", "9999"])
     assert got.returncode == 2, got.stdout
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
@@ -1046,7 +1089,7 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
                                           ticc.half_payload(pages))
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
-    assert set(seen) == {"tree", "walks", "walk_doors"}, seen
+    assert set(seen) == {"tree", "walks", "walk_doors", "spawn_enum"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
 
@@ -1124,3 +1167,435 @@ def test_the_child_mode_seals_the_walk_axis_as_unmeasured(tmp_path):
     assert row["walks_half"] is None
     assert row["walk_kind"] == "unmeasured"
     assert "дифференциал" in row["walk_why"]
+
+
+# ══════════ ось ТРЕТЬЯ: ПЕРЕЧИСЛЕНИЕ ЧУЖИМ ПРОЦЕССОМ (ADR-1343) ═════════════
+#
+# Долг назван заказом G1294 п. 10 ТРЕТИЙ: «перечисление ЧУЖИМ ПРОЦЕССОМ
+# (`git ls-tree`, `git ls-remote`, `git archive`) ни одной дверью интерпретатора
+# не ловится, население НЕ ИЗМЕРЕНО». Дверь, за которую вершину обходит
+# дочерний `git`, до этой оси выходила `no_walk` — родом, который таблица
+# прибора зовёт штатным ЧИСТЫМ: цена НЕ ИЗМЕРЕНА, а вердикт — ЗАМЕР НУЛЯ
+# (инв. #17), и ошибка шла в сторону «чисто».
+
+def test_a_constant_child_enumeration_is_the_subject_of_its_own_axis():
+    assert ticc.spawn_verdict_for(1, 1, 0, 65, 33, 1, "ok") == ("child_enum", "")
+
+
+def test_a_child_enumeration_growing_with_the_payload_is_not_the_subject():
+    """ОБРАТНАЯ половина: цена, которую набор ОБЪЯСНЯЕТ, предметом не является."""
+    assert ticc.spawn_verdict_for(65, 33, 0, 65, 33, 1, "ok")[0] == "enum_scaled"
+
+
+def test_no_child_spawn_at_all_is_a_measurement_of_zero():
+    assert ticc.spawn_verdict_for(0, 0, 0, 65, 33, 1, "ok") == ("no_child_enum", "")
+
+
+def test_a_point_question_to_a_child_is_not_an_enumeration():
+    """`git rev-parse` × 66 — цена, но НЕ перечисление.
+
+    Свести точечный зов с перечисляющим значило бы объявить предметом КАЖДУЮ
+    дверь, спросившую вершину о её же существовании — дословная находка
+    `cat-file -e` у соседа-прибора (ADR-1339).
+    """
+    assert ticc.spawn_observe(["git", "rev-parse", "HEAD"],
+                              _subcommand_door())[0] == "point"
+    assert ticc.spawn_verdict_for(0, 0, 0, 65, 33, 1, "ok")[0] == "no_child_enum"
+
+
+def test_an_unparsed_spawn_is_unmeasured_not_a_measured_zero():
+    kind, why = ticc.spawn_verdict_for(0, 0, 2, 65, 33, 1, "ok")
+    assert kind == "unmeasured"
+    assert "НЕ РАЗОБРАНО" in why
+
+
+def test_a_missing_spawn_door_outranks_everything():
+    kind, why = ticc.spawn_verdict_for(9, 9, 0, 65, 33, 1, "ok",
+                                       ("subprocess.Popen.__init__ (нет)",))
+    assert kind == "unmeasured"
+    assert "НИЖНЕЙ ГРАНИЦЕЙ" in why
+
+
+def test_a_foreign_spawn_door_in_the_module_is_unmeasured():
+    kind, why = ticc.spawn_verdict_for(0, 0, 0, 65, 33, 1, "ok", (),
+                                       ("os.system",))
+    assert kind == "unmeasured"
+    assert "os.system" in why and "МИМО" in why
+
+
+def test_the_raised_state_outranks_the_spawn_count():
+    assert ticc.spawn_verdict_for(0, 0, 0, 65, 33, 1, "raised")[0] == "unmeasured"
+
+
+def test_a_child_enumeration_without_a_differential_is_unmeasured():
+    kind, why = ticc.spawn_verdict_for(3, None, 0, 65, None, 1, "ok")
+    assert kind == "unmeasured"
+    assert "дифференциал" in why
+
+
+def test_zero_child_enumerations_need_no_differential():
+    """ЗАМЕР НУЛЯ честен и без второй нагрузки — иначе он стал бы «не измерено»."""
+    assert ticc.spawn_verdict_for(0, None, 0, 65, None, 1, "ok")[0] == "no_child_enum"
+
+
+def test_the_spawn_threshold_is_inclusive_at_the_boundary():
+    assert ticc.spawn_verdict_for(2, 2, 0, 65, 33, 2, "ok")[0] == "child_enum"
+    assert ticc.spawn_verdict_for(1, 1, 0, 65, 33, 2, "ok")[0] == "enum_scaled"
+
+
+def test_the_spawn_axis_has_its_own_unit_and_not_the_payload_size():
+    """Порог этой оси — НЕ размер набора, и это не вторая граница, а ЕДИНИЦА.
+
+    Зов двери обхода перечисляет ОДИН каталог; зов `git ls-tree -r` — ВСЮ
+    вершину. Возьми у третьей оси порог двух соседних (размер набора) — и
+    единственный `ls-tree`, обходящий десятки тысяч путей, вышел бы
+    «пропорциональным», то есть предмет исчез бы МОЛЧА.
+    """
+    assert ticc.spawn_verdict_for(1, 1, 0, 65, 33, 1, "ok")[0] == "child_enum"
+    assert ticc.spawn_verdict_for(1, 1, 0, 65, 33, 65, "ok")[0] == "enum_scaled"
+
+
+# ───────────────────── наблюдение об ОДНОМ порождении ────────────────────────
+
+def _subcommand_door():
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    return mod._git_subcommand
+
+
+def test_the_observation_names_three_kinds_apart():
+    door = _subcommand_door()
+    assert ticc.spawn_observe(["git", "-C", "/x", "ls-tree", "-r", "a"],
+                              door) == ("enum", "git ls-tree")
+    assert ticc.spawn_observe(["git", "cat-file", "-e", "a^{commit}"],
+                              door) == ("point", "git cat-file")
+    kind, label = ticc.spawn_observe(["/usr/bin/python3.11", "-c", "x"], door)
+    assert kind == "unparsed" and "python3.11" in label
+
+
+def test_an_undeclared_git_subcommand_is_unparsed_not_point():
+    """Третий исход не схлопывается во второй: «не знаю» ≠ «не перечисляет»."""
+    kind, label = ticc.spawn_observe(["git", "frobnicate"], _subcommand_door())
+    assert kind == "unparsed"
+    assert "frobnicate" in label
+
+
+def test_an_empty_argv_is_unparsed():
+    assert ticc.spawn_observe([], _subcommand_door())[0] == "unparsed"
+
+
+def test_the_subcommand_parser_is_the_neighbours_own_door():
+    """Своей копии разбора argv у прибора НЕТ, и это меряется `is`.
+
+    Сверка ИМЁН мутанта со своей `def` ПЕРЕЖИЛА БЫ (урок #1385): «та же ли
+    реализация» отвечает только тождество объекта.
+    """
+    import ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    own = {n.name for n in ast.walk(ast.parse(src))
+           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert "_git_subcommand" not in own, (
+        "у прибора завелась СВОЯ копия разбора подкоманды — два правила на один "
+        "вопрос, и мутация в одном не видна второму")
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    assert callable(mod._git_subcommand)
+
+
+def test_a_neighbour_without_the_subcommand_door_is_unmeasured(tmp_path):
+    """Наличие ВВЕЗЁННОЙ двери спрашивается ДО счёта, и «нет» — НЕ ИЗМЕРЕНО.
+
+    Вопрос стои́т РОВНО в одном месте (`_neighbour`): второй отказ на то же
+    утверждение дал бы ветку, НЕДОСТИЖИМУЮ ни для одной мутации.
+    """
+    (tmp_path / ticc.NEIGHBOUR_PROBER).write_text(
+        "DEFAULT_PAYLOAD = ()\nDEFAULT_DELIVERY_MODULE = 'x.py'\n"
+        "def collect_payload(root, globs, cap):\n    return []\n"
+        "def declared_doors(src):\n    return []\n"
+        "def door_argument(mod, src, door, payload):\n    return {}\n",
+        encoding="utf-8")
+    mod, why = ticc._neighbour(tmp_path)
+    assert mod is None
+    assert "_git_subcommand" in why and "НЕ ИЗМЕРЕНО" in why
+
+
+def test_the_enumerating_and_point_lists_do_not_overlap():
+    """Пересекись перечни — род зова зависел бы от порядка проверки."""
+    assert not (ticc.ENUMERATING_GIT & ticc.POINT_GIT)
+    assert "ls-tree" in ticc.ENUMERATING_GIT
+    assert "ls-remote" in ticc.ENUMERATING_GIT
+    assert "archive" in ticc.ENUMERATING_GIT
+    assert "cat-file" in ticc.POINT_GIT
+
+
+# ──────────────────────────── дверь счёта ПОРОЖДЕНИЯ ─────────────────────────
+
+def test_the_spawn_door_counts_each_child_once_under_every_name():
+    """ОДНО порождение — ОДИН счёт, сколькими бы именами его ни звали.
+
+    Подмени `run` И `Popen` — и каждое порождение посчиталось бы ДВАЖДЫ, то
+    есть все числа оси вышли бы вдвое (дословный урок #1517).
+    """
+    seen = []
+    restore, named, missing = ticc.install_spawn_counter(seen.append)
+    try:
+        subprocess.run(["git", "--version"], capture_output=True)
+        subprocess.check_output(["git", "--version"])
+        proc = subprocess.Popen(["git", "--version"], stdout=subprocess.PIPE)
+        proc.communicate()
+    finally:
+        restore()
+    assert named == [ticc.SPAWN_DOOR[0]] and missing == []
+    assert len(seen) == 3, seen
+
+
+def test_os_popen_goes_through_the_counted_door_and_is_not_declared_foreign():
+    """ЗАМЕР, а не рассуждение: объяви его чужим — покраснеешь на ВЕРНОМ коде.
+
+    В CPython `os.popen` реализован ЧЕРЕЗ `Popen`, то есть ПОСЧИТАН. Порог
+    «любая вторая дверь ⇒ НЕ ИЗМЕРЕНО» объявил бы неизмеренной дверь, которую
+    мера видит — краснота на верном состоянии (урок ADR-1073).
+    """
+    seen = []
+    restore, _named, _missing = ticc.install_spawn_counter(seen.append)
+    try:
+        os.popen("true").close()
+    finally:
+        restore()
+    assert len(seen) == 1, seen
+    assert "popen" not in ticc.FOREIGN_SPAWN_DOORS
+
+
+def test_args_passed_by_keyword_are_observed_too():
+    """Половина наблюдения — та же бомба, что половина инъекции."""
+    seen = []
+    restore, _named, _missing = ticc.install_spawn_counter(seen.append)
+    try:
+        subprocess.run(args=["git", "--version"], capture_output=True)
+    finally:
+        restore()
+    assert seen and list(seen[0]) == ["git", "--version"], seen
+
+
+def test_the_spawn_door_is_put_back_after_the_counter_is_restored():
+    """Подмена, пережившая сцену, — дефект, даже когда она зелена (ADR-1075)."""
+    before = subprocess.Popen.__init__
+    restore, _named, _missing = ticc.install_spawn_counter(lambda _a: None)
+    assert subprocess.Popen.__init__ is not before
+    restore()
+    assert subprocess.Popen.__init__ is before
+
+
+def test_a_missing_spawn_door_is_a_third_outcome_not_a_zero():
+    """«Умеет ли прибор посчитать» — ОТДЕЛЬНЫЙ вопрос, и ответ «нет» не ноль."""
+    holders = dict(ticc._DOOR_HOLDERS)
+    saved = ticc.SPAWN_DOOR
+
+    class Bare:
+        pass
+
+    try:
+        ticc._DOOR_HOLDERS["probe"] = Bare
+        ticc.SPAWN_DOOR = ("probe.Nothing", "probe.Nothing", "__init__")
+        restore, named, missing = ticc.install_spawn_counter(lambda _a: None)
+        restore()
+        assert named == [] and len(missing) == 1
+        assert "носителя" in missing[0]
+    finally:
+        ticc.SPAWN_DOOR = saved
+        ticc._DOOR_HOLDERS.clear()
+        ticc._DOOR_HOLDERS.update(holders)
+
+
+def test_a_foreign_spawn_door_is_found_by_ast():
+    found = ticc.foreign_spawn_doors(
+        "import os\nos.system('x')\nos.posix_spawn(1, 2, 3)\n")
+    assert found == {"os.system", "os.posix_spawn"}
+
+
+def test_the_counted_spawn_door_alone_is_clean():
+    assert ticc.foreign_spawn_doors(
+        "import subprocess\nsubprocess.run(['git'])\n") == set()
+
+
+def test_the_prober_declares_no_foreign_spawn_door_of_its_own():
+    """Положительный контроль НА СЕБЕ: мера, нарушающая своё правило, — украшение."""
+    assert ticc.foreign_spawn_doors(_SCRIPT.read_text(encoding="utf-8")) == set()
+
+
+# ──────────────────────── сцена: живая дверь и чужой процесс ─────────────────
+
+def test_a_door_whose_child_enumerates_is_found(tmp_path):
+    """ТОТ САМЫЙ дефект: ось обхода молчит ВЕРНО, а цена есть.
+
+    Дверь не открывает ни файла и не зовёт ни одной двери интерпретатора —
+    вершину за неё обходит дочерний `git`. До ADR-1343 род выходил `no_walk`.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                 len(pages), 1)
+    row = _rows(got)["enforce_delivery_asks_a_child_to_enumerate"]
+    assert row["spawn_enum"] == 1, row
+    assert row["spawn_kind"] == "child_enum", row
+    #: Обратная сторона находки: ОБЕ прежние оси у этой двери ЧИСТЫ, и именно
+    #: поэтому до третьей оси цена была НЕ ИЗМЕРЕНА под видом ЗАМЕРА НУЛЯ.
+    assert row["walks"] == 0 and row["walk_kind"] == "no_walk", row
+    #: ⚠️ НАЗВАННЫЙ ДОЛГ, найденный ЭТОЙ осью и НЕ ЧИНЕННЫЙ здесь (ADR-1343):
+    #: `subprocess.run(..., capture_output=True)` сам зовёт `io.open` ДВАЖДЫ —
+    #: оборачивает два дескриптора канала. `classify_open` имени у них не
+    #: находит и, по своему объявленному правилу «ошибаться в сторону
+    #: НАХОДКИ», числит их ЧТЕНИЕМ ВНЕ НАБОРА. То есть у КАЖДОЙ порождающей
+    #: двери ось ЧТЕНИЯ завышена ровно на 2 × порождений: у
+    #: `enforce_delivery_toolchain` это ВСЕ 132 её чтения (замер 27.12).
+    #: Ошибка идёт в сторону находки, а не «чисто», поэтому она ЦЕНА МЕРЫ, а
+    #: не fail-OPEN; чинить её прицепом к этой доставке ЗАПРЕЩЕНО — правка
+    #: сломала бы дифференциал оси чтения (ADR-1278/1301).
+    assert row["tree"] == 2 * row["spawns"], row
+
+
+def test_a_door_whose_child_spawn_scales_with_the_payload_stays_clean(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                 len(pages), 1)
+    row = _rows(got)["enforce_delivery_asks_a_child_per_page"]
+    assert row["spawn_enum"] == len(pages), row
+    assert row["spawn_kind"] == "enum_scaled", row
+
+
+def test_a_door_asking_only_a_point_question_is_a_measured_zero(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                 len(pages), 1)
+    row = _rows(got)["enforce_delivery_asks_a_child_one_point_question"]
+    assert row["spawns"] == 1 and row["spawn_point"] == 1, row
+    assert row["spawn_enum"] == 0 and row["spawn_kind"] == "no_child_enum", row
+
+
+def test_a_door_asking_a_stranger_is_unmeasured_on_the_spawn_axis(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                 len(pages), 1)
+    row = _rows(got)["enforce_delivery_asks_a_stranger"]
+    assert row["spawn_unparsed"] == 1, row
+    assert row["spawn_kind"] == "unmeasured", row
+    assert "НЕ РАЗОБРАНО" in row["spawn_why"], row
+
+
+def test_the_spawn_counter_is_put_back_after_the_measure(tmp_path):
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    before = subprocess.Popen.__init__
+    ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert subprocess.Popen.__init__ is before
+
+
+def test_the_child_measurement_carries_the_spawn_axis_too(tmp_path):
+    """Везти одну ось значило бы оставить прочие с ОДНОЙ точкой."""
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_asks_a_child_to_enumerate"]
+    assert "spawn_enum" in seen, seen
+    assert seen["spawn_enum"] == 1, seen
+
+
+def test_the_report_names_the_spawn_kind_of_every_door(tmp_path):
+    """Род порождения ПЕЧАТАЕТСЯ: ось, о которой отчёт молчит, читателю не видна."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "threshold": len(pages), "spawn_min": 1,
+                "spawn_min_whence": "умолчание = 1 зов"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                 len(pages), 1)
+    text = ticc.render(got)
+    assert "итог по родам ПОРОЖДЕНИЯ" in text
+    assert "дверь ПОРОЖДЕНИЯ посчитана: " + ticc.SPAWN_DOOR[0] in text
+    #: Ярлык спрашивается В СВОЕЙ ПОЗИЦИИ (в скобках у строки двери), а не
+    #: «где-нибудь в тексте» — урок #1407 о голове сообщения.
+    assert f"[{ticc._SPAWN_LABEL['child_enum']}]" in text, text
+    assert "порог ПЕРЕЧИСЛЕНИЯ ЧУЖИМ ПРОЦЕССОМ: 1" in text
+    assert "git ls-tree" in text
+    for other in (ticc._LABEL["tree_index"], ticc._WALK_LABEL["tree_walk"]):
+        assert ticc._SPAWN_LABEL["child_enum"] not in other, (
+            "ярлык третьей оси — ПОДСТРОКА ярлыка соседней: проба на его "
+            "присутствие станет тавтологией")
+
+
+def test_a_spawn_subject_alone_yields_one_not_zero():
+    assert ticc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "no_file_read", "walk_kind": "no_walk",
+         "spawn_kind": "child_enum"}]}) == 1
+
+
+def test_an_unmeasured_spawn_alone_yields_two_not_zero():
+    assert ticc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "no_file_read", "walk_kind": "no_walk",
+         "spawn_kind": "unmeasured"}]}) == 2
+
+
+def test_a_clean_triple_of_axes_still_yields_zero():
+    assert ticc.exit_code_for({"outcome": "measured", "rows": [
+        {"kind": "no_file_read", "walk_kind": "no_walk",
+         "spawn_kind": "no_child_enum"}]}) == 0
+
+
+def test_a_door_in_all_three_subjects_is_counted_once_in_the_fork(tmp_path):
+    """Сложи оси — и ОДНА дверь посчиталась бы трижды (урок `run`/`Popen`)."""
+    report = {"outcome": "measured", "repo_root": "/x",
+              "delivery_module": "m.py", "payload_files": 2,
+              "payload_globs": ["*"], "threshold": 2, "spawn_min": 1,
+              "differential": {"taken": True, "pages_half": 1, "kinds_half": 1,
+                               "kinds_full": 1},
+              "rows": [{"door": "d", "state": "ok", "tree": 9, "payload": 0,
+                        "walks": 9, "spawns": 1, "spawn_enum": 1,
+                        "spawn_point": 0, "spawn_unparsed": 0,
+                        "kind": "tree_index", "walk_kind": "tree_walk",
+                        "spawn_kind": "child_enum"}]}
+    text = ticc.render(report)
+    assert "ВИЛКА населения предмета: 1 … 1" in text, text
+    assert "по оси ПОРОЖДЕНИЯ 1" in text, text
+
+
+def test_the_child_mode_seals_the_spawn_axis_as_unmeasured():
+    """В дочернем режиме второй нагрузки НЕТ — ось НЕ ИЗМЕРЕНА, а не ноль."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "state": "ok", "tree": 0, "walks": 0,
+                        "payload": 0, "spawns": 1, "spawn_enum": 1,
+                        "spawn_point": 0, "spawn_unparsed": 0}]}
+    sealed = ticc.seal_rows_without_differential(report, 65, 65, 1)
+    row = sealed["rows"][0]
+    assert row["spawn_enum_half"] is None
+    assert row["spawn_kind"] == "unmeasured"
+    assert "дифференциал" in row["spawn_why"]
+
+
+def test_cli_spawn_threshold_is_an_input_that_changes_the_verdict(tmp_path):
+    """Порог третьей оси — ВХОД, и ВЫБОР ПЕЧАТАЕТСЯ."""
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--spawn-min", "9999", "--json"])
+    data = json.loads(got.stdout)
+    kinds = {r["door"]: r.get("spawn_kind") for r in data["rows"]}
+    assert kinds["enforce_delivery_asks_a_child_to_enumerate"] == "enum_scaled"
+    assert data["spawn_min"] == 9999 and data["spawn_min_whence"] == "ВХОД"
+    plain = _cli(["--repo-root", str(root), "--delivery-module",
+                  "fake_delivery.py", "--payload", "pages/*.md"])
+    assert "порог ПЕРЕЧИСЛЕНИЯ ЧУЖИМ ПРОЦЕССОМ: 1 (умолчание = 1 зов)" \
+        in plain.stdout
