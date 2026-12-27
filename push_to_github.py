@@ -5681,6 +5681,24 @@ class DeliveryGrowsProsePlaceholders(RuntimeError):
     """Доставка добавляет заглушку ВНУТРИ ПРОЗЫ."""
 
 
+def _prose_vocab_state(produced) -> str:
+    """Одна строка о СОСТОЯНИИ ленивого словаря. ОДНА дверь на оба читателя.
+
+    Исходы РАЗЛИЧИМЫ (инв. #17): НЕ СПРОШЕН (у набора не нашлось ни одного
+    вопроса о членстве — это ЗАМЕР, а не «пусто») · спрошен и собран (имён
+    столько-то, вопросов столько-то) · спрошен и ПУСТ (причина НАЗВАНА дверью).
+    Размер несобранного словаря не печатается НИКОГДА: ноль здесь читался бы как
+    «система не производит ни одного имени».
+    """
+    if not produced.materialised:
+        return ("НЕ СПРОШЕН — у набора не нашлось ни одного вопроса о членстве "
+                "(дерево не читалось; ЗАМЕР, а не «словарь пуст»)")
+    why = produced.empty_reason()
+    if why:
+        return f"ПУСТ — {why}"
+    return f"собран, имён {len(produced)}, вопросов о членстве {produced.asked}"
+
+
 def _prose_placeholder_tally(mod, raw: bytes, source: str, produced) -> tuple:
     """``(Counter токен→кратность, строки находок | None, причина)``.
 
@@ -5743,10 +5761,18 @@ def enforce_delivery_no_prose_placeholder(
         print(f"  {delivery_prose_placeholder_summary()}")
         return list(_PROSE_PLACEHOLDER_VERDICTS)
 
+    #: «Годен ли прибор» спрашивается РОВНО ОДИН РАЗ, ТАМ, ГДЕ ЕГО ВВОЗЯТ
+    #: (урок ADR-1340 п. 8: вторая сеть на одно утверждение прячет снятие
+    #: первой и делает мутацию любой из них выживающей). Имя недостающей двери
+    #: НАЗЫВАЕТСЯ: «оси нет» и «ленивого словаря нет» — разные починки.
     mod, parser_why = _placeholder_door(runner_file)
-    if mod is None or not hasattr(mod, "prose_placeholder_rows"):
+    missing = [] if mod is None else [
+        a for a in ("prose_placeholder_rows", "LazyCodeVocabulary")
+        if not hasattr(mod, a)]
+    if mod is None or missing:
         why = parser_why or (f"дверь `{EVIDENCE_PLACEHOLDER_DOOR_REL}` ввезена, "
-                             f"но семнадцатой оси (`prose_placeholder_rows`) в "
+                             f"но семнадцатой оси "
+                             f"({', '.join('`%s`' % a for a in missing)}) в "
                              f"ней НЕТ — заглушки внутри прозы НЕ ИЗМЕРЕНЫ")
         _PROSE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
                                             "reason": why})
@@ -5755,9 +5781,13 @@ def enforce_delivery_no_prose_placeholder(
         return list(_PROSE_PLACEHOLDER_VERDICTS)
 
     #: Словарь «кто производит значение» берётся из дерева ЗАПУЩЕННОГО CLI
-    #: (ADR-796) — тем же порядком, что и сама дверь разбора. ПУСТОЙ словарь
-    #: есть НЕ ИЗМЕРЕНО: на нём ось объявила бы заглушкой каждый вердикт
-    #: системы, то есть ошиблась бы в сторону отказа на ВЕРНОМ состоянии.
+    #: (ADR-796) — тем же порядком, что и сама дверь разбора, и он ЛЕНИВ
+    #: (ADR-1341): собирается ТОЛЬКО если у набора нашёлся хоть один вопрос о
+    #: членстве. Замер #1525 на нагрузке формы ЦИКЛА: строк слабой оси 98,
+    #: вопросов к словарю НОЛЬ — каждая отсеялась РАНЬШЕ (ограждённый блок или
+    #: форма ссылки на запись), а словарь собирался всё равно: 24 641 имя и
+    #: 5650 открытий ВНЕ набора на КАЖДОМ зове гейта. Своей копии правила
+    #: сборки у гейта нет ни одной строки; охват по-прежнему объявлен ПРИБОРОМ.
     base = Path(os.path.abspath(runner_file or __file__)).parent
     prober, prober_why = _prose_census(runner_file)
     if prober is None:
@@ -5766,16 +5796,8 @@ def enforce_delivery_no_prose_placeholder(
         print(f"  {delivery_prose_placeholder_summary()}")
         print(f"    НЕ ИЗМЕРЕНО   {prober_why}")
         return list(_PROSE_PLACEHOLDER_VERDICTS)
-    produced, vocab_why = mod.code_produced_names(
+    produced = mod.LazyCodeVocabulary(
         [base / r for r in prober.DEFAULT_CODE_ROOTS])
-    if not produced:
-        why = (f"словарь кода дерева {base} ПУСТ ({'; '.join(vocab_why[:2]) or 'причин не названо'}) — "
-               f"на нём ось объявила бы заглушкой КАЖДЫЙ вердикт системы")
-        _PROSE_PLACEHOLDER_VERDICTS.append({"state": "unmeasured",
-                                            "reason": why})
-        print(f"  {delivery_prose_placeholder_summary()}")
-        print(f"    НЕ ИЗМЕРЕНО   {why}")
-        return list(_PROSE_PLACEHOLDER_VERDICTS)
 
     root, root_why = _delivery_repo_root(file_args)
     #: Вершина СПРАШИВАЕТСЯ У СЕРВЕРА и дальше читается НЕИЗМЕНЯЕМЫМ sha
@@ -5870,6 +5892,21 @@ def enforce_delivery_no_prose_placeholder(
                                   "before": before.get(token, 0),
                                   "lines": lines, "whence": whence})
 
+    #: ПУСТОЙ словарь есть НЕ ИЗМЕРЕНО, и вопрос о нём задаётся РОВНО ОДИН РАЗ,
+    #: ПОСЛЕ всех фаз — потому что словарь ЛЕНИВ, и до первого вопроса о
+    #: членстве он не собран вовсе. «НЕ СОБРАН» и «ПУСТ» — РАЗНЫЕ исходы
+    #: (инв. #17): первый значит «у набора вопросов к словарю не было» (ЗАМЕР),
+    #: второй — «мерить нечем». На пустом словаре КАЖДЫЙ кандидат стал бы
+    #: предметом, то есть дверь отказала бы на ВЕРНОМ состоянии (урок
+    #: ADR-1073), поэтому вердикты фаз в этом случае ОТБРАСЫВАЮТСЯ целиком, а
+    #: не дополняются причиной. Правило пустоты живёт у двери (`empty_reason`),
+    #: своей копии здесь нет.
+    vocab_why = produced.empty_reason()
+    if vocab_why is not None:
+        grown_rows, debt_rows = [], []
+        unmeasured_rows = [{"state": "unmeasured", "page": "—",
+                            "reason": vocab_why}]
+
     #: Страница без предмета вердикта не получает — кроме случая, когда она его
     #: УБРАЛА: такую доставку надо НАЗВАТЬ чистой, иначе «починка» и «не судили»
     #: склеятся.
@@ -5879,6 +5916,10 @@ def enforce_delivery_no_prose_placeholder(
     _PROSE_PLACEHOLDER_VERDICTS.extend(grown_rows + debt_rows
                                        + unmeasured_rows)
     print(f"  {delivery_prose_placeholder_summary()}")
+    #: ВЫБОР ПЕЧАТАЕТСЯ: читатель обязан узнать, СПРАШИВАЛИ ли словарь вообще, —
+    #: «вопросов не было» и «спросили, имя нашлось» одинаково дают «чисто», а
+    #: цена у них разная на три порядка.
+    print(f"    словарь кода: {_prose_vocab_state(produced)}")
     for row in unmeasured_rows:
         print(f"    НЕ ИЗМЕРЕНО   {row['page']}: {row['reason']}")
     for row in debt_rows:
@@ -5908,8 +5949,8 @@ def enforce_delivery_no_prose_placeholder(
             f"({first['whence']}); предмет, уже лежащий там, отказа НЕ "
             f"вызывает.\n"
             f"Ось: в позиции доказательства стои́т ЗАГЛАВНОЕ ИМЯ, которого НЕ "
-            f"ПРОИЗВОДИТ НИЧТО В СИСТЕМЕ (словарь дерева — "
-            f"{len(produced)} имён). Вердикт системы (`RED`, `OK`), ссылка на "
+            f"ПРОИЗВОДИТ НИЧТО В СИСТЕМЕ ({_prose_vocab_state(produced)}). "
+            f"Вердикт системы (`RED`, `OK`), ссылка на "
             f"запись (`G1232`) и ЦИТАТА улики в ограждённом блоке предметом НЕ "
             f"являются и отказа не вызывают.\n"
             f"Почему это дефект, а не косметика: заглушка есть ЧЕТВЁРТОЕ "
