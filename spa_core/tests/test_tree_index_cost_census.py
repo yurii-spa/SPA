@@ -154,9 +154,114 @@ def test_a_path_outside_the_payload_is_the_tree(tmp_path):
     assert ticc.classify_open(other, payload) == "tree"
 
 
-def test_a_name_that_is_not_a_path_errs_toward_the_finding():
-    """Дескриптор именем не является; молча уменьшать предмет мера не вправе."""
-    assert ticc.classify_open(7, {"/t/page.md"}) == "tree"
+def test_a_name_that_is_neither_a_path_nor_a_descriptor_errs_toward_the_finding():
+    """Непонятое имя — по-прежнему ``tree``: ошибаться мера обязана в находку.
+
+    ⚠️ **Намеренная правка (ADR-1344, инв. #16: проверка РАЗДЕЛЕНА, а не
+    ослаблена).** Прежде проба требовала ``classify_open(7) == "tree"`` и этим
+    закрепляла РОВНО тот фантом, который замер #1527 назвал поимённо: номер
+    дескриптора путём не является, файла дерева за ним нет ни одного, а
+    считался он ЧТЕНИЕМ ВНЕ НАБОРА. Утверждение про НОМЕР переехало в
+    ``test_a_descriptor_is_a_kind_of_its_own_not_a_tree_read`` (там он
+    ``descriptor``), а здесь осталась его обратная половина — имя, о котором
+    мера не знает НИЧЕГО. Таких стало СТРОЖЕ: раньше один род отвечал на два
+    разных вопроса.
+    """
+    class _Nameless:
+        pass
+
+    assert ticc.classify_open(_Nameless(), {"/t/page.md"}) == "tree"
+
+
+def test_a_descriptor_is_a_kind_of_its_own_not_a_tree_read():
+    """ТОТ САМЫЙ фантом: номер дескриптора — третий род НАБЛЮДЕНИЯ (ADR-1344).
+
+    ``io.open`` принимает и номер; `subprocess` зовёт её именно так, оборачивая
+    каналы порождённого процесса. Замер #1527: у ``enforce_delivery_toolchain``
+    таким был ВЕСЬ счёт оси чтения — 132 из 132.
+    """
+    assert ticc.classify_open(7, {"/t/page.md"}) == "descriptor"
+    #: `bool` — тоже номер: `io.open(True)` открывает дескриптор 1.
+    assert ticc.classify_open(True, {"/t/page.md"}) == "descriptor"
+
+
+def test_the_attribution_ceiling_is_one_wrapper_per_captured_stream():
+    """Потолок — ТРИ потока на порождение, и граница ВКЛЮЧАЮЩАЯ.
+
+    ⚠️ Число ИЗМЕРЕНО (27.12): `capture_output=True` оставляет 2 обёртки, он же
+    с `input=` — 3, один `stdout=PIPE` — 1. Первая редакция назвала потолок ДВА
+    (взяв его у сцены с `capture_output`) и покраснела на ЖИВЫХ дверях: восемь
+    из тринадцати вышли `unmeasured` на остатке в ОДНУ обёртку, а источником
+    остатка оказался канал `stdin`.
+
+    Зачёт идёт НЕРАВЕНСТВОМ: равенство было бы неверно в сторону «чисто» у
+    двери, захватившей один поток. Остаток сверх потолка — НЕ ИЗМЕРЕНО.
+    """
+    assert ticc.descriptor_attribution(0, 0) == (True, "")
+    assert ticc.descriptor_attribution(3, 1)[0] is True, "граница ВКЛЮЧАЮЩАЯ"
+    assert ticc.descriptor_attribution(2, 1)[0] is True
+    assert ticc.descriptor_attribution(132, 66)[0] is True
+    explained, why = ticc.descriptor_attribution(4, 1)
+    assert explained is False
+    #: Причина НАЗЫВАЕТ оба числа: «не измерено» без них неотличимо от отказа
+    #: по другому поводу.
+    assert "4" in why and "3" in why and "НЕ ИЗМЕРЕНО" in why, why
+
+
+def test_an_unexplained_descriptor_turns_the_reading_axis_unmeasured():
+    """Дескриптор, которому нечем объясниться, не ноль и не находка."""
+    kind, why = ticc.verdict_for(9, 9, 0, 65, 33, 65, "ok", "",
+                                 descriptors=20, spawns=1)
+    assert kind == "unmeasured", (kind, why)
+    #: ОБРАТНАЯ половина: те же чтения, но обёртки ОБЪЯСНЕНЫ — ось отвечает.
+    kind, _ = ticc.verdict_for(9, 9, 0, 65, 33, 65, "ok", "",
+                               descriptors=8, spawns=4)
+    assert kind != "unmeasured", kind
+
+
+def test_the_attribution_is_asked_before_the_measured_zero():
+    """Порядок несущий: иначе дверь с дескрипторами вышла бы «не читает файлов».
+
+    ``no_file_read`` таблица прибора зовёт ШТАТНЫМ ЧИСТЫМ родом. Спроси «а ноль
+    ли это» раньше зачёта — и цена, которой мера не мерила, вышла бы ЗАМЕРОМ
+    НУЛЯ (инв. #17).
+    """
+    kind, why = ticc.verdict_for(0, 0, 0, 65, 33, 65, "ok", "",
+                                 descriptors=5, spawns=0)
+    assert kind == "unmeasured", (kind, why)
+    #: ОБРАТНАЯ половина: без дескрипторов тот же ноль остаётся ЗАМЕРОМ НУЛЯ.
+    kind, _ = ticc.verdict_for(0, 0, 0, 65, 33, 65, "ok", "",
+                               descriptors=0, spawns=0)
+    assert kind == "no_file_read", kind
+
+
+def test_the_raised_state_outranks_the_attribution():
+    """Дверь, поднявшая исключение, о цене не сказала НИЧЕГО — и причина ЕЁ."""
+    kind, why = ticc.verdict_for(0, None, 0, 65, 33, 65, "raised",
+                                 "дверь подняла RuntimeError",
+                                 descriptors=99, spawns=0)
+    assert kind == "unmeasured" and "RuntimeError" in why, (kind, why)
+
+
+def test_the_reading_axis_has_no_copy_of_the_attribution_rule(monkeypatch):
+    """Правило зачёта живёт в ОДНОЙ двери, и это меряется ПОВЕДЕНИЕМ.
+
+    Своя копия сравнения у вердикта означала бы, что две меры судят обёртки
+    РАЗНЫМИ правилами под одним словом «объяснено» (урок ADR-1073 о двух копиях
+    разбора). Имя функции на этот вопрос не отвечает — отвечает то, доходит ли
+    до вердикта ЕЁ ответ.
+    """
+    monkeypatch.setattr(ticc, "descriptor_attribution",
+                        lambda d, s: (False, "подменённый зачёт"))
+    kind, why = ticc.verdict_for(0, 0, 0, 65, 33, 65, "ok", "",
+                                 descriptors=0, spawns=0)
+    assert (kind, why) == ("unmeasured", "подменённый зачёт"), (kind, why)
+    #: ОБРАТНАЯ половина: подмена, говорящая «объяснено», вердикт не трогает.
+    monkeypatch.setattr(ticc, "descriptor_attribution",
+                        lambda d, s: (True, ""))
+    kind, _ = ticc.verdict_for(0, 0, 0, 65, 33, 65, "ok", "",
+                               descriptors=99, spawns=0)
+    assert kind == "no_file_read", kind
 
 
 def test_a_bytes_name_is_resolved_and_not_counted_twice(tmp_path):
@@ -367,6 +472,28 @@ def enforce_delivery_asks_a_stranger(file_args: list, allow=False,
     #: мера не знает, и выдать это за «не перечисляет» значило бы объявить
     #: нулём неизмеренное (инв. #17).
     subprocess.run([sys.executable, "-c", "pass"], capture_output=True)
+
+
+def enforce_delivery_asks_a_child_with_three_streams(file_args: list, allow=False,
+                                                     runner_file=None,
+                                                     branch="main"):
+    #: ТРЕТИЙ КАНАЛ, и он ИЗМЕРЕН, а не предположен: `input=` открывает ещё и
+    #: `stdin`, поэтому ОДНО порождение оставляет ТРИ обёртки. Потолок в ДВЕ
+    #: обёртки объявил бы эту дверь НЕ ИЗМЕРЕННОЙ — ровно то, чем первая
+    #: редакция зачёта покраснела на восьми живых дверях.
+    subprocess.run([sys.executable, "-c", "pass"], capture_output=True,
+                   input=b"")
+
+
+def enforce_delivery_opens_a_bare_descriptor(file_args: list, allow=False,
+                                             runner_file=None, branch="main"):
+    #: ТРЕТИЙ ИСХОД оси ЧТЕНИЯ (ADR-1344): дескриптор открыт, а порождения,
+    #: которое объяснило бы его обёрткой канала, НЕТ НИ ОДНОГО. Зачесть такой
+    #: счёт значило бы уменьшить предмет НЕИЗМЕРЕННЫМ.
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+    with open(read_fd, "rb") as fh:
+        fh.read()
 
 
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
@@ -1444,17 +1571,19 @@ def test_a_door_whose_child_enumerates_is_found(tmp_path):
     #: Обратная сторона находки: ОБЕ прежние оси у этой двери ЧИСТЫ, и именно
     #: поэтому до третьей оси цена была НЕ ИЗМЕРЕНА под видом ЗАМЕРА НУЛЯ.
     assert row["walks"] == 0 and row["walk_kind"] == "no_walk", row
-    #: ⚠️ НАЗВАННЫЙ ДОЛГ, найденный ЭТОЙ осью и НЕ ЧИНЕННЫЙ здесь (ADR-1343):
-    #: `subprocess.run(..., capture_output=True)` сам зовёт `io.open` ДВАЖДЫ —
-    #: оборачивает два дескриптора канала. `classify_open` имени у них не
-    #: находит и, по своему объявленному правилу «ошибаться в сторону
-    #: НАХОДКИ», числит их ЧТЕНИЕМ ВНЕ НАБОРА. То есть у КАЖДОЙ порождающей
-    #: двери ось ЧТЕНИЯ завышена ровно на 2 × порождений: у
-    #: `enforce_delivery_toolchain` это ВСЕ 132 её чтения (замер 27.12).
-    #: Ошибка идёт в сторону находки, а не «чисто», поэтому она ЦЕНА МЕРЫ, а
-    #: не fail-OPEN; чинить её прицепом к этой доставке ЗАПРЕЩЕНО — правка
-    #: сломала бы дифференциал оси чтения (ADR-1278/1301).
-    assert row["tree"] == 2 * row["spawns"], row
+    #: ⚠️ **Намеренная правка (ADR-1344, инв. #16: проверка УСИЛЕНА).** Долг,
+    #: НАЗВАННЫЙ здесь циклом #1527, починен ЭТОЙ доставкой — своей работой, а
+    #: не прицепом: `subprocess.run(..., capture_output=True)` зовёт `io.open`
+    #: ДВАЖДЫ, оборачивая два дескриптора канала, и до ADR-1344 оба числились
+    #: ЧТЕНИЕМ ВНЕ НАБОРА (у `enforce_delivery_toolchain` — ВСЕ 132 её чтения,
+    #: замер 27.12). Прежняя редакция пробы требовала `tree == 2 × spawns`, то
+    #: есть ЗАКРЕПЛЯЛА фантом; теперь утверждается И его отсутствие в предмете,
+    #: И его присутствие СВОИМ числом — молча исчезнуть он по-прежнему не может,
+    #: но и ценой двери больше не числится.
+    assert row["tree"] == 0, row
+    assert row["descriptors"] == 2 * row["spawns"], row
+    #: А род оси ЧТЕНИЯ у неё — ЗАМЕР НУЛЯ, и это теперь ПРАВДА, а не фантом.
+    assert row["kind"] in {"no_file_read", "payload_only"}, row
 
 
 def test_a_door_whose_child_spawn_scales_with_the_payload_stays_clean(tmp_path):
@@ -1599,3 +1728,105 @@ def test_cli_spawn_threshold_is_an_input_that_changes_the_verdict(tmp_path):
                   "fake_delivery.py", "--payload", "pages/*.md"])
     assert "порог ПЕРЕЧИСЛЕНИЯ ЧУЖИМ ПРОЦЕССОМ: 1 (умолчание = 1 зов)" \
         in plain.stdout
+
+
+# ───────── обёртки канала: третий род НАБЛЮДЕНИЯ оси чтения (ADR-1344) ───────
+
+def test_a_captured_spawn_leaves_wrappers_and_not_tree_reads(tmp_path):
+    """ТОТ САМЫЙ фантом на НАСТОЯЩЕЙ мере, а не на подставленных числах.
+
+    Дверь, порождающая `git` с захватом вывода, не открывает НИ ОДНОГО файла
+    дерева — а до ADR-1344 ось чтения приписывала ей 2 чтения на порождение.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    rows = _rows(got)
+    spawner = rows["enforce_delivery_asks_a_child_to_enumerate"]
+    assert spawner["spawns"] == 1, spawner
+    assert spawner["descriptors"] == 2, spawner
+    assert spawner["tree"] == 0, spawner
+    #: Обёртка примером чтения дерева не становится: примеры — только пути.
+    assert not spawner["examples"], spawner
+    #: ТРЕТИЙ КАНАЛ той же оси: `input=` добавляет обёртку `stdin`, и ОДНО
+    #: порождение даёт ТРИ. Потолок в две объявил бы эту дверь НЕ ИЗМЕРЕННОЙ.
+    three = rows["enforce_delivery_asks_a_child_with_three_streams"]
+    assert three["spawns"] == 1 and three["descriptors"] == 3, three
+    assert three["tree"] == 0, three
+    #: ОБРАТНАЯ половина: дверь, которая дерево ДЕЙСТВИТЕЛЬНО читает, считается
+    #: как прежде, и обёрток у неё НОЛЬ — зачёт не трогает настоящий счёт.
+    reader = rows["enforce_delivery_walks_the_tree"]
+    assert reader["tree"] >= 16 and reader["descriptors"] == 0, reader
+
+
+def test_a_bare_descriptor_without_a_spawn_is_unmeasured_on_the_real_measure(tmp_path):
+    """Третий исход на настоящей мере: объяснить обёртку нечем.
+
+    Ветка существует ровно затем, чтобы зачёт не стал дорогой МИМО предмета:
+    дескриптор, открытый без единого порождения, мог висеть и над файлом
+    дерева.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages), 1)
+    row = _rows(got)["enforce_delivery_opens_a_bare_descriptor"]
+    assert row["descriptors"] == 1 and row["spawns"] == 0, row
+    assert row["kind"] == "unmeasured", row
+    assert "ДЕСКРИПТОРА" in row["why"], row
+    #: ОБРАТНАЯ половина: у соседней двери тот же счёт обёрток ОБЪЯСНЁН
+    #: порождением, и ось отвечает, а не молчит.
+    ok_row = _rows(got)["enforce_delivery_asks_a_child_to_enumerate"]
+    assert ok_row["kind"] != "unmeasured", ok_row
+
+
+def test_the_sealed_row_asks_the_attribution_too(tmp_path):
+    """Дочерний замер судит обёртки СВОИМ зачётом, а не берёт род у родителя."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "state": "ok", "tree": 0, "walks": 0,
+                        "payload": 0, "descriptors": 4, "spawns": 1,
+                        "spawn_enum": 0, "spawn_point": 0,
+                        "spawn_unparsed": 0}]}
+    sealed = ticc.seal_rows_without_differential(report, 65, 65, 1)
+    row = sealed["rows"][0]
+    assert row["kind"] == "unmeasured", row
+    assert "ДЕСКРИПТОРА" in row["why"], row
+    #: ОБРАТНАЯ половина: обёртки в пределах потолка — род прежний.
+    report2 = {"outcome": "measured",
+               "rows": [{"door": "d", "state": "ok", "tree": 0, "walks": 0,
+                         "payload": 0, "descriptors": 2, "spawns": 1,
+                         "spawn_enum": 0, "spawn_point": 0,
+                         "spawn_unparsed": 0}]}
+    row2 = ticc.seal_rows_without_differential(report2, 65, 65, 1)["rows"][0]
+    assert row2["kind"] == "no_file_read", row2
+
+
+def test_the_report_prints_the_wrappers_apart_from_the_tree_reads(tmp_path):
+    """Число обёрток ПЕЧАТАЕТСЯ всегда и своим словом — вместе с потолком.
+
+    «Измерено и равно нулю» обязано быть отличимо от «не спрашивали» (инв. #17),
+    поэтому строка двери несёт обёртки и при нуле.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": ["pages/*.md"], "payload_whence": "ВХОД",
+                "payload_files": len(pages), "threshold": len(pages),
+                "threshold_whence": "ВХОД", "spawn_min": 1,
+                "spawn_min_whence": "умолчание = 1 зов"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages), 1)
+    text = ticc.render(got)
+    assert "обёрток канала 2 при потолке 3" in text, text
+    #: ОБРАТНАЯ половина: у двери, не порождающей процессов, напечатан НОЛЬ, а
+    #: не пропуск — иначе «не спрашивали» и «ноль» слились бы.
+    assert "обёрток канала 0 при потолке 0" in text, text
+    assert "обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344)" in text, text
