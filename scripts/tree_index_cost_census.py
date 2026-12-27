@@ -119,6 +119,7 @@ import argparse
 import ast
 import builtins
 import contextlib
+import glob as _glob
 import importlib.util
 import io
 import json
@@ -144,6 +145,103 @@ FOREIGN_READ_DOORS = frozenset({"fdopen", "mmap", "copyfile", "copy2"})
 FOREIGN_OS_READ_DOORS = frozenset({"open", "read", "pread", "sendfile"})
 
 CLEAN_EXIT, FOUND_EXIT, UNMEASURED_EXIT = 0, 1, 2
+
+#: Двери ОБХОДА каталога, которые прибор СЧИТАЕТ. Их НЕСКОЛЬКО, и одного
+#: `os.scandir` не хватало: `Path.glob`/`Path.rglob` перечисляют каталоги через
+#: `glob._StringGlobber.scandir` — встроенный `os.scandir`, ЗАХВАЧЕННЫЙ в
+#: атрибут КЛАССА при импорте модуля `glob` (замер 27.12: `is` с `os.scandir`
+#: → True). Подмена МОДУЛЬНОГО имени такой ссылки не достаёт, и замер 27.12
+#: показал цену: `Path.glob` на 400 файлах — **0** зовов, `rglob` по
+#: `spa_core/` на 5150 файлах — **0** вместо **286** каталогов. `os.listdir` —
+#: второй СИСТЕМНЫЙ вызов перечисления; на 3.13 `Path.iterdir` идёт не через
+#: него, но дверь от этого не перестаёт быть дверью.
+#: Форма записи: (печатное имя · путь носителя · атрибут).
+WALK_DOORS = (
+    ("os.scandir", "os", "scandir"),
+    ("os.listdir", "os", "listdir"),
+    ("glob._StringGlobber.scandir", "glob._StringGlobber", "scandir"),
+)
+
+
+#: Корни, от которых разрешается путь носителя двери обхода. Отдельным
+#: словарём — чтобы батарея могла подать СВОЙ носитель и проверить возврат
+#: унаследованного атрибута, не трогая ни `os`, ни `glob`.
+_WALK_DOOR_HOLDERS = {"os": os, "glob": _glob}
+
+
+def _walk_door_holder(dotted: str):
+    """Путь носителя двери обхода → объект-носитель либо ``None``.
+
+    Носитель ищется ОТ ВВЕЗЁННОГО модуля, а не `eval`-ом: имя приватного класса
+    есть подробность версии интерпретатора, и «не нашли» обязано быть исходом,
+    а не исключением.
+    """
+    head, *rest = dotted.split(".")
+    holder = _WALK_DOOR_HOLDERS.get(head)
+    for step in rest:
+        if holder is None:
+            return None
+        holder = getattr(holder, step, None)
+    return holder
+
+
+def install_walk_counters(bump) -> tuple:
+    """Подменить КАЖДУЮ объявленную дверь обхода → ``(вернуть, имена, пропажи)``.
+
+    ``bump(имя)`` зовётся на КАЖДОМ перечислении каталога; возвращаются
+    восстановитель, перечень ПОСЧИТАННЫХ дверей и перечень НЕ НАЙДЕННЫХ.
+
+    **«Умеет ли прибор посчитать» — ОТДЕЛЬНЫЙ вопрос, и он задаётся ДО счёта**
+    (дословный урок `pyflakes`, `.claude/rules/deployment.md` § про pid):
+    рабочий счёт по одной двери ничего не говорит о том, не перечисляет ли
+    модуль каталоги ДРУГОЙ. Пропажа — третий исход (инв. #17), а не ноль:
+    счёт при ней был бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта, и ошибка шла бы в
+    сторону «чисто».
+
+    Двойного счёта нет, и это ЗАМЕР, а не рассуждение (27.12, python 3.13.11):
+    `Path.iterdir` → `os.scandir` ×1 · `Path.glob` → глоббер ×1 и `os.scandir`
+    ×0 · `os.walk` → `os.scandir` ×1 на каталог. Делегируй глоббер в
+    модульное имя — и одно перечисление считалось бы ДВАЖДЫ (урок `run`/`Popen`,
+    #1517); положительный контроль на это стои́т в батарее.
+    """
+    saved, named, missing = [], [], []
+    for name, dotted, attr in WALK_DOORS:
+        holder = _walk_door_holder(dotted)
+        if holder is None or not hasattr(holder, attr):
+            missing.append(f"{name} (носителя `{dotted}` или атрибута нет)")
+            continue
+        own = attr in getattr(holder, "__dict__", {})
+        raw = holder.__dict__[attr] if own else None
+        is_static = isinstance(raw, staticmethod)
+        real = raw.__func__ if is_static else getattr(holder, attr)
+        if not callable(real):
+            missing.append(f"{name} (атрибут не вызываем: {type(real).__name__})")
+            continue
+
+        def _counting(_name=name, _real=real):
+            def f(path=".", *a, **k):
+                bump(_name)
+                return _real(path, *a, **k)
+            return f
+
+        setattr(holder, attr, staticmethod(_counting()) if is_static
+                else _counting())
+        #: Возврат помнит, БЫЛ ли атрибут СВОИМ у носителя: унаследованный
+        #: восстанавливается СНЯТИЕМ подмены, а не присваиванием подлинника —
+        #: иначе носитель навсегда получил бы свою копию чужого атрибута.
+        saved.append((holder, attr, raw, own))
+        named.append(name)
+
+    def restore():
+        for holder, attr, original, own in reversed(saved):
+            if own:
+                setattr(holder, attr, original)
+            else:
+                with contextlib.suppress(AttributeError):
+                    delattr(holder, attr)
+
+    return restore, named, missing
+
 
 
 def _neighbour(scripts_dir: Path):
@@ -271,7 +369,8 @@ def verdict_for(tree_full: int, tree_half, payload_reads: int, pages_full: int,
 
 
 def walk_verdict_for(walks_full: int, walks_half, pages_full: int,
-                     pages_half, threshold: int, state: str) -> tuple:
+                     pages_half, threshold: int, state: str,
+                     doors_missing: tuple | list = ()) -> tuple:
     """Род ОСИ ОБХОДА по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
 
     Ось отвечает на вопрос, которого у прибора не было до ADR-1338: «сколько
@@ -288,6 +387,11 @@ def walk_verdict_for(walks_full: int, walks_half, pages_full: int,
     — «цена, которой набор НЕ ОБЪЯСНЯЕТ», — и второй порог был бы второй
     границей на одно утверждение.
     """
+    if doors_missing:
+        return "unmeasured", (
+            f"объявленной двери обхода в этом интерпретаторе НЕТ "
+            f"({'; '.join(doors_missing)}) — счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под "
+            f"видом счёта: НЕ ИЗМЕРЕНО")
     if state != "ok":
         return "unmeasured", ""
     if walks_full == 0:
@@ -336,9 +440,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
                         f"{str(exc)[:160]}) — НЕ ИЗМЕРЕНО")}
 
     payload_set = {os.path.realpath(p) for p in payload}
-    tally = {"tree": 0, "payload": 0, "walks": 0, "examples": []}
+    tally = {"tree": 0, "payload": 0, "walks": 0, "examples": [],
+             "walk_doors": {}}
     real_open = io.open
-    real_scandir = os.scandir
 
     def counting_open(file, *a, **k):
         kind = classify_open(file, payload_set)
@@ -348,12 +452,14 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
                 tally["examples"].append(str(os.fspath(file))[-70:])
         return real_open(file, *a, **k)
 
-    def counting_scandir(path=".", *a, **k):
+    def bump_walk(door_name: str) -> None:
         tally["walks"] += 1
-        return real_scandir(path, *a, **k)
+        tally["walk_doors"][door_name] = \
+            tally["walk_doors"].get(door_name, 0) + 1
 
     def reset():
-        tally.update({"tree": 0, "payload": 0, "walks": 0, "examples": []})
+        tally.update({"tree": 0, "payload": 0, "walks": 0, "examples": [],
+                      "walk_doors": {}})
 
     rows, buf = [], io.StringIO()
     #: Подменяются ОБА ИМЕНИ одного объекта: `Path.open` зовёт `io.open`,
@@ -367,7 +473,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
     #: оставляют «на всякий случай»; здесь он оставлен ОДИН и стал несущим.
     io.open = counting_open
     builtins.open = counting_open
-    os.scandir = counting_scandir
+    restore_walks, walk_named, walk_missing = install_walk_counters(bump_walk)
     try:
         with contextlib.redirect_stdout(buf):
             mod.pin_delivery_bytes(payload)
@@ -375,7 +481,8 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
             fn = getattr(mod, name, None)
             if fn is None:
                 rows.append({"door": name, "kind": "unmeasured", "tree": 0,
-                             "payload": 0, "walks": 0, "examples": [],
+                             "payload": 0, "walks": 0, "walk_doors": {},
+                             "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
             #: Счёт обнуляется ПЕРЕД каждой дверью: чтения слепка и чтения
@@ -401,14 +508,17 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
                            f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
             rows.append({"door": name, "state": state, "tree": tally["tree"],
                          "payload": tally["payload"], "walks": tally["walks"],
+                         "walk_doors": dict(tally["walk_doors"]),
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
         builtins.open = real_open
-        os.scandir = real_scandir
+        restore_walks()
 
     return {"outcome": "measured", "why": "", "rows": rows,
-            "doors": len(names), "counted_door": COUNTED_READ_DOOR}
+            "doors": len(names), "counted_door": COUNTED_READ_DOOR,
+            "walk_doors_counted": walk_named,
+            "walk_doors_missing": walk_missing}
 
 
 def _child_tree_counts(root: Path, module_rel: str, paths: list) -> tuple:
@@ -445,7 +555,8 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list) -> tuple:
     #: «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая редакция
     #: оси чтения лечила дифференциалом.
     return {r["door"]: {"tree": r.get("tree", 0),
-                        "walks": r.get("walks", 0)}
+                        "walks": r.get("walks", 0),
+                        "walk_doors": r.get("walk_doors") or {}}
             for r in data.get("rows") or []}, ""
 
 
@@ -520,7 +631,7 @@ def apply_differential(report: dict, root: Path, module_rel: str,
             row["why"] = reason
         walk_kind, walk_why = walk_verdict_for(
             row.get("walks", 0), half_walks, pages_full, len(half), threshold,
-            row.get("state", "ok"))
+            row.get("state", "ok"), report.get("walk_doors_missing") or ())
         row["walk_kind"] = walk_kind
         row["walk_why"] = walk_why or (
             row.get("why", "") if walk_kind == "unmeasured" else "")
@@ -542,7 +653,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
             row["why"] = reason
         walk_kind, walk_why = walk_verdict_for(
             row.get("walks", 0), None, pages_full, None, threshold,
-            row.get("state", "ok"))
+            row.get("state", "ok"), report.get("walk_doors_missing") or ())
         row["walk_kind"] = walk_kind
         row["walk_why"] = walk_why
     return report
@@ -603,6 +714,15 @@ def render(report: dict) -> str:
     out.append(f"порог предмета: {report.get('threshold')} "
                f"({report.get('threshold_whence', '?')}) · "
                f"дверь счёта: {report.get('counted_door', COUNTED_READ_DOOR)}")
+    if report.get("outcome") == "measured":
+        #: Двери ОБХОДА печатаются ПОИМЁННО: «обходов 0» у двери, которая
+        #: перечисляет каталоги чужой дверью, читается как ЗАМЕР НУЛЯ, и
+        #: отличить его от немоты можно ТОЛЬКО по составу посчитанного.
+        out.append("двери ОБХОДА посчитаны: " +
+                   (", ".join(report.get("walk_doors_counted") or []) or "—") +
+                   (" · НЕ НАЙДЕНЫ: " +
+                    "; ".join(report["walk_doors_missing"])
+                    if report.get("walk_doors_missing") else ""))
     if report.get("outcome") != "measured":
         out.append(f"❔ НЕ ИЗМЕРЕНО: {report.get('why')}")
         return "\n".join(out)
@@ -630,6 +750,9 @@ def render(report: dict) -> str:
                    f"{row.get('payload', 0)} · обходов каталогов "
                    f"{row.get('walks', 0)} (на половине {wh_txt}) "
                    f"[{walk_mark}]")
+        if row.get("walk_doors"):
+            out.append("      обход по дверям: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["walk_doors"].items())))
         if row.get("walk_why"):
             out.append(f"      обход: {row['walk_why']}")
         if row.get("why"):

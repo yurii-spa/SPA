@@ -303,6 +303,33 @@ def enforce_delivery_walks_once_per_page(file_args: list, allow=False,
         list(os.scandir(Path(TREE) / "walk"))
 
 
+def enforce_delivery_only_globs_the_whole_tree(file_args: list, allow=False,
+                                               runner_file=None,
+                                               branch="main"):
+    #: ПЕРЕЧИСЛЯЕТ дерево через `Path.rglob` и НЕ ОТКРЫВАЕТ ни одного файла.
+    #: До ADR-1342 такая дверь выходила `no_walk` («не обходит»), потому что
+    #: глоббер `pathlib` идёт НЕ через модульное имя `os.scandir`, а через
+    #: `glob._StringGlobber.scandir` — встроенный `os.scandir`, ЗАХВАЧЕННЫЙ в
+    #: атрибут класса при импорте. Цена НЕ ИЗМЕРЕНА, а вердикт — ЗАМЕР НУЛЯ.
+    for _entry in (Path(TREE) / "walk").rglob("*"):
+        pass
+
+
+def enforce_delivery_only_lists_one_directory(file_args: list, allow=False,
+                                              runner_file=None, branch="main"):
+    #: ВТОРОЙ системный вызов перечисления. На 3.13 `Path.iterdir` идёт не
+    #: через него, но дверь от этого не перестаёт быть дверью.
+    os.listdir(Path(TREE) / "walk")
+
+
+def enforce_delivery_iterdirs_one_directory(file_args: list, allow=False,
+                                            runner_file=None, branch="main"):
+    #: Контроль ДВОЙНОГО СЧЁТА: `Path.iterdir` идёт через МОДУЛЬНОЕ имя
+    #: `os.scandir`. Делегируй глоббер в то же имя — и одно перечисление
+    #: считалось бы ДВАЖДЫ (урок `run`/`Popen`, #1517).
+    list((Path(TREE) / "walk").iterdir())
+
+
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
@@ -431,6 +458,282 @@ def test_a_module_that_will_not_import_is_unmeasured(tmp_path):
     mod, _why = ticc._neighbour(_ROOT / "scripts")
     got = ticc.measure(root, "broken.py", pages, mod)
     assert got["outcome"] == "unmeasured" and "не ввезён" in got["why"]
+
+
+# ───────────────────────── двери ОБХОДА: их НЕСКОЛЬКО ────────────────────────
+
+def test_the_pathlib_globber_holds_the_builtin_scandir_as_a_class_attribute():
+    """ЗАМЕР механизма, а не пересказ: на нём стои́т вся ось ОБХОДА.
+
+    `pathlib.Path._globber` держит `scandir` СВОИМ атрибутом, и этот атрибут
+    ЕСТЬ встроенный `os.scandir`, захваченный при импорте модуля `glob`.
+    Поэтому подмена МОДУЛЬНОГО имени `os.scandir` до него НЕ ДОХОДИТ — и
+    замер 27.12 это показал: `Path.glob` на 400 файлах дал НОЛЬ зовов.
+    Перестань это быть правдой (другой интерпретатор, перенесённый класс) —
+    перечень `WALK_DOORS` объявит пропажу, а не промолчит.
+    """
+    import glob as _g
+    holder = ticc._walk_door_holder("glob._StringGlobber")
+    assert holder is not None, "носителя двери глоббера нет"
+    raw = holder.__dict__["scandir"]
+    real = raw.__func__ if isinstance(raw, staticmethod) else raw
+    assert real is os.scandir
+    assert Path._globber is holder
+
+
+def test_patching_only_the_module_name_leaves_the_globber_invisible(tmp_path):
+    """ОБРАТНАЯ половина замера выше — ровно дефект, который ADR-1342 закрыл.
+
+    Сцена считает ОДНИМ именем, как считал прибор до правки: перечисление
+    через `Path.rglob` при этом НЕ ВИДНО ни одним зовом.
+    """
+    for i in range(6):
+        (tmp_path / "walk" / f"d{i}").mkdir(parents=True)
+    seen = {"n": 0}
+    real = os.scandir
+
+    def counting(path=".", *a, **k):
+        seen["n"] += 1
+        return real(path, *a, **k)
+
+    os.scandir = counting
+    try:
+        got = list((tmp_path / "walk").rglob("*"))
+    finally:
+        os.scandir = real
+    assert len(got) == 6, got
+    assert seen["n"] == 0, (
+        "глоббер пошёл через модульное имя — тогда у него была бы ВТОРАЯ "
+        "дорога, и счёт по обеим дверям удвоился бы")
+
+
+def test_every_declared_walk_door_resolves_in_this_interpreter():
+    """ЗАМЕР, а не объявление: дверь, которой нет, обязана быть ПРОПАЖЕЙ."""
+    restore, named, missing = ticc.install_walk_counters(lambda _n: None)
+    try:
+        assert missing == [], missing
+        assert named == [name for name, _h, _a in ticc.WALK_DOORS]
+    finally:
+        restore()
+
+
+def test_a_door_that_only_globs_the_tree_is_the_subject(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ аварии: 270 каталогов читались как «не обходит».
+
+    Живой замер 27.12 на `push_to_github.py`:
+    `enforce_delivery_no_prose_placeholder` — обходов **0 → 270**, род
+    `⬜ не обходит` → `🚨 ОБХОДИТ КАТАЛОГИ`; у соседа `ref_provenance`
+    **140 → 697**, то есть прежнее число было НИЖНЕЙ ГРАНИЦЕЙ под видом счёта,
+    и ошибка шла в сторону «чисто».
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    row = _rows(got)["enforce_delivery_only_globs_the_whole_tree"]
+    assert row["tree"] == 0 and row["payload"] == 0, row
+    assert row["walks"] >= 12, row
+    #: Имя двери ПЕЧАТАЕТСЯ: «обходов 270» без состава не отличить от
+    #: «обходов 270 модульным именем», а это РАЗНЫЕ утверждения.
+    assert set(row["walk_doors"]) == {"glob._StringGlobber.scandir"}, row
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    assert _rows(got)["enforce_delivery_only_globs_the_whole_tree"]["walk_kind"] \
+        == "tree_walk"
+
+
+def test_a_door_that_lists_one_directory_is_counted_under_its_own_name(tmp_path):
+    """`os.listdir` — ВТОРАЯ системная дверь, и её ноль обязан быть ЗАМЕРОМ."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    row = _rows(got)["enforce_delivery_only_lists_one_directory"]
+    assert row["walk_doors"] == {"os.listdir": 1}, row
+
+
+def test_one_enumeration_is_counted_exactly_once(tmp_path):
+    """Дверь, посчитанная ДВАЖДЫ, — дефект того же класса, что непосчитанная.
+
+    `Path.iterdir` идёт через МОДУЛЬНОЕ имя `os.scandir`; если бы глоббер
+    делегировал туда же, одно перечисление дало бы ДВА зова (урок `run`/`Popen`).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    row = _rows(got)["enforce_delivery_iterdirs_one_directory"]
+    assert row["walk_doors"] == {"os.scandir": 1}, row
+
+
+def test_a_missing_walk_door_is_unmeasured_and_outranks_both_the_count_and_the_zero():
+    """Третий исход (инв. #17): пропажа двери НЕ ноль и НЕ счёт.
+
+    Вопрос «умеет ли прибор посчитать» задаётся ДО счёта — дословный урок
+    `pyflakes`: рабочий счёт по одной двери о второй не говорит ничего.
+    """
+    kind, why = ticc.walk_verdict_for(0, 0, 65, 32, 65, "ok", ["glob.X (нет)"])
+    assert kind == "unmeasured" and "НИЖНЕЙ ГРАНИЦЕЙ" in why and "glob.X" in why
+    kind, why = ticc.walk_verdict_for(5631, 5631, 65, 32, 65, "ok", ["glob.X (нет)"])
+    assert kind == "unmeasured" and "glob.X" in why
+
+
+def test_a_complete_walk_door_list_does_not_mute_the_axis():
+    """Обратная половина: при полном перечне ось отвечает СВОИМ родом."""
+    assert ticc.walk_verdict_for(5631, 5631, 65, 32, 65, "ok", []) == \
+        ("tree_walk", "")
+    assert ticc.walk_verdict_for(0, 0, 65, 32, 65, "ok", ()) == ("no_walk", "")
+
+
+def test_the_missing_walk_door_reaches_the_sealed_row(tmp_path):
+    """Проводка, а не только дверь вердикта: пропажа обязана ДОЙТИ до строки."""
+    report = {"outcome": "measured",
+              "walk_doors_missing": ["glob._StringGlobber.scandir (нет)"],
+              "rows": [{"door": "enforce_delivery_x", "tree": 0, "payload": 1,
+                        "walks": 0, "state": "ok"}]}
+    ticc.seal_rows_without_differential(report, threshold=8, pages_full=8)
+    row = report["rows"][0]
+    assert row["walk_kind"] == "unmeasured"
+    assert "glob._StringGlobber.scandir" in row["walk_why"]
+
+
+def test_every_walk_door_is_put_back_after_the_measure(tmp_path):
+    """Подмена, пережившая сцену, — дефект, даже когда она зелена (ADR-1075).
+
+    Проверяются ВСЕ объявленные двери, а не одна: у глоббера подмена живёт в
+    атрибуте КЛАССА, то есть переживает процесс, а не вызов.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    before = {name: ticc._walk_door_holder(dotted).__dict__.get(attr)
+              for name, dotted, attr in ticc.WALK_DOORS}
+    before_live = {name: getattr(ticc._walk_door_holder(dotted), attr)
+                   for name, dotted, attr in ticc.WALK_DOORS}
+    ticc.measure(root, "fake_delivery.py", pages, mod)
+    for name, dotted, attr in ticc.WALK_DOORS:
+        holder = ticc._walk_door_holder(dotted)
+        assert holder.__dict__.get(attr) is before[name], name
+        assert getattr(holder, attr) is before_live[name], name
+
+
+def test_a_walk_door_whose_holder_is_absent_is_named_a_propage():
+    """ОБРАТНАЯ половина перечня: пропажа обязана быть НАЗВАНА, а не пропущена.
+
+    Молчаливый пропуск вернул бы ровно дефект ADR-1342 — счёт по неполному
+    перечню дверей под видом счёта.
+    """
+    saved = ticc.WALK_DOORS
+    try:
+        ticc.WALK_DOORS = (("os.scandir", "os", "scandir"),
+                           ("glob._NoSuchGlobber.scandir",
+                            "glob._NoSuchGlobber", "scandir"),
+                           ("os.no_such_listing", "os", "no_such_listing"))
+        restore, named, missing = ticc.install_walk_counters(lambda _n: None)
+        try:
+            assert named == ["os.scandir"], named
+            assert len(missing) == 2, missing
+            assert any("_NoSuchGlobber" in m for m in missing), missing
+            assert any("no_such_listing" in m for m in missing), missing
+        finally:
+            restore()
+        assert os.scandir is ticc.os.scandir
+    finally:
+        ticc.WALK_DOORS = saved
+
+
+def test_a_non_callable_walk_door_is_a_propage_not_a_patch():
+    """Атрибут есть, но он не вызываем — тоже пропажа, а не дверь."""
+    saved = ticc.WALK_DOORS
+    holders = dict(ticc._WALK_DOOR_HOLDERS)
+
+    class Holder:
+        scandir = 17
+
+    try:
+        ticc._WALK_DOOR_HOLDERS["probe"] = Holder
+        ticc.WALK_DOORS = (("probe.scandir", "probe", "scandir"),)
+        restore, named, missing = ticc.install_walk_counters(lambda _n: None)
+        restore()
+        assert named == [] and len(missing) == 1, (named, missing)
+        assert "не вызываем" in missing[0], missing
+        assert Holder.scandir == 17
+    finally:
+        ticc.WALK_DOORS = saved
+        ticc._WALK_DOOR_HOLDERS.clear()
+        ticc._WALK_DOOR_HOLDERS.update(holders)
+
+
+def test_the_missing_walk_door_reaches_the_differential_row(tmp_path):
+    """ВТОРАЯ проводка той же пропажи: дифференциал — не копия сцены выше.
+
+    Сцена «без второй нагрузки» и сцена «со второй нагрузкой» запечатывают род
+    РАЗНЫМИ дверями, и мутация, снявшая пропажу у одной, у другой выживает.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    got["walk_doors_missing"] = ["glob._StringGlobber.scandir (нет)"]
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    for row in got["rows"]:
+        assert row["walk_kind"] == "unmeasured", row
+        assert "glob._StringGlobber.scandir" in (row["walk_why"] or ""), row
+
+
+def test_the_report_prints_which_walk_doors_were_counted(tmp_path):
+    """Состав ПЕЧАТАЕТСЯ: не напечатанный состав читателю не существует."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": 8, "differential": {"taken": False, "why": "—"}})
+    ticc.seal_rows_without_differential(got, 8, len(pages))
+    text = ticc.render(got)
+    assert "двери ОБХОДА посчитаны" in text
+    for name, _dotted, _attr in ticc.WALK_DOORS:
+        assert name in text, name
+    assert "обход по дверям" in text
+
+
+def test_the_report_names_a_missing_walk_door_as_missing(tmp_path):
+    """Обратная половина печати: пропажа видна КАК пропажа, а не умолчанием."""
+    got = {"outcome": "measured", "repo_root": "/t",
+           "delivery_module": "m.py", "payload_globs": [], "payload_files": 8,
+           "threshold": 8, "differential": {"taken": False, "why": "—"},
+           "walk_doors_counted": ["os.scandir"],
+           "walk_doors_missing": ["glob._StringGlobber.scandir (нет)"],
+           "rows": []}
+    text = ticc.render(got)
+    assert "НЕ НАЙДЕНЫ" in text and "glob._StringGlobber.scandir" in text
+
+
+def test_an_inherited_walk_door_is_put_back_by_removal_not_by_assignment():
+    """Унаследованный атрибут возвращается СНЯТИЕМ подмены.
+
+    Присвой подлинник — и носитель навсегда получил бы СВОЮ копию чужого
+    атрибута: «вернули» стало бы неотличимо от «подменили насовсем».
+    """
+    class Base:
+        @staticmethod
+        def scandir(path=".", *a, **k):
+            return []
+
+    class Child(Base):
+        pass
+
+    saved = ticc.WALK_DOORS
+    holders = dict(ticc._WALK_DOOR_HOLDERS)
+    try:
+        ticc._WALK_DOOR_HOLDERS["probe"] = Child
+        ticc.WALK_DOORS = (("probe.scandir", "probe", "scandir"),)
+        restore, named, missing = ticc.install_walk_counters(lambda _n: None)
+        assert named == ["probe.scandir"] and missing == []
+        assert "scandir" in Child.__dict__
+        restore()
+        assert "scandir" not in Child.__dict__
+        assert Child.scandir is Base.__dict__["scandir"].__func__
+    finally:
+        ticc.WALK_DOORS = saved
+        ticc._WALK_DOOR_HOLDERS.clear()
+        ticc._WALK_DOOR_HOLDERS.update(holders)
 
 
 # ──────────────────────────────── дифференциал ───────────────────────────────
@@ -728,14 +1031,24 @@ def test_a_door_whose_walk_scales_with_the_payload_stays_clean(tmp_path):
 
 
 def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
-    """Вези одну ось — и у второй останется ОДНА точка, то есть НЕ ИЗМЕРЕНО."""
+    """Вези одну ось — и у второй останется ОДНА точка, то есть НЕ ИЗМЕРЕНО.
+
+    ⚠️ **Намеренная правка (ADR-1342, инв. #16: проверка УСИЛЕНА, а не
+    ослаблена).** Прежде проба требовала РОВНО два ключа (`{"tree", "walks"}`)
+    и этим запрещала дочернему замеру везти СОСТАВ дверей обхода. С ADR-1342
+    дверей обхода НЕСКОЛЬКО, и «обходов 270» без имён не отличить от
+    «обходов 270 модульным именем» — это РАЗНЫЕ утверждения. Поэтому ключей
+    теперь ТРИ, и проба требует, чтобы состав ДОЕХАЛ непустым: равенство
+    множеству стало СТРОЖЕ на один обязательный ключ, а не слабее.
+    """
     root, pages = _fake_tree(tmp_path)
     counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
                                           ticc.half_payload(pages))
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
-    assert set(seen) == {"tree", "walks"}, seen
+    assert set(seen) == {"tree", "walks", "walk_doors"}, seen
     assert seen["walks"] >= 12
+    assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
 
 
 def test_a_walk_subject_alone_yields_one_not_zero():
