@@ -165,7 +165,7 @@ def _neighbour(scripts_dir: Path):
         return None, (f"сосед-прибор не ввезён ({type(exc).__name__}: "
                       f"{str(exc)[:160]}) — НЕ ИЗМЕРЕНО")
     for attr in ("declared_doors", "collect_payload", "DEFAULT_PAYLOAD",
-                 "DEFAULT_DELIVERY_MODULE"):
+                 "DEFAULT_DELIVERY_MODULE", "door_argument"):
         if not hasattr(mod, attr):
             return None, (f"у соседа-прибора нет двери `{attr}` — перечень "
                           f"дверей разошёлся бы с ним: НЕ ИЗМЕРЕНО")
@@ -380,15 +380,25 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
                 continue
             #: Счёт обнуляется ПЕРЕД каждой дверью: чтения слепка и чтения
             #: соседней двери этой двери не принадлежат.
+            #: Аргумент ПРОИЗВОДЕН от ОБЪЯВЛЕННОГО рода первого параметра.
+            #: Реализация ОДНА — соседа (ADR-1339); своей копии здесь нет, и
+            #: это меряется `is`, а не именем: разойдись они, прибор звал бы
+            #: двери РАЗНЫМИ соглашениями, то есть мерил бы разные нагрузки.
+            built = neighbour.door_argument(mod, src, name, payload)
+            #: Счёт обнуляется ПОСЛЕ построения: захват слепка зовёт ВНЕШНЮЮ
+            #: дверь, и её открытия этой двери не принадлежат.
             reset()
-            state, why = "ok", ""
-            try:
-                with contextlib.redirect_stdout(buf):
-                    fn(payload)
-            except BaseException as exc:                            # noqa: BLE001
-                state = "raised"
-                why = (f"дверь подняла {type(exc).__name__}: "
-                       f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
+            if built["state"] != "built":
+                state, why = "unbuilt", built["reason"]
+            else:
+                state, why = "ok", ""
+                try:
+                    with contextlib.redirect_stdout(buf):
+                        fn(built["arg"])
+                except BaseException as exc:                        # noqa: BLE001
+                    state = "raised"
+                    why = (f"дверь подняла {type(exc).__name__}: "
+                           f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
             rows.append({"door": name, "state": state, "tree": tally["tree"],
                          "payload": tally["payload"], "walks": tally["walks"],
                          "examples": list(tally["examples"]), "why": why})

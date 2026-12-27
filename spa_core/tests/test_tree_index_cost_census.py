@@ -235,14 +235,14 @@ def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
     return {{"taken": True}}
 
 
-def enforce_delivery_walks_the_tree(file_args, allow=False, runner_file=None,
+def enforce_delivery_walks_the_tree(file_args: list, allow=False, runner_file=None,
                                     branch="main"):
     #: ЧЕРЕЗ `Path.read_text` — то есть через `io.open`, а НЕ через `builtins`.
     for path in sorted((Path(TREE) / "vocab").glob("*.txt")):
         path.read_text(encoding="utf-8")
 
 
-def enforce_delivery_reads_the_payload(file_args, allow=False, runner_file=None,
+def enforce_delivery_reads_the_payload(file_args: list, allow=False, runner_file=None,
                                        branch="main"):
     #: Голым `open(...)` — то есть через `builtins.open`.
     for path in file_args:
@@ -250,30 +250,30 @@ def enforce_delivery_reads_the_payload(file_args, allow=False, runner_file=None,
             fh.read()
 
 
-def enforce_delivery_one_outside_file_per_page(file_args, allow=False,
+def enforce_delivery_one_outside_file_per_page(file_args: list, allow=False,
                                                runner_file=None, branch="main"):
     for i, _page in enumerate(file_args):
         (Path(TREE) / "vocab" / ("%d.txt" % (i % 8))).read_text(encoding="utf-8")
 
 
-def enforce_delivery_two_fixed_files(file_args, allow=False, runner_file=None,
+def enforce_delivery_two_fixed_files(file_args: list, allow=False, runner_file=None,
                                      branch="main"):
     for name in ("0.txt", "1.txt"):
         (Path(TREE) / "vocab" / name).read_text(encoding="utf-8")
 
 
-def enforce_delivery_silent(file_args, allow=False, runner_file=None,
+def enforce_delivery_silent(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     return []
 
 
-def enforce_delivery_only_walks(file_args, allow=False, runner_file=None,
+def enforce_delivery_only_walks(file_args: list, allow=False, runner_file=None,
                                 branch="main"):
     for _entry in os.scandir(TREE):
         pass
 
 
-def enforce_delivery_only_when_the_tail_kind_is_present(file_args, allow=False,
+def enforce_delivery_only_when_the_tail_kind_is_present(file_args: list, allow=False,
                                                         runner_file=None,
                                                         branch="main"):
     #: Предмет двери — файл РОДА `.py`, и в умолчании он лежит в ХВОСТЕ набора.
@@ -286,7 +286,7 @@ def enforce_delivery_only_when_the_tail_kind_is_present(file_args, allow=False,
     return []
 
 
-def enforce_delivery_only_walks_the_whole_tree(file_args, allow=False,
+def enforce_delivery_only_walks_the_whole_tree(file_args: list, allow=False,
                                                runner_file=None,
                                                branch="main"):
     #: ПЕРЕЧИСЛЯЕТ дерево и НЕ ОТКРЫВАЕТ ни одного файла. До ADR-1338 такая
@@ -296,14 +296,14 @@ def enforce_delivery_only_walks_the_whole_tree(file_args, allow=False,
         pass
 
 
-def enforce_delivery_walks_once_per_page(file_args, allow=False,
+def enforce_delivery_walks_once_per_page(file_args: list, allow=False,
                                          runner_file=None, branch="main"):
     #: ОБРАТНАЯ половина: обход РАСТЁТ вместе с набором, постоянной части нет.
     for _page in file_args:
         list(os.scandir(Path(TREE) / "walk"))
 
 
-def enforce_delivery_raises(file_args, allow=False, runner_file=None,
+def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
 '''
@@ -426,7 +426,7 @@ def test_a_module_without_a_single_door_is_unmeasured(tmp_path):
 def test_a_module_that_will_not_import_is_unmeasured(tmp_path):
     root, pages = _fake_tree(tmp_path)
     (root / "broken.py").write_text(
-        "def enforce_delivery_x(file_args):\n    pass\n\nraise SystemExit(7)\n",
+        "def enforce_delivery_x(file_args: list):\n    pass\n\nraise SystemExit(7)\n",
         encoding="utf-8")
     mod, _why = ticc._neighbour(_ROOT / "scripts")
     got = ticc.measure(root, "broken.py", pages, mod)

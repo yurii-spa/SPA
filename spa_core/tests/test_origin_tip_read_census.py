@@ -332,30 +332,30 @@ def _spawn(args):
     subprocess.run(["git", "-C", CWD] + args, capture_output=True)
 
 
-def enforce_delivery_page_per_call(file_args, allow=False, runner_file=None,
+def enforce_delivery_page_per_call(file_args: list, allow=False, runner_file=None,
                                    branch="main"):
     for path in file_args:
         _spawn(["cat-file", "blob", SHA + ":" + path])
 
 
-def enforce_delivery_batched(file_args, allow=False, runner_file=None,
+def enforce_delivery_batched(file_args: list, allow=False, runner_file=None,
                              branch="main"):
     payload = "\\n".join(SHA + ":" + p for p in file_args)
     subprocess.run(["git", "-C", CWD, "cat-file", "--batch"],
                    input=payload.encode("utf-8"), capture_output=True)
 
 
-def enforce_delivery_enumerating(file_args, allow=False, runner_file=None,
+def enforce_delivery_enumerating(file_args: list, allow=False, runner_file=None,
                                  branch="main"):
     _spawn(["ls-tree", "-r", "--name-only", SHA])
 
 
-def enforce_delivery_silent(file_args, allow=False, runner_file=None,
+def enforce_delivery_silent(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     return []
 
 
-def enforce_delivery_raises(file_args, allow=False, runner_file=None,
+def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
 '''
@@ -431,7 +431,7 @@ def test_a_module_that_will_not_import_is_unmeasured(tmp_path):
     root, pages = _fake_tree(tmp_path)
     (root / "broken.py").write_text(
         "import subprocess\nraise SystemError('сцена')\n"
-        "def enforce_delivery_x(file_args):\n    pass\n", encoding="utf-8")
+        "def enforce_delivery_x(file_args: list):\n    pass\n", encoding="utf-8")
     got = otrc.measure(root, "broken.py", pages)
     assert got["outcome"] == "unmeasured"
     assert "не ввезён" in got["why"]

@@ -157,6 +157,147 @@ def declared_doors(src: str) -> list:
     return sorted(names)
 
 
+# --------------------------------------------------------------------------
+# ЧЕМ ИМЕННО ЗОВУТ ДВЕРЬ (ADR-1339)
+# --------------------------------------------------------------------------
+#: Род ПЕРВОГО параметра двери. Не «тип» — РОД: чем дверь зовут по смыслу.
+ARG_PATH_LIST = "path_list"   #: набор ПУТЕЙ, которые уезжают
+ARG_BYTE_PIN = "byte_pin"     #: СЛЕПОК `путь → bytes`, уже снятый дверью ADR-774
+
+#: Объявление → род. Читается ТОЛЬКО с аннотации первого параметра: имя двери
+#: о роде её аргумента не говорит НИЧЕГО, и догадка по имени была бы ровно той
+#: подменой «претензия вместо замера», против которой написан § «ЛИЧНОСТЬ
+#: ПРОЦЕССА» (`python3.11` в имени файла интерпретатором не является).
+ARG_KIND_BY_ANNOTATION = {"list": ARG_PATH_LIST, "dict": ARG_BYTE_PIN}
+
+
+def declared_arg_kind(src: str, door: str) -> dict:
+    """Род ПЕРВОГО параметра двери, снятый с ОБЪЯВЛЕНИЯ → три исхода (инв. #17).
+
+    Замер #1523 (13 дверей `push_to_github.py`): `list` у ДВЕНАДЦАТИ, `dict` у
+    ОДНОЙ — `enforce_delivery_parses_under_declared_python`. Пока прибор звал
+    все тринадцать ОДНИМ соглашением (список путей), тринадцатая поднимала
+    ``AttributeError: 'list' object has no attribute 'items'`` и выходила
+    ВЕЧНЫМ «НЕ ИЗМЕРЕНО» по ОБЕИМ осям у ОБОИХ приборов семейства.
+
+    Исходы: ``declared`` (род назван) · ``unmeasured`` с НАЗВАННОЙ причиной
+    (двери нет · первого параметра нет · аннотации нет · род незнаком). Ни в
+    одной ветке род НЕ УГАДЫВАЕТСЯ: незнакомая аннотация есть «не измерено»,
+    а не «наверное список» — подстановка списка и вернула бы предмет ADR-1339.
+    """
+    for node in ast.parse(src).body:
+        if not (isinstance(node, ast.FunctionDef) and node.name == door):
+            continue
+        if not node.args.args:
+            return {"state": "unmeasured",
+                    "reason": f"у двери `{door}` нет ни одного позиционного "
+                              f"параметра — звать её НЕЧЕМ: НЕ ИЗМЕРЕНО"}
+        first = node.args.args[0]
+        if first.annotation is None:
+            return {"state": "unmeasured",
+                    "reason": f"первый параметр `{first.arg}` двери `{door}` "
+                              f"род не ОБЪЯВЛЯЕТ (аннотации нет), а по имени "
+                              f"род не читается: НЕ ИЗМЕРЕНО"}
+        shown = ast.unparse(first.annotation)
+        kind = ARG_KIND_BY_ANNOTATION.get(shown)
+        if kind is None:
+            return {"state": "unmeasured",
+                    "reason": f"род первого параметра двери `{door}` объявлен "
+                              f"как `{shown}` — прибор такого рода не строит: "
+                              f"НЕ ИЗМЕРЕНО"}
+        return {"state": "declared", "kind": kind, "param": first.arg,
+                "annotation": shown}
+    return {"state": "unmeasured",
+            "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
+
+
+def door_callers(src: str, door: str) -> list:
+    """Функции модуля, ЗОВУЩИЕ дверь `door` (ОДИН хоп, по AST) → имена.
+
+    Один хоп — НАЗВАННАЯ граница, а не ноль: зов через общего помощника
+    прибору не виден (та же граница, что у сторожа претензии `injected-clock`).
+    """
+    out = []
+    for node in ast.parse(src).body:
+        if not isinstance(node, ast.FunctionDef) or node.name == door:
+            continue
+        for inner in ast.walk(node):
+            if not isinstance(inner, ast.Call):
+                continue
+            fn = inner.func
+            named = (isinstance(fn, ast.Name) and fn.id == door) or (
+                isinstance(fn, ast.Attribute) and fn.attr == door)
+            if named:
+                out.append(node.name)
+                break
+    return sorted(out)
+
+
+def door_argument(mod, src: str, door: str, payload: list) -> dict:
+    """Аргумент, которым прибор зовёт дверь → три исхода (инв. #17).
+
+    Своей копии ПОСТРОЕНИЯ слепка здесь НЕТ намеренно. Слепок строит сам
+    модуль доставки — фильтром по расширению и ЕДИНСТВЕННОЙ дверью к байтам
+    (`read_delivery_bytes`, ADR-774); повторить это в приборе значило бы
+    судить ДРУГУЮ нагрузку, чем уезжает, то есть вернуть предмет ADR-774 на
+    новом месте. Поэтому слепок ЗАХВАТЫВАЕТСЯ у зовущего: прибор подменяет
+    внутреннюю дверь ПИСЦОМ, зовёт ВНЕШНЮЮ дверь, и берёт ровно тот объект,
+    который внешняя дверь внутренней и передала.
+
+    Писец НЕ ПЕРЕЖИВАЕТ сцену: возврат стои́т в ``finally`` (урок § «СОСЕД ПО
+    ПРОЦЕССУ» — подмена, пережившая сцену, есть дефект, даже когда зелена).
+
+    Исходы: ``built`` (аргумент есть; ``whence`` называет, откуда) ·
+    ``unmeasured`` с НАЗВАННОЙ причиной.
+    """
+    kind = declared_arg_kind(src, door)
+    if kind["state"] != "declared":
+        return kind
+    if kind["kind"] == ARG_PATH_LIST:
+        return {"state": "built", "arg": payload, "kind": ARG_PATH_LIST,
+                "whence": "набор путей прибора"}
+
+    fn = getattr(mod, door, None)
+    if fn is None:
+        return {"state": "unmeasured",
+                "reason": f"двери `{door}` нет в ввезённом модуле: НЕ ИЗМЕРЕНО"}
+    callers = door_callers(src, door)
+    if not callers:
+        return {"state": "unmeasured",
+                "reason": (f"слепок для `{door}` ЗАХВАТИТЬ не у кого — её не "
+                           f"зовёт ни одна функция модуля (один хоп): "
+                           f"НЕ ИЗМЕРЕНО")}
+    seen, errors = {}, []
+
+    def scribe(arg, *a, **k):
+        #: Дверь НЕ исполняется: нужен АРГУМЕНТ, а не её работа. Внешняя
+        #: дверь возврата внутренней не читает — замер #1523 на живом модуле.
+        seen.setdefault("arg", arg)
+        return None
+
+    for outer in callers:
+        outer_fn = getattr(mod, outer, None)
+        if outer_fn is None:
+            errors.append(f"{outer}: зовущего нет в ввезённом модуле")
+            continue
+        setattr(mod, door, scribe)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                outer_fn(payload)
+        except BaseException as exc:                                # noqa: BLE001
+            errors.append(f"{outer}: {type(exc).__name__}: {str(exc)[:90]}")
+        finally:
+            setattr(mod, door, fn)
+        if "arg" in seen:
+            return {"state": "built", "arg": seen["arg"], "kind": ARG_BYTE_PIN,
+                    "whence": f"ЗАХВАЧЕН у зовущего `{outer}`",
+                    "path": f"{outer} → {door}"}
+    why = "; ".join(errors) or "зовущий дверь не позвал"
+    return {"state": "unmeasured",
+            "reason": (f"слепок для `{door}` у зовущих ({', '.join(callers)}) "
+                       f"НЕ ЗАХВАЧЕН — {why}: НЕ ИЗМЕРЕНО")}
+
+
 def _git_subcommand(args) -> str:
     """Подкоманда `git` из argv, минуя флаги и `-C <путь>`."""
     items = [str(x) for x in list(args)[1:]]
@@ -358,15 +499,22 @@ def measure(root: Path, module_rel: str, payload: list) -> dict:
                              "walks": 0, "pages": 0,
                              "why": "двери нет в ввезённом модуле"})
                 continue
+            #: Аргумент ПРОИЗВОДЕН от ОБЪЯВЛЕННОГО рода первого параметра
+            #: (ADR-1339), и строится ДО обнуления счёта: захват слепка
+            #: зовёт ВНЕШНЮЮ дверь, и её чтения этой двери не принадлежат.
+            built = door_argument(mod, src, name, payload)
             tally["named"], tally["walk"], tally["paths"] = 0, 0, set()
-            state, why = "ok", ""
-            try:
-                with contextlib.redirect_stdout(buf):
-                    fn(payload)
-            except BaseException as exc:                            # noqa: BLE001
-                state = "raised"
-                why = (f"дверь подняла {type(exc).__name__}: "
-                       f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
+            if built["state"] != "built":
+                state, why = "unbuilt", built["reason"]
+            else:
+                state, why = "ok", ""
+                try:
+                    with contextlib.redirect_stdout(buf):
+                        fn(built["arg"])
+                except BaseException as exc:                        # noqa: BLE001
+                    state = "raised"
+                    why = (f"дверь подняла {type(exc).__name__}: "
+                           f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
             kind, reason = verdict_for(tally["named"], tally["walk"],
                                        len(tally["paths"]), state, why)
             rows.append({"door": name, "kind": kind, "spawns": tally["named"],
