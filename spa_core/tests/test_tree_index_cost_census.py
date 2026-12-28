@@ -2409,3 +2409,59 @@ def test_the_context_axis_discriminates_on_the_real_door(tmp_path):
     assert declared["env"] == ["SPA_AUTONOMOUS", "SPA_SITE_PUSH_VERIFIED"], \
         declared
     assert set(declared["params"]) == {"autonomous", "verified"}, declared
+
+
+# ─── ГЛУБИНА вопроса о контексте — ВХОД читателя оси, и ВЫБОР ПЕЧАТАЕТСЯ ───
+#
+# Ось живёт у СОСЕДА (ADR-1313/#1534: пробы оси — у её ПРОИЗВОДИТЕЛЯ), а здесь
+# судится ровно ПРОВОДКА: дошёл ли вход до соседа и до РЕБЁНКА дифференциала.
+# Не дойди он ребёнку — родитель и ребёнок спросили бы о двери РАЗНЫЕ вопросы,
+# и половины дифференциала сошлись бы по разным утверждениям (дословно урок
+# «половина инъекции — та же бомба»).
+
+
+def test_the_context_depth_default_comes_from_the_neighbour_and_is_printed(tmp_path):
+    """Умолчание глубины — СОСЕДА, и оно НАПЕЧАТАНО вместе с родом выбора."""
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential"])
+    neighbour = _ctx_neighbour()
+    assert (f"глубина вопроса о контексте: {neighbour.CONTEXT_MAX_HOPS} хоп(ов) "
+            "(умолчание соседа-прибора)") in got.stdout, got.stdout
+
+
+def test_a_named_context_depth_is_printed_as_an_input(tmp_path):
+    """Названная глубина печатается КАК ВХОД — иначе читатель не узнает, чей ответ."""
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential", "--context-depth", "0", "--json"])
+    data = json.loads(got.stdout)
+    assert data["context_depth"] == 0, data
+    assert data["context_depth_whence"] == "ВХОД", data
+
+
+def test_the_depth_reaches_the_neighbour_and_the_child(tmp_path):
+    """ПРОВОДКА: глубина едет И соседу (зов оси), И ребёнку (argv).
+
+    Меряется AST, а не чтением глазами: подстрока нашлась бы в докстринге, а
+    вопрос — ПЕРЕДАЁТСЯ ли значение.
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    tree = _ast.parse(src)
+    measure = next(n for n in _ast.walk(tree)
+                   if isinstance(n, _ast.FunctionDef) and n.name == "measure")
+    axis = [n for n in _ast.walk(measure)
+            if isinstance(n, _ast.Call)
+            and _ast.unparse(n.func).endswith("context_arguments")]
+    assert len(axis) == 1, [_ast.unparse(n) for n in axis]
+    assert "context_depth" in _ast.unparse(axis[0]), _ast.unparse(axis[0])
+
+    child = next(n for n in _ast.walk(tree)
+                 if isinstance(n, _ast.FunctionDef)
+                 and n.name == "_child_tree_counts")
+    body = _ast.unparse(child)
+    assert "--context-depth" in body, body
+    assert "context_depth is None" in body, body

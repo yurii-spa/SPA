@@ -306,6 +306,80 @@ ENVIRON_EXPRS = ("os.environ", "environ")
 ENV_GETTERS = ("os.environ.get", "os.getenv", "environ.get", "getenv")
 
 
+#: Предел ХОПОВ оси контекста: сколько уровней МЕСТНЫХ ``def`` того же модуля
+#: дверь открывает, собирая своё чтение окружения. **ВХОД** (``--context-depth``
+#: у читателя оси), и ВЫБОР ПЕЧАТАЕТСЯ — константой он был РОВНО до ADR-1351, и
+#: стоял на нуле: разбиралось тело ОДНОЙ функции, поэтому дверь, читающая
+#: контекст через местного помощника, выходила ``context_free`` МОЛЧА и в
+#: ОПАСНУЮ сторону (её путь зависел бы от среды зовущего, а строка отчёта
+#: утверждала бы обратное).
+#:
+#: **Умолчание — ИЗМЕРЕННОЕ НАСЫЩЕНИЕ, и насыщений у ответа ДВА** (замер
+#: #1535 на охвате доставки, 20 дверей): местные ``def`` открываются
+#: 0 → 119 → 195 → **263** и дальше НЕ растут (насыщение на ТРЁХ хопах), а
+#: НАЗВАННАЯ ГРАНИЦА — 0 → 304 → 642 → 953 → **1100** (насыщение на ЧЕТЫРЁХ:
+#: зов последнего открытого уровня за собой не раскрывается, поэтому на трёх
+#: хопах граница недосчитана). Умолчание взято ПОЗДНЕЕ из двух: недосчитанная
+#: граница делала бы ``context_free`` измеренным ЛУЧШЕ, чем он измерен, —
+#: ошибка в ту самую сторону, против которой ось и написана.
+CONTEXT_MAX_HOPS = 4
+
+
+def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
+    """МЕСТНЫЕ ``def``, которые дверь открывает за ``max_hops`` хопов → и ГРАНИЦА.
+
+    Ось контекста спрашивает «меняется ли путь двери от среды зовущего», и до
+    ADR-1351 спрашивала это у тела ОДНОЙ функции — то есть на НУЛЕ хопов.
+    Дверь, у которой чтение вынесено в местного помощника
+    (``def _ctx(): return os.environ.get("SPA_AUTONOMOUS")``), числилась
+    ``context_free``: ответ был НИЖНЕЙ ГРАНИЦЕЙ под видом замера.
+
+    **Следуется только зов ПО ИМЕНИ** (``ast.Name``). Зов МЕТОДА
+    (``obj.f()``) к модульным ``def`` отношения не имеет вовсе, и искать его
+    имя среди них значило бы отвечать о СОВСЕМ ДРУГОЙ двери — дословно замер
+    ADR-1322 (совпадений имени метода с модульной функцией в дереве 40 051).
+
+    **Граница НАЗЫВАЕТСЯ, а не глотается.** Зов, которого в модуле нет
+    (ввезённый помощник, встроенная дверь языка, метод), попадает в
+    ``blocked``: без него ``context_free`` читался бы как «переменных нет
+    нигде», тогда как измерено «нет в пределах охвата». Объявить такую дверь
+    ``unmeasured`` было бы краснотой на ВЕРНОМ состоянии у ВСЕГО охвата (урок
+    ADR-1073, инв. #16) — поэтому граница ПЕЧАТАЕТСЯ, а вердикт остаётся
+    замером с названным пределом.
+
+    Ответ — ``{"funcs": [имена местных def в порядке обхода], "blocked":
+    [имена не-местных зовов], "hops": max_hops}``. Рекурсия и взаимные зовы
+    безопасны: имя, уже открытое, второй раз не открывается.
+    """
+    funcs = {n.name: n for n in ast.walk(tree)
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    if door not in funcs:
+        return {"funcs": [], "blocked": [], "hops": max_hops}
+    opened, reached, blocked = {door}, [], set()
+    frontier = [(door, 0)]
+    while frontier:
+        name, depth = frontier.pop(0)
+        node = funcs.get(name)
+        if node is None or depth >= max_hops:
+            continue
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call):
+                continue
+            if not isinstance(call.func, ast.Name):
+                blocked.add(ast.unparse(call.func))
+                continue
+            callee = call.func.id
+            if callee not in funcs:
+                blocked.add(callee)
+                continue
+            if callee in opened:
+                continue
+            opened.add(callee)
+            reached.append(callee)
+            frontier.append((callee, depth + 1))
+    return {"funcs": reached, "blocked": sorted(blocked), "hops": max_hops}
+
+
 def env_read_names(node: ast.AST) -> dict:
     """Какие переменные окружения код ЧИТАЕТ САМ → имена и третий исход.
 
@@ -368,7 +442,8 @@ def env_read_names(node: ast.AST) -> dict:
     return {"names": sorted(names), "computed": sorted(set(computed))}
 
 
-def declared_context_params(src: str, door: str) -> dict:
+def declared_context_params(src: str, door: str,
+                            max_hops: int | None = None) -> dict:
     """Зависит ли дверь от КОНТЕКСТА, и объявляет ли его входом → ЧЕТЫРЕ исхода.
 
     Два вопроса РАЗНЫЕ, и ответ на второй не заменяет первый:
@@ -399,42 +474,95 @@ def declared_context_params(src: str, door: str) -> dict:
     зова: дверь внутри зовёт сторожа подпроцессом, и ``TypeError`` ОТТУДА
     доложился бы как «дверь контекста не принимает», то есть своя ошибка зова
     — под видом находки о двери (дефект ADR-897 п. 2, дословно урок #1532).
+
+    **ГЛУБИНА ВОПРОСА — ВХОД, а не константа (ADR-1351).** До неё разбиралось
+    тело ОДНОЙ функции, то есть НОЛЬ хопов, и дверь, читающая контекст через
+    МЕСТНОГО помощника, числилась ``context_free`` молча. Теперь чтение
+    собирается по двери И её местным ``def`` за ``max_hops`` хопов
+    (:func:`context_reach`), умолчание — ``CONTEXT_MAX_HOPS``, и ВЫБОР
+    ПЕЧАТАЕТСЯ. **Население формы ИЗМЕРЕНО и равно НУЛЮ**, и это замер, а не
+    вакуум: на охвате доставки (20 дверей) хопы открывают **263** местных
+    ``def`` у **16** дверей из 20 — и множество прочитанных имён не растёт НИ
+    У ОДНОЙ двери ни на одной глубине (замер #1535). Вакуумом ответ был бы,
+    открой хопы ноль помощников: тогда «роста нет» не утверждало бы ничего
+    (урок «ветка третьего исхода может быть НЕДОСТИЖИМА»), — поэтому число
+    открытых помощников есть ЧАСТЬ ответа, а не украшение.
+
+    **НОСИТЕЛЬ имени НАЗЫВАЕТСЯ.** Переменную может читать не сама дверь, а
+    её помощник; не назови носителя — и починку искали бы в теле двери, где
+    чтения нет.
+
+    **Граница охвата ПЕЧАТАЕТСЯ, а не глотается** (``blocked``): зов, которого
+    в модуле нет, за собой не открывается, поэтому ``context_free`` есть
+    «чтения нет В ПРЕДЕЛАХ ОХВАТА», а не «нет нигде». Объявить такую дверь
+    ``unmeasured`` значило бы покрасить ВЕРНОЕ состояние у всего охвата —
+    у каждой двери есть ввезённые помощники (урок ADR-1073, инв. #16).
     """
-    for node in ast.parse(src).body:
-        if not (isinstance(node, ast.FunctionDef) and node.name == door):
+    if max_hops is None:
+        max_hops = CONTEXT_MAX_HOPS
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
+        if not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == door):
             continue
-        read = env_read_names(node)
+        #: Параметры берутся у САМОЙ двери, а не у помощников: передать
+        #: контекст входом можно ровно там, где он объявлен входом.
         declared = [p.arg for p in
                     (list(node.args.posonlyargs) + list(node.args.args)
                      + list(node.args.kwonlyargs))
                     if p.arg in CONTEXT_ENV_BY_PARAM]
-        if read["computed"]:
+        reach = context_reach(tree, door, max_hops)
+        #: Чтение собирается по ДВЕРИ И её местным помощникам, а НОСИТЕЛЬ
+        #: каждого имени запоминается: иначе отчёт назвал бы дверь читающей
+        #: переменную, которую читает её помощник, и починку искали бы не там.
+        by_name, carriers, computed = {}, {}, []
+        bodies = [(door, node)] + [
+            (name, n) for name in reach["funcs"]
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.name == name]
+        for carrier, body in bodies:
+            got = env_read_names(body)
+            for var in got["names"]:
+                by_name.setdefault(var, carrier)
+            for expr in got["computed"]:
+                computed.append(expr)
+                carriers.setdefault(expr, carrier)
+        boundary = {"hops": max_hops, "reached": reach["funcs"],
+                    "blocked": reach["blocked"], "carriers": by_name}
+        if computed:
             return {"state": "unmeasured", "form": "computed_env_name",
-                    "params": declared, "env": [],
+                    "params": declared, "env": [], **boundary,
                     "reason": (f"дверь `{door}` читает окружение по "
                                f"ВЫЧИСЛЯЕМОМУ имени "
-                               f"({'; '.join(read['computed'])}) — КАКАЯ "
-                               f"переменная меняет её путь, разбором не "
+                               f"({'; '.join(sorted(set(computed)))}; носитель "
+                               f"`{carriers[sorted(set(computed))[0]]}`) — "
+                               f"КАКАЯ переменная меняет её путь, разбором не "
                                f"узнать, а пустое множество выдало бы это за "
                                f"ЗАМЕР НУЛЯ: НЕ ИЗМЕРЕНО")}
-        env = read["names"]
+        env = sorted(by_name)
         if not env:
-            return {"state": "context_free", "env": [], "params": declared}
+            return {"state": "context_free", "env": [], "params": declared,
+                    **boundary}
         ungoverned = [v for v in env if v not in set(CONTEXT_ENV_BY_PARAM.values())]
         if ungoverned:
+            named = ", ".join(f"{v} (носитель `{by_name[v]}`)"
+                              for v in ungoverned)
             return {"state": "unmeasured", "form": "ungoverned_env",
                     "env": env, "params": declared, "ungoverned": ungoverned,
+                    **boundary,
                     "reason": (f"дверь `{door}` читает переменные окружения "
-                               f"{', '.join(ungoverned)}, которых НЕТ в "
-                               f"перечне `CONTEXT_ENV_BY_PARAM` — передать их "
-                               f"входом нечем, и ответ зависел бы от среды "
-                               f"ЗОВУЩЕГО (дефект ADR-1349): НЕ ИЗМЕРЕНО")}
-        return {"state": "declared", "env": env, "params": declared}
-    return {"state": "unmeasured", "form": "door_absent",
+                               f"{named}, которых НЕТ в перечне "
+                               f"`CONTEXT_ENV_BY_PARAM` — передать их входом "
+                               f"нечем, и ответ зависел бы от среды ЗОВУЩЕГО "
+                               f"(дефект ADR-1349): НЕ ИЗМЕРЕНО")}
+        return {"state": "declared", "env": env, "params": declared, **boundary}
+    return {"state": "unmeasured", "form": "door_absent", "hops": max_hops,
             "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
 
 
-def context_arguments(src: str, door: str, context) -> dict:
+def context_arguments(src: str, door: str, context,
+                      max_hops: int | None = None) -> dict:
     """Именованные аргументы КОНТЕКСТА для зова двери → четыре исхода (инв. #17).
 
     ``context`` — ``None`` (вход НЕ НАЗВАН) либо отображение
@@ -465,7 +593,7 @@ def context_arguments(src: str, door: str, context) -> dict:
     Подставлять ``False`` в первом из двух ``unmeasured`` ЗАПРЕЩЕНО: это и
     есть сегодняшнее молчание, только записанное явно.
     """
-    declared = declared_context_params(src, door)
+    declared = declared_context_params(src, door, max_hops)
     if declared["state"] == "unmeasured":
         return declared
     if declared["state"] == "context_free":

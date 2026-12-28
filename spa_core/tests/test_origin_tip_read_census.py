@@ -695,3 +695,251 @@ def test_the_consumer_gets_the_new_refusal_with_its_reason():
     got = otrc.context_arguments(body, _DOOR, {"autonomous": True})
     assert got["state"] == "unmeasured", got
     assert "SPA_PUSH_ALLOW_BYTES_DRIFT" in got["reason"], got["reason"]
+
+
+# ────── ось КОНТЕКСТА, ГЛУБИНА ВОПРОСА: ВХОД, а не константа (ADR-1351) ──────
+#
+# До #1535 ось разбирала тело ОДНОЙ функции, то есть НОЛЬ хопов. Дверь,
+# читающая контекст через МЕСТНОГО помощника, выходила `context_free` — молча
+# и в ОПАСНУЮ сторону: её цена зависела бы от среды ЗОВУЩЕГО, а строка отчёта
+# утверждала бы обратное. Это тот же дефект, что ADR-1349/1350, только
+# найденный не у значения и не у перечня имён, а у ГЛУБИНЫ ВОПРОСА.
+
+_HELPER_DOOR = (
+    'def _ctx():\n'
+    '    return os.environ.get("SPA_AUTONOMOUS") == "1"\n'
+    '\n'
+    'def enforce_delivery_x(all_files, *, autonomous=None):\n'
+    '    if autonomous is None:\n'
+    '        autonomous = _ctx()\n'
+    '    return {"ok": autonomous}\n')
+
+
+def test_a_read_behind_a_local_helper_is_not_context_free():
+    """ПРЕДМЕТ: чтение за местным помощником — не равнодушие к контексту.
+
+    На нулевом хопе ответ выходил ``context_free``, то есть «цена двери от
+    среды не зависит» — про дверь, у которой она зависит ЦЕЛИКОМ. Обратная
+    половина (помощник, который НИЧЕГО не читает) — следующей пробой: зелёная
+    только в одну сторону, эта проба зачла бы находкой любого помощника.
+    """
+    got = _ctx(_HELPER_DOOR)
+    assert got["state"] == "declared", got
+    assert got["env"] == ["SPA_AUTONOMOUS"], got
+    assert got["params"] == ["autonomous"], got
+    assert "_ctx" in (got.get("reached") or []), got
+
+
+def test_a_local_helper_that_reads_nothing_stays_context_free():
+    """Обратная половина: помощник сам по себе контекстом дверь не делает.
+
+    Объяви ось «есть помощник ⇒ не измерено» — и она покрасила бы ВЕРНОЕ
+    состояние у ВСЕГО живого охвата: помощники есть у шестнадцати дверей из
+    двадцати (урок ADR-1073, инв. #16).
+    """
+    got = _ctx('def _plain(path):\n'
+               '    return path.read_bytes()\n'
+               '\n'
+               'def enforce_delivery_x(all_files):\n'
+               '    return {"ok": bool(_plain(all_files[0]))}\n')
+    assert got["state"] == "context_free", got
+    assert got["env"] == [], got
+    assert "_plain" in (got.get("reached") or []), got
+
+
+def test_the_hop_limit_is_an_input_and_zero_reproduces_the_old_blindness():
+    """Предел — ВХОД, и ноль воспроизводит прежнюю слепоту ДОСЛОВНО.
+
+    Проба утверждает ОБЕ стороны сразу: вход действует (ноль возвращает
+    прежний ответ) и умолчание его перекрывает. Останься предел константой —
+    первая половина была бы незаписуемой.
+    """
+    blind = otrc.declared_context_params(_HELPER_DOOR, _DOOR, 0)
+    assert blind["state"] == "context_free", blind
+    assert blind["hops"] == 0, blind
+    seeing = otrc.declared_context_params(_HELPER_DOOR, _DOOR)
+    assert seeing["state"] == "declared", seeing
+    assert seeing["hops"] == otrc.CONTEXT_MAX_HOPS, seeing
+
+
+def test_the_default_depth_reaches_a_chain_longer_than_two():
+    """Умолчание — ИЗМЕРЕННОЕ насыщение, и цепочка длиннее двух ему по зубам.
+
+    Поставь умолчание в единицу — и дверь, читающая окружение через ТРЕТЬЕГО
+    помощника, снова вышла бы ``context_free``. Насыщение живого охвата
+    измерено на ЧЕТЫРЁХ хопах (местные ``def`` 263 с трёх, НАЗВАННАЯ ГРАНИЦА
+    1100 с четырёх), и умолчание взято ПОЗДНЕЕ из двух.
+    """
+    chain = ('def _c():\n'
+             '    return os.environ.get("SPA_AUTONOMOUS")\n'
+             '\n'
+             'def _b():\n'
+             '    return _c()\n'
+             '\n'
+             'def _a():\n'
+             '    return _b()\n'
+             '\n'
+             'def enforce_delivery_x(all_files, *, autonomous=None):\n'
+             '    return {"ok": autonomous if autonomous is not None else _a()}\n')
+    assert otrc.CONTEXT_MAX_HOPS >= 3, otrc.CONTEXT_MAX_HOPS
+    assert otrc.declared_context_params(chain, _DOOR, 2)["state"] == "context_free"
+    assert otrc.declared_context_params(chain, _DOOR)["state"] == "declared"
+
+
+def test_a_method_call_is_not_a_local_door_even_when_the_name_coincides():
+    """Зов МЕТОДА к модульным ``def`` отношения не имеет (урок ADR-1322).
+
+    Совпадений имени метода с модульной функцией в дереве 40 051, и каждое
+    такое «открытие» было бы ответом о СОВСЕМ ДРУГОЙ двери — уверенно ложным
+    родом, а не пропуском.
+    """
+    got = _ctx('def helper():\n'
+               '    return os.environ.get("SPA_AUTONOMOUS")\n'
+               '\n'
+               'def enforce_delivery_x(all_files, obj):\n'
+               '    return {"ok": obj.helper()}\n')
+    assert got["state"] == "context_free", got
+    assert "helper" not in (got.get("reached") or []), got
+    assert "obj.helper" in (got.get("blocked") or []), got
+
+
+def test_the_boundary_is_named_not_swallowed():
+    """Граница охвата НАЗЫВАЕТСЯ: ``context_free`` есть ответ В ПРЕДЕЛАХ хопа.
+
+    Съешь границу — и «чтения нет в пределах охвата» стало бы читаться как
+    «нет нигде», то есть НИЖНЯЯ ГРАНИЦА под видом замера. Дословно тот же
+    дефект, который ось и чинит, только этажом выше.
+    """
+    got = _ctx('from helpers import imported_ctx\n'
+               '\n'
+               'def enforce_delivery_x(all_files):\n'
+               '    return {"ok": imported_ctx()}\n')
+    assert got["state"] == "context_free", got
+    assert "imported_ctx" in (got.get("blocked") or []), got
+
+
+def test_mutual_recursion_does_not_hang_the_axis():
+    """Взаимный зов не открывается второй раз — иначе ось не вернулась бы.
+
+    Положительный контроль на обход, а не на вердикт: без памяти открытых
+    имён проба висла бы, и висла бы ТИХО.
+    """
+    got = _ctx('def _p():\n'
+               '    return _q()\n'
+               '\n'
+               'def _q():\n'
+               '    return _p() or os.environ.get("SPA_AUTONOMOUS")\n'
+               '\n'
+               'def enforce_delivery_x(all_files, *, autonomous=None):\n'
+               '    return {"ok": autonomous if autonomous is not None else _p()}\n')
+    assert got["state"] == "declared", got
+    assert sorted(got["reached"]) == ["_p", "_q"], got
+
+
+def test_the_carrier_of_an_ungoverned_name_is_named():
+    """НОСИТЕЛЬ имени назван: починку ищут там, где чтение, а не в теле двери.
+
+    Переменную читает помощник, и отчёт, назвавший только дверь, послал бы
+    читателя в функцию, где чтения нет ни одного.
+    """
+    got = _ctx('def _rogue():\n'
+               '    return os.environ.get("SPA_PUSH_ALLOW_BYTES_DRIFT") == "1"\n'
+               '\n'
+               'def enforce_delivery_x(all_files):\n'
+               '    return {"ok": _rogue()}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "ungoverned_env", got
+    assert "SPA_PUSH_ALLOW_BYTES_DRIFT" in got["reason"], got["reason"]
+    assert "_rogue" in got["reason"], got["reason"]
+
+
+def test_a_computed_name_behind_a_helper_is_still_the_third_outcome():
+    """Вычисляемое имя за помощником — тот же ТРЕТИЙ исход, с носителем.
+
+    Пустое множество здесь выдало бы «не измерено» за ЗАМЕР НУЛЯ (дословно
+    урок ``pyflakes``), и хоп этого не меняет.
+    """
+    got = _ctx('def _pick(var):\n'
+               '    return os.environ.get(var)\n'
+               '\n'
+               'def enforce_delivery_x(all_files, var):\n'
+               '    return {"ok": _pick(var)}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "computed_env_name", got
+    assert "_pick" in got["reason"], got["reason"]
+
+
+def test_the_reach_is_measured_on_the_live_doors_and_is_not_a_vacuum():
+    """«Роста имён нет» — ЗАМЕР только если хопы кого-то ОТКРЫЛИ.
+
+    Открой они ноль помощников, та же строка отчёта не утверждала бы ничего
+    (урок «ветка третьего исхода может быть НЕДОСТИЖИМА»). Поэтому число
+    открытых помощников проверяется ОТДЕЛЬНО от вердикта.
+    """
+    module = Path(__file__).resolve().parents[2] / otrc.DEFAULT_DELIVERY_MODULE
+    if not module.is_file():
+        pytest.skip(f"живого модуля доставки {module} в дереве нет")
+    src = module.read_text(encoding="utf-8")
+    doors = otrc.declared_doors(src, ["enforce_", "mutation_window_verdict",
+                                      "owner_gate_verdict",
+                                      "publication_gate_verdict"])
+    assert doors, "охват пуст — судить нечего"
+    opened = {d: otrc.declared_context_params(src, d).get("reached") or []
+              for d in doors}
+    assert sum(len(v) for v in opened.values()) > 0, opened
+    assert sum(1 for v in opened.values() if v) >= 2, opened
+    #: И ни одна из открытых дверей НЕ ДОБАВИЛА имени — это и есть ЗАМЕР НУЛЯ
+    #: населения формы, а не её отсутствие.
+    for door in doors:
+        blind = set(otrc.declared_context_params(src, door, 0).get("env") or [])
+        seeing = set(otrc.declared_context_params(src, door).get("env") or [])
+        assert blind == seeing, (door, blind, seeing)
+
+
+def test_the_reach_is_asked_through_its_single_door():
+    """Хоп спрашивается ЕДИНСТВЕННОЙ дверью ``context_reach`` — меряется AST.
+
+    Своя копия обхода означала бы, что ось пускает через себя ровно те формы,
+    из-за которых понадобилась (зов метода, рекурсия, граница).
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    fn = next(n for n in _ast.walk(_ast.parse(src))
+              if isinstance(n, _ast.FunctionDef)
+              and n.name == "declared_context_params")
+    called = {_ast.unparse(n.func) for n in _ast.walk(fn)
+              if isinstance(n, _ast.Call)}
+    assert "context_reach" in called, sorted(called)
+
+
+def test_the_consumer_passes_the_depth_through(tmp_path):
+    """``context_arguments`` ПРОПУСКАЕТ глубину — иначе починка жила бы в одной функции.
+
+    Читатель оси зовёт именно его; съешь проброс — и дверь, читающая контекст
+    через помощника, снова вышла бы ``context_free`` у ПОТРЕБИТЕЛЯ, а находка
+    осталась бы видна только в батарее производителя.
+    """
+    blind = otrc.context_arguments(_HELPER_DOOR, _DOOR, None, 0)
+    assert blind["state"] == "context_free", blind
+    seeing = otrc.context_arguments(_HELPER_DOOR, _DOOR, None)
+    assert seeing["state"] == "unmeasured", seeing
+    assert "НЕ НАЗВАН" in seeing["reason"] or "не назван" in seeing["reason"], \
+        seeing["reason"]
+
+
+def test_the_declarable_parameters_belong_to_the_door_not_the_helper():
+    """Параметр, которым контекст ПЕРЕДАЮТ, есть параметр ДВЕРИ.
+
+    Собери их и у помощников — и прибор доложил бы «вход объявлен» про дверь,
+    которой передать нечего: зов идёт в дверь, а не в её внутренности.
+    """
+    got = _ctx('def _ctx(*, autonomous=None):\n'
+               '    if autonomous is None:\n'
+               '        autonomous = os.environ.get("SPA_AUTONOMOUS") == "1"\n'
+               '    return autonomous\n'
+               '\n'
+               'def enforce_delivery_x(all_files):\n'
+               '    return {"ok": _ctx()}\n')
+    assert got["state"] == "declared", got
+    assert got["env"] == ["SPA_AUTONOMOUS"], got
+    assert got["params"] == [], got
