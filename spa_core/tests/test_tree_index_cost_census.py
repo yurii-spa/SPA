@@ -468,10 +468,21 @@ def enforce_delivery_asks_a_child_per_page(file_args: list, allow=False,
 
 def enforce_delivery_asks_a_stranger(file_args: list, allow=False,
                                      runner_file=None, branch="main"):
-    #: ТРЕТИЙ ИСХОД: порождена не `git`-программа. Что делал чужой процесс,
-    #: мера не знает, и выдать это за «не перечисляет» значило бы объявить
-    #: нулём неизмеренное (инв. #17).
-    subprocess.run([sys.executable, "-c", "pass"], capture_output=True)
+    #: ТРЕТИЙ ИСХОД: порождена программа, о которой НЕТ НИ ОДНОГО ПЕРЕЧНЯ. Что
+    #: она делала, мера не знает, и выдать это за «не перечисляет» значило бы
+    #: объявить нулём неизмеренное (инв. #17).
+    #: ⚠️ ИЗМЕНЕНО циклом #1529 (ADR-1345), и это НЕ ослабление, а ПОЧИНКА
+    #: СЦЕНЫ: прежде дверь звала `sys.executable -c "pass"`, а с ADR-1345
+    #: питонов ребёнок с `-c` СУДИТСЯ (программа лежит в argv и разбирается),
+    #: то есть «чужим» он быть перестал и сцена перестала выражать свой
+    #: предмет. Чужая программа ПРОИЗВОДИТСЯ САМОЙ СЦЕНОЙ — ссылкой на
+    #: работающий интерпретатор под именем, которого нет ни в одном перечне;
+    #: так у сцены нет НИ ОДНОЙ зависимости от того, какие программы есть на
+    #: хосте (дословный урок § «GIT-ОКРУЖЕНИЕ» — необъявленный вход хоста).
+    stranger = Path(TREE) / "stranger-with-no-register"
+    if not stranger.exists():
+        os.symlink(sys.executable, stranger)
+    subprocess.run([str(stranger), "-c", "pass"], capture_output=True)
 
 
 def enforce_delivery_asks_a_child_with_three_streams(file_args: list, allow=False,
@@ -1396,8 +1407,20 @@ def test_the_observation_names_three_kinds_apart():
                               door) == ("enum", "git ls-tree")
     assert ticc.spawn_observe(["git", "cat-file", "-e", "a^{commit}"],
                               door) == ("point", "git cat-file")
+    #: ⚠️ ИЗМЕНЕНО циклом #1529 (ADR-1345). Здесь стоя́л зов
+    #: `["/usr/bin/python3.11", "-c", "x"]` с ожиданием `unparsed`, то есть
+    #: утверждение «не `git` ⇒ мера не знает» — РОВНО то правило, которое
+    #: ADR-1345 заменил: текст `x` лежит в argv, разбирается и перечисляющих
+    #: зовов не несёт, значит род его ИЗМЕРЕН. Третий исход никуда не делся, и
+    #: ниже он утверждается программой, о которой нет НИ ОДНОГО перечня.
+    #: Утверждений тут стало БОЛЬШЕ, а не меньше (инв. #16).
+    kind, label = ticc.spawn_observe(["/usr/bin/curl", "https://example"], door)
+    assert kind == "unparsed" and "curl" in label
     kind, label = ticc.spawn_observe(["/usr/bin/python3.11", "-c", "x"], door)
-    assert kind == "unparsed" and "python3.11" in label
+    assert kind == "point" and "python3.11" in label
+    kind, label = ticc.spawn_observe(
+        ["/usr/bin/python3.11", "-c", "import os\nos.walk('.')\n"], door)
+    assert kind == "enum" and "walk" in label
 
 
 def test_an_undeclared_git_subcommand_is_unparsed_not_point():

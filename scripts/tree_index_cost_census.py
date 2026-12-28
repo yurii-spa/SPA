@@ -152,6 +152,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -248,6 +249,126 @@ POINT_GIT = frozenset({
     "cat-file", "rev-parse", "merge-base", "show", "hash-object",
     "symbolic-ref", "config", "var", "check-ignore", "update-ref",
 })
+
+#: ЧУЖАЯ ПРОГРАММА СУДИТСЯ ПО ТОМУ, ЧТО ЕЙ ПЕРЕДАНО, а не по тому, что она не
+#: `git` (ADR-1345). До этого решения `spawn_observe` знала РОВНО одну
+#: программу, и всякая другая шла в `unparsed` — честный третий исход, но
+#: населённый: замер 28.12 на умолчании нагрузки назвал его ПОИМЁННО — **5**
+#: порождений у **3** дверей (`ref_provenance` → `tar` ×1, `compiles` и
+#: `parses_under_declared_python` → `python3.11` ×2 каждая), и именно они
+#: держали ВИЛКУ предмета 7…9: обе питоновы двери на осях чтения и обхода
+#: ПОСТОЯННАЯ МЕЛОЧЬ, а на оси порождения — НЕ ИЗМЕРЕНО.
+#:
+#: ⚠️ **Перечень объявляется ПО ПРОГРАММЕ, и имя программы НИЧЕГО не решает
+#: само по себе.** Оно выбирает лишь, КАК читать операнды; род берётся у того,
+#: что программе ПЕРЕДАНО, — дословно урок ADR-1200 («версия спрашивается У
+#: НЕГО, а не у имени файла»), приложенный к вопросу «что делал чужой процесс».
+#: Форма «любой `python -c` точечен» ОТВЕРГНУТА: переданная программа вправе
+#: обойти дерево сама, и такой зов перечисляет НЕ ХУЖЕ `git ls-tree`.
+
+#: Ключи `tar`, при которых процесс проходит архив ЦЕЛИКОМ. Архив вершины
+#: делает `git archive` (он сам в `ENUMERATING_GIT`), а распаковка его
+#: содержимого растёт с ДЕРЕВОМ, а не с набором, — поэтому род `enum`.
+#: Зов `tar` без единого такого ключа (создание, сверка) остаётся `unparsed`:
+#: объявить его точечным значило бы выдумать замер.
+UNPACKING_TAR_FLAGS = frozenset({"-x", "--extract", "--get", "-t", "--list"})
+
+#: Имена программ, чей аргумент `-c` ЕСТЬ программа на Python. Перечень нужен
+#: ровно затем, чтобы `-c` чужой программы (`sh -c "ls"`) НЕ читался как
+#: питонов: текст `ls` разбирается как Python (имя-выражение) и дал бы ЛОЖНОЕ
+#: «перечисляющих зовов нет» у процесса, который перечисляет каталог. Это
+#: положительный контроль `the_name_gates_how_the_operand_is_read`.
+_PYTHON_PROGRAM_RE = re.compile(r"^python(?:w)?(?:\d+(?:\.\d+)*)?$")
+
+#: Зовы, которыми переданная программа ПЕРЕЧИСЛЯЕТ. Спрашиваются по AST у
+#: ТЕКСТА, который лежит в argv, — то есть у самой программы, а не у догадки о
+#: ней. Перечень намеренно ШИРЕ двери обхода (`WALK_DOORS`): там считались
+#: системные вызовы в ЭТОМ процессе, здесь судится НАМЕРЕНИЕ чужой программы, и
+#: ошибаться эта мера обязана в сторону НАХОДКИ.
+CHILD_ENUM_CALLS = frozenset({
+    "rglob", "glob", "iglob", "walk", "scandir", "listdir", "iterdir",
+})
+
+
+def _is_python_program(name: str) -> bool:
+    """Зовут ли так интерпретатор Python. ОДНА дверь на оба читателя."""
+    return bool(_PYTHON_PROGRAM_RE.match(name))
+
+
+def _handed_program(items: list):
+    """Текст, переданный ключом `-c`, либо ``None``.
+
+    Читается ПЕРВЫЙ `-c`, и это ЗАМЕР у самого интерпретатора, а не догадка
+    (28.12: `python3 -c 'print("FIRST ran")' -c 'print("SECOND ran")'` печатает
+    РОВНО `FIRST ran`). Второй ключ и его текст становятся `sys.argv` и не
+    исполняются ни разу — прочитать ПОСЛЕДНИЙ значило бы судить строку, которую
+    чужой процесс не запускал. Первая редакция этой строки называла последний, и
+    покраснела на сцене `the_first_minus_c_is_the_one_read`.
+    """
+    for i, it in enumerate(items[1:], 1):
+        if it == "-c" and i + 1 < len(items):
+            return items[i + 1]
+    return None
+
+
+def enumerating_calls_in(program_text: str):
+    """``(перечисляющие зовы | None, причина)`` у ПЕРЕДАННОЙ программы.
+
+    ``None`` — программа НЕ РАЗОБРАНА (не Python либо битый синтаксис): это
+    третий исход, а не пустой список. Пустой список есть ЗАМЕР НУЛЯ —
+    «программа разобрана, перечисляющих зовов в ней нет».
+    """
+    try:
+        tree = ast.parse(program_text)
+    except (SyntaxError, ValueError) as exc:
+        return None, f"переданная программа не разбирается как Python ({exc})"
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        nm = fn.attr if isinstance(fn, ast.Attribute) else getattr(fn, "id", "")
+        if nm in CHILD_ENUM_CALLS:
+            found.add(nm)
+    return sorted(found), ""
+
+
+def foreign_spawn_observe(items: list) -> tuple:
+    """Порождение ЧУЖОЙ (не `git`) программы → ``(род, ярлык)``.
+
+    ЕДИНСТВЕННАЯ дверь этого вопроса; `spawn_observe` её ЗОВЁТ, своей копии
+    правила у неё нет ни одной строки — разойдись копии, две оси судили бы
+    чужой процесс РАЗНЫМИ правилами под одним словом (урок ADR-1073).
+
+    Родов те же ТРИ, и третий в первые два НЕ схлопывается: программа, о
+    которой перечня нет, остаётся **НЕ РАЗОБРАНО**. Сужается только население
+    этого исхода, а не сам исход.
+    """
+    program = Path(items[0]).name
+    if program in ("tar", "gtar", "bsdtar"):
+        flags = UNPACKING_TAR_FLAGS & set(items[1:])
+        if flags:
+            return "enum", (f"{program} {' '.join(sorted(flags))} — проходит "
+                            f"архив ВЕРШИНЫ целиком")
+        return "unparsed", (f"зов `{program}` без ключа распаковки "
+                            f"({', '.join(sorted(UNPACKING_TAR_FLAGS))}) — "
+                            f"перечнем не объявлен")
+    if _is_python_program(program):
+        handed = _handed_program(items)
+        if handed is None:
+            return "unparsed", (f"`{program}` без ключа `-c` — переданной "
+                                f"программы в argv нет, судить нечего")
+        calls, why = enumerating_calls_in(handed)
+        if calls is None:
+            return "unparsed", f"`{program} -c`: {why}"
+        if calls:
+            return "enum", (f"{program} -c — переданная программа перечисляет "
+                            f"({', '.join(calls)})")
+        return "point", (f"{program} -c — переданная программа разобрана, "
+                         f"перечисляющих зовов в ней НЕТ")
+    return "unparsed", (f"программа `{program}` не объявлена ни одним перечнем "
+                        f"(`git`, `tar`, интерпретатор Python) — что она делала, "
+                        f"мера не знает")
 
 
 #: Корни, от которых разрешается путь носителя ОБЪЯВЛЕННОЙ двери — и обхода,
@@ -413,10 +534,15 @@ def spawn_observe(args, git_subcommand) -> tuple:
       список ссылок ЦЕЛИКОМ;
     * ``point`` — объявленный зов `git` о ТОЧЕЧНОМ предмете (``cat-file -e``,
       ``rev-parse``): перечислением не является;
-    * ``unparsed`` — **НЕ РАЗОБРАНО**: программа не `git` либо подкоманда не
-      объявлена ни одним перечнем. Что делал чужой процесс, мера не знает, и
-      выдать это за ``point`` значило бы объявить нулём неизмеренное (инв. #17);
-      выдать за ``enum`` — выдумать находку.
+    * ``unparsed`` — **НЕ РАЗОБРАНО**: ни один перечень программу не объявил.
+      Что делал чужой процесс, мера не знает, и выдать это за ``point`` значило
+      бы объявить нулём неизмеренное (инв. #17); выдать за ``enum`` — выдумать
+      находку.
+
+    Программа, которая НЕ `git`, уходит в :func:`foreign_spawn_observe`
+    (ADR-1345) — до него она получала ``unparsed`` по ОДНОМУ ЛИШЬ ИМЕНИ, то
+    есть «перечня о ней нет» печаталось как «мера не знает». Родов по-прежнему
+    ТРИ: сузилось НАСЕЛЕНИЕ третьего, а не сам исход.
     """
     try:
         items = [str(x) for x in (list(args) if not isinstance(args, (str, bytes))
@@ -427,7 +553,12 @@ def spawn_observe(args, git_subcommand) -> tuple:
         return "unparsed", "пустой argv"
     program = Path(items[0]).name
     if program != "git":
-        return "unparsed", f"программа `{program}` — не `git`"
+        #: Чужая программа судится ЕДИНСТВЕННОЙ дверью `foreign_spawn_observe`
+        #: (ADR-1345), а не объявляется НЕ РАЗОБРАННОЙ по одному лишь имени:
+        #: «не `git`» и «что делал чужой процесс, мера не знает» — РАЗНЫЕ
+        #: утверждения, и до ADR-1345 второе печаталось вместо первого у ПЯТИ
+        #: порождений трёх дверей.
+        return foreign_spawn_observe(items)
     sub = git_subcommand(items)
     if sub in ENUMERATING_GIT:
         return "enum", f"git {sub}"
