@@ -184,6 +184,19 @@ ARG_BYTE_PIN = "byte_pin"     #: СЛЕПОК `путь → bytes`, уже сн�
 #: ПРОЦЕССА» (`python3.11` в имени файла интерпретатором не является).
 ARG_KIND_BY_ANNOTATION = {"list": ARG_PATH_LIST, "dict": ARG_BYTE_PIN}
 
+#: Род ВТОРОГО позиционного параметра двери. Тот же вопрос, что у первого, но
+#: о ДРУГОМ месте: `message` — СООБЩЕНИЕ коммита, и от его текста зависит,
+#: какой путь дверь пройдёт (`Change-Record:`).
+ARG_COMMIT_MESSAGE = "commit_message"
+
+#: Объявление → род ВТОРОГО параметра. Словарь ОТДЕЛЬНЫЙ от первого
+#: НАМЕРЕННО: `list` во второй позиции набором уезжающих путей не является, а
+#: `str` в первой сообщением коммита не является тем более. Один словарь на обе
+#: позиции означал бы, что род читается из АННОТАЦИИ В ОТРЫВЕ ОТ ПОЗИЦИИ, то
+#: есть угадывается — ровно та подмена «претензия вместо замера», против
+#: которой написан сам ADR-1339.
+ARG_KIND_BY_ANNOTATION_2ND = {"str": ARG_COMMIT_MESSAGE}
+
 
 def declared_arg_kind(src: str, door: str) -> dict:
     """Род ПЕРВОГО параметра двери, снятый с ОБЪЯВЛЕНИЯ → три исхода (инв. #17).
@@ -223,6 +236,95 @@ def declared_arg_kind(src: str, door: str) -> dict:
                 "annotation": shown}
     return {"state": "unmeasured",
             "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
+
+
+def declared_extra_arg_kind(src: str, door: str) -> dict:
+    """Род ВТОРОГО позиционного параметра двери → три исхода (инв. #17).
+
+    Вопрос ТОТ ЖЕ, что у :func:`declared_arg_kind`, но о ДРУГОМ месте, и
+    словарь у него СВОЙ (:data:`ARG_KIND_BY_ANNOTATION_2ND`). Сливать словари
+    значило бы читать род из АННОТАЦИИ в отрыве от ПОЗИЦИИ: `list` второй
+    позиции набором уезжающих путей не является.
+
+    Зачем он появился (восьмой долг заказа G1299, замер #1531). Прежде вопрос
+    о втором параметре задавался ОДИН — об АРНОСТИ (:func:`unsatisfied_positionals`),
+    и причина у него выходила одна на два РАЗНЫХ состояния: «род второго
+    параметра не ОБЪЯВЛЕН» и «род ОБЪЯВЛЕН, а значения прибору никто не
+    называл». Первое есть долг ДВЕРИ, второе — НЕНАЗВАННЫЙ ВХОД прибора, и
+    печатались они ОДНОЙ строкой «рода которых прибор НЕ ЗНАЕТ», то есть
+    собственная немота прибора докладывалась как свойство двери. Это дословно
+    дефект ADR-897 п. 2, и ошибается он в ОПАСНУЮ сторону: пока причина звучит
+    как «дверь такая», входа никто не ищет.
+
+    Исходы: ``declared`` (род назван) · ``unmeasured`` с НАЗВАННОЙ причиной
+    (двери нет · второго параметра нет · аннотации нет · род незнаком). Ни в
+    одной ветке род НЕ УГАДЫВАЕТСЯ.
+    """
+    for node in ast.parse(src).body:
+        if not (isinstance(node, ast.FunctionDef) and node.name == door):
+            continue
+        positional = list(node.args.posonlyargs) + list(node.args.args)
+        if len(positional) < 2:
+            return {"state": "unmeasured",
+                    "reason": f"у двери `{door}` нет ВТОРОГО позиционного "
+                              f"параметра — род спрашивать не у чего: НЕ ИЗМЕРЕНО"}
+        second = positional[1]
+        if second.annotation is None:
+            return {"state": "unmeasured",
+                    "reason": f"второй параметр `{second.arg}` двери `{door}` "
+                              f"род не ОБЪЯВЛЯЕТ (аннотации нет), а по имени "
+                              f"род не читается: НЕ ИЗМЕРЕНО"}
+        shown = ast.unparse(second.annotation)
+        kind = ARG_KIND_BY_ANNOTATION_2ND.get(shown)
+        if kind is None:
+            return {"state": "unmeasured",
+                    "reason": f"род второго параметра двери `{door}` объявлен "
+                              f"как `{shown}` — прибор такого рода не строит: "
+                              f"НЕ ИЗМЕРЕНО"}
+        return {"state": "declared", "kind": kind, "param": second.arg,
+                "annotation": shown}
+    return {"state": "unmeasured",
+            "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
+
+
+def extra_arguments(src: str, door: str, names: list, message) -> dict:
+    """Аргументы СВЕРХ первого → ``named`` (их значения) либо третий исход.
+
+    **Выдумать значение прибор НЕ ВПРАВЕ**, и это несущая половина: от текста
+    `message` зависит ПУТЬ двери (`Change-Record:`), то есть подстановка мерила
+    бы ДРУГУЮ нагрузку, чем уезжает. Поэтому значение — **ВХОД**
+    (``--door-message``), а его отсутствие есть НАЗВАННЫЙ третий исход, а не
+    подстановка и не молчание. Тот же порядок, что у охвата (ADR-1332/1346),
+    у дерева (ADR-926) и у момента (ADR-897): прибору нужно значение, которое
+    он не вправе сочинить ⇒ значение называет зовущий, а ВЫБОР ПЕЧАТАЕТСЯ.
+
+    Исходы: ``named`` (``rest`` — кортеж значений) · ``unmeasured`` с
+    НАЗВАННОЙ причиной.
+    """
+    if len(names) > 1:
+        return {"state": "unmeasured",
+                "reason": (f"дверь `{door}` требует {len(names)} обязательных "
+                           f"аргумента(ов) сверх первого "
+                           f"({', '.join(names)}) — прибор называет род РОВНО "
+                           f"одного: НЕ ИЗМЕРЕНО")}
+    kind = declared_extra_arg_kind(src, door)
+    if kind["state"] != "declared":
+        return kind
+    #: Род в словаре второго параметра сегодня РОВНО один, поэтому ветки «род
+    #: известен, но строить его прибор не умеет» здесь НЕТ: она была бы
+    #: НЕДОСТИЖИМА, а недостижимые ветки СНИМАЮТ, а не оставляют «на всякий
+    #: случай» (урок мутации M15, #1521). Придёт второй род — придёт и ветка,
+    #: вместе со своей сценой.
+    if message is None:
+        return {"state": "unmeasured",
+                "reason": (f"род второго параметра `{kind['param']}` двери "
+                           f"`{door}` ОБЪЯВЛЕН (`{kind['annotation']}` ⇒ "
+                           f"{kind['kind']}), а значение НЕ НАЗВАНО входом "
+                           f"`--door-message`: выдумать сообщение прибор НЕ "
+                           f"ВПРАВЕ — от его текста зависит путь двери, то "
+                           f"есть мерилась бы ДРУГАЯ нагрузка: НЕ ИЗМЕРЕНО")}
+    return {"state": "named", "rest": (message,), "kind": kind["kind"],
+            "whence": f"`{kind['param']}` НАЗВАНО входом `--door-message`"}
 
 
 def door_callers(src: str, door: str) -> list:
@@ -294,7 +396,8 @@ def unsatisfied_positionals(src: str, door: str) -> dict:
             "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
 
 
-def door_argument(mod, src: str, door: str, payload: list) -> dict:
+def door_argument(mod, src: str, door: str, payload: list,
+                  message=None) -> dict:
     """Аргумент, которым прибор зовёт дверь → три исхода (инв. #17).
 
     Своей копии ПОСТРОЕНИЯ слепка здесь НЕТ намеренно. Слепок строит сам
@@ -325,18 +428,22 @@ def door_argument(mod, src: str, door: str, payload: list) -> dict:
     #: зова, и там они и проверены; сломайся инвариант — `KeyError` упадёт
     #: ГРОМКО, а не подставит «звать можно».
     arity = unsatisfied_positionals(src, door)
+    rest, rest_whence = (), ""
     if arity["names"]:
-        return {"state": "unmeasured",
-                "reason": (f"дверь `{door}` требует ещё "
-                           f"{len(arity['names'])} обязательн(ый/ых) "
-                           f"позиционн(ый/ых) аргумент(а/ов) "
-                           f"({', '.join(arity['names'])}), рода которых "
-                           f"прибор НЕ ЗНАЕТ: позвать её одним аргументом "
-                           f"нельзя, а выдумать второй значило бы мерить "
-                           f"ДРУГУЮ нагрузку, чем уезжает: НЕ ИЗМЕРЕНО")}
+        #: ТРЕТИЙ вопрос, и он стои́т ПОСЛЕ арности: та отвечает «сколько
+        #: аргументов не хватает», этот — «какого они РОДА и назван ли их
+        #: значение». До #1532 третьего вопроса не было вовсе, и обе причины
+        #: печатались ОДНОЙ строкой «рода которых прибор НЕ ЗНАЕТ» — своя
+        #: немота прибора под видом свойства двери (ADR-897 п. 2).
+        extra = extra_arguments(src, door, arity["names"], message)
+        if extra["state"] != "named":
+            return extra
+        rest, rest_whence = extra["rest"], extra["whence"]
     if kind["kind"] == ARG_PATH_LIST:
-        return {"state": "built", "arg": payload, "kind": ARG_PATH_LIST,
-                "whence": "набор путей прибора"}
+        whence = "набор путей прибора"
+        return {"state": "built", "arg": payload, "rest": rest,
+                "kind": ARG_PATH_LIST,
+                "whence": f"{whence} + {rest_whence}" if rest_whence else whence}
 
     fn = getattr(mod, door, None)
     if fn is None:
@@ -370,7 +477,8 @@ def door_argument(mod, src: str, door: str, payload: list) -> dict:
         finally:
             setattr(mod, door, fn)
         if "arg" in seen:
-            return {"state": "built", "arg": seen["arg"], "kind": ARG_BYTE_PIN,
+            return {"state": "built", "arg": seen["arg"], "rest": rest,
+                    "kind": ARG_BYTE_PIN,
                     "whence": f"ЗАХВАЧЕН у зовущего `{outer}`",
                     "path": f"{outer} → {door}"}
     why = "; ".join(errors) or "зовущий дверь не позвал"
@@ -525,7 +633,8 @@ def collect_payload(root: Path, globs, cap: int) -> list:
     return out
 
 
-def measure(root: Path, module_rel: str, payload: list) -> dict:
+def measure(root: Path, module_rel: str, payload: list,
+            message=None) -> dict:
     """Позвать КАЖДУЮ дверь на нагрузке и посчитать порождения → отчёт."""
     module_path = root / module_rel
     try:
@@ -583,7 +692,7 @@ def measure(root: Path, module_rel: str, payload: list) -> dict:
             #: Аргумент ПРОИЗВОДЕН от ОБЪЯВЛЕННОГО рода первого параметра
             #: (ADR-1339), и строится ДО обнуления счёта: захват слепка
             #: зовёт ВНЕШНЮЮ дверь, и её чтения этой двери не принадлежат.
-            built = door_argument(mod, src, name, payload)
+            built = door_argument(mod, src, name, payload, message)
             tally["named"], tally["walk"], tally["paths"] = 0, 0, set()
             if built["state"] != "built":
                 state, why = "unbuilt", built["reason"]
@@ -591,7 +700,7 @@ def measure(root: Path, module_rel: str, payload: list) -> dict:
                 state, why = "ok", ""
                 try:
                     with contextlib.redirect_stdout(buf):
-                        fn(built["arg"])
+                        fn(built["arg"], *built["rest"])
                 except BaseException as exc:                        # noqa: BLE001
                     state = "raised"
                     why = (f"дверь подняла {type(exc).__name__}: "
@@ -753,6 +862,10 @@ def main(argv=None) -> int:
     ap.add_argument("--replicas", type=int, default=4,
                     help="сколько копий назвавшей себя страницы класть в "
                          "сцену добора; 0 — добора нет")
+    ap.add_argument("--door-message", default=None,
+                    help="СООБЩЕНИЕ коммита для дверей, требующих его вторым "
+                         "обязательным аргументом; без него такая дверь есть "
+                         "НЕ ИЗМЕРЕНО с причиной. ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -769,7 +882,10 @@ def main(argv=None) -> int:
 
     report = {"repo_root": str(root), "delivery_module": args.delivery_module,
               "payload_globs": globs, "payload_whence": whence,
-              "pages_cap": args.pages, "payload_files": len(payload)}
+              "pages_cap": args.pages, "payload_files": len(payload),
+              "door_message_whence": "ВХОД" if args.door_message is not None
+              else "НЕ НАЗВАНО (двери со вторым обязательным аргументом — "
+                   "НЕ ИЗМЕРЕНО с причиной)"}
 
     if not payload:
         report.update({"outcome": "unmeasured",
@@ -781,7 +897,8 @@ def main(argv=None) -> int:
                                "«пакетом» и «страница за зов» на ней НЕРАЗЛИЧИМЫ "
                                "по построению: НЕ ИЗМЕРЕНО")})
     else:
-        report.update(measure(root, args.delivery_module, payload))
+        report.update(measure(root, args.delivery_module, payload,
+                              args.door_message))
         if report.get("outcome") == "measured" and args.replicas > 0:
             report["replica_axis"] = top_up_by_replicas(
                 root, args.delivery_module, report["rows"],
@@ -793,7 +910,8 @@ def main(argv=None) -> int:
 
     print(f"охват: дерево {root} · модуль доставки {args.delivery_module} "
           f"(умолчание) · нагрузка {whence}: {', '.join(globs)} · потолок "
-          f"{args.pages} страниц(ы) на образец ⇒ {len(payload)} файл(ов)")
+          f"{args.pages} страниц(ы) на образец ⇒ {len(payload)} файл(ов) · "
+          f"сообщение двери: {report['door_message_whence']}")
     if report["outcome"] != "measured":
         print(f"❔ НЕ ИЗМЕРЕНО: {report['why']}")
         return UNMEASURED_EXIT

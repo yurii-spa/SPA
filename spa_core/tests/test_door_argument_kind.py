@@ -793,3 +793,332 @@ def test_the_silencer_flushes_on_both_sides_of_the_window():
 
     assert "ДО ОКНА" in got, got
     assert "ВНУТРИ ОКНА" not in got, got
+
+
+# ==========================================================================
+# ADR-1348 · РОД ВТОРОГО ПАРАМЕТРА: восьмой долг заказа G1299
+# --------------------------------------------------------------------------
+# Предмет. До #1532 у прибора был РОВНО один вопрос о втором параметре — об
+# АРНОСТИ (:func:`unsatisfied_positionals`), и одна причина на ДВА разных
+# состояния: «род второго параметра не ОБЪЯВЛЕН» (долг ДВЕРИ) и «род
+# ОБЪЯВЛЕН, а значения прибору никто не называл» (НЕНАЗВАННЫЙ ВХОД самого
+# прибора). Печатались они ОДНОЙ строкой «рода которых прибор НЕ ЗНАЕТ», то
+# есть собственная немота прибора докладывалась как свойство двери — дословно
+# дефект ADR-897 п. 2, и в ОПАСНУЮ сторону: пока причина звучит как «дверь
+# такая», входа никто не ищет. Замер #1532 на живом пушере: зовётся 18 из 20.
+# ==========================================================================
+
+def test_the_second_kind_is_read_from_the_declaration_not_from_the_name():
+    """Род ВТОРОГО параметра читается С АННОТАЦИИ, а НЕ с ИМЕНИ параметра.
+
+    Обе половины на одной паре: имя `message` у ОБЕИХ дверей одинаковое, и
+    различает их РОВНО аннотация. Читай прибор имя — он ответил бы про обе
+    одинаково, то есть подменил бы замер претензией (§ «ЛИЧНОСТЬ ПРОЦЕССА»:
+    `python3.11` в имени файла интерпретатором не является).
+    """
+    named = "def enforce_delivery_x(file_args: list, message: str):\n    return []\n"
+    bare = "def enforce_delivery_x(file_args: list, message):\n    return []\n"
+
+    got = otrc.declared_extra_arg_kind(named, "enforce_delivery_x")
+    assert got["state"] == "declared", got
+    assert got["kind"] == otrc.ARG_COMMIT_MESSAGE
+    assert got["param"] == "message" and got["annotation"] == "str"
+
+    #: Обратная половина: ТО ЖЕ ИМЯ без аннотации — НЕ ИЗМЕРЕНО с причиной.
+    blind = otrc.declared_extra_arg_kind(bare, "enforce_delivery_x")
+    assert blind["state"] == "unmeasured"
+    assert "род не ОБЪЯВЛЯЕТ" in blind["reason"]
+    assert "kind" not in blind
+
+
+def test_the_two_kind_dictionaries_are_separate_and_position_matters():
+    """Словари РАЗНЫЕ: род читается из аннотации В СВЯЗКЕ С ПОЗИЦИЕЙ.
+
+    Один словарь на обе позиции означал бы, что род читается из аннотации В
+    ОТРЫВЕ от позиции, то есть угадывается: `list` второй позиции набором
+    уезжающих путей не является, а `str` первой — сообщением коммита тем
+    более. Обе половины проверены на настоящих словарях прибора.
+    """
+    assert otrc.ARG_KIND_BY_ANNOTATION is not otrc.ARG_KIND_BY_ANNOTATION_2ND
+    #: `list` ВТОРОЙ позиции родом НЕ является…
+    assert "list" not in otrc.ARG_KIND_BY_ANNOTATION_2ND
+    #: …а `str` ПЕРВОЙ — тем более.
+    assert "str" not in otrc.ARG_KIND_BY_ANNOTATION
+    #: Живой замер той же мысли: второй параметр, объявленный `list`.
+    src = "def enforce_delivery_x(file_args: list, extra: list):\n    return []\n"
+    got = otrc.declared_extra_arg_kind(src, "enforce_delivery_x")
+    assert got["state"] == "unmeasured"
+    assert "прибор такого рода не строит" in got["reason"]
+
+
+@pytest.mark.parametrize("src, door, needle", [
+    ("def enforce_delivery_x(file_args: list):\n    return []\n",
+     "enforce_delivery_x", "нет ВТОРОГО позиционного"),
+    ("def enforce_delivery_y(file_args: list, message: str):\n    return []\n",
+     "enforce_delivery_x", "нет в разобранном модуле"),
+    ("def enforce_delivery_x(file_args: list, message):\n    return []\n",
+     "enforce_delivery_x", "род не ОБЪЯВЛЯЕТ"),
+    ("def enforce_delivery_x(file_args: list, message: bytes):\n    return []\n",
+     "enforce_delivery_x", "прибор такого рода не строит"),
+])
+def test_the_second_kind_question_has_four_distinguishable_silences(src, door, needle):
+    """ЧЕТЫРЕ немоты вопроса о втором роде РАЗЛИЧИМЫ и ни одна не угадывает.
+
+    Сливать их значило бы отвечать о РАЗНЫХ состояниях одной причиной — ровно
+    тот дефект, ради которого вопрос и заведён (инв. #17).
+    """
+    got = otrc.declared_extra_arg_kind(src, door)
+    assert got["state"] == "unmeasured"
+    assert needle in got["reason"]
+    assert "kind" not in got
+
+
+def test_an_unnamed_message_is_unmeasured_and_the_door_is_not_called():
+    """НЕСУЩАЯ ПОЛОВИНА: значение НЕ выдумывается, и дверь НЕ зовётся.
+
+    От текста `message` зависит ПУТЬ двери (`Change-Record:`), поэтому
+    подстановка мерила бы ДРУГУЮ нагрузку, чем уезжает. Причина обязана
+    назвать ВХОД — иначе читатель ищет долг у двери, а долга у неё нет.
+    """
+    src = "def enforce_delivery_x(file_args: list, message: str):\n    return []\n"
+    calls = []
+    mod = types.ModuleType("scene")
+    mod.enforce_delivery_x = lambda *a, **k: calls.append(a)
+    got = otrc.door_argument(mod, src, "enforce_delivery_x", ["a.md"])
+    assert got["state"] == "unmeasured", got
+    assert "--door-message" in got["reason"]
+    assert "ОБЪЯВЛЕН" in got["reason"]
+    #: Дверь не позвана НИ РАЗУ: немота — это отказ звать, а не тихий зов.
+    assert calls == []
+
+
+def test_a_named_message_reaches_the_door_as_its_second_argument():
+    """ОБРАТНАЯ ПОЛОВИНА: названное значение доходит до двери ВТОРЫМ аргументом.
+
+    Проверяется не «ключ есть», а ЧТО ИМЕННО дверь получила: мутация, везущая
+    пустую строку вместо названного текста, прошла бы сверку наличия ключа.
+    """
+    src = "def enforce_delivery_x(file_args: list, message: str):\n    return []\n"
+    got = otrc.door_argument(mod_scene := types.ModuleType("scene"), src,
+                             "enforce_delivery_x", ["a.md"],
+                             "v1: Change-Record: docs/x.md#1")
+    assert got["state"] == "built", got.get("reason")
+    assert got["arg"] == ["a.md"]
+    assert got["rest"] == ("v1: Change-Record: docs/x.md#1",)
+    assert "--door-message" in got["whence"]
+    assert mod_scene is not None
+
+
+def test_more_than_one_extra_positional_is_unmeasured_with_its_own_cause():
+    """Прибор называет род РОВНО ОДНОГО аргумента сверх первого.
+
+    Третий обязательный параметр — НЕ ИЗМЕРЕНО со СВОЕЙ причиной, а не молча
+    опущенный аргумент: сказать «звать можно» значило бы получить `TypeError`
+    и доложить его как находку о ДВЕРИ (дефект ADR-897 п. 2).
+    """
+    src = ("def enforce_delivery_x(file_args: list, message: str, who: str):\n"
+           "    return []\n")
+    names = otrc.unsatisfied_positionals(src, "enforce_delivery_x")["names"]
+    assert names == ["message", "who"]
+    got = otrc.extra_arguments(src, "enforce_delivery_x", names, "v1: x")
+    assert got["state"] == "unmeasured"
+    assert "РОВНО одного" in got["reason"]
+    assert "rest" not in got
+
+
+def test_the_live_gates_are_called_once_the_message_is_named():
+    """ЖИВОЙ замер доставленной правки, а не сцена — и ОБЕ половины.
+
+    Замер #1532 на вершине `f943859ad`: прибор звал **18 из 20** дверей
+    широкого охвата, а `enforce_change_evidence` и `owner_gate_verdict`
+    выходили НЕ ИЗМЕРЕННЫМИ. Правка объявила род второго параметра у второй
+    двери (первая объявляла его и до того) и завела ВХОД; теперь обе двери
+    зовутся, когда сообщение НАЗВАНО, и обе остаются НЕ ИЗМЕРЕННЫМИ, когда
+    нет. Без обратной половины правка могла бы молча начать ВЫДУМЫВАТЬ
+    сообщение.
+    """
+    src = (_ROOT / "push_to_github.py").read_text(encoding="utf-8")
+    subject = ["enforce_change_evidence", "owner_gate_verdict"]
+    for door in subject:
+        kind = otrc.declared_extra_arg_kind(src, door)
+        assert kind["state"] == "declared", (door, kind)
+        assert kind["kind"] == otrc.ARG_COMMIT_MESSAGE, (door, kind)
+        assert kind["param"] == "message", (door, kind)
+
+        named = otrc.extra_arguments(src, door, ["message"], "v1.00: замер")
+        assert named["state"] == "named", (door, named)
+        assert named["rest"] == ("v1.00: замер",), (door, named)
+
+        #: Обратная половина — ТА ЖЕ дверь БЕЗ входа.
+        blind = otrc.extra_arguments(src, door, ["message"], None)
+        assert blind["state"] == "unmeasured", (door, blind)
+        assert "--door-message" in blind["reason"], (door, blind)
+
+
+def test_the_default_scope_doors_keep_every_previous_answer():
+    """НЕСУЩАЯ ПОЛОВИНА: новый вопрос НЕ переписывает НИ ОДНОЙ прежней строки.
+
+    У тринадцати дверей умолчания второго обязательного параметра нет ни у
+    одной, поэтому `rest` у них ПУСТ, а зов остаётся ОДНИМ аргументом. Без
+    этого замера правка могла бы тихо превратить измеренные двери в немые —
+    то самое «краснота на ВЕРНОМ состоянии», от которой правило предостерегает.
+    """
+    src = (_ROOT / "push_to_github.py").read_text(encoding="utf-8")
+    for door in otrc.declared_doors(src):
+        assert otrc.unsatisfied_positionals(src, door)["names"] == [], door
+        got = otrc.declared_extra_arg_kind(src, door)
+        #: Второго параметра либо нет вовсе, либо он со значением — в обоих
+        #: случаях зов ОДНИМ аргументом законен, и новый вопрос молчит.
+        if got["state"] == "declared":
+            continue
+        assert got["state"] == "unmeasured", (door, got)
+
+
+def test_the_named_message_reaches_the_child_run_too():
+    """Половина инъекции — та же бомба (§ «ЛИЧНОСТЬ ПРОЦЕССА»).
+
+    Дифференциал снимает вторую нагрузку ВТОРЫМ процессом (пересъёмка пина
+    запрещена инвариантом ADR-774). Не поедь сообщение ребёнку — родитель звал
+    бы двери со вторым обязательным аргументом, а ребёнок объявлял бы их НЕ
+    ИЗМЕРЕННЫМИ, и дифференциал сводил бы РАЗНЫЕ наборы дверей. Меряется AST
+    самого ребёнка-зова, а не глазами.
+    """
+    text = (_SCRIPTS / "tree_index_cost_census.py").read_text(encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(text))
+              if isinstance(n, ast.FunctionDef) and n.name == "_child_tree_counts")
+    #: ВХОД у ребёнка объявлен…
+    assert "message" in [a.arg for a in fn.args.args], ast.dump(fn.args)
+    #: …и он ДОХОДИТ до argv ребёнка ровно под тем же ключом.
+    flags = [n.value for n in ast.walk(fn)
+             if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    assert "--door-message" in flags, flags
+    #: Обратная половина: без названного сообщения ключ ребёнку НЕ едет —
+    #: иначе argparse получил бы `--door-message None` строкой.
+    assert any(isinstance(n, ast.IfExp) or isinstance(n, ast.Compare)
+               for n in ast.walk(fn)), "условность передачи ключа не выражена"
+
+
+def test_the_extra_argument_doors_are_single_and_the_cost_prober_has_no_copy():
+    """Реализация ОДНА на оба прибора, и «та же ли» отвечает ТОЛЬКО `is`.
+
+    Сверка имён (`__qualname__`) пережила бы мутанта, завёдшего свою `def` под
+    тем же именем — дословный урок ADR-1239. Разойдись копии, прибор звал бы
+    двери РАЗНЫМИ соглашениями, то есть мерил бы разные нагрузки.
+    """
+    text = (_SCRIPTS / "tree_index_cost_census.py").read_text(encoding="utf-8")
+    own = [n.name for n in ast.walk(ast.parse(text))
+           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+           and n.name in {"declared_extra_arg_kind", "extra_arguments"}]
+    assert own == [], own
+    assert otrc.door_argument.__globals__["extra_arguments"] is (
+        otrc.extra_arguments)
+    assert otrc.extra_arguments.__globals__["declared_extra_arg_kind"] is (
+        otrc.declared_extra_arg_kind)
+
+
+def test_the_choice_of_message_is_printed_by_both_probers():
+    """ВЫБОР ПЕЧАТАЕТСЯ (урок ADR-1219/1332): умолчание молчать не вправе.
+
+    Читатель отчёта обязан узнать, назвали прибору сообщение или нет — иначе
+    «НЕ ИЗМЕРЕНО» у двери неотличимо от «мера её не спрашивала».
+    """
+    report = {"repo_root": "/x", "delivery_module": "push_to_github.py",
+              "module_whence": "умолчание", "door_prefixes": ["enforce_"],
+              "door_prefix_whence": "ВХОД", "payload_whence": "умолчание",
+              "payload_files": 2, "payload_globs": ["*.md"], "threshold": 2,
+              "threshold_whence": "умолчание", "outcome": "unmeasured",
+              "why": "сцена", "door_message_whence": "ВХОД"}
+    assert "сообщение двери: ВХОД" in ticc.render(report)
+    #: Обратная половина: НЕ НАЗВАНО печатается ТОЖЕ, а не опускается.
+    report["door_message_whence"] = "НЕ НАЗВАНО (двери со вторым обязательным"
+    assert "НЕ НАЗВАНО" in ticc.render(report)
+
+
+def test_the_neighbour_capability_is_asked_by_signature_not_by_catching():
+    """Умеет ли сосед принять ВХОД — ОТДЕЛЬНЫЙ вопрос, и он по ПОДПИСИ.
+
+    Дословный урок `pyflakes`: «код возврата рабочего прогона на вопрос
+    „инструмент есть?" не отвечает». Ловить ``TypeError`` у настоящего зова
+    нельзя — ``door_argument`` внутри зовёт писца и внешнюю дверь модуля
+    доставки, и ``TypeError`` ОТТУДА был бы доложен как «сосед входа не
+    принимает», то есть своя ошибка зова как находка о соседе (ADR-897 п. 2).
+
+    Обе половины: четырёхпараметровая дверь (такую объявляют подменные соседи
+    батареи и такой она была до #1532) и пятипараметровая.
+    """
+    assert ticc.neighbour_takes_message(
+        lambda mod, src, door, payload: None) is False
+    assert ticc.neighbour_takes_message(
+        lambda mod, src, door, payload, message=None: None) is True
+    #: `*args` принимает что угодно — отказать ему значило бы соврать.
+    assert ticc.neighbour_takes_message(lambda *a: None) is True
+    #: Нечитаемая подпись — НЕ «умеет»: fail-CLOSED, а не догадка.
+    assert ticc.neighbour_takes_message(object()) is False
+    #: ЖИВОЙ замер: настоящая дверь соседа вход ПРИНИМАЕТ.
+    neighbour, why = ticc._neighbour(_SCRIPTS)
+    assert neighbour is not None, why
+    assert ticc.neighbour_takes_message(neighbour.door_argument) is True
+
+
+def test_a_named_message_an_incapable_neighbour_cannot_take_is_unmeasured(tmp_path):
+    """ВХОД НАЗВАН, а сосед его не принимает ⇒ НЕ ИЗМЕРЕНО, а не тихий зов.
+
+    Молчаливый возврат к зову без сообщения объявил бы двери со вторым
+    обязательным аргументом немыми, НИЧЕГО не спросив, — ровно то же правило,
+    по которому охват не возвращается к умолчанию (ADR-1346).
+    """
+    root = tmp_path / "tree"
+    root.mkdir()
+    #: Слепок у сцены СВОЙ: прибор зовёт `pin_delivery_bytes` ДО дверей, и
+    #: модуль без него падал бы на пине, а не на предмете пробы.
+    (root / "fake_delivery.py").write_text(
+        "def pin_delivery_bytes(file_args: list):\n"
+        "    return {f: b'' for f in file_args}\n"
+        "\n\n"
+        "def enforce_delivery_x(file_args: list, message: str):\n"
+        "    return []\n", encoding="utf-8")
+    pages = []
+    for i in range(2):
+        page = root / f"p{i}.md"
+        page.write_text("x", encoding="utf-8")
+        pages.append(str(page))
+
+    neighbour, why = ticc._neighbour(_SCRIPTS)
+    assert neighbour is not None, why
+    real = neighbour.door_argument
+    neighbour.door_argument = lambda mod, src, door, payload: {
+        "state": "built", "arg": payload, "whence": "сцена"}
+    try:
+        got = ticc.measure(root, "fake_delivery.py", pages, neighbour,
+                           None, "v1: сцена")
+    finally:
+        neighbour.door_argument = real
+    assert got["outcome"] == "unmeasured", got
+    assert "не принимает" in got["why"], got["why"]
+
+    #: ОБРАТНАЯ половина: ТОТ ЖЕ неспособный сосед БЕЗ названного сообщения
+    #: мерится молча — иначе вопрос краснел бы на ВЕРНОМ состоянии.
+    neighbour.door_argument = lambda mod, src, door, payload: {
+        "state": "built", "arg": payload, "whence": "сцена"}
+    try:
+        quiet = ticc.measure(root, "fake_delivery.py", pages, neighbour)
+    finally:
+        neighbour.door_argument = real
+    assert quiet["outcome"] == "measured", quiet
+
+
+def test_a_missing_rest_key_is_a_measurement_without_a_message_and_loud_with_one():
+    """Отсутствие ключа `rest` — ДВА РАЗНЫХ состояния, и они РАЗЛИЧИМЫ.
+
+    Сообщение не названо ⇒ соседа спрашивали ЧЕТЫРЬМЯ аргументами, ключа нет
+    ПО ПОСТРОЕНИЮ, и пустой кортеж есть ЗАМЕР. Сообщение названо ⇒ ключ обязан
+    быть, а его отсутствие значит «сосед параметр ПРИНЯЛ и не ПОЧТИЛ»: пустой
+    кортеж увёз бы к двери ДРУГУЮ нагрузку, чем назвал зовущий, поэтому
+    падение ГРОМКОЕ. Подставь `get` обеим веткам — и вторая немота исчезнет
+    молча, тише красного теста.
+    """
+    assert ticc.door_rest_arguments({"state": "built", "arg": []}, None) == ()
+    assert ticc.door_rest_arguments(
+        {"state": "built", "arg": [], "rest": ("v1: x",)}, "v1: x") == ("v1: x",)
+    with pytest.raises(KeyError):
+        ticc.door_rest_arguments({"state": "built", "arg": []}, "v1: x")

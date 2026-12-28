@@ -8908,7 +8908,7 @@ OWNER_GATE_RC_TOOL_ERROR = 1
 OWNER_GATE_RC_GATED = 2
 
 
-def owner_gate_verdict(all_files: list, message, runner_file: Optional[str] = None,
+def owner_gate_verdict(all_files: list, message: str, runner_file: Optional[str] = None,
                        autonomous: Optional[bool] = None,
                        verified: Optional[bool] = None) -> dict:
     """Спросить у ВНЕШНЕГО owner-gate про файлы сайта в наборе (ADR-OWN-2026-07).
