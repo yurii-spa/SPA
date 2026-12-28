@@ -422,6 +422,61 @@ _EXTRACTORS = {
 }
 
 
+#: Обёртка сторожа сайта (`scripts/site_freshness_monitor.py::exit_code`) возвращает 1 в
+#: ДВУХ разных случаях: отчёт не `ok` (есть содержательные находки) ИЛИ что-то не доставлено.
+#: Первый случай — не сбой агента, а эхо находок, у каждой из которых уже есть СВОЯ Problem
+#: (`_conditions_from_site_freshness`). До этой правки эхо открывало вторую Problem
+#: `com.spa.site_freshness|exit_nonzero:1`, которая по построению не могла закрыться раньше
+#: содержательной (замер 28.12: 1640 наблюдений с 06.10 при записанном RCA). Тот же класс,
+#: что F10 (`retired_but_loaded`) и свёртка `domains_degraded`: один факт ⇒ одна запись.
+SITE_WRAPPER_LABEL = "com.spa.site_freshness"
+SITE_WRAPPER_CAUSE = "exit_nonzero:1"
+#: Насколько отчёт сайта может быть старше последней активности агента (минуты).
+SITE_WRAPPER_REPORT_SLACK_MIN = 30.0
+
+
+def _fold_site_wrapper_exit(conditions: list[dict], docs: dict, source_status: dict,
+                            now: datetime) -> list[dict]:
+    """Убрать условие «обёртка сторожа сайта вышла с кодом 1», когда оно — эхо находок сайта.
+
+    Fail-CLOSED: условие убирается ТОЛЬКО если всё измерено и объяснено —
+      * оба источника (`agent_health`, `site_freshness`) прочитаны в этом прогоне;
+      * отчёт сайта не `ok` и дал хотя бы одно содержательное условие;
+      * в отчёте нет ни одной недоставки (иначе код 1 может быть ИМЕННО о ней);
+      * отчёт написан тем же или более свежим прогоном, чем последняя активность агента
+        (упавший сторож оставляет на диске СТАРЫЙ отчёт — его находки аварию не объясняют).
+    Во всех прочих случаях условие остаётся как было: сбой обёртки молчать не должен.
+    """
+    wrapper = [c for c in conditions
+               if c.get("source") == SOURCE_AGENT_HEALTH and c.get("agent") == SITE_WRAPPER_LABEL
+               and c.get("cause_code") == SITE_WRAPPER_CAUSE]
+    if not wrapper:
+        return conditions
+    for source in (SOURCE_AGENT_HEALTH, SOURCE_SITE_FRESHNESS):
+        if (source_status.get(source) or {}).get("status") != "measured":
+            return conditions
+    site = docs.get(SOURCE_SITE_FRESHNESS)
+    health = docs.get(SOURCE_AGENT_HEALTH)
+    if not isinstance(site, dict) or not isinstance(health, dict) or site.get("ok") is not False:
+        return conditions
+    if not any(c.get("source") == SOURCE_SITE_FRESHNESS for c in conditions):
+        return conditions
+    delivery = site.get("delivery")
+    if delivery is not None and (not isinstance(delivery, list) or any(
+            not (isinstance(n, dict) and n.get("delivered")) for n in delivery)):
+        return conditions
+    agent = next((a for a in (observed(health, "agents", kind=list) or [])
+                  if isinstance(a, dict) and a.get("label") == SITE_WRAPPER_LABEL), None)
+    log_age = agent.get("log_age_min") if agent else None
+    report_at = _parse_iso(site.get("ts"))
+    if report_at is None or isinstance(log_age, bool) or not isinstance(log_age, (int, float)):
+        return conditions
+    report_age_min = (now - report_at).total_seconds() / 60.0
+    if report_age_min < 0 or report_age_min > float(log_age) + SITE_WRAPPER_REPORT_SLACK_MIN:
+        return conditions
+    return [c for c in conditions if not any(c is w for w in wrapper)]
+
+
 def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dict], dict]:
     """Прочитать ЧЕТЫРЕ источника. Возврат — (conditions, source_status).
 
@@ -434,6 +489,7 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
     now_iso = now.isoformat()
     conditions: list[dict] = []
     source_status: dict[str, dict] = {}
+    docs: dict[str, dict] = {}
     for source, filename in ARTIFACT_BY_SOURCE.items():
         doc, err = _read_json(Path(data_dir) / filename)
         if not isinstance(doc, dict):
@@ -444,6 +500,7 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
             }
             continue
         source_status[source] = {"status": "measured", "reason": None, "checked_at": now_iso}
+        docs[source] = doc
         try:
             conditions.extend(_EXTRACTORS[source](doc))
         except Exception as exc:  # noqa: BLE001 — сбой разбора — НЕ ИЗМЕРЕНО, не падение хука
@@ -452,7 +509,7 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
                 "reason": f"{type(exc).__name__}: {exc}",
                 "checked_at": now_iso,
             }
-    return conditions, source_status
+    return _fold_site_wrapper_exit(conditions, docs, source_status, now), source_status
 
 
 # ── хранилище (data/problems.json), атомарное ─────────────────────────────────
