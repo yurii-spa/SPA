@@ -1598,3 +1598,300 @@ def test_the_union_does_not_count_an_unasked_door_as_a_measured_zero():
     assert got["unopened"] == 0, got
     assert got["asked"] == 0, got
     assert got["doors"] == 2, got
+
+
+# ─────────── ручка модуля, взятая БЕЗ ВВОЗА (ADR-1354, 21-й долг G1305) ──────
+#
+# `import_forms` судит СЛОВАРЬ ВВОЗА. Ручку модуля можно взять, не ввозя его
+# ни одной формой того словаря, и такой род до ADR-1354 не судился ВОВСЕ:
+# дверь получала `context_free` не потому, что измерено, а потому, что ось
+# этой формы НЕ ВИДЕЛА. Каждая проба ниже красна на `origin/main`.
+
+def _handles(tmp_path, module_src, helper_src=None):
+    """Сцена: дерево доставки + ось ввоза, ответ — ОСЬ ЦЕЛИКОМ."""
+    return _imp(tmp_path, helper_src or _QUIET_HELPER,
+                module_src=module_src)["import_axis"]
+
+
+def _with_body(extra: str) -> str:
+    """Тот же модуль доставки, но с ``extra`` в ТЕЛЕ двери."""
+    return _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n' + extra, 1)
+
+
+def test_the_opened_forms_second_half_is_not_a_finding(tmp_path):
+    """``module_from_spec(spec)`` раскрываемой формы находкой НЕ является.
+
+    Это несущая половина ADR-1354 и ЕДИНСТВЕННАЯ причина, по которой мерка
+    пары идёт СВЯЗЫВАНИЕМ, а не счётом: ``spec_from_file_location`` и
+    ``module_from_spec`` суть ОДНА форма, записанная двумя строками (идиома
+    ADR-796, которую двери доставки пересекают по построению). Сам ``_LOADER``
+    сцены её и несёт.
+    """
+    axis = _handles(tmp_path, _LOADER)
+    assert not [u for u in axis["unresolved"] if "фабрикой загрузчика" in u["why"]], \
+        axis["unresolved"]
+    #: ПОСЫЛКА пробы: молчание сказано ДВЕРЬЮ, которая умеет говорить. Без
+    #: этой половины проба зелена и там, где двери нет вовсе, — то есть
+    #: утверждает НИЧЕГО (урок «проба, зелёная на старых байтах, —
+    #: ВАКУУМНЫЙ контроль»).
+    loud = _handles(tmp_path, _with_body(
+        '    import importlib.util as _u\n'
+        '    _u.module_from_spec(_u.find_spec("json"))\n'))
+    assert [u for u in loud["unresolved"] if "фабрикой загрузчика" in u["why"]], \
+        loud["unresolved"]
+
+
+def test_a_loader_factory_whose_spec_is_foreign_is_a_third_outcome(tmp_path):
+    """Обратная половина: ``spec`` пришёл НЕ от раскрываемой формы ⇒ находка.
+
+    ``find_spec`` возвращает настоящий ``spec`` настоящего модуля, и ручка из
+    него собирается по-настоящему — но ЧЕЙ это модуль, разбором не узнать.
+    Пустое множество здесь выдало бы «не измерено» за ЗАМЕР НУЛЯ (инв. #17).
+    """
+    axis = _handles(tmp_path, _with_body(
+        '    import importlib.util as _u\n'
+        '    other = _u.find_spec("json")\n'
+        '    _u.module_from_spec(other)\n'))
+    hits = [u for u in axis["unresolved"] if "фабрикой загрузчика" in u["why"]]
+    assert len(hits) == 1, axis["unresolved"]
+    assert "module_from_spec" in hits[0]["why"], hits
+
+
+def test_the_pairing_is_bound_inside_its_own_scope(tmp_path):
+    """Пара мерится В СВОЕЙ ОБЛАСТИ, а не по всему модулю.
+
+    Обратная половина предыдущей: имя ``spec`` связано раскрываемой формой в
+    ЧУЖОМ теле. Мерка по всему модулю зачла бы чужую пару за свою и
+    промолчала бы — то есть вернула бы молчание под видом замера ровно там,
+    где форма настоящая.
+    """
+    axis = _handles(tmp_path, _with_body(
+        '    import importlib.util as _u\n'
+        '    _u.module_from_spec(spec)\n'))
+    assert [u for u in axis["unresolved"] if "фабрикой загрузчика" in u["why"]], \
+        axis["unresolved"]
+
+
+def test_a_handle_read_from_sys_modules_is_named_not_swallowed(tmp_path):
+    """``sys.modules["x"]`` — ручка БЕЗ ввоза, и ось обязана её НАЗВАТЬ."""
+    axis = _handles(tmp_path, _with_body('    sys.modules["fnmatch"].fnmatch\n'))
+    assert ("sys.modules", "fnmatch") in {
+        (u["form"], u["name"]) for u in axis["unopened"]}, axis["unopened"]
+
+
+def test_the_handle_axis_asks_the_measured_tree_not_the_probers_sys_path(tmp_path):
+    """Род ручки решает ДЕРЕВО ЗАМЕРА — та же дверь, что у форм ввоза.
+
+    Различающая половина: ``fnmatch`` загружаем на ЛЮБОЙ машине, а в дереве
+    замера его нет ⇒ ``unopened`` (ЗАМЕР). Положи ``fnmatch.py`` В ДЕРЕВО — и
+    тот же самый зов обязан стать ``unresolved`` (НЕ ИЗМЕРЕНО): ответ
+    поменялся от ДЕРЕВА, а не от машины.
+    """
+    src = _with_body('    sys.modules["fnmatch"].fnmatch\n')
+    before = _handles(tmp_path, src)
+    assert ("sys.modules", "fnmatch") in {
+        (u["form"], u["name"]) for u in before["unopened"]}, before
+
+    (tmp_path / "fnmatch.py").write_text("x = 1\n", encoding="utf-8")
+    after = _handles(tmp_path, src)
+    assert ("sys.modules", "fnmatch") not in {
+        (u["form"], u["name"]) for u in after["unopened"]}, after
+    assert any("fnmatch.py" in u["why"] for u in after["unresolved"]), after
+
+
+def test_sys_modules_get_is_the_same_form_in_another_shape(tmp_path):
+    """``sys.modules.get("x")`` — та же форма, другая запись зова.
+
+    Спроси мера только подписку — и ровно эта запись выходила бы
+    ``context_free`` молча.
+    """
+    axis = _handles(tmp_path, _with_body('    sys.modules.get("fnmatch")\n'))
+    assert ("sys.modules.get", "fnmatch") in {
+        (u["form"], u["name"]) for u in axis["unopened"]}, axis["unopened"]
+
+
+def test_a_computed_sys_modules_key_is_a_third_outcome(tmp_path):
+    """Ключ ВЫЧИСЛЯЕТСЯ ⇒ третий исход, а не пустое множество.
+
+    ``sys.modules[name]`` берёт ручку по-настоящему, но ЧЬЮ — разбором не
+    узнать. Тот же порядок, что у вычисляемого имени ввоза.
+    """
+    axis = _handles(tmp_path, _with_body('    sys.modules[all_files[0]]\n'))
+    assert any("ВЫЧИСЛЯЕМОМУ ключу" in u["why"]
+               for u in axis["unresolved"]), axis["unresolved"]
+    assert axis["unopened"] == [u for u in axis["unopened"]
+                                if u["form"] != "sys.modules"], axis
+
+
+def test_exec_into_a_namespace_is_a_third_outcome(tmp_path):
+    """``exec`` исполняет байты в пространство имён — НЕ ИЗМЕРЕНО с причиной."""
+    axis = _handles(tmp_path, _with_body('    exec("x = 1", {})\n'))
+    assert any("исполняет байты в пространство имён" in u["why"]
+               for u in axis["unresolved"]), axis["unresolved"]
+
+
+def test_the_three_neighbouring_forms_are_named_limits_not_findings(tmp_path):
+    """``exec_module`` · ``reload`` · ``eval`` этой дверью НЕ судятся.
+
+    И это ОБЪЯВЛЕННАЯ граница, а не недосмотр: ``exec_module`` наполняет уже
+    взятую ручку (счёт его зовов удвоил бы ту же форму), ``reload``
+    переисполняет байты уже судимой ручки, ``eval`` вычисляет ВЫРАЖЕНИЕ и
+    пространства имён помощника не наполняет. Судить их значило бы красить
+    ВЕРНОЕ состояние (урок ADR-1073).
+    """
+    axis = _handles(tmp_path, _with_body(
+        '    import importlib\n'
+        '    importlib.reload(sys)\n'
+        '    eval("1 + 1")\n'))
+    assert not [u for u in axis["unresolved"]
+                if "пространство имён" in u["why"]
+                or "фабрикой загрузчика" in u["why"]], axis["unresolved"]
+    #: ПОСЫЛКА: граница ОБЪЯВЛЕНА дверью, которая соседнюю форму НАЗЫВАЕТ.
+    #: Та же сцена плюс `exec` обязана дать находку — иначе «три формы не
+    #: судятся» зелено и там, где не судится НИ ОДНА.
+    loud = _handles(tmp_path, _with_body(
+        '    import importlib\n'
+        '    importlib.reload(sys)\n'
+        '    eval("1 + 1")\n'
+        '    exec("x = 1", {})\n'))
+    assert [u for u in loud["unresolved"]
+            if "пространство имён" in u["why"]], loud["unresolved"]
+
+
+def test_a_module_level_pair_is_seen_inside_its_assignment(tmp_path):
+    """Модульная пара лежит ВНУТРИ присваивания, и ось обязана её видеть.
+
+    ``push_to_github_batch.py`` берёт корневой пушер ровно так: ``_spec =
+    …spec_from_file_location(…)`` и ``_root_push = …module_from_spec(_spec)``
+    — ОБА оператора модульного уровня. Перечисляй мера только верхние
+    операторы, узел-зов остался бы внутри ``Assign`` невидимым, и ось
+    промолчала бы о паре вовсе; а зачти она зов находкой — доложила бы о
+    настоящей идиоме ADR-796.
+    """
+    paired = ('import importlib.util as _ilu\n'
+              '_spec = _ilu.spec_from_file_location("x", "y")\n'
+              '_root = _ilu.module_from_spec(_spec)\n'
+              + _LOADER)
+    axis = _handles(tmp_path, paired)
+    assert not [u for u in axis["unresolved"] if "фабрикой загрузчика" in u["why"]], \
+        axis["unresolved"]
+
+    #: Обратная половина ТОЙ ЖЕ сцены: чужой ``spec`` на том же этаже обязан
+    #: быть НАЗВАН. Она же и есть посылка — без неё молчание выше зелено и в
+    #: дереве, где модульную область никто не перечисляет.
+    foreign = ('import importlib.util as _ilu\n'
+               '_other = _ilu.find_spec("json")\n'
+               '_root = _ilu.module_from_spec(_other)\n'
+               + _LOADER)
+    loud = _handles(tmp_path, foreign)
+    assert [u for u in loud["unresolved"]
+            if "фабрикой загрузчика" in u["why"]
+            and u["loader"] == "<модуль>"], loud["unresolved"]
+
+
+def test_the_module_scope_excludes_bodies_outside_the_doors_reach(tmp_path):
+    """Тело функции, которой дверь НЕ зовёт, в модульную область НЕ входит.
+
+    Иначе охват расширился бы МОЛЧА: ось отвечала бы о функциях, которых эта
+    дверь не достигает, и находка приписывалась бы не той двери.
+    """
+    src = (_LOADER
+           + '\n\ndef _never_called_by_the_door():\n'
+             '    import importlib.util as _u\n'
+             '    return _u.module_from_spec(_u.find_spec("json"))\n')
+    axis = _handles(tmp_path, src)
+    assert not [u for u in axis["unresolved"]
+                if "фабрикой загрузчика" in u["why"]], axis["unresolved"]
+
+    #: ПОСЫЛКА: ТЕ ЖЕ БАЙТЫ внутри досягаемости двери обязаны быть НАЗВАНЫ.
+    #: Без неё проба зелена и там, где ось не судит фабрику вовсе, то есть
+    #: «охват не расширен» не утверждало бы ничего.
+    reached = _with_body('    import importlib.util as _u\n'
+                         '    _u.module_from_spec(_u.find_spec("json"))\n')
+    loud = _handles(tmp_path, reached)
+    assert [u for u in loud["unresolved"]
+            if "фабрикой загрузчика" in u["why"]], loud["unresolved"]
+
+
+def test_one_door_decides_the_kind_for_both_vocabularies(tmp_path):
+    """Род имени решает ОДНА дверь — и для ввоза, и для ручки без ввоза.
+
+    Разойдись они, одно и то же имя получало бы РАЗНЫЙ род в зависимости от
+    того, какой формой его взяли: читатель видел бы «ЗАМЕР» и «НЕ ИЗМЕРЕНО»
+    об ОДНИХ И ТЕХ ЖЕ байтах. Сцена берёт одно имя ДВУМЯ формами и требует,
+    чтобы род у обеих совпал — сначала ЗАМЕР, потом (с файлом в дереве) НЕ
+    ИЗМЕРЕНО.
+    """
+    src = _with_body('    import fnmatch\n'
+                     '    sys.modules["fnmatch"].fnmatch\n')
+    before = _handles(tmp_path, src)
+    forms = {u["form"] for u in before["unopened"] if u["name"] == "fnmatch"}
+    assert forms == {"import", "sys.modules"}, before["unopened"]
+
+    (tmp_path / "fnmatch.py").write_text("x = 1\n", encoding="utf-8")
+    after = _handles(tmp_path, src)
+    assert "fnmatch" not in {u["name"] for u in after["unopened"]}, after
+    assert len([u for u in after["unresolved"]
+                if "fnmatch.py" in u["why"]]) == 2, after["unresolved"]
+
+
+def test_the_handle_axis_answers_zero_on_the_live_delivery_module():
+    """ЗАМЕР НУЛЯ на ЖИВЫХ байтах, и он НЕ вакуумный.
+
+    Вакуумом ответ был бы, не окажись в модуле ни одной раскрываемой формы:
+    тогда «находок нет» не утверждало бы ничего. Поэтому число пар есть ЧАСТЬ
+    ответа — сцена требует, чтобы ``spec_from_file_location`` в живом модуле
+    БЫЛ, и ровно столько же раз, сколько ``module_from_spec`` (замер #1539:
+    11 = 11). Сними мерку пары — и тот же модуль дал бы 12 ЛОЖНЫХ находок.
+    """
+    root = Path(__file__).resolve().parents[2]
+    tree = ast.parse((root / "push_to_github.py").read_text(encoding="utf-8"))
+    calls = [c for c in ast.walk(tree)
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)]
+    opened = [c for c in calls if c.func.attr == otrc.OPENED_IMPORT_FORM]
+    factory = [c for c in calls if c.func.attr == "module_from_spec"]
+    assert len(opened) > 0, "сцена вакуумна: раскрываемой формы в модуле нет"
+    assert len(opened) == len(factory), (len(opened), len(factory))
+
+    #: ПОСЫЛКА: дверь, чьё молчание читается ниже, СУЩЕСТВУЕТ и РАЗЛИЧАЕТ.
+    #: Чужой ``spec`` того же синтаксиса обязан быть назван — иначе «на живых
+    #: байтах ноль» зелено и в дереве, где формы не судит никто.
+    probe = ast.parse('import importlib.util as _u\n'
+                      'def enforce_delivery_probe(all_files):\n'
+                      '    return _u.module_from_spec(_u.find_spec("json"))\n')
+    control = otrc.import_reach(probe, "enforce_delivery_probe", root)
+    assert [u for u in control["unresolved"]
+            if "фабрикой загрузчика" in u["why"]], control
+
+    doors = sorted({n.name for n in ast.walk(tree)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name.startswith(otrc.DOOR_PREFIX)})
+    assert doors, "сцена вакуумна: дверей охвата нет"
+    for door in doors:
+        axis = otrc.import_reach(tree, door, root)
+        assert axis["asked"], axis
+        assert not [u for u in axis["unresolved"]
+                    if "фабрикой загрузчика" in u["why"]], (door, axis["unresolved"])
+
+
+def test_the_same_handle_named_twice_counts_once(tmp_path):
+    """Одна и та же ручка, названная ДВАЖДЫ, — ОДНА строка, а не две.
+
+    Счёт строк докладывал бы о числе МЕСТ под видом числа ИМЁН — тот же отсев,
+    которым живёт :func:`otrc.import_axis_tally`, только на входе. Обратная
+    половина (она же посылка): ДВЕ РАЗНЫЕ ручки обязаны дать ДВЕ строки,
+    иначе «одна» зелено и у меры, которая не видит ни одной.
+    """
+    twice = _handles(tmp_path, _with_body(
+        '    sys.modules["fnmatch"].fnmatch\n'
+        '    sys.modules["fnmatch"].filter\n'))
+    assert len([u for u in twice["unopened"]
+                if u["form"] == "sys.modules"]) == 1, twice["unopened"]
+
+    two = _handles(tmp_path, _with_body(
+        '    sys.modules["fnmatch"].fnmatch\n'
+        '    sys.modules["shlex"].split\n'))
+    assert len([u for u in two["unopened"]
+                if u["form"] == "sys.modules"]) == 2, two["unopened"]

@@ -434,6 +434,24 @@ OPENED_IMPORT_FORM = "spec_from_file_location"
 #: формы было НЕ ИЗМЕРЕНО (долг G1304 п. 10, ДЕВЯТНАДЦАТЫЙ).
 IMPORT_BY_NAME_CALLS = ("importlib.import_module", "import_module", "__import__")
 
+#: Ручку модуля можно взять, НЕ ВВОЗЯ его ни одной формой словаря выше, и до
+#: ADR-1354 такой род ось НЕ СУДИЛА ВОВСЕ (долг G1305 п. 10, ДВАДЦАТЬ ПЕРВЫЙ).
+#: Молчание тут идёт в ту же ОПАСНУЮ сторону: дверь, взявшая помощника так,
+#: получала `context_free` не потому, что измерено, а потому, что ось этой
+#: формы не видела.
+#:
+#: ⚠️ **ФАБРИКА ЗАГРУЗЧИКА САМА ПО СЕБЕ НАХОДКОЙ НЕ ЯВЛЯЕТСЯ** — она есть
+#: ВТОРАЯ ПОЛОВИНА раскрываемой формы (`spec_from_file_location` → …
+#: `module_from_spec(spec)`). Считай мера ЗОВЫ — и на живом охвате доставки
+#: она доложила бы 22 находки там, где их НОЛЬ (замер #1539:
+#: `module_from_spec` ровно столько же, сколько `spec_from_file_location`, —
+#: 11 = 11 в `push_to_github.py`). Поэтому пара мерится СВЯЗЫВАНИЕМ (имя,
+#: которому присвоен результат раскрываемой формы В ТОЙ ЖЕ ОБЛАСТИ), а не
+#: счётом.
+HANDLE_SUBSCRIPT = "sys.modules"
+HANDLE_FACTORY_CALLS = ("module_from_spec", "load_module", "create_module")
+HANDLE_EXEC_CALLS = ("exec",)
+
 
 def _module_rel_in_tree(name: str, root) -> str | None:
     """Имя модуля → путь В ДЕРЕВЕ ``root``, либо ``None``.
@@ -461,6 +479,43 @@ def _module_rel_in_tree(name: str, root) -> str | None:
         except (OSError, ValueError):                           # noqa: PERF203
             continue
     return None
+
+
+def _note_form(form, name, where, root, unopened, unresolved, seen) -> None:
+    """Имя, взятое НЕРАСКРЫВАЕМОЙ формой, → в тот род, который ИЗМЕРЕН.
+
+    Дверь ОДНА на ОБА словаря (:func:`import_forms` — формы ВВОЗА,
+    :func:`handle_forms` — формы БЕЗ ввоза). Разойдись они, одно и то же имя
+    получало бы РАЗНЫЙ род в зависимости от того, какой формой его взяли, то
+    есть читатель видел бы «ЗАМЕР» и «НЕ ИЗМЕРЕНО» об ОДНИХ И ТЕХ ЖЕ байтах.
+
+    Родов два, и схлопывать их нельзя (инв. #17): имени нет в дереве замера —
+    **ЗАМЕР** (байтов нет, читать нечего); имя РАЗРЕШАЕТСЯ в файл дерева —
+    **НЕ ИЗМЕРЕНО** с названной причиной (байты могли бы читать окружение).
+
+    ``seen`` гасит ПОВТОР той же тройки: `import importlib.util` стои́т в
+    десяти дверях, и счёт строк докладывал бы о числе ДВЕРЕЙ под видом числа
+    ИМЁН (тот же отсев, что в :func:`import_axis_tally`, только на входе).
+
+    Корень здесь УЖЕ НАЗВАН: единственный зовущий (:func:`import_reach`)
+    отказывает `asked=False` РАНЬШЕ, чем доходит сюда. Прежняя редакция
+    страховала `root is None` ещё раз, и мутационный прогон #1537 (M05)
+    доказал, что ветка НЕДОСТИЖИМА: подмена её на любой путь ВЫЖИЛА при
+    24 зелёных пробах. Гейт, которого не убьёт ни одна мутация, СНИМАЮТ,
+    а не оставляют «на всякий случай» (урок M15, #1521) — иначе читатель
+    кода верит в третий исход, которого в этой двери нет.
+    """
+    if (form, name, where) in seen:
+        return
+    seen.add((form, name, where))
+    rel = _module_rel_in_tree(name, root)
+    if rel is None:
+        unopened.append({"form": form, "name": name, "where": where})
+    else:
+        unresolved.append({"loader": where, "why": (
+            f"ввоз `{name}` формы `{form}` в `{where}` РАЗРЕШАЕТСЯ в "
+            f"`{rel}` дерева, но ось эту форму НЕ раскрывает "
+            f"— НЕ ИЗМЕРЕНО")})
 
 
 def import_forms(bodies, module_body, root) -> tuple:
@@ -496,24 +551,7 @@ def import_forms(bodies, module_body, root) -> tuple:
     seen = set()
 
     def note(form, name, where):
-        if (form, name, where) in seen:
-            return
-        seen.add((form, name, where))
-        #: Корень здесь УЖЕ НАЗВАН: единственный зовущий (:func:`import_reach`)
-        #: отказывает `asked=False` РАНЬШЕ, чем доходит сюда. Прежняя редакция
-        #: страховала `root is None` ещё раз, и мутационный прогон #1537 (M05)
-        #: доказал, что ветка НЕДОСТИЖИМА: подмена её на любой путь ВЫЖИЛА при
-        #: 24 зелёных пробах. Гейт, которого не убьёт ни одна мутация, СНИМАЮТ,
-        #: а не оставляют «на всякий случай» (урок M15, #1521) — иначе читатель
-        #: кода верит в третий исход, которого в этой двери нет.
-        rel = _module_rel_in_tree(name, root)
-        if rel is None:
-            unopened.append({"form": form, "name": name, "where": where})
-        else:
-            unresolved.append({"loader": where, "why": (
-                f"ввоз `{name}` формы `{form}` в `{where}` РАЗРЕШАЕТСЯ в "
-                f"`{rel}` дерева, но ось эту форму НЕ раскрывает "
-                f"— НЕ ИЗМЕРЕНО")})
+        _note_form(form, name, where, root, unopened, unresolved, seen)
 
     for scope, nodes in [(b.name, ast.walk(b)) for b in bodies] + [
             ("<модуль>", iter(module_body))]:
@@ -543,6 +581,131 @@ def import_forms(bodies, module_body, root) -> tuple:
                     unresolved.append({"loader": scope, "why": (
                         f"имя ввоза в `{scope}` ВЫЧИСЛЯЕТСЯ "
                         f"({ast.unparse(node)}) — НЕ ИЗМЕРЕНО")})
+    return unopened, unresolved
+
+
+def _form_scopes(bodies, module_body) -> list:
+    """``[(имя области, узлы)]`` — ТОТ ЖЕ набор, которым считается ``subject``.
+
+    Спроси формы ДРУГИМ набором тел — и ответ был бы о ДРУГОЙ двери, то есть
+    ровно тот дефект, ради которого ось вообще пишется.
+
+    Модульная область берётся ПО УЗЛАМ, а не по верхним операторам: пара
+    раскрываемой формы живёт в `push_to_github_batch.py` обычным присваиванием
+    (`_root_push = _ilu.module_from_spec(_spec)`), и перечисли мы только
+    `module_body`, узел-зов остался бы ВНУТРИ `Assign` — невидимым. Тела
+    функций и классов из модульной области ИСКЛЮЧЕНЫ: их обход вернул бы сюда
+    двери, которых в ``bodies`` нет, то есть расширил бы охват молча.
+    """
+    out = [(b.name, list(ast.walk(b))) for b in bodies]
+    top = [n for n in module_body
+           if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef))]
+    out.append(("<модуль>", [m for n in top for m in ast.walk(n)]))
+    return out
+
+
+def _opened_spec_bindings(nodes) -> set:
+    """Имена, которым В ЭТОЙ ОБЛАСТИ присвоен результат раскрываемой формы.
+
+    Это и есть мерка пары «``spec_from_file_location`` → ``module_from_spec``»
+    по СВЯЗЫВАНИЮ. Областью она ограничена намеренно: совпади имя ``spec`` в
+    двух разных телах — мерка по всему модулю зачла бы чужую пару за свою.
+    """
+    out = set()
+    for a in nodes:
+        if (isinstance(a, ast.Assign) and len(a.targets) == 1
+                and isinstance(a.targets[0], ast.Name)
+                and isinstance(a.value, ast.Call)
+                and isinstance(a.value.func, ast.Attribute)
+                and a.value.func.attr == OPENED_IMPORT_FORM):
+            out.add(a.targets[0].id)
+    return out
+
+
+def handle_forms(bodies, module_body, root) -> tuple:
+    """Ручка модуля, взятая БЕЗ ВВОЗА → ``(unopened, unresolved)``.
+
+    :func:`import_forms` судит СЛОВАРЬ ВВОЗА (``import``, ``from..import``,
+    ``importlib.import_module``, ``__import__``). Ручку модуля можно получить,
+    не ввозя его ни одной из этих форм, и такой род до ADR-1354 не судился
+    ВОВСЕ:
+
+    * **чтение уже загруженного** — ``sys.modules["x"]`` / ``.get("x")``;
+    * **фабрика загрузчика** — ``module_from_spec`` / ``load_module`` /
+      ``create_module``, чей ``spec`` пришёл НЕ от раскрываемой формы;
+    * **исполнение байтов в своё пространство имён** — ``exec``.
+
+    Роды — ТЕ ЖЕ два, и дверь у них ОДНА (:func:`_note_form`): имени нет в
+    дереве — ЗАМЕР; имя разрешается в файл дерева либо не выводится разбором —
+    НЕ ИЗМЕРЕНО с причиной.
+
+    **ПАРА С РАСКРЫВАЕМОЙ ФОРМОЙ МЕРИТСЯ СВЯЗЫВАНИЕМ, А НЕ СЧЁТОМ** — это
+    несущая половина. ``spec = …spec_from_file_location(…)`` и
+    ``mod = …module_from_spec(spec)`` суть ОДНА форма, записанная двумя
+    строками (идиома ADR-796, которую двери доставки пересекают по
+    построению). Считай мера зовы — и на живом охвате она доложила бы 22
+    находки при НОЛЕ настоящих (замер #1539). Поэтому ``module_from_spec(x)``
+    находкой НЕ является, когда ``x`` связан раскрываемой формой В ТОЙ ЖЕ
+    ОБЛАСТИ, и ЯВЛЯЕТСЯ во всех прочих случаях.
+
+    **Чего эта дверь НЕ судит, и это названо, а не забыто.**
+    ``spec.loader.exec_module(mod)`` ручку НЕ БЕРЁТ — он наполняет уже взятую,
+    и счёт его зовов удвоил бы ту же форму. ``importlib.reload(mod)``
+    переисполняет байты ручки, которая уже получена одной из судимых форм, —
+    второй вопрос о том же. ``eval`` вычисляет ВЫРАЖЕНИЕ и пространства имён
+    помощника не наполняет; судить его значило бы красить на верном
+    состоянии (урок ADR-1073). Население этих трёх форм **НЕ ИЗМЕРЕНО** и
+    нулём не считается.
+    """
+    unopened, unresolved = [], []
+    seen = set()
+    for scope, nodes in _form_scopes(bodies, module_body):
+        bound = _opened_spec_bindings(nodes)
+        for node in nodes:
+            if (isinstance(node, ast.Subscript)
+                    and ast.unparse(node.value) == HANDLE_SUBSCRIPT):
+                key = node.slice
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    _note_form(HANDLE_SUBSCRIPT, key.value, scope, root,
+                               unopened, unresolved, seen)
+                else:
+                    unresolved.append({"loader": scope, "why": (
+                        f"ручка модуля в `{scope}` берётся из "
+                        f"`{HANDLE_SUBSCRIPT}` по ВЫЧИСЛЯЕМОМУ ключу "
+                        f"({ast.unparse(node)}) — ЧТО именно взято, разбором "
+                        f"не узнать: НЕ ИЗМЕРЕНО")})
+                continue
+            if not isinstance(node, ast.Call):
+                continue
+            dotted = ast.unparse(node.func)
+            tail = dotted.rsplit(".", 1)[-1]
+            first = node.args[0] if node.args else None
+            if dotted == f"{HANDLE_SUBSCRIPT}.get":
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    _note_form(f"{HANDLE_SUBSCRIPT}.get", first.value, scope,
+                               root, unopened, unresolved, seen)
+                else:
+                    unresolved.append({"loader": scope, "why": (
+                        f"ручка модуля в `{scope}` берётся из "
+                        f"`{HANDLE_SUBSCRIPT}.get` по ВЫЧИСЛЯЕМОМУ ключу "
+                        f"({ast.unparse(node)}) — ЧТО именно взято, разбором "
+                        f"не узнать: НЕ ИЗМЕРЕНО")})
+            elif tail in HANDLE_FACTORY_CALLS:
+                #: ВТОРАЯ ПОЛОВИНА раскрываемой формы — не находка. Мерка по
+                #: СВЯЗЫВАНИЮ, а не по счёту зовов: см. докстринг.
+                if isinstance(first, ast.Name) and first.id in bound:
+                    continue
+                unresolved.append({"loader": scope, "why": (
+                    f"ручка модуля в `{scope}` собрана фабрикой загрузчика "
+                    f"`{dotted}` ({ast.unparse(node)}), и её `spec` пришёл НЕ "
+                    f"от `{OPENED_IMPORT_FORM}` этой области — ЧЕЙ это модуль, "
+                    f"разбором не узнать: НЕ ИЗМЕРЕНО")})
+            elif tail in HANDLE_EXEC_CALLS:
+                unresolved.append({"loader": scope, "why": (
+                    f"`{dotted}` в `{scope}` исполняет байты в пространство "
+                    f"имён ({ast.unparse(node)}) — ЧТО именно туда попадёт, "
+                    f"разбором не узнать: НЕ ИЗМЕРЕНО")})
     return unopened, unresolved
 
 
@@ -691,9 +854,16 @@ def import_reach(tree: ast.AST, door: str, root, max_hops: int | None = None,
     #: ради которого ось вообще пишется.
     unopened, unopened_unresolved = import_forms(
         bodies, getattr(tree, "body", []), root)
+    #: Ручка, взятая БЕЗ ввоза, — отдельный словарь и отдельная дверь
+    #: (ADR-1354), но ТОТ ЖЕ набор тел и ТЕ ЖЕ два рода: вопрос у оси один —
+    #: «открыт ли помощник», и разводить ответ по двум ведомостям значило бы
+    #: заставить читателя складывать их самому.
+    handle_unopened, handle_unresolved = handle_forms(
+        bodies, getattr(tree, "body", []), root)
     return {"asked": True, "why": "", "hops": import_hops,
-            "carriers": carriers, "unopened": unopened,
-            "unresolved": unresolved + unopened_unresolved}
+            "carriers": carriers, "unopened": unopened + handle_unopened,
+            "unresolved": (unresolved + unopened_unresolved
+                           + handle_unresolved)}
 
 
 def import_axis_tally(axis: dict) -> dict:
