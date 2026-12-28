@@ -325,6 +325,29 @@ ENV_GETTERS = ("os.environ.get", "os.getenv", "environ.get", "getenv")
 CONTEXT_MAX_HOPS = 4
 
 
+#: Предел хопов ЧЕРЕЗ ГРАНИЦУ МОДУЛЯ: сколько ВВОЗОВ подряд ось контекста
+#: раскрывает, собирая чтение окружения. **ВХОД** (``--import-depth`` у
+#: читателя оси), и ВЫБОР ПЕЧАТАЕТСЯ.
+#:
+#: Хоп :func:`context_reach` идёт ПО ИМЕНИ внутри ОДНОГО модуля, поэтому
+#: помощник, ВВЕЗЁННЫЙ импортом, за собой не открывается: он попадает в
+#: ``blocked`` и там назван. До ADR-1352 это был предел, объявленный вслух и
+#: НИКОГДА не перемеренный, — то есть ``context_free`` означал «чтения нет
+#: среди МЕСТНЫХ ``def``», а читался как «путь двери от среды не зависит».
+#: Цена предела у этого охвата не теоретическая: каждая из одиннадцати дверей
+#: доставки ввозит прибор-помощника ``spec_from_file_location`` ПРЯМО В ТЕЛЕ
+#: (ADR-796 — «разбор ЕДИНСТВЕННОЙ дверью, ввезённой из дерева запущенного
+#: CLI»), и прочитай такой помощник ``os.environ``, путь двери зависел бы от
+#: среды ЦЕЛИКОМ, а ось отвечала бы ``context_free``.
+#:
+#: Умолчание — **ОДИН**, и это НАЗВАННЫЙ предел, а не насыщение: помощник,
+#: ввезённый помощником, лежит уже за ДВУМЯ границами модуля, а графа зовов
+#: дерева у прибора нет (долг G1303 п. 10, ШЕСТНАДЦАТЫЙ). Второй хоп закрыть
+#: можно только им, и население за первым хопом остаётся НЕ ИЗМЕРЕННЫМ —
+#: нулём это не считается.
+IMPORT_MAX_HOPS = 1
+
+
 def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
     """МЕСТНЫЕ ``def``, которые дверь открывает за ``max_hops`` хопов → и ГРАНИЦА.
 
@@ -378,6 +401,181 @@ def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
             reached.append(callee)
             frontier.append((callee, depth + 1))
     return {"funcs": reached, "blocked": sorted(blocked), "hops": max_hops}
+
+
+def _module_str_consts(tree: ast.AST) -> dict:
+    """Строковые константы МОДУЛЬНОГО уровня → ``{имя: значение}``.
+
+    Путь ввезённого помощника почти никогда не набран литералом целиком: он
+    собран из модульной константы (``base / BOARD_STATUS_CENSUS_REL``). Без
+    этой двери такой путь остался бы НЕРАЗРЕШЁННЫМ, то есть ось объявляла бы
+    «не измерено» там, где адрес назван ровно одним присваиванием выше.
+    """
+    out = {}
+    for node in getattr(tree, "body", []):
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Constant)
+                and isinstance(node.value.value, str)):
+            out[node.targets[0].id] = node.value.value
+    return out
+
+
+def _joined_rel(node: ast.AST, consts: dict) -> str | None:
+    """``base / 'scripts' / X`` → ``'scripts/<значение X>'``, иначе ``None``.
+
+    Самое ЛЕВОЕ слагаемое отбрасывается НАМЕРЕННО: это корень дерева
+    (``base``), и подставлять его значило бы отвечать о дереве прибора вместо
+    дерева замера. Сегмент, который не есть ни строковый литерал, ни модульная
+    строковая константа, обрывает разбор ``None`` — то есть даёт ТРЕТИЙ исход,
+    а не путь, собранный наполовину.
+    """
+    parts, cur = [], node
+    while isinstance(cur, ast.BinOp) and isinstance(cur.op, ast.Div):
+        right = cur.right
+        if isinstance(right, ast.Constant) and isinstance(right.value, str):
+            parts.insert(0, right.value)
+        elif isinstance(right, ast.Name) and right.id in consts:
+            parts.insert(0, consts[right.id])
+        else:
+            return None
+        cur = cur.left
+    return "/".join(parts) if parts else None
+
+
+def import_reach(tree: ast.AST, door: str, root, max_hops: int | None = None,
+                 import_hops: int | None = None) -> dict:
+    """Модули, которые дверь ВВОЗИТ, и ЧТО она у них зовёт → и ГРАНИЦА.
+
+    Ось контекста спрашивает «меняется ли путь двери от среды зовущего».
+    :func:`context_reach` отвечает об этом в пределах ОДНОГО модуля: хоп идёт
+    по имени, поэтому ввезённый помощник за собой не раскрывается. ADR-1352
+    раскрывает ОДНУ границу модуля — ту, которую двери доставки пересекают
+    по построению: разбор у них живёт в приборе, ВВЕЗЁННОМ из дерева
+    запущенного CLI (ADR-796), и ввоз этот стои́т прямо в теле двери.
+
+    **Осей ДВЕ, и схлопывать их нельзя — они ошибаются в РАЗНЫЕ стороны:**
+
+    * ``subject`` — чтение в тех ``def`` помощника, чьё ИМЯ дверь зовёт
+      атрибутом (``mod.verdict(...)``). Ошибается в сторону НАХОДКИ: совпади
+      имя у двух помощников — спрошены будут оба;
+    * ``weak`` — чтение ГДЕ УГОДНО в помощнике, то есть ВЕРХНЯЯ граница.
+      Вердикт ею не движется НАМЕРЕННО: ``main()`` прибора читает окружение
+      законно и дверью не зовётся, а покрасить на этом ВЕРНОЕ состояние
+      значило бы повторить урок ADR-1073.
+
+    Вилка печатается целиком; имена ``def`` помощника, которых дверь не зовёт,
+    в ``subject`` не входят.
+
+    **КОРЕНЬ — ВХОД, и его отсутствие есть ТРЕТИЙ исход** (инв. #17). Байты
+    помощника лежат на диске, и без названного дерева прочитать их нечем;
+    ответ «чтений нет» в такой момент был бы молчанием под видом замера.
+    Поэтому ``root=None`` даёт ``asked=False`` с причиной, а не пустое
+    множество.
+
+    Ответ — ``{"asked": bool, "why": str, "hops": int, "carriers":
+    [{"loader", "rel", "called", "subject", "weak"}], "unresolved":
+    [{"loader", "why"}]}``.
+    """
+    if max_hops is None:
+        max_hops = CONTEXT_MAX_HOPS
+    if import_hops is None:
+        import_hops = IMPORT_MAX_HOPS
+    empty = {"asked": False, "hops": import_hops, "carriers": [],
+             "unresolved": []}
+    if import_hops < 1:
+        return {**empty, "why": (
+            f"предел хопов через ввоз назван нулём ({import_hops}) — граница "
+            f"модуля НЕ раскрывается: НЕ ИЗМЕРЕНО")}
+    if root is None:
+        return {**empty, "why": (
+            "корень дерева НЕ НАЗВАН — байты ввезённого помощника лежат на "
+            "диске, и прочитать их нечем: НЕ ИЗМЕРЕНО")}
+    reach = context_reach(tree, door, max_hops)
+    consts = _module_str_consts(tree)
+    bodies = [n for n in ast.walk(tree)
+              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and n.name in ({door} | set(reach["funcs"]))]
+    #: Имена, которые дверь (и её местные помощники) зовут АТРИБУТОМ: ровно
+    #: они и есть то, что может прийти из ввезённого модуля.
+    called = {c.func.attr for body in bodies for c in ast.walk(body)
+              if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
+    carriers, unresolved = [], []
+    for body in bodies:
+        #: Локальные привязки ``x = base / …`` того же тела: адрес помощника
+        #: почти всегда живёт в них, а не в самом зове ввоза.
+        local = {a.targets[0].id: a.value for a in ast.walk(body)
+                 if isinstance(a, ast.Assign) and len(a.targets) == 1
+                 and isinstance(a.targets[0], ast.Name)}
+        for call in ast.walk(body):
+            if not (isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "spec_from_file_location"):
+                continue
+            expr = call.args[1] if len(call.args) > 1 else None
+            if isinstance(expr, ast.Name) and expr.id in local:
+                expr = local[expr.id]
+            rel = _joined_rel(expr, consts) if expr is not None else None
+            if rel is None:
+                #: Причина называет выражение, которое РАЗБИРАЛОСЬ, то есть
+                #: уже ПОСЛЕ подстановки локальной привязки. Напечатай здесь
+                #: сам аргумент зова — и читатель увидел бы `path`, то есть
+                #: имя переменной вместо адреса, который за ней стои́т: отказ
+                #: назывался бы, а починить его было бы не по чему.
+                unresolved.append({"loader": body.name, "why": (
+                    f"адрес ввоза в `{body.name}` разбором не собран "
+                    f"({ast.unparse(expr) if expr is not None else '—'})"
+                    f" — НЕ ИЗМЕРЕНО")})
+                continue
+            path = Path(root) / rel
+            try:
+                helper = ast.parse(path.read_text(encoding="utf-8"))
+            except Exception as exc:                            # noqa: BLE001
+                unresolved.append({"loader": body.name, "why": (
+                    f"помощник `{rel}` не прочитан "
+                    f"({type(exc).__name__}: {exc}) — НЕ ИЗМЕРЕНО")})
+                continue
+            h_funcs = {n.name: n for n in ast.walk(helper)
+                       if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+            subject, weak = {}, {}
+            for name in sorted(called & set(h_funcs)):
+                #: Внутри помощника чтение собирается ЕГО ЖЕ местным хопом:
+                #: иначе ``verdict``, вынесший чтение в свой ``_ctx``, дал бы
+                #: тот же молчаливый ноль, что снял ADR-1351 у двери.
+                h_reach = context_reach(helper, name, max_hops)
+                for carrier_name in [name] + list(h_reach["funcs"]):
+                    got = env_read_names(h_funcs[carrier_name])
+                    for var in got["names"]:
+                        subject.setdefault(var, f"{rel}::{carrier_name}")
+            for var in env_read_names(helper)["names"]:
+                weak.setdefault(var, rel)
+            carriers.append({"loader": body.name, "rel": rel,
+                             "called": sorted(called & set(h_funcs)),
+                             "subject": subject, "weak": weak})
+    return {"asked": True, "why": "", "hops": import_hops,
+            "carriers": carriers, "unresolved": unresolved}
+
+
+def import_axis_tally(axis: dict) -> dict:
+    """Сводка оси ввоза → ``{asked, hops, helpers, subject, weak, unresolved}``.
+
+    Дверь ОДНА НАМЕРЕННО: число открытых помощников есть ЧАСТЬ ответа «чтений
+    нет» (открой ввоз ноль помощников — строка не утверждала бы ничего), и
+    считай его читатель сам, их стало бы ДВА — ровно та форма, из-за которой
+    пишется это правило.
+
+    ``helpers`` — сколько помощников РАСКРЫТО; ``subject`` и ``weak`` — число
+    прочитанных имён по каждой из двух осей (вторая есть ВЕРХНЯЯ граница);
+    ``unresolved`` — сколько ввозов остались НЕ ИЗМЕРЕННЫМИ с причиной.
+    """
+    carriers = axis.get("carriers", []) or []
+    return {"asked": bool(axis.get("asked")),
+            "why": axis.get("why", ""),
+            "hops": axis.get("hops"),
+            "helpers": len(carriers),
+            "subject": len({k for c in carriers for k in c["subject"]}),
+            "weak": len({k for c in carriers for k in c["weak"]}),
+            "unresolved": len(axis.get("unresolved", []) or [])}
 
 
 def env_read_names(node: ast.AST) -> dict:
@@ -443,7 +641,9 @@ def env_read_names(node: ast.AST) -> dict:
 
 
 def declared_context_params(src: str, door: str,
-                            max_hops: int | None = None) -> dict:
+                            max_hops: int | None = None,
+                            root=None,
+                            import_hops: int | None = None) -> dict:
     """Зависит ли дверь от КОНТЕКСТА, и объявляет ли его входом → ЧЕТЫРЕ исхода.
 
     Два вопроса РАЗНЫЕ, и ответ на второй не заменяет первый:
@@ -497,6 +697,18 @@ def declared_context_params(src: str, door: str,
     «чтения нет В ПРЕДЕЛАХ ОХВАТА», а не «нет нигде». Объявить такую дверь
     ``unmeasured`` значило бы покрасить ВЕРНОЕ состояние у всего охвата —
     у каждой двери есть ввезённые помощники (урок ADR-1073, инв. #16).
+
+    **ГРАНИЦА МОДУЛЯ РАСКРЫВАЕТСЯ НА ОДИН ХОП (ADR-1352).** Строка выше была
+    верна про предел и НИКОГДА его не мерила: «у каждой двери есть ввезённые
+    помощники» — это объявление, а не число. Теперь ввоз раскрывается
+    :func:`import_reach`, и ответ несёт ОБЕ оси (``subject`` — зовомые ``def``
+    помощника, ``weak`` — весь помощник, верхняя граница) плюс ``unresolved``.
+    **Население формы ИЗМЕРЕНО и равно НУЛЮ**, и это замер, а не вакуум: на
+    охвате доставки ввоз раскрывает ОДИННАДЦАТЬ помощников-приборов
+    (``adr_number.py``, ``build_tracker_board.py``, ``_evidence_placeholder.py``
+    и прочие ADR-796), и ни один из них не читает окружения ни по одной оси
+    (замер #1536). Открой ввоз ноль помощников — «чтений нет» не утверждало бы
+    ничего, поэтому их число есть ЧАСТЬ ответа.
     """
     if max_hops is None:
         max_hops = CONTEXT_MAX_HOPS
@@ -528,8 +740,19 @@ def declared_context_params(src: str, door: str,
             for expr in got["computed"]:
                 computed.append(expr)
                 carriers.setdefault(expr, carrier)
+        #: ГРАНИЦА МОДУЛЯ — отдельный хоп и отдельная дверь (ADR-1352).
+        #: Чтение ввезённого помощника попадает в то же `by_name`, потому что
+        #: вопрос у оси ОДИН: меняется ли путь двери от среды. Носитель при
+        #: этом несёт АДРЕС ПОМОЩНИКА, а не имя местной функции, — иначе
+        #: починку искали бы в модуле, где чтения нет ни одного.
+        imports = import_reach(tree, door, root, max_hops, import_hops)
+        for var, carrier in sorted(
+                {k: v for c in imports["carriers"]
+                 for k, v in c["subject"].items()}.items()):
+            by_name.setdefault(var, carrier)
         boundary = {"hops": max_hops, "reached": reach["funcs"],
-                    "blocked": reach["blocked"], "carriers": by_name}
+                    "blocked": reach["blocked"], "carriers": by_name,
+                    "import_axis": imports}
         if computed:
             return {"state": "unmeasured", "form": "computed_env_name",
                     "params": declared, "env": [], **boundary,
@@ -562,7 +785,9 @@ def declared_context_params(src: str, door: str,
 
 
 def context_arguments(src: str, door: str, context,
-                      max_hops: int | None = None) -> dict:
+                      max_hops: int | None = None,
+                      root=None,
+                      import_hops: int | None = None) -> dict:
     """Именованные аргументы КОНТЕКСТА для зова двери → четыре исхода (инв. #17).
 
     ``context`` — ``None`` (вход НЕ НАЗВАН) либо отображение
@@ -593,15 +818,22 @@ def context_arguments(src: str, door: str, context,
     Подставлять ``False`` в первом из двух ``unmeasured`` ЗАПРЕЩЕНО: это и
     есть сегодняшнее молчание, только записанное явно.
     """
-    declared = declared_context_params(src, door, max_hops)
+    declared = declared_context_params(src, door, max_hops, root,
+                                      import_hops)
     if declared["state"] == "unmeasured":
-        return declared
+        #: Сводка оси ввоза едет читателю и на ЧУЖОМ третьем исходе: без неё
+        #: читатель напечатал бы «ось НЕ СПРОШЕНА, причина не названа» —
+        #: собственную немоту под именем оси.
+        return {**declared,
+                "imports": import_axis_tally(declared.get("import_axis", {}))}
     if declared["state"] == "context_free":
         return {"state": "context_free", "kwargs": {}, "whence": "",
-                "env": [], "params": declared["params"]}
+                "env": [], "params": declared["params"],
+                "imports": import_axis_tally(declared.get("import_axis", {}))}
     env_shown = ", ".join(declared["env"])
     if context is None:
         return {"state": "unmeasured", "env": declared["env"],
+                "imports": import_axis_tally(declared.get("import_axis", {})),
                 "reason": (f"дверь `{door}` читает КОНТЕКСТ из окружения "
                            f"({env_shown}), а входом он НЕ НАЗВАН — ответ "
                            f"зависел бы от среды ЗОВУЩЕГО, и число выглядело "
@@ -609,6 +841,7 @@ def context_arguments(src: str, door: str, context,
     missing = sorted(k for k in context if k not in declared["params"])
     if missing:
         return {"state": "unmeasured", "env": declared["env"],
+                "imports": import_axis_tally(declared.get("import_axis", {})),
                 "reason": (f"контекст НАЗВАН ({', '.join(missing)}), а дверь "
                            f"`{door}` таких параметров НЕ ОБЪЯВЛЯЕТ — передать "
                            f"их можно было бы только правкой окружения самого "
@@ -617,7 +850,8 @@ def context_arguments(src: str, door: str, context,
     kwargs = {k: context[k] for k in declared["params"] if k in context}
     whence = "ВХОД: " + ", ".join(f"{k}={v}" for k, v in sorted(kwargs.items()))
     return {"state": "named", "kwargs": kwargs, "whence": whence,
-            "env": declared["env"], "params": declared["params"]}
+            "env": declared["env"], "params": declared["params"],
+            "imports": import_axis_tally(declared.get("import_axis", {}))}
 
 
 def extra_arguments(src: str, door: str, names: list, message) -> dict:

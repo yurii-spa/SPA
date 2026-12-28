@@ -943,3 +943,349 @@ def test_the_declarable_parameters_belong_to_the_door_not_the_helper():
     assert got["state"] == "declared", got
     assert got["env"] == ["SPA_AUTONOMOUS"], got
     assert got["params"] == [], got
+
+
+# ---------------------------------------------------------------------------
+# ОСЬ ВВОЗА (ADR-1352, ШЕСТНАДЦАТЫЙ долг G1303)
+#
+# `context_reach` раскрывает хоп ПО ИМЕНИ внутри ОДНОГО модуля, поэтому
+# помощник, ВВЕЗЁННЫЙ импортом, за собой не открывался: он попадал в `blocked`
+# и там НАЗЫВАЛСЯ — то есть предел был объявлен вслух и НИКОГДА не перемерен.
+# Цена предела у этого охвата не теоретическая: каждая дверь доставки ввозит
+# прибор-помощника `spec_from_file_location` ПРЯМО В ТЕЛЕ (ADR-796), и прочитай
+# такой помощник `os.environ`, путь двери зависел бы от среды ЦЕЛИКОМ, а ось
+# отвечала бы `context_free`.
+#
+# Пробы ОСИ живут У ЕЁ ПРОИЗВОДИТЕЛЯ (заказ G1303 п. 20), то есть здесь;
+# у читателя судится ровно ПРОВОДКА входа.
+
+_LOADER = (
+    'HELPER_REL = "scripts/helper_x.py"\n'
+    '\n'
+    '\n'
+    'def _load_helper(runner_file=None):\n'
+    '    import importlib.util as _ilu\n'
+    '    base = Path(os.path.abspath(runner_file or __file__)).parent\n'
+    '    path = base / HELPER_REL\n'
+    '    spec = _ilu.spec_from_file_location("_helper_for_gate", path)\n'
+    '    mod = _ilu.module_from_spec(spec)\n'
+    '    spec.loader.exec_module(mod)\n'
+    '    return mod, None\n'
+    '\n'
+    '\n'
+    'def enforce_delivery_x(all_files):\n'
+    '    mod, why = _load_helper()\n'
+    '    if mod is None:\n'
+    '        return {"state": "unmeasured", "why": why}\n'
+    '    return {"ok": bool(mod.verdict(all_files))}\n')
+
+
+def _imp(tmp_path, helper_src, module_src=_LOADER, rel="scripts/helper_x.py",
+         **kw):
+    """Сцена: дерево с модулем доставки и ВВЕЗЁННЫМ помощником."""
+    target = tmp_path / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(helper_src, encoding="utf-8")
+    return otrc.declared_context_params(module_src, _DOOR, root=tmp_path, **kw)
+
+
+_READING_HELPER = ('import os\n'
+                   '\n'
+                   '\n'
+                   'def verdict(files):\n'
+                   '    return os.environ.get("SPA_AUTONOMOUS") == "1"\n')
+
+_QUIET_HELPER = ('import os\n'
+                 '\n'
+                 '\n'
+                 'def verdict(files):\n'
+                 '    return bool(files)\n')
+
+
+def test_a_read_behind_an_imported_helper_is_not_context_free(tmp_path):
+    """ПРЕДМЕТ: чтение за ВВЕЗЁННЫМ помощником — не равнодушие к контексту.
+
+    На предыдущем пределе (хоп только по МЕСТНЫМ ``def``) ответ выходил
+    ``context_free``, то есть «цена двери от среды не зависит» — про дверь, у
+    которой она зависит ЦЕЛИКОМ. Обратная половина (помощник, который НИЧЕГО
+    не читает) — следующей пробой: зелёная только в одну сторону, эта проба
+    зачла бы находкой любой ввоз.
+    """
+    got = _imp(tmp_path, _READING_HELPER)
+    assert got["state"] == "declared", got
+    assert got["env"] == ["SPA_AUTONOMOUS"], got
+    #: НОСИТЕЛЬ несёт АДРЕС ПОМОЩНИКА, а не имя местной функции: иначе
+    #: починку искали бы в модуле доставки, где чтения нет ни одного.
+    assert got["carriers"]["SPA_AUTONOMOUS"] == "scripts/helper_x.py::verdict", \
+        got["carriers"]
+    assert got["import_axis"]["asked"] is True, got["import_axis"]
+
+
+def test_an_imported_helper_that_reads_nothing_stays_context_free(tmp_path):
+    """Обратная половина: ВВОЗ сам по себе контекстом дверь не делает.
+
+    Объяви ось «есть ввоз ⇒ не измерено» — и она покрасила бы ВЕРНОЕ
+    состояние у ВСЕГО живого охвата: ввоз есть у одиннадцати дверей доставки
+    из двадцати (урок ADR-1073, инв. #16).
+    """
+    got = _imp(tmp_path, _QUIET_HELPER)
+    assert got["state"] == "context_free", got
+    assert got["env"] == [], got
+    #: И при этом помощник РАСКРЫТ — иначе «чтений нет» не утверждало бы
+    #: ничего (урок «ветка третьего исхода может быть НЕДОСТИЖИМА»).
+    assert got["import_axis"]["carriers"], got["import_axis"]
+    assert got["import_axis"]["carriers"][0]["rel"] == "scripts/helper_x.py", \
+        got["import_axis"]
+
+
+def test_the_import_hop_limit_is_an_input_and_zero_reproduces_the_old_blindness(
+        tmp_path):
+    """Предел ВВОЗА — ВХОД, и ноль воспроизводит прежнюю слепоту ДОСЛОВНО.
+
+    Проба утверждает ОБЕ стороны сразу: вход действует (ноль возвращает
+    прежний ответ) и умолчание его перекрывает. Останься предел константой —
+    первая половина была бы незаписуемой.
+    """
+    blind = _imp(tmp_path, _READING_HELPER, import_hops=0)
+    assert blind["state"] == "context_free", blind
+    assert blind["import_axis"]["asked"] is False, blind["import_axis"]
+    assert "НЕ ИЗМЕРЕНО" in blind["import_axis"]["why"], blind["import_axis"]
+    seeing = _imp(tmp_path, _READING_HELPER)
+    assert seeing["state"] == "declared", seeing
+    assert seeing["import_axis"]["hops"] == otrc.IMPORT_MAX_HOPS, seeing
+
+
+def test_an_unnamed_root_is_a_third_outcome_not_an_empty_set():
+    """КОРЕНЬ не назван ⇒ ``asked=False`` с причиной, а не «чтений нет».
+
+    Байты ввезённого помощника лежат на диске. Ответь ось пустым множеством —
+    и молчание стало бы неотличимо от замера нуля ровно там, где предмет и
+    живёт (инв. #17).
+    """
+    got = otrc.declared_context_params(_LOADER, _DOOR)
+    assert got["state"] == "context_free", got
+    axis = got["import_axis"]
+    assert axis["asked"] is False, axis
+    assert axis["carriers"] == [], axis
+    assert "корень" in axis["why"].lower(), axis["why"]
+    assert "НЕ ИЗМЕРЕНО" in axis["why"], axis["why"]
+
+
+def test_a_helper_that_is_not_on_disk_is_named_not_swallowed(tmp_path):
+    """Помощника нет на диске ⇒ ``unresolved`` с причиной, а не тишина.
+
+    Проглоти ось такой ввоз — и «чтений нет» означало бы «файла нет», то есть
+    третий исход выдал бы себя за первый.
+    """
+    got = otrc.declared_context_params(_LOADER, _DOOR, root=tmp_path)
+    axis = got["import_axis"]
+    assert axis["asked"] is True, axis
+    assert axis["carriers"] == [], axis
+    assert len(axis["unresolved"]) == 1, axis
+    assert axis["unresolved"][0]["loader"] == "_load_helper", axis
+    assert "НЕ ИЗМЕРЕНО" in axis["unresolved"][0]["why"], axis
+
+
+def test_an_address_the_parser_cannot_assemble_is_named(tmp_path):
+    """Адрес ввоза собран НЕ ИЗ КОНСТАНТ ⇒ ``unresolved``, а не путь-половинка.
+
+    Собери ось путь наполовину — и она прочитала бы ЧУЖОЙ файл, доложив о нём
+    как о помощнике этой двери.
+    """
+    dynamic = _LOADER.replace("    path = base / HELPER_REL\n",
+                              "    path = base / pick_name(all_files)\n", 1)
+    got = otrc.declared_context_params(dynamic, _DOOR, root=tmp_path)
+    axis = got["import_axis"]
+    assert axis["carriers"] == [], axis
+    assert len(axis["unresolved"]) == 1, axis
+    assert "pick_name" in axis["unresolved"][0]["why"], axis
+
+
+def test_the_weak_axis_is_an_upper_bound_and_does_not_move_the_verdict(tmp_path):
+    """Слабая ось ВЕРХНЯЯ и вердиктом НЕ движет — иначе краснело бы верное.
+
+    ``main()`` прибора читает окружение законно и дверью НЕ ЗОВЁТСЯ. Пусти
+    слабую ось в вердикт — и ось потребовала бы ``--door-autonomous`` у двери,
+    чей путь от среды не зависит (урок ADR-1073).
+    """
+    helper = ('import os\n'
+              '\n'
+              '\n'
+              'def verdict(files):\n'
+              '    return bool(files)\n'
+              '\n'
+              '\n'
+              'def main(argv=None):\n'
+              '    return os.environ.get("SPA_AUTONOMOUS") == "1"\n')
+    got = _imp(tmp_path, helper)
+    assert got["state"] == "context_free", got
+    carrier = got["import_axis"]["carriers"][0]
+    assert carrier["subject"] == {}, carrier
+    assert carrier["weak"] == {"SPA_AUTONOMOUS": "scripts/helper_x.py"}, carrier
+    assert carrier["called"] == ["verdict"], carrier
+
+
+def test_a_read_behind_the_helpers_own_helper_is_still_found(tmp_path):
+    """Внутри помощника чтение собирается ЕГО ЖЕ местным хопом.
+
+    Иначе ``verdict``, вынесший чтение в свой ``_ctx``, дал бы ТОТ ЖЕ
+    молчаливый ноль, который ADR-1351 снял у двери, — только на хоп дальше.
+    """
+    helper = ('import os\n'
+              '\n'
+              '\n'
+              'def _ctx():\n'
+              '    return os.environ.get("SPA_AUTONOMOUS") == "1"\n'
+              '\n'
+              '\n'
+              'def verdict(files):\n'
+              '    return _ctx() and bool(files)\n')
+    got = _imp(tmp_path, helper)
+    assert got["state"] == "declared", got
+    assert got["carriers"]["SPA_AUTONOMOUS"] == "scripts/helper_x.py::_ctx", \
+        got["carriers"]
+
+
+def test_the_address_is_resolved_through_module_level_constants(tmp_path):
+    """Адрес собран из МОДУЛЬНОЙ константы — и это несущая половина.
+
+    Живые двери почти никогда не набирают путь литералом целиком
+    (``base / BOARD_STATUS_CENSUS_REL``). Не разреши ось константу — и
+    одиннадцать живых ввозов остались бы НЕ ИЗМЕРЕННЫМИ при названном адресе.
+    """
+    assert "HELPER_REL" in _LOADER, "сцена утратила модульную константу"
+    got = _imp(tmp_path, _READING_HELPER)
+    assert got["import_axis"]["carriers"][0]["rel"] == "scripts/helper_x.py", \
+        got["import_axis"]
+    #: Обратная половина: литеральный путь тоже собирается.
+    literal = _LOADER.replace("    path = base / HELPER_REL\n",
+                              '    path = base / "scripts" / "helper_x.py"\n', 1)
+    got2 = otrc.declared_context_params(literal, _DOOR, root=tmp_path)
+    assert got2["import_axis"]["carriers"][0]["rel"] == "scripts/helper_x.py", \
+        got2["import_axis"]
+
+
+def test_the_import_axis_is_asked_through_its_single_door():
+    """Ввоз спрашивается ЕДИНСТВЕННОЙ дверью ``import_reach`` — меряется AST.
+
+    Своя копия разбора означала бы, что ось пускает через себя ровно те формы,
+    из-за которых понадобилась (модульная константа, локальная привязка,
+    отсутствующий файл).
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    fn = next(n for n in _ast.walk(_ast.parse(src))
+              if isinstance(n, _ast.FunctionDef)
+              and n.name == "declared_context_params")
+    called = {_ast.unparse(n.func) for n in _ast.walk(fn)
+              if isinstance(n, _ast.Call)}
+    assert "import_reach" in called, sorted(called)
+
+
+def test_the_tally_is_one_door_and_the_consumer_does_not_recount():
+    """Сводку оси считает ОДНА дверь ``import_axis_tally``.
+
+    Считай её читатель сам — мест, производящих это число, стало бы два, и
+    разойдись они, «помощников 0» у одного читалось бы замером нуля.
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    fn = next(n for n in _ast.walk(_ast.parse(src))
+              if isinstance(n, _ast.FunctionDef)
+              and n.name == "context_arguments")
+    called = {_ast.unparse(n.func) for n in _ast.walk(fn)
+              if isinstance(n, _ast.Call)}
+    assert "import_axis_tally" in called, sorted(called)
+
+
+def test_the_consumer_passes_the_root_and_the_import_depth_through(tmp_path):
+    """``context_arguments`` ПРОПУСКАЕТ корень и глубину ввоза.
+
+    Съешь проброс — и дверь, читающая контекст через ВВЕЗЁННОГО помощника,
+    снова вышла бы ``context_free`` у ПОТРЕБИТЕЛЯ, а находка осталась бы видна
+    только в батарее производителя (урок ADR-1351).
+    """
+    target = tmp_path / "scripts" / "helper_x.py"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_READING_HELPER, encoding="utf-8")
+    blind = otrc.context_arguments(_LOADER, _DOOR, None, None, tmp_path, 0)
+    assert blind["state"] == "context_free", blind
+    seeing = otrc.context_arguments(_LOADER, _DOOR, None, None, tmp_path)
+    assert seeing["state"] == "unmeasured", seeing
+    assert "SPA_AUTONOMOUS" in seeing["reason"], seeing["reason"]
+    #: И сводка едет читателю НА КАЖДОМ исходе, а не остаётся у производителя:
+    #: не поехала бы — читатель напечатал бы «ось НЕ СПРОШЕНА, причина не
+    #: названа», то есть СВОЮ немоту под именем оси. Исход, на котором сводки
+    #: нет, и есть та дыра (найдена этой пробой на первом же прогоне).
+    assert blind["imports"]["asked"] is False, blind["imports"]
+    assert seeing["imports"]["helpers"] == 1, seeing["imports"]
+    #: Третий исход СОСЕДА (контекст назван, а дверь параметра не объявляет)
+    #: сводку несёт тоже.
+    named = otrc.context_arguments(_LOADER, _DOOR, {"autonomous": True}, None,
+                                   tmp_path)
+    assert named["state"] == "unmeasured", named
+    assert named["imports"]["helpers"] == 1, named["imports"]
+
+
+def test_the_import_axis_on_the_live_doors_is_a_measured_zero_not_a_vacuum():
+    """Живой охват: предмет НОЛЬ, и это ЗАМЕР — помощники РАСКРЫТЫ.
+
+    Раскрой ось ноль помощников, та же строка отчёта не утверждала бы ничего.
+    Поэтому число раскрытых помощников проверяется ОТДЕЛЬНО от вердикта, а
+    обе оси — ОТДЕЛЬНО друг от друга.
+    """
+    root = Path(__file__).resolve().parents[2]
+    module = root / otrc.DEFAULT_DELIVERY_MODULE
+    if not module.is_file():
+        pytest.skip(f"живого модуля доставки {module} в дереве нет")
+    src = module.read_text(encoding="utf-8")
+    doors = otrc.declared_doors(src, ["enforce_", "mutation_window_verdict",
+                                      "owner_gate_verdict",
+                                      "publication_gate_verdict"])
+    assert doors, "охват пуст — судить нечего"
+    tallies = {d: otrc.import_axis_tally(
+        otrc.declared_context_params(src, d, root=root)["import_axis"])
+        for d in doors}
+    opened = sum(t["helpers"] for t in tallies.values())
+    assert opened > 0, tallies
+    assert sum(1 for t in tallies.values() if t["helpers"]) >= 2, tallies
+    #: ПРЕДМЕТ равен нулю, и ЭТО измерение: ни один раскрытый помощник не
+    #: добавил двери ни одного имени.
+    assert sum(t["subject"] for t in tallies.values()) == 0, tallies
+    for door in doors:
+        blind = set(otrc.declared_context_params(
+            src, door, root=root, import_hops=0).get("env") or [])
+        seeing = set(otrc.declared_context_params(
+            src, door, root=root).get("env") or [])
+        assert blind == seeing, (door, blind, seeing)
+
+
+def test_a_partly_resolvable_address_is_not_assembled_halfway(tmp_path):
+    """Адрес, собравшийся НАПОЛОВИНУ, — тоже ``unresolved``, а не путь.
+
+    ⚠️ **Сцена дописана по ВЫЖИВШЕЙ мутации** (#1536, M04): прежняя проба
+    давала адрес из ОДНОГО неразрешимого сегмента, и мутация «пропустить
+    сегмент вместо отказа» на ней ВЫЖИВАЛА — пропустив единственный сегмент,
+    она приходила к пустому списку и отказывала по другой причине, то есть
+    сцена не РАЗЛИЧАЛА две реализации (урок «мутация без различающей сцены
+    выживает»).
+
+    Различает их адрес, у которого ГОЛОВА собирается, а ХВОСТ нет: пропусти
+    ось хвост — и она прочитала бы `scripts/`, то есть ЧУЖОЙ путь, и назвала
+    бы его помощником этой двери. Причина обязана остаться «разбором не
+    собран» и назвать нераспознанное выражение.
+    """
+    (tmp_path / "scripts").mkdir(parents=True, exist_ok=True)
+    partial = _LOADER.replace(
+        "    path = base / HELPER_REL\n",
+        '    path = base / "scripts" / pick_name(all_files)\n', 1)
+    got = otrc.declared_context_params(partial, _DOOR, root=tmp_path)
+    axis = got["import_axis"]
+    assert axis["carriers"] == [], axis
+    assert len(axis["unresolved"]) == 1, axis
+    why = axis["unresolved"][0]["why"]
+    assert "разбором не собран" in why, why
+    assert "pick_name" in why, why
+    #: И именно ЭТО отличает отказ разбора от отказа чтения: прочитай ось
+    #: `scripts/`, причина сменилась бы на «не прочитан».
+    assert "не прочитан" not in why, why

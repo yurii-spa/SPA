@@ -2465,3 +2465,180 @@ def test_the_depth_reaches_the_neighbour_and_the_child(tmp_path):
     body = _ast.unparse(child)
     assert "--context-depth" in body, body
     assert "context_depth is None" in body, body
+
+
+# ---------------------------------------------------------------------------
+# ПРОВОДКА ОСИ ВВОЗА (ADR-1352)
+#
+# Сама ось живёт у СОСЕДА (`import_reach`, `import_axis_tally`), и её пробы —
+# в батарее производителя (заказ G1303 п. 20). Здесь судится ровно ПРОВОДКА:
+# дошли ли КОРЕНЬ и ГЛУБИНА до соседа и до РЕБЁНКА дифференциала, печатается
+# ли ВЫБОР, и — отдельным вопросом — НЕ ПЛАТИТ ли ось на той самой оси,
+# которую мерит.
+
+
+def test_the_import_depth_default_comes_from_the_neighbour_and_is_printed(tmp_path):
+    """Умолчание глубины ВВОЗА — СОСЕДА, и оно НАПЕЧАТАНО с родом выбора."""
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential"])
+    neighbour = _ctx_neighbour()
+    assert (f"глубина через ВВОЗ: {neighbour.IMPORT_MAX_HOPS} хоп(ов) "
+            "(умолчание соседа-прибора)") in got.stdout, got.stdout
+
+
+def test_a_named_import_depth_is_printed_as_an_input(tmp_path):
+    """Названная глубина ВВОЗА печатается КАК ВХОД.
+
+    Не печатайся род выбора — и читатель не узнал бы, чей ответ перед ним:
+    названный предел или умолчание прибора.
+    """
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential", "--import-depth", "0", "--json"])
+    data = json.loads(got.stdout)
+    assert data["import_depth"] == 0, data
+    assert data["import_depth_whence"] == "ВХОД", data
+
+
+def test_the_import_depth_and_the_root_reach_the_neighbour_and_the_child():
+    """ПРОВОДКА: корень и глубина ввоза едут И соседу, И ребёнку (argv).
+
+    Меряется AST, а не чтением глазами: подстрока нашлась бы в докстринге, а
+    вопрос — ПЕРЕДАЁТСЯ ли значение. Не доедь глубина ребёнку — родитель
+    раскрывал бы границу модуля, а ребёнок нет, и половины дифференциала
+    сошлись бы по РАЗНЫМ утверждениям об одной двери (урок «половина инъекции
+    — та же бомба»).
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    tree = _ast.parse(src)
+    measure = next(n for n in _ast.walk(tree)
+                   if isinstance(n, _ast.FunctionDef) and n.name == "measure")
+    axis = [n for n in _ast.walk(measure)
+            if isinstance(n, _ast.Call)
+            and _ast.unparse(n.func).endswith("context_arguments")]
+    assert len(axis) == 1, [_ast.unparse(n) for n in axis]
+    call = _ast.unparse(axis[0])
+    assert "import_depth" in call, call
+    #: КОРЕНЬ — та же половина: без него байты помощника читать нечем, и ось
+    #: вернула бы «НЕ ИЗМЕРЕНО» у ВСЕХ дверей при названном дереве.
+    assert "root" in call, call
+
+    child = next(n for n in _ast.walk(tree)
+                 if isinstance(n, _ast.FunctionDef)
+                 and n.name == "_child_tree_counts")
+    body = _ast.unparse(child)
+    assert "--import-depth" in body, body
+    assert "import_depth is None" in body, body
+
+
+def test_the_axis_does_not_pay_on_the_very_axis_it_measures():
+    """Ось ВВОЗА читает файлы помощников ДО обнуления счёта — и это МЕРЯЕТСЯ.
+
+    Дверь, судящая ось, НЕ ВПРАВЕ на ней платить: ``import_reach`` открывает
+    байты помощника ЕДИНСТВЕННОЙ посчитанной дверью чтения, и попади эти
+    открытия в счёт, прибор приписал бы двери свою собственную цену. Сегодня
+    это держит ПОРЯДОК операторов — зов оси стои́т ВЫШЕ ``reset()``, — и
+    порядок проверяется по номерам строк, а не по чтению глазами.
+
+    Замер ДО/ПОСЛЕ на двух нетронутых деревьях это подтвердил: все пять осей
+    совпали до единицы (чтений 11191, нагрузки 244, обходов 969, порождений
+    239, дескрипторов 484), и ни один из 20 вердиктов не сдвинулся.
+    """
+    import ast as _ast
+    #: ПЕРВАЯ половина — ПОСЫЛКА, и без неё проба ВАКУУМНА: порядок
+    #: операторов важен ровно потому, что ось ПЛАТИТ посчитанной дверью. На
+    #: старых байтах `context_arguments` не открывал ни одного файла, поэтому
+    #: тот же порядок не утверждал ничего (замер контроля на старых байтах
+    #: #1536: без этой половины проба ЗЕЛЕНА на чистом `origin/main`).
+    neighbour = _ctx_neighbour()
+    nsrc = Path(neighbour.__file__).read_text(encoding="utf-8")
+    reach = [n for n in _ast.walk(_ast.parse(nsrc))
+             if isinstance(n, _ast.FunctionDef) and n.name == "import_reach"]
+    #: Двери НЕТ ⇒ сказать это ВСЛУХ, а не уронить `StopIteration`: отказ
+    #: меры обязан НАЗЫВАТЬ недостающее, иначе читатель получит аварию
+    #: разбора вместо находки о коде.
+    assert reach, ("у соседа нет двери `import_reach` — ось ввоза не "
+                   "раскрывает границу модуля ВОВСЕ")
+    pays = {_ast.unparse(n.func) for n in _ast.walk(reach[0])
+            if isinstance(n, _ast.Call)}
+    assert any(c.endswith("read_text") for c in pays), sorted(pays)
+
+    src = _SCRIPT.read_text(encoding="utf-8")
+    measure = next(n for n in _ast.walk(_ast.parse(src))
+                   if isinstance(n, _ast.FunctionDef) and n.name == "measure")
+    axis = next(n for n in _ast.walk(measure)
+                if isinstance(n, _ast.Call)
+                and _ast.unparse(n.func).endswith("context_arguments"))
+    resets = [n for n in _ast.walk(measure)
+              if isinstance(n, _ast.Call) and _ast.unparse(n.func) == "reset"]
+    assert resets, "обнуления счёта в `measure` нет вовсе"
+    after = [n for n in resets if n.lineno > axis.lineno]
+    assert after, (f"ни одно `reset()` не стои́т ПОСЛЕ зова оси "
+                   f"(строка оси {axis.lineno}, обнуления "
+                   f"{[n.lineno for n in resets]})")
+
+
+def test_the_report_prints_how_many_helpers_the_import_axis_opened(tmp_path):
+    """Печатается ЧИСЛО раскрытых помощников, а не один вердикт.
+
+    «Чтений окружения нет» у оси, не раскрывшей НИ ОДНОГО помощника, не
+    утверждает ничего — это вакуум, а не замер нуля (урок «ветка третьего
+    исхода может быть НЕДОСТИЖИМА»). Поэтому число есть ЧАСТЬ ответа, и
+    строка обязана его нести.
+    """
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential"])
+    assert "ось ВВОЗА: раскрыто помощников" in got.stdout, got.stdout
+    assert "слабая ось (ВЕРХНЯЯ граница, вердиктом НЕ движет)" in got.stdout, \
+        got.stdout
+    assert "НЕ ИЗМЕРЕНО ввозов" in got.stdout, got.stdout
+
+
+def test_the_reader_does_not_recount_the_tally_itself():
+    """Сводку оси читатель НЕ ПЕРЕСЧИТЫВАЕТ — он берёт её у соседа.
+
+    Посчитай он сам — мест, производящих это число, стало бы ДВА, и разойдись
+    они, «помощников 0» у одного читалось бы замером нуля (дословно урок
+    ADR-1073 о второй копии разбора).
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    measure = next(n for n in _ast.walk(_ast.parse(src))
+                   if isinstance(n, _ast.FunctionDef) and n.name == "measure")
+    body = _ast.unparse(measure)
+    assert 'ctx.get(\'imports\'' in body or 'ctx.get("imports"' in body, body
+    #: И своей двери разбора ввоза у читателя нет НИ ОДНОЙ.
+    called = {_ast.unparse(n.func) for n in _ast.walk(_ast.parse(src))
+              if isinstance(n, _ast.Call)}
+    assert "import_reach" not in called, sorted(
+        c for c in called if "import" in c)
+
+
+def test_an_unasked_import_axis_prints_its_reason_in_the_report(tmp_path):
+    """Ось НЕ СПРОШЕНА ⇒ отчёт печатает ПРИЧИНУ, а не молчит строкой нулей.
+
+    ⚠️ **Сцена дописана по ВЫЖИВШЕЙ мутации** (#1536, M23): прежние пробы
+    этой строки читали `--json`, поэтому ветка печати причины не исполнялась
+    ни разу, и мутация, снимавшая её, ВЫЖИВАЛА при зелёном наборе.
+
+    Без причины строка «раскрыто помощников 0» неотличима от ЗАМЕРА НУЛЯ —
+    ровно та подмена, против которой ось и написана (инв. #17).
+    """
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential", "--import-depth", "0"])
+    assert "ось НЕ СПРОШЕНА у" in got.stdout, got.stdout
+    assert "НЕ ИЗМЕРЕНО" in got.stdout, got.stdout
+    #: Обратная половина: на умолчании ось СПРОШЕНА, и этой строки НЕТ —
+    #: иначе проба зачла бы находкой любой прогон.
+    asked = _cli(["--repo-root", str(root), "--delivery-module",
+                  "fake_delivery.py", "--payload", "pages/*.md",
+                  "--no-differential"])
+    assert "ось НЕ СПРОШЕНА у" not in asked.stdout, asked.stdout

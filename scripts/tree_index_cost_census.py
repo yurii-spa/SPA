@@ -1058,7 +1058,7 @@ def neighbour_takes_message(fn) -> bool:
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
             prefixes=None, message=None, context=None,
-            context_depth=None) -> dict:
+            context_depth=None, import_depth=None) -> dict:
     """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт.
 
     ``prefixes`` — ОХВАТ ВХОДОМ (ADR-1346). ``None`` = объявленный охват
@@ -1214,8 +1214,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             #: читающей окружение через МЕСТНОГО помощника, нулевой хоп
             #: отвечал бы `context_free` молча (ADR-1351). Умолчание —
             #: насыщение, измеренное соседом, и ВЫБОР ПЕЧАТАЕТСЯ.
+            #: КОРЕНЬ и ГЛУБИНА ВВОЗА едут соседу тем же входом: чтение
+            #: окружения может жить в ВВЕЗЁННОМ помощнике, а его байты лежат
+            #: на диске — без названного дерева ответ «чтений нет» был бы
+            #: молчанием под видом замера (ADR-1352).
             ctx = neighbour.context_arguments(src, name, context,
-                                              context_depth)
+                                              context_depth, root,
+                                              import_depth)
             #: Счёт обнуляется ПОСЛЕ построения: захват слепка зовёт ВНЕШНЮЮ
             #: дверь, и её открытия этой двери не принадлежат.
             reset()
@@ -1244,6 +1249,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "context": ctx.get("whence", ""),
                          "context_state": ctx["state"],
                          "context_env": ctx.get("env", []),
+                         #: Сводку считает ДВЕРЬ СОСЕДА, а не читатель: иначе
+                         #: мест, производящих это число, стало бы два.
+                         "imports": ctx.get("imports", {}),
                          "tree": tally["tree"],
                          "payload": tally["payload"],
                          "descriptors": tally["descriptor"],
@@ -1272,7 +1280,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
 
 def _child_tree_counts(root: Path, module_rel: str, paths: list,
                        prefixes=None, message=None, context=None,
-                       context_depth=None) -> tuple:
+                       context_depth=None, import_depth=None) -> tuple:
     """Замер в ОТДЕЛЬНОМ процессе → ``({дверь: чтений вне набора}|None, причина)``.
 
     Второй пин запрещён инвариантом ADR-774, и это верно; значит вторая
@@ -1316,7 +1324,12 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
              #: родитель и ребёнок спросили бы РАЗНЫЕ вопросы об одной
              #: двери, и дифференциал сложил бы несравнимое.
              *(() if context_depth is None else
-               ("--context-depth", str(context_depth)))],
+               ("--context-depth", str(context_depth))),
+             #: И ГЛУБИНА ВВОЗА — по той же причине: спроси родитель один
+             #: хоп через границу модуля, а ребёнок ноль, и дифференциал
+             #: сложил бы ответы на РАЗНЫЕ вопросы об одной двери.
+             *(() if import_depth is None else
+               ("--import-depth", str(import_depth)))],
             capture_output=True, text=True, timeout=3600)
     except Exception as exc:                                        # noqa: BLE001
         return None, f"дочерний замер не запустился ({type(exc).__name__}: {exc})"
@@ -1381,7 +1394,7 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                        payload: list, threshold: int,
                        spawn_min: int = 1, prefixes=None,
                        message=None, context=None,
-                       context_depth=None) -> dict:
+                       context_depth=None, import_depth=None) -> dict:
     """Снять вторую нагрузку и проставить род КАЖДОЙ двери → тот же отчёт.
 
     Половина набора — не «поменьше», а СТРОГО МЕНЬШЕ при ≥ 1 странице: на
@@ -1396,7 +1409,8 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                "обеих осей, пропорциональность НЕРАЗРЕШИМА")
     else:
         counts, why = _child_tree_counts(root, module_rel, half, prefixes,
-                                         message, context, context_depth)
+                                         message, context, context_depth,
+                                         import_depth)
     report["differential"] = {"pages_half": len(half), "why": why,
                               "taken": counts is not None,
                               "kinds_full": len({kind_key(p) for p in payload}),
@@ -1536,7 +1550,10 @@ def render(report: dict) -> str:
                f"{report.get('door_context_whence', '?')}"
                f" · глубина вопроса о контексте: "
                f"{report.get('context_depth', '?')} хоп(ов) "
-               f"({report.get('context_depth_whence', '?')})")
+               f"({report.get('context_depth_whence', '?')})"
+               f" · глубина через ВВОЗ: "
+               f"{report.get('import_depth', '?')} хоп(ов) "
+               f"({report.get('import_depth_whence', '?')})")
     out.append(f"нагрузка ({report.get('payload_whence', '?')}): "
                f"{report.get('payload_files', 0)} файл(ов) по образцам "
                f"{', '.join(report.get('payload_globs') or []) or '—'}")
@@ -1568,6 +1585,26 @@ def render(report: dict) -> str:
                    f"({report.get('spawn_min_whence', '?')}) · "
                    f"перечисляющие зовы: "
                    f"{', '.join(sorted(ENUMERATING_GIT))}")
+        #: ОСЬ ВВОЗА печатается ЧИСЛОМ РАСКРЫТЫХ ПОМОЩНИКОВ, а не одним
+        #: вердиктом: «чтений окружения нет» у оси, не раскрывшей ни одного
+        #: помощника, не утверждает ничего — это вакуум, а не замер нуля
+        #: (урок «ветка третьего исхода может быть НЕДОСТИЖИМА»). Слабая ось
+        #: идёт РЯДОМ как ВЕРХНЯЯ граница и вердиктом не движет.
+        imp = [r.get("imports") or {} for r in (report.get("rows") or [])]
+        asked = [i for i in imp if i.get("asked")]
+        out.append(
+            "ось ВВОЗА: раскрыто помощников "
+            f"{sum(i.get('helpers', 0) for i in asked)} "
+            f"у {len([i for i in asked if i.get('helpers')])} двер(и/ей) из "
+            f"{len(imp)} · предмет (зовомые `def`) "
+            f"{sum(i.get('subject', 0) for i in asked)} · слабая ось "
+            f"(ВЕРХНЯЯ граница, вердиктом НЕ движет) "
+            f"{sum(i.get('weak', 0) for i in asked)} · НЕ ИЗМЕРЕНО ввозов "
+            f"{sum(i.get('unresolved', 0) for i in asked)}" +
+            ("" if len(asked) == len(imp) else
+             f" · ось НЕ СПРОШЕНА у {len(imp) - len(asked)}: " +
+             "; ".join(sorted({i.get("why", "причина не названа")
+                               for i in imp if not i.get("asked")}))))
     if report.get("outcome") != "measured":
         out.append(f"❔ НЕ ИЗМЕРЕНО: {report.get('why')}")
         return "\n".join(out)
@@ -1723,6 +1760,11 @@ def main(argv=None) -> int:
                     help="сколько уровней МЕСТНЫХ `def` открывать, спрашивая "
                          "дверь о чтении окружения; умолчание — насыщение, "
                          "измеренное соседом-прибором. ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--import-depth", type=int, default=None,
+                    help="сколько ГРАНИЦ МОДУЛЯ раскрывать, спрашивая дверь о "
+                         "чтении окружения через ВВЕЗЁННОГО помощника; "
+                         "умолчание — названный предел соседа-прибора. "
+                         "ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--no-differential", action="store_true",
                     help="не снимать вторую нагрузку (режим дочернего замера)")
     ap.add_argument("--json", action="store_true")
@@ -1758,6 +1800,11 @@ def main(argv=None) -> int:
                                 getattr(neighbour, "CONTEXT_MAX_HOPS", None)),
               "context_depth_whence": ("ВХОД" if args.context_depth is not None
                                        else "умолчание соседа-прибора"),
+              "import_depth": (args.import_depth if args.import_depth
+                               is not None else
+                               getattr(neighbour, "IMPORT_MAX_HOPS", None)),
+              "import_depth_whence": ("ВХОД" if args.import_depth is not None
+                                      else "умолчание соседа-прибора"),
               "door_message_whence": "ВХОД" if args.door_message is not None
               else "НЕ НАЗВАНО (двери со вторым обязательным аргументом — "
                    "НЕ ИЗМЕРЕНО с причиной)"}
@@ -1802,7 +1849,7 @@ def main(argv=None) -> int:
     else:
         report.update(measure(root, module_rel, payload, neighbour,
                               args.door_prefix, args.door_message, context,
-                              args.context_depth))
+                              args.context_depth, args.import_depth))
         if report.get("outcome") == "measured":
             if args.no_differential:
                 seal_rows_without_differential(report, threshold, len(payload),
@@ -1811,7 +1858,7 @@ def main(argv=None) -> int:
                 apply_differential(report, root, module_rel, payload, threshold,
                                    args.spawn_min, args.door_prefix,
                                    args.door_message, context,
-                                   args.context_depth)
+                                   args.context_depth, args.import_depth)
 
     print(json.dumps(report, ensure_ascii=False) if args.json else render(report))
     return exit_code_for(report)
