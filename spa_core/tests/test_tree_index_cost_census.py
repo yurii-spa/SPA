@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 
+import ast
 import builtins
 import importlib.util
 import io
@@ -1853,3 +1854,235 @@ def test_the_report_prints_the_wrappers_apart_from_the_tree_reads(tmp_path):
     #: не пропуск — иначе «не спрашивали» и «ноль» слились бы.
     assert "обёрток канала 0 при потолке 0" in text, text
     assert "обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344)" in text, text
+
+
+# --------------------------------------------------------------------------
+# ADR-1346 · ПУТЬ-ПЕРЕДАННАЯ ПРОГРАММА СУДИТСЯ ПО ТЕКСТУ НАЗВАННОГО ФАЙЛА
+# --------------------------------------------------------------------------
+#: Родов ПЕРЕДАЧИ питоновой программы два, и до ADR-1346 судился ОДИН: `-c`
+#: несёт ТЕКСТ, путь несёт ИМЯ. Прежняя редакция печатала у обоих причину
+#: «переданной программы в argv нет, судить нечего», и для пути она была
+#: ЛОЖНА — файл лежит в том же дереве. Замер 28.12 назвал население: СЕМЬ
+#: зовов, шесть из них в живом `push_to_github.py`.
+_ENUMERATING_PROGRAM = "import pathlib\nlist(pathlib.Path('.').rglob('*.md'))\n"
+_POINT_PROGRAM = "import sys\nprint(sys.version)\n"
+
+
+def test_a_path_handed_program_is_judged_by_the_named_files_text(tmp_path):
+    """Путь к файлу ⇒ род берётся у ТЕКСТА файла, а не «судить нечего»."""
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    assert kind == "enum", (kind, label)
+    assert "rglob" in label and "walker.py" in label, label
+
+
+def test_a_path_handed_program_without_enumeration_is_a_measured_zero(tmp_path):
+    """ОБРАТНАЯ половина: разобран и зовов НЕТ ⇒ `point`, а не `unparsed`.
+
+    Без неё мера могла бы звать `enum` всё подряд и выглядеть рабочей.
+    """
+    script = tmp_path / "quiet.py"
+    script.write_text(_POINT_PROGRAM, encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    assert kind == "point", (kind, label)
+    assert "перечисляющих зовов в ней НЕТ" in label, label
+
+
+def test_a_path_that_does_not_resolve_stays_unmeasured_with_a_reason(tmp_path):
+    """Файла нет ⇒ ТРЕТИЙ исход с НАЗВАННОЙ причиной (инв. #17)."""
+    kind, label = ticc.foreign_spawn_observe(
+        [sys.executable, str(tmp_path / "нет-такого.py")])
+    assert kind == "unparsed", (kind, label)
+    assert "не открыт" in label and "нет-такого.py" in label, label
+
+
+def test_undecodable_program_bytes_are_unmeasured_not_a_zero(tmp_path):
+    """Байты не декодируются ⇒ `unparsed` с причиной, а НЕ `point`."""
+    script = tmp_path / "binary.py"
+    script.write_bytes(b"\xff\xfe\x00 not utf-8 \xff")
+    kind, label = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    assert kind == "unparsed", (kind, label)
+    assert "не декодируются" in label, label
+
+
+def test_a_broken_program_file_is_unmeasured_not_a_measured_zero(tmp_path):
+    """Файл есть, синтаксис бит ⇒ `unparsed`, а не «зовов нет»."""
+    script = tmp_path / "broken.py"
+    script.write_text("def (:\n", encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    assert kind == "unparsed", (kind, label)
+    assert "не разбирается" in label, label
+
+
+def test_a_bare_interpreter_flag_does_not_hide_the_program_path(tmp_path):
+    """`python3 -u walker.py` — тот же предмет: объявленный ключ пропускается."""
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe([sys.executable, "-u", str(script)])
+    assert kind == "enum", (kind, label)
+
+
+def test_an_undeclared_flag_is_unmeasured_because_it_may_carry_an_operand():
+    """НЕОБЪЯВЛЕННЫЙ ключ ⇒ fail-CLOSED, а не «пропустим и возьмём следующее».
+
+    У `-W` есть ОПЕРАНД: приняв его за путь программы, мера судила бы файл,
+    которого интерпретатор не запускал.
+    """
+    kind, label = ticc.foreign_spawn_observe(
+        [sys.executable, "-W", "ignore", "whatever.py"])
+    assert kind == "unparsed", (kind, label)
+    assert "`-W`" in label and "ОПЕРАНД" in label, label
+
+
+def test_a_module_handed_program_names_its_own_reason():
+    """`-m` — ДРУГОЙ род передачи, и причина обязана это назвать.
+
+    Текста модуля в argv нет, и сваливать его в одну причину с путём значило
+    бы вернуть ровно ту ложную причину, которую ADR-1346 снял.
+    """
+    kind, label = ticc.foreign_spawn_observe([sys.executable, "-m", "pytest"])
+    assert kind == "unparsed", (kind, label)
+    assert "`-m`" in label and "другой род передачи" in label, label
+
+
+def test_the_minus_c_text_still_outranks_a_path_on_the_same_argv(tmp_path):
+    """`-c` читается ПЕРВЫМ: исполняется именно он, а не файл рядом в argv."""
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe(
+        [sys.executable, "-c", _POINT_PROGRAM, str(script)])
+    assert kind == "point", (kind, label)
+    assert "-c" in label, label
+
+
+def test_the_name_still_gates_how_the_path_operand_is_read(tmp_path):
+    """НЕ интерпретатор ⇒ путь программой не читается (`sh walker.py`).
+
+    Иначе любая программа с питоновым файлом в argv получала бы питонов род.
+    """
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    kind, label = ticc.foreign_spawn_observe(["/bin/sh", str(script)])
+    assert kind == "unparsed", (kind, label)
+    assert "не объявлена ни одним перечнем" in label, label
+
+
+def test_the_door_does_not_pay_on_the_axis_it_measures(tmp_path):
+    """Чтение файла программы идёт МИМО счётной двери.
+
+    Положительный контроль несущей половины: читай дверь счётным `io.open` —
+    каждый спрошенный ребёнок прибавлял бы прибору по чтению ВНЕ набора, то
+    есть мера ДВИГАЛА БЫ СОБСТВЕННОЕ ЧИСЛО в сторону находки.
+    """
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    seen = []
+    real_open = io.open
+
+    def counting(file, *a, **k):
+        seen.append(str(file))
+        return real_open(file, *a, **k)
+
+    io.open, builtins.open = counting, counting
+    try:
+        kind, _ = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    finally:
+        io.open, builtins.open = real_open, real_open
+    assert kind == "enum", kind
+    #: ОБРАТНАЯ половина: подмена РАБОТАЕТ — иначе пустой список значил бы
+    #: «счётчик не стоял», а не «дверь мимо него прошла».
+    probe = tmp_path / "probe.txt"
+    probe.write_text("x", encoding="utf-8")
+    io.open, builtins.open = counting, counting
+    try:
+        probe.read_text(encoding="utf-8")
+    finally:
+        io.open, builtins.open = real_open, real_open
+    assert any("probe.txt" in s for s in seen), seen
+    assert not any("walker.py" in s for s in seen), seen
+
+
+def test_one_verdict_door_serves_both_ways_of_handing_a_program(tmp_path):
+    """Правило вердикта ОДНО на оба рода передачи, и это меряется AST.
+
+    Разойдись копии — один и тот же текст судился бы по-разному в
+    зависимости от того, КАК он доехал (урок ADR-1073).
+    """
+    src = (_ROOT / "scripts" / "tree_index_cost_census.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    observe = next(n for n in ast.walk(tree)
+                   if isinstance(n, ast.FunctionDef)
+                   and n.name == "foreign_spawn_observe")
+    called = {n.func.id for n in ast.walk(observe)
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "_verdict_on_program_text" in called, sorted(called)
+    #: Своей копии разбора у проводки нет НИ ОДНОЙ: `enumerating_calls_in`
+    #: зовётся ТОЛЬКО из общей двери вердикта.
+    assert "enumerating_calls_in" not in called, sorted(called)
+
+
+def test_the_surface_is_an_input_and_the_choice_is_printed(tmp_path):
+    """Охват — ВХОД (урок ADR-1219), и ВЫБОР ПЕЧАТАЕТСЯ."""
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    src = ("def enforce_delivery_one(files: list):\n    return True\n"
+           "def owner_gate_verdict(files: list):\n    return True\n")
+    assert mod.declared_doors(src) == ["enforce_delivery_one"]
+    assert mod.declared_doors(src, ("enforce_delivery", "owner_gate")) == \
+        ["enforce_delivery_one", "owner_gate_verdict"]
+    #: Умолчание не изменилось ни для одного существующего зова.
+    assert mod.declared_doors(src, None) == ["enforce_delivery_one"]
+
+
+def test_a_named_surface_a_neighbour_cannot_take_is_unmeasured(tmp_path):
+    """Сосед не умеет охвата ⇒ НЕ ИЗМЕРЕНО, а не молчаливый возврат.
+
+    Возврат к умолчанию ответил бы о поверхности, которой никто не
+    спрашивал, — дословный урок `pyflakes`.
+    """
+    root, pages = _fake_tree(tmp_path)
+
+    class _Old:
+        DOOR_PREFIX = "enforce_delivery"
+        DEFAULT_PAYLOAD = ("pages/*.md",)
+        DEFAULT_DELIVERY_MODULE = "fake_delivery.py"
+
+        @staticmethod
+        def declared_doors(src):            # БЕЗ входа охвата, как было до 1346
+            return ["enforce_delivery_one"]
+
+        collect_payload = staticmethod(lambda *a, **k: [])
+        door_argument = staticmethod(lambda *a, **k: {"state": "built",
+                                                     "arg": []})
+        _git_subcommand = staticmethod(lambda items: "")
+
+    got = ticc.measure(root, "fake_delivery.py", pages, _Old,
+                       ("owner_gate",))
+    assert got["outcome"] == "unmeasured", got
+    assert "сосед-прибор его не принимает" in got["why"], got["why"]
+    assert "owner_gate" in got["why"], got["why"]
+
+
+def test_the_differential_child_is_handed_the_same_surface():
+    """Охват едет РЕБЁНКУ: половина инъекции — та же бомба.
+
+    Не поехал бы — родитель мерил бы НАЗВАННУЮ поверхность, ребёнок
+    поверхность УМОЛЧАНИЯ, и род каждой лишней двери стал бы «НЕ ИЗМЕРЕНО»
+    по вине самой меры.
+    """
+    src = (_ROOT / "scripts" / "tree_index_cost_census.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    child = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                 and n.name == "_child_tree_counts")
+    assert "prefixes" in [a.arg for a in child.args.args], ast.dump(child.args)
+    assert "--door-prefix" in ast.unparse(child), "охват не уехал в argv ребёнка"
+    #: И проводка: дифференциал ПЕРЕДАЁТ охват, а не берёт умолчание.
+    diff = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == "apply_differential")
+    call = next(n for n in ast.walk(diff) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name)
+                and n.func.id == "_child_tree_counts")
+    assert "prefixes" in ast.unparse(call), ast.unparse(call)

@@ -144,15 +144,29 @@ def foreign_spawn_doors(src: str) -> set:
     return found
 
 
-def declared_doors(src: str) -> list:
+def declared_doors(src: str, prefixes=None) -> list:
     """Имена дверей доставки модуля ПО AST → список.
 
     Набранный список был бы той же ошибкой, что константа охвата у прибора
     ADR-1217 (ADR-1219): новая дверь выпала бы из замера молча.
+
+    ``prefixes`` — ОХВАТ ВХОДОМ (ADR-1346). Умолчание ``None`` означает
+    ЕДИНСТВЕННЫЙ объявленный охват ``DOOR_PREFIX``, и ни один существующий
+    зов поведения не меняет: параметр добавлен СО ЗНАЧЕНИЕМ. Вход нужен
+    затем, что «что платит дверь доставки» и «что платят функции с
+    приставкой ``enforce_delivery``» — РАЗНЫЕ утверждения: замер 28.12 нашёл
+    ШЕСТЬ гейтов живого пушера, порождающих ребёнка и от этого охвата
+    НЕДОСТИЖИМЫХ (пять зовутся прямо из ``main``, шестой — из
+    ``enforce_no_delivered_mutant``).
+
+    Дверь разбора остаётся ОДНА: расширяется её ВХОД, а не число копий
+    правила — вторая копия означала бы, что охват читается РАЗНЫМИ правилами
+    под одним словом (урок ADR-1073).
     """
+    heads = tuple(prefixes) if prefixes else (DOOR_PREFIX,)
     names = []
     for node in ast.parse(src).body:
-        if isinstance(node, ast.FunctionDef) and node.name.startswith(DOOR_PREFIX):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith(heads):
             names.append(node.name)
     return sorted(names)
 

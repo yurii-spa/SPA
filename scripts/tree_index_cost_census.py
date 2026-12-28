@@ -289,6 +289,15 @@ CHILD_ENUM_CALLS = frozenset({
     "rglob", "glob", "iglob", "walk", "scandir", "listdir", "iterdir",
 })
 
+#: Ключи интерпретатора, которые программы НЕ НЕСУТ: они стоя́т ПЕРЕД путём
+#: программы и операндом не являются. Перечень ОБЪЯВЛЕН, и необъявленный ключ
+#: есть третий исход (`unparsed` с названной причиной), а не «ключ пропускаем»:
+#: угадав незнакомый ключ, мера приняла бы за путь программы его аргумент.
+_PYTHON_BARE_FLAGS = frozenset({
+    "-u", "-E", "-S", "-s", "-B", "-b", "-bb", "-d", "-v", "-q", "-i", "-I",
+    "-x", "-O", "-OO", "-P",
+})
+
 
 def _is_python_program(name: str) -> bool:
     """Зовут ли так интерпретатор Python. ОДНА дверь на оба читателя."""
@@ -309,6 +318,80 @@ def _handed_program(items: list):
         if it == "-c" and i + 1 < len(items):
             return items[i + 1]
     return None
+
+
+def _handed_script_path(items: list):
+    """Путь к ФАЙЛУ переданной программы → ``(путь|None, причина)``.
+
+    Это второй род передачи программы интерпретатору, и до ADR-1346 он
+    получал ``unparsed`` с причиной «переданной программы в argv нет, судить
+    нечего». Причина была ЛОЖНА: программы в argv действительно нет, но её
+    ИМЯ там есть, а текст лежит в том же дереве — один хоп, та же дверь
+    разбора. Замер 28.12 на живом `push_to_github.py`: ШЕСТЬ порождений,
+    и каждое передаёт сторожа ПУТЁМ (`scripts/adr_number.py`,
+    `delta_mutation_run.py`, `scripts/check_change_evidence.py`,
+    `scripts/check_owner_choice_authorship.py`, `scripts/verify_publication.py`,
+    `scripts/check_owner_gate.py`), плюс седьмое — в `scripts/safe_site_push.py`.
+
+    Разбор идёт СЛЕВА НАПРАВО до первого НЕ-ключа:
+
+    * ``-c`` или ``-m`` ⇒ ``None`` с причиной: программа передана ДРУГИМ родом
+      (текстом либо именем модуля), и путём к файлу она не является. ``-c``
+      читает :func:`_handed_program`, а имя модуля — это текст, которого в argv
+      нет вовсе;
+    * ОБЪЯВЛЕННЫЙ ключ без операнда — пропускается;
+    * НЕОБЪЯВЛЕННЫЙ ключ ⇒ ``None`` с причиной. Это fail-CLOSED, а не
+      придирка: у незнакомого ключа может быть ОПЕРАНД, и приняв его за путь
+      программы, мера судила бы файл, которого интерпретатор не запускал;
+    * первый НЕ-ключ и есть путь программы.
+    """
+    for it in items[1:]:
+        if it in ("-c", "-m"):
+            return None, (f"программа передана ключом `{it}`, а не путём к "
+                          f"файлу — это другой род передачи")
+        if it.startswith("-") and it != "-":
+            if it in _PYTHON_BARE_FLAGS:
+                continue
+            return None, (f"ключ `{it}` ни одним перечнем не объявлен — у него "
+                          f"может быть ОПЕРАНД, и принять его за путь программы "
+                          f"значило бы судить файл, которого никто не запускал")
+        return it, ""
+    return None, "в argv нет ни ключа `-c`, ни пути к файлу программы"
+
+
+def _read_named_program(path: str):
+    """Текст файла ПЕРЕДАННОЙ программы → ``(текст|None, причина)``.
+
+    **Чтение идёт МИМО СЧЁТНОЙ ДВЕРИ** (`os.open`/`os.read`, а не `io.open`,
+    который подменён счётчиком на время замера). Дверь, судящая порождение, не
+    имеет права ПЛАТИТЬ на оси, которую сама же и мерит: читай она счётной
+    дверью — каждый спрошенный ребёнок прибавлял бы прибору по одному чтению
+    ВНЕ набора, то есть мера ДВИГАЛА БЫ СОБСТВЕННОЕ ЧИСЛО, и ошибка шла бы в
+    сторону находки. Положительный контроль на это стои́т в батарее
+    (`the_door_does_not_pay_on_the_axis_it_measures`).
+
+    Исходы различимы (инв. #17): текст ПРОЧИТАН · файла нет либо он не
+    читается · байты не декодируются. Нулём ни один из них не считается.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError as exc:
+        return None, f"файл программы не открыт ({exc.strerror or exc})"
+    chunks = []
+    try:
+        while True:
+            block = os.read(fd, 1 << 20)
+            if not block:
+                break
+            chunks.append(block)
+    except OSError as exc:
+        return None, f"файл программы не дочитан ({exc.strerror or exc})"
+    finally:
+        os.close(fd)
+    try:
+        return b"".join(chunks).decode("utf-8"), ""
+    except UnicodeDecodeError as exc:
+        return None, f"байты программы не декодируются как utf-8 ({exc})"
 
 
 def enumerating_calls_in(program_text: str):
@@ -333,6 +416,25 @@ def enumerating_calls_in(program_text: str):
     return sorted(found), ""
 
 
+def _verdict_on_program_text(program: str, handed_as: str, text: str) -> tuple:
+    """Текст переданной программы → ``(род, ярлык)``. ОДНА дверь на оба рода.
+
+    Родов передачи два (`-c` текстом и путём к файлу), а правило вердикта
+    ОДНО: разобрать и спросить о перечисляющих зовах. Вторая копия правила
+    означала бы, что один и тот же текст судится РАЗНЫМИ мерками в
+    зависимости от того, КАК он доехал, — то есть род передачи влиял бы на
+    ответ о СОДЕРЖАНИИ (урок ADR-1073 о двух копиях разбора).
+    """
+    calls, why = enumerating_calls_in(text)
+    if calls is None:
+        return "unparsed", f"`{program} {handed_as}`: {why}"
+    if calls:
+        return "enum", (f"{program} {handed_as} — переданная программа "
+                        f"перечисляет ({', '.join(calls)})")
+    return "point", (f"{program} {handed_as} — переданная программа разобрана, "
+                     f"перечисляющих зовов в ней НЕТ")
+
+
 def foreign_spawn_observe(items: list) -> tuple:
     """Порождение ЧУЖОЙ (не `git`) программы → ``(род, ярлык)``.
 
@@ -343,6 +445,21 @@ def foreign_spawn_observe(items: list) -> tuple:
     Родов те же ТРИ, и третий в первые два НЕ схлопывается: программа, о
     которой перечня нет, остаётся **НЕ РАЗОБРАНО**. Сужается только население
     этого исхода, а не сам исход.
+
+    **ADR-1346: родов ПЕРЕДАЧИ питоновой программы два, и до него судился
+    ОДИН.** `-c` несёт ТЕКСТ программы, путь несёт её ИМЯ — и «имени в argv
+    нет» (`-m`, голый интерпретатор) есть совсем другое утверждение, чем
+    «текста в argv нет». Прежняя редакция печатала у ВСЕХ трёх одну причину
+    «переданной программы в argv нет, судить нечего», и для пути она была
+    ЛОЖНА: файл лежит в том же дереве, и читает его ТА ЖЕ дверь разбора, одним
+    хопом. Замер 28.12 назвал население поимённо — **7** зовов, из них ШЕСТЬ в
+    живом `push_to_github.py`, и каждый передаёт сторожа доставки ПУТЁМ.
+
+    Вердикт по тексту снимает ЕДИНСТВЕННАЯ дверь :func:`_verdict_on_program_text`
+    — одна на оба рода передачи: правило «разобрать и спросить о перечисляющих
+    зовах» от способа доставки текста не зависит, и вторая копия означала бы,
+    что один и тот же файл судится по-разному в зависимости от того, как он
+    доехал.
     """
     program = Path(items[0]).name
     if program in ("tar", "gtar", "bsdtar"):
@@ -355,17 +472,18 @@ def foreign_spawn_observe(items: list) -> tuple:
                             f"перечнем не объявлен")
     if _is_python_program(program):
         handed = _handed_program(items)
-        if handed is None:
-            return "unparsed", (f"`{program}` без ключа `-c` — переданной "
-                                f"программы в argv нет, судить нечего")
-        calls, why = enumerating_calls_in(handed)
-        if calls is None:
-            return "unparsed", f"`{program} -c`: {why}"
-        if calls:
-            return "enum", (f"{program} -c — переданная программа перечисляет "
-                            f"({', '.join(calls)})")
-        return "point", (f"{program} -c — переданная программа разобрана, "
-                         f"перечисляющих зовов в ней НЕТ")
+        if handed is not None:
+            return _verdict_on_program_text(program, "-c", handed)
+        #: Программы НЕТ в argv ⇒ спрашиваем ВТОРОЙ род передачи: путь к файлу.
+        #: До ADR-1346 здесь стоя́л `unparsed` с причиной «судить нечего», и она
+        #: была ЛОЖНА — имя файла в argv есть, а текст лежит в том же дереве.
+        named, why = _handed_script_path(items)
+        if named is None:
+            return "unparsed", f"`{program}`: {why}"
+        text, why = _read_named_program(named)
+        if text is None:
+            return "unparsed", f"`{program} {Path(named).name}`: {why}"
+        return _verdict_on_program_text(program, Path(named).name, text)
     return "unparsed", (f"программа `{program}` не объявлена ни одним перечнем "
                         f"(`git`, `tar`, интерпретатор Python) — что она делала, "
                         f"мера не знает")
@@ -842,8 +960,18 @@ def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
     return "enum_scaled", ""
 
 
-def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
-    """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт."""
+def measure(root: Path, module_rel: str, payload: list, neighbour,
+            prefixes=None) -> dict:
+    """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт.
+
+    ``prefixes`` — ОХВАТ ВХОДОМ (ADR-1346). ``None`` = объявленный охват
+    соседа, и зов идёт ОДНИМ аргументом: подменный сосед батареи объявляет
+    `declared_doors(src)` с ОДНИМ параметром, и звать его двумя значило бы
+    покраснеть на ВЕРНОМ состоянии. Назван охват ⇒ «умеет ли сосед его
+    принять» спрашивается ОТДЕЛЬНО и ДО счёта (дословный урок `pyflakes`),
+    а не умеет ⇒ **НЕ ИЗМЕРЕНО** с названной причиной: молчаливый возврат к
+    умолчанию ответил бы о поверхности, которой никто не спрашивал.
+    """
     module_path = root / module_rel
     try:
         src = module_path.read_text(encoding="utf-8")
@@ -857,7 +985,17 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
                         f"({', '.join(sorted(foreign))}) сверх посчитанной "
                         f"`{COUNTED_READ_DOOR}` — счёт был бы НИЖНЕЙ ГРАНИЦЕЙ "
                         f"под видом счёта: НЕ ИЗМЕРЕНО")}
-    names = neighbour.declared_doors(src)
+    if prefixes is None:
+        names = neighbour.declared_doors(src)
+    else:
+        try:
+            names = neighbour.declared_doors(src, prefixes)
+        except TypeError as exc:
+            return {"outcome": "unmeasured",
+                    "why": (f"охват НАЗВАН входом ({', '.join(prefixes)}), а "
+                            f"сосед-прибор его не принимает ({exc}) — вернуться "
+                            f"к умолчанию значило бы ответить о поверхности, "
+                            f"которой никто не спрашивал: НЕ ИЗМЕРЕНО")}
     if not names:
         return {"outcome": "unmeasured",
                 "why": (f"в модуле доставки нет ни одной функции с приставкой "
@@ -986,11 +1124,19 @@ def measure(root: Path, module_rel: str, payload: list, neighbour) -> dict:
             "foreign_spawn": sorted(foreign_spawn_doors(src))}
 
 
-def _child_tree_counts(root: Path, module_rel: str, paths: list) -> tuple:
+def _child_tree_counts(root: Path, module_rel: str, paths: list,
+                       prefixes=None) -> tuple:
     """Замер в ОТДЕЛЬНОМ процессе → ``({дверь: чтений вне набора}|None, причина)``.
 
     Второй пин запрещён инвариантом ADR-774, и это верно; значит вторая
     нагрузка требует ВТОРОГО процесса.
+
+    **Охват едет ребёнку ТЕМ ЖЕ входом** (ADR-1346). Не поехал бы — родитель
+    мерил бы поверхность НАЗВАННУЮ, а ребёнок поверхность УМОЛЧАНИЯ, и
+    дифференциал сводил бы РАЗНЫЕ наборы дверей: у названных сверх умолчания
+    не нашлось бы половины «до», и род каждой стал бы «НЕ ИЗМЕРЕНО» по вине
+    самой меры. Это дословно «половина инъекции — та же бомба»
+    (`.claude/rules/deployment.md` § ЛИЧНОСТЬ ПРОЦЕССА).
     """
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
@@ -1001,7 +1147,8 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list) -> tuple:
         proc = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()),
              "--repo-root", str(root), "--delivery-module", module_rel,
-             "--payload-file", listing, "--no-differential", "--json"],
+             "--payload-file", listing, "--no-differential", "--json",
+             *[x for pref in (prefixes or ()) for x in ("--door-prefix", pref)]],
             capture_output=True, text=True, timeout=3600)
     except Exception as exc:                                        # noqa: BLE001
         return None, f"дочерний замер не запустился ({type(exc).__name__}: {exc})"
@@ -1064,7 +1211,7 @@ def half_payload(payload: list) -> list:
 
 def apply_differential(report: dict, root: Path, module_rel: str,
                        payload: list, threshold: int,
-                       spawn_min: int = 1) -> dict:
+                       spawn_min: int = 1, prefixes=None) -> dict:
     """Снять вторую нагрузку и проставить род КАЖДОЙ двери → тот же отчёт.
 
     Половина набора — не «поменьше», а СТРОГО МЕНЬШЕ при ≥ 1 странице: на
@@ -1078,7 +1225,7 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         why = ("вторая нагрузка не ВЫШЛА МЕНЬШЕ первой — прирост нулевой у "
                "обеих осей, пропорциональность НЕРАЗРЕШИМА")
     else:
-        counts, why = _child_tree_counts(root, module_rel, half)
+        counts, why = _child_tree_counts(root, module_rel, half, prefixes)
     report["differential"] = {"pages_half": len(half), "why": why,
                               "taken": counts is not None,
                               "kinds_full": len({kind_key(p) for p in payload}),
@@ -1209,7 +1356,9 @@ def render(report: dict) -> str:
     """Отчёт → текст. ВЫБОР охвата и нагрузки ПЕЧАТАЕТСЯ (урок ADR-1219)."""
     out = []
     out.append(f"охват: дерево {report['repo_root']} · модуль доставки "
-               f"{report['delivery_module']} ({report.get('module_whence', '?')})")
+               f"{report['delivery_module']} ({report.get('module_whence', '?')})"
+               f" · охват {', '.join(report.get('door_prefixes') or ['—'])}"
+               f" ({report.get('door_prefix_whence', '?')})")
     out.append(f"нагрузка ({report.get('payload_whence', '?')}): "
                f"{report.get('payload_files', 0)} файл(ов) по образцам "
                f"{', '.join(report.get('payload_globs') or []) or '—'}")
@@ -1365,6 +1514,12 @@ def main(argv=None) -> int:
                          "чужому процессу, не объяснённых набором, делают "
                          "дверь предметом. Умолчание 1 — один `git ls-tree -r` "
                          "обходит ВСЮ вершину; ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--door-prefix", action="append", default=None,
+                    help="ОХВАТ: приставка имени двери (повторяемый). "
+                         "Умолчание — объявленный охват соседа-прибора, и "
+                         "ВЫБОР ПЕЧАТАЕТСЯ. Вход нужен затем, что «что платит "
+                         "дверь доставки» и «что платят функции с приставкой "
+                         "`enforce_delivery`» — РАЗНЫЕ утверждения (ADR-1346)")
     ap.add_argument("--no-differential", action="store_true",
                     help="не снимать вторую нагрузку (режим дочернего замера)")
     ap.add_argument("--json", action="store_true")
@@ -1376,6 +1531,11 @@ def main(argv=None) -> int:
         neighbour.DEFAULT_DELIVERY_MODULE if neighbour else "push_to_github.py")
     report = {"repo_root": str(root), "delivery_module": module_rel,
               "module_whence": "ВХОД" if args.delivery_module
+              else "умолчание соседа-прибора",
+              "door_prefixes": list(args.door_prefix) if args.door_prefix
+              else [getattr(neighbour, "DOOR_PREFIX", "—")
+                    if neighbour else "—"],
+              "door_prefix_whence": "ВХОД" if args.door_prefix
               else "умолчание соседа-прибора",
               "counted_door": COUNTED_READ_DOOR}
     if neighbour is None:
@@ -1417,14 +1577,15 @@ def main(argv=None) -> int:
                                "дифференциал по набору снять НЕ С ЧЕГО: "
                                "НЕ ИЗМЕРЕНО")})
     else:
-        report.update(measure(root, module_rel, payload, neighbour))
+        report.update(measure(root, module_rel, payload, neighbour,
+                              args.door_prefix))
         if report.get("outcome") == "measured":
             if args.no_differential:
                 seal_rows_without_differential(report, threshold, len(payload),
                                                args.spawn_min)
             else:
                 apply_differential(report, root, module_rel, payload, threshold,
-                                   args.spawn_min)
+                                   args.spawn_min, args.door_prefix)
 
     print(json.dumps(report, ensure_ascii=False) if args.json else render(report))
     return exit_code_for(report)
