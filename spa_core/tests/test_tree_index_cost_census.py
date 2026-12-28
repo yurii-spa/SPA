@@ -2086,3 +2086,326 @@ def test_the_differential_child_is_handed_the_same_surface():
                 and isinstance(n.func, ast.Name)
                 and n.func.id == "_child_tree_counts")
     assert "prefixes" in ast.unparse(call), ast.unparse(call)
+
+
+# --------------------------------------------------------------------------
+# КОНТЕКСТ двери — ВХОД, а не среда зовущего (ADR-1349, одиннадцатый долг G1300)
+# --------------------------------------------------------------------------
+#
+# Авария, которую воспроизводят эти сцены, ИЗМЕРЕНА (#1533, живой
+# `owner_gate_verdict`, те же байты, та же нагрузка): с `SPA_AUTONOMOUS=1` в
+# окружении дверь давала **1** порождение, без неё — **0**, и ОБА раза строка
+# выходила `clean` без единой названной причины. Прибор отвечал о СРЕДЕ
+# ЗОВУЩЕГО, а печатал это как свойство ДВЕРИ — хуже «не измерено»: число
+# ВЫГЛЯДИТ измеренным в обе стороны.
+
+_CTX_DOOR = ("def owner_gate_verdict(files: list, message: str, runner=None,\n"
+             "                      autonomous=None, verified=None):\n"
+             "    import os\n"
+             "    if autonomous is None:\n"
+             "        autonomous = os.environ.get('SPA_AUTONOMOUS') == '1'\n"
+             "    if verified is None:\n"
+             "        verified = os.environ.get('SPA_SITE_PUSH_VERIFIED') == '1'\n"
+             "    return bool(autonomous and not verified)\n")
+
+_CTX_FREE_DOOR = ("def enforce_delivery_one(files: list):\n"
+                  "    return True\n")
+
+
+def _ctx_neighbour():
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    return mod
+
+
+def test_a_door_that_never_names_the_context_is_a_measured_zero():
+    """Дверь контекста НЕ НАЗЫВАЕТ ⇒ `context_free`, и это ЗАМЕР.
+
+    Обратная половина несущая: таких дверей ДЕВЯТНАДЦАТЬ из двадцати (замер
+    #1533), и объяви мера их «не измеренными» — правка покрасила бы ВЕРНОЕ
+    состояние у всего охвата, то есть вышла бы ослаблением под видом починки
+    (урок ADR-1073).
+    """
+    mod = _ctx_neighbour()
+    got = mod.context_arguments(_CTX_FREE_DOOR, "enforce_delivery_one", None)
+    assert got["state"] == "context_free", got
+    assert got["kwargs"] == {}, got
+    #: И НАЗВАННЫЙ контекст её тоже не трогает — ей его нечем принять, но и
+    #: спрашивать не о чем: путь двери от среды не зависит.
+    named = mod.context_arguments(_CTX_FREE_DOOR, "enforce_delivery_one",
+                                  {"autonomous": True})
+    assert named["state"] == "context_free", named
+    assert named["kwargs"] == {}, named
+
+
+def test_an_unnamed_context_on_a_dependent_door_is_unmeasured_not_a_zero():
+    """Вход НЕ НАЗВАН у зависящей двери ⇒ НЕ ИЗМЕРЕНО с ПРИЧИНОЙ.
+
+    Это предмет ADR-1349 дословно: подставить `False` значило бы записать
+    сегодняшнее молчание явно, а позвать дверь без контекста — ответить о
+    среде ЗОВУЩЕГО и напечатать это как свойство двери.
+    """
+    mod = _ctx_neighbour()
+    got = mod.context_arguments(_CTX_DOOR, "owner_gate_verdict", None)
+    assert got["state"] == "unmeasured", got
+    assert "НЕ ИЗМЕРЕНО" in got["reason"], got["reason"]
+    assert "среды ЗОВУЩЕГО" in got["reason"], got["reason"]
+    #: Причина НАЗЫВАЕТ переменные поимённо — иначе читатель не узнает, какой
+    #: вход закрыл бы немоту.
+    assert "SPA_AUTONOMOUS" in got["reason"], got["reason"]
+    assert "SPA_SITE_PUSH_VERIFIED" in got["reason"], got["reason"]
+    #: Подстановки НЕТ ни в каком виде: ключа аргументов в этом исходе нет.
+    assert "kwargs" not in got, got
+
+
+def test_a_named_context_rides_as_arguments_and_the_choice_is_printed():
+    """Вход НАЗВАН ⇒ значения едут АРГУМЕНТАМИ, и выбор ПЕЧАТАЕТСЯ."""
+    mod = _ctx_neighbour()
+    got = mod.context_arguments(_CTX_DOOR, "owner_gate_verdict",
+                                {"autonomous": True, "verified": False})
+    assert got["state"] == "named", got
+    assert got["kwargs"] == {"autonomous": True, "verified": False}, got
+    assert "ВХОД" in got["whence"], got["whence"]
+    assert "autonomous=True" in got["whence"], got["whence"]
+
+
+def test_the_named_context_does_not_touch_the_process_environment():
+    """Контекст едет аргументом, а окружение прибора НЕ ТРОГАЕТСЯ.
+
+    Правка `os.environ` сдвинула бы ВЕСЬ замер, включая соседние двери, —
+    то есть мера платила бы на оси, которую мерит (ADR-1346 п. 4).
+    """
+    mod = _ctx_neighbour()
+    before = dict(os.environ)
+    mod.context_arguments(_CTX_DOOR, "owner_gate_verdict",
+                          {"autonomous": True, "verified": True})
+    assert dict(os.environ) == before, "прибор тронул окружение процесса"
+    #: И в коде прибора нет ни одной записи в окружение — меряется AST, а не
+    #: совпадением строки: `os.environ` читается законно.
+    src = (_ROOT / "scripts" / "origin_tip_read_census.py").read_text(
+        encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef)
+              and n.name in {"context_arguments", "declared_context_params"})
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Store):
+            assert "environ" not in ast.unparse(node), ast.unparse(node)
+
+
+def test_a_context_the_door_does_not_declare_is_unmeasured():
+    """Вход НАЗВАН, а параметра у двери НЕТ ⇒ НЕ ИЗМЕРЕНО со СВОЕЙ причиной.
+
+    Второй `unmeasured` во второй, НЕ склеиваемый с первым: первый — о
+    НЕНАЗВАННОМ входе прибора, этот — о двери, которой контекст можно задать
+    только через окружение. Склей их — и читатель не узнает, что именно
+    чинить (дефект ADR-897 п. 2, дословно урок ADR-1348).
+    """
+    mod = _ctx_neighbour()
+    src = _CTX_DOOR.replace(
+        "                      autonomous=None, verified=None):", "):"
+    ).replace("    if autonomous is None:\n", "    autonomous = None\n    if True:\n"
+    ).replace("    if verified is None:\n", "    verified = None\n    if True:\n")
+    got = mod.context_arguments(src, "owner_gate_verdict",
+                                {"autonomous": True})
+    assert got["state"] == "unmeasured", got
+    assert "НЕ ОБЪЯВЛЯЕТ" in got["reason"], got["reason"]
+    assert "сдвинула бы ВЕСЬ замер" in got["reason"], got["reason"]
+    #: И причины ДВУХ немот РАЗНЫЕ — иначе одна покрывала бы два состояния.
+    other = mod.context_arguments(_CTX_DOOR, "owner_gate_verdict", None)
+    assert other["reason"] != got["reason"], got["reason"]
+
+
+def test_the_context_question_is_asked_by_declaration_not_by_a_raised_error():
+    """«Принимает ли дверь контекст» спрашивается ПО ОБЪЯВЛЕНИЮ.
+
+    Ловлей `TypeError` у настоящего зова спрашивать нельзя: дверь внутри
+    зовёт сторожа подпроцессом, и `TypeError` ОТТУДА доложился бы как
+    «дверь контекста не принимает» — своя ошибка зова под видом находки
+    (дефект ADR-897 п. 2, находка #1532 п. 4).
+    """
+    src = (_ROOT / "scripts" / "origin_tip_read_census.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+              and n.name == "declared_context_params")
+    body = ast.unparse(fn)
+    assert "ast.parse" in body, body
+    #: ⚠️ Спрашивать надо ОБЕ функции, и это ЗАМЕР: мутация M21 первого
+    #: прогона #1533 обернула зов `declared_context_params` в `try/except`
+    #: ВНУТРИ `context_arguments` — то есть в СОСЕДНЕЙ функции — и ВЫЖИЛА,
+    #: потому что проба смотрела только в саму дверь разбора. «Вопрос задан
+    #: по объявлению» есть свойство ПУТИ, а не одного кадра.
+    caller = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                  and n.name == "context_arguments")
+    for owner in (fn, caller):
+        for node in ast.walk(owner):
+            assert not isinstance(node, ast.Try), (
+                f"в `{owner.name}` вопрос задан ловлей исключения: "
+                + ast.unparse(node)[:160])
+
+
+def test_the_measure_refuses_the_row_instead_of_calling_without_context():
+    """Немота контекста ОСТАНАВЛИВАЕТ зов двери, а не красит его нулём.
+
+    Положительный контроль на ПРОВОДКЕ: позови мера дверь всё равно —
+    строка вышла бы `ok` с числом, добытым из среды прибора.
+    """
+    src = (_ROOT / "scripts" / "tree_index_cost_census.py").read_text(
+        encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef) and n.name == "measure")
+    body = ast.unparse(fn)
+    assert "context_arguments" in body, body
+    assert "ctx['kwargs']" in body or "**ctx[\"kwargs\"]" in body, body
+    #: Ветка отказа стои́т ДО зова и даёт НЕ `ok`.
+    assert "ctx['state'] == 'unmeasured'" in body, body
+
+
+def test_the_differential_child_is_handed_the_same_context():
+    """Контекст едет РЕБЁНКУ: половина инъекции — та же бомба.
+
+    Не поехал бы — родитель мерил бы дверь ПОД НАЗВАННЫМ контекстом, а
+    ребёнок объявил бы её НЕ ИЗМЕРЕННОЙ, и половины дифференциала сошлись бы
+    по РАЗНЫМ утверждениям.
+    """
+    src = (_ROOT / "scripts" / "tree_index_cost_census.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(src)
+    child = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                 and n.name == "_child_tree_counts")
+    assert "context" in [a.arg for a in child.args.args], ast.dump(child.args)
+    #: ⚠️ Подстрока `--door-` на этот вопрос НЕ ОТВЕЧАЕТ, и это ЗАМЕР, а не
+    #: предосторожность: мутация M15 первого прогона #1533 сняла проброс
+    #: контекста и ВЫЖИЛА — в argv ребёнка `--door-` встречается ТРИЖДЫ
+    #: (охват, сообщение, контекст), и снятие одного из трёх подстроку не
+    #: двигает. Спрашивать надо ПРОВОДКУ: есть ли в argv элемент, ПРОИЗВОДНЫЙ
+    #: от имени `context` (дословно урок «проба на ОДИН символ не различает
+    #: ничего»).
+    run_call = next(n for n in ast.walk(child) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == "run")
+    argv = run_call.args[0]
+    assert isinstance(argv, ast.List), ast.unparse(argv)
+    carried = [el for el in argv.elts
+               if any(isinstance(x, ast.Name) and x.id == "context"
+                      for x in ast.walk(el))]
+    assert carried, ("в argv ребёнка нет ни одного элемента, производного от "
+                     "`context` — контекст не уехал: " + ast.unparse(argv))
+    #: И он несёт ИМЕНА входов, а не только значения.
+    assert any("--door-" in ast.unparse(el) for el in carried), \
+        ast.unparse(argv)
+    diff = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == "apply_differential")
+    call = next(n for n in ast.walk(diff) if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Name)
+                and n.func.id == "_child_tree_counts")
+    assert "context" in ast.unparse(call), ast.unparse(call)
+
+
+def test_the_context_parameter_list_lives_in_exactly_one_place():
+    """Перечень параметров контекста ОБЪЯВЛЕН ОДИН раз, у соседа.
+
+    Два объявления одного перечня суть ДВА правила (урок ADR-1330): разойдись
+    они — прибор принимал бы вход, которого дверь не знает, либо молчал бы о
+    том, который знает.
+    """
+    census = (_ROOT / "scripts" / "tree_index_cost_census.py").read_text(
+        encoding="utf-8")
+    assert "CONTEXT_ENV_BY_PARAM = " not in census, \
+        "у прибора завелась СВОЯ копия перечня параметров контекста"
+    mod = _ctx_neighbour()
+    assert set(mod.CONTEXT_ENV_BY_PARAM) == {"autonomous", "verified"}, \
+        mod.CONTEXT_ENV_BY_PARAM
+
+
+def test_a_neighbour_without_the_context_door_is_refused(tmp_path):
+    """Сосед БЕЗ двери контекста ⇒ `_neighbour` ОТКАЗЫВАЕТ с причиной.
+
+    ⚠️ Сцена появилась ПОСЛЕ прогона: мутация M22 первого прогона #1533 сняла
+    `context_arguments` из перечня обязательных дверей соседа и **ВЫЖИЛА** —
+    все прежние сцены передают подменного соседа ПРЯМО в `measure`, минуя
+    `_neighbour`, то есть проверку перечня не проходит НИ ОДНА. Дыра СЦЕН
+    (урок #1202/#1217), а не дефект кода.
+
+    Обратная половина: НАСТОЯЩИЙ сосед дерева эту дверь несёт, иначе сцена
+    краснела бы на верном состоянии.
+    """
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    live = (_ROOT / "scripts" / ticc.NEIGHBOUR_PROBER).read_text(
+        encoding="utf-8")
+    assert "def context_arguments(" in live, "живой сосед двери не несёт"
+    crippled = live.replace("def context_arguments(",
+                            "def _context_arguments_renamed(", 1)
+    assert crippled != live
+    (scripts / ticc.NEIGHBOUR_PROBER).write_text(crippled, encoding="utf-8")
+
+    mod, why = ticc._neighbour(scripts)
+    assert mod is None, "соседа без двери контекста прибор ПРИНЯЛ"
+    assert "context_arguments" in why, why
+    assert "НЕ ИЗМЕРЕНО" in why, why
+    #: Обратная половина — настоящий сосед принимается.
+    good, why_good = ticc._neighbour(_ROOT / "scripts")
+    assert good is not None, why_good
+
+
+def test_main_keeps_an_unnamed_context_unnamed(tmp_path, capsys):
+    """`main` БЕЗ флагов контекста оставляет его НЕ НАЗВАННЫМ, а не `False`.
+
+    ⚠️ Эта сцена появилась ПОСЛЕ прогона: мутация M17 первого прогона #1533
+    схлопнула трёхзначный вход в двузначный (`{k: getattr(args, …) == "1"}`,
+    то есть «НЕ НАЗВАН» стало `False`) и **ВЫЖИЛА** — ни одна сцена не вела
+    прибор ЧЕРЕЗ `main`, все звали `context_arguments` напрямую. Дыра СЦЕН,
+    а не дефект кода (урок #1202/#1217/#1385/#1407): проводку входа обязана
+    мерить сцена, идущая той же дорогой, что живой зов.
+    """
+    root, pages = _fake_tree(tmp_path)
+    rc = ticc.main(["--repo-root", str(root),
+                    "--delivery-module", "fake_delivery.py",
+                    "--payload", "pages/*.md",
+                    "--no-differential", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["door_context"] == {}, report["door_context"]
+    assert "НЕ НАЗВАН" in report["door_context_whence"], \
+        report["door_context_whence"]
+    #: Обратная половина: НАЗВАННЫЙ контекст печатается КАК НАЗВАННЫЙ, и
+    #: значение `0` входом ЯВЛЯЕТСЯ — иначе «названо False» и «не названо»
+    #: снова слиплись бы.
+    ticc.main(["--repo-root", str(root),
+               "--delivery-module", "fake_delivery.py",
+               "--payload", "pages/*.md",
+               "--door-autonomous", "0",
+               "--no-differential", "--json"])
+    named = json.loads(capsys.readouterr().out)
+    assert named["door_context"] == {"autonomous": False}, named["door_context"]
+    assert named["door_context_whence"].startswith("ВХОД"), \
+        named["door_context_whence"]
+    assert rc is not None
+
+
+def test_the_context_axis_discriminates_on_the_real_door(tmp_path):
+    """Ось РАЗЛИЧАЕТ, а не отвечает нулём всегда — на НАСТОЯЩЕЙ двери.
+
+    Замер #1533 на живом `owner_gate_verdict`: из четырёх контекстов сторожа
+    взводит РОВНО один (autonomous ∧ ¬verified) — это и есть семантика
+    интерлока. Мера, отвечающая одинаково на все четыре, об этой двери не
+    говорит ничего.
+    """
+    mod = _ctx_neighbour()
+    live = (_ROOT / "push_to_github.py").read_text(encoding="utf-8")
+    seen = {}
+    for autonomous in (True, False):
+        for verified in (True, False):
+            got = mod.context_arguments(live, "owner_gate_verdict",
+                                        {"autonomous": autonomous,
+                                         "verified": verified})
+            assert got["state"] == "named", got
+            seen[(autonomous, verified)] = got["kwargs"]
+    assert seen[(True, False)] == {"autonomous": True, "verified": False}, seen
+    #: И живая дверь ДЕЙСТВИТЕЛЬНО читает обе переменные — иначе сцена
+    #: утверждала бы о двери, которой нет.
+    declared = mod.declared_context_params(live, "owner_gate_verdict")
+    assert declared["state"] == "declared", declared
+    assert declared["env"] == ["SPA_AUTONOMOUS", "SPA_SITE_PUSH_VERIFIED"], \
+        declared
+    assert set(declared["params"]) == {"autonomous", "verified"}, declared

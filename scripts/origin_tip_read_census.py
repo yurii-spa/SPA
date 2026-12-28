@@ -287,6 +287,111 @@ def declared_extra_arg_kind(src: str, door: str) -> dict:
             "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
 
 
+#: Параметр контекста → переменная окружения, из которой дверь берёт его САМА,
+#: когда значение не передано. Словарь ОТДЕЛЬНЫЙ от словарей рода позиционных
+#: параметров и сливать его с ними нельзя: там род читается из АННОТАЦИИ, здесь
+#: — это ИМЕНОВАННЫЙ вход, у которого есть УМОЛЧАНИЕ ИЗ ОКРУЖЕНИЯ. Именно
+#: умолчание и делает его предметом: оно отвечает о среде ЗОВУЩЕГО, а не о двери.
+CONTEXT_ENV_BY_PARAM = {"autonomous": "SPA_AUTONOMOUS",
+                        "verified": "SPA_SITE_PUSH_VERIFIED"}
+
+
+def declared_context_params(src: str, door: str) -> dict:
+    """Зависит ли дверь от КОНТЕКСТА, и объявляет ли его входом → два исхода.
+
+    Два вопроса РАЗНЫЕ, и ответ на второй не заменяет первый:
+
+    * **НАЗЫВАЕТ ли дверь переменную контекста** (``env``) — то есть меняется
+      ли её путь от среды зовущего. Отвечает AST по телу двери;
+    * **ОБЪЯВЛЯЕТ ли она её параметром** (``params``) — то есть можно ли
+      контекст ПЕРЕДАТЬ, не трогая окружение процесса.
+
+    Дверь, не называющая ни одной переменной, к контексту РАВНОДУШНА, и это
+    ЗАМЕР, а не умолчание: её цена от среды не зависит ни при каком входе.
+    Поэтому ответ ``context_free`` ничего не запрещает и ни одной прежней
+    сцены не двигает — а именно он верен для девятнадцати дверей из двадцати
+    (замер #1533).
+
+    Вопрос задаётся ПО ОБЪЯВЛЕНИЮ, а не ловлей ``TypeError`` у настоящего
+    зова: дверь внутри зовёт сторожа подпроцессом, и ``TypeError`` ОТТУДА
+    доложился бы как «дверь контекста не принимает», то есть своя ошибка зова
+    — под видом находки о двери (дефект ADR-897 п. 2, дословно урок #1532).
+    """
+    for node in ast.parse(src).body:
+        if not (isinstance(node, ast.FunctionDef) and node.name == door):
+            continue
+        names = {n.value for n in ast.walk(node)
+                 if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        env = sorted(names & set(CONTEXT_ENV_BY_PARAM.values()))
+        declared = [p.arg for p in
+                    (list(node.args.posonlyargs) + list(node.args.args)
+                     + list(node.args.kwonlyargs))
+                    if p.arg in CONTEXT_ENV_BY_PARAM]
+        if not env:
+            return {"state": "context_free", "env": [], "params": declared}
+        return {"state": "declared", "env": env, "params": declared}
+    return {"state": "unmeasured",
+            "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
+
+
+def context_arguments(src: str, door: str, context) -> dict:
+    """Именованные аргументы КОНТЕКСТА для зова двери → четыре исхода (инв. #17).
+
+    ``context`` — ``None`` (вход НЕ НАЗВАН) либо отображение
+    ``{имя параметра: bool}``.
+
+    **Чего стои́т умолчание, и это ЗАМЕР, а не опасение** (#1533, те же байты,
+    та же нагрузка, та же дверь ``owner_gate_verdict``): с ``SPA_AUTONOMOUS=1``
+    в окружении — **1** порождение, без неё — **0**, и оба раза вердикт строки
+    выходил ``clean`` без единой названной причины. То есть прибор отвечал о
+    СРЕДЕ ЗОВУЩЕГО, а печатал это как свойство ДВЕРИ. Хуже «не измерено»:
+    число ВЫГЛЯДИТ измеренным в обе стороны, и ни один сторож об этом не
+    скажет. Это дословно девятая дверь семейства
+    (`.claude/rules/deployment.md` § «ИНЪЕКЦИЯ ЧАСОВ КОНЧАЕТСЯ НА ГРАНИЦЕ
+    ПОДПРОЦЕССА»), только вместо часов — автономность.
+
+    Исходы:
+
+    * ``context_free`` — дверь переменных контекста НЕ НАЗЫВАЕТ ⇒ пустые
+      аргументы есть ЗАМЕР: её цена от среды не зависит;
+    * ``named`` — вход НАЗВАН и дверь принимает его параметром ⇒ значения
+      едут аргументами, окружение процесса НЕ ТРОГАЕТСЯ;
+    * ``unmeasured`` (вход НЕ НАЗВАН при зависящей двери) — ответ зависел бы
+      от среды зовущего, и выдать его за замер нельзя;
+    * ``unmeasured`` (вход НАЗВАН, а дверь параметра НЕ ОБЪЯВЛЯЕТ) — передать
+      его можно было бы только правкой ``os.environ`` самого прибора, а это
+      сдвинуло бы ВЕСЬ замер, включая соседние двери.
+
+    Подставлять ``False`` в первом из двух ``unmeasured`` ЗАПРЕЩЕНО: это и
+    есть сегодняшнее молчание, только записанное явно.
+    """
+    declared = declared_context_params(src, door)
+    if declared["state"] == "unmeasured":
+        return declared
+    if declared["state"] == "context_free":
+        return {"state": "context_free", "kwargs": {}, "whence": "",
+                "env": [], "params": declared["params"]}
+    env_shown = ", ".join(declared["env"])
+    if context is None:
+        return {"state": "unmeasured", "env": declared["env"],
+                "reason": (f"дверь `{door}` читает КОНТЕКСТ из окружения "
+                           f"({env_shown}), а входом он НЕ НАЗВАН — ответ "
+                           f"зависел бы от среды ЗОВУЩЕГО, и число выглядело "
+                           f"бы измеренным в обе стороны: НЕ ИЗМЕРЕНО")}
+    missing = sorted(k for k in context if k not in declared["params"])
+    if missing:
+        return {"state": "unmeasured", "env": declared["env"],
+                "reason": (f"контекст НАЗВАН ({', '.join(missing)}), а дверь "
+                           f"`{door}` таких параметров НЕ ОБЪЯВЛЯЕТ — передать "
+                           f"их можно было бы только правкой окружения самого "
+                           f"прибора, а она сдвинула бы ВЕСЬ замер, включая "
+                           f"соседние двери: НЕ ИЗМЕРЕНО")}
+    kwargs = {k: context[k] for k in declared["params"] if k in context}
+    whence = "ВХОД: " + ", ".join(f"{k}={v}" for k, v in sorted(kwargs.items()))
+    return {"state": "named", "kwargs": kwargs, "whence": whence,
+            "env": declared["env"], "params": declared["params"]}
+
+
 def extra_arguments(src: str, door: str, names: list, message) -> dict:
     """Аргументы СВЕРХ первого → ``named`` (их значения) либо третий исход.
 

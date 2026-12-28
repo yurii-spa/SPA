@@ -706,7 +706,7 @@ def _neighbour(scripts_dir: Path):
                       f"{str(exc)[:160]}) — НЕ ИЗМЕРЕНО")
     for attr in ("declared_doors", "collect_payload", "DEFAULT_PAYLOAD",
                  "DEFAULT_DELIVERY_MODULE", "door_argument",
-                 "_git_subcommand"):
+                 "_git_subcommand", "context_arguments"):
         if not hasattr(mod, attr):
             return None, (f"у соседа-прибора нет двери `{attr}` — перечень "
                           f"дверей разошёлся бы с ним: НЕ ИЗМЕРЕНО")
@@ -1057,7 +1057,7 @@ def neighbour_takes_message(fn) -> bool:
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
-            prefixes=None, message=None) -> dict:
+            prefixes=None, message=None, context=None) -> dict:
     """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт.
 
     ``prefixes`` — ОХВАТ ВХОДОМ (ADR-1346). ``None`` = объявленный охват
@@ -1202,11 +1202,24 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             #: были бы двумя зовами, то есть краснотой на ВЕРНОМ коде).
             extra = () if message is None else (message,)
             built = neighbour.door_argument(mod, src, name, payload, *extra)
+            #: КОНТЕКСТ — отдельный вопрос и отдельная дверь соседа: он едет
+            #: ИМЕНОВАННЫМИ аргументами, а не позиционными, потому что
+            #: позиционно до него пришлось бы назвать и `runner_file`, то есть
+            #: прибор выдумал бы ТРЕТЬЕ значение, которого никто не называл.
+            #: Дверь, контекста НЕ НАЗЫВАЮЩАЯ, получает пустые аргументы — и
+            #: это ЗАМЕР: таких девятнадцать из двадцати, и ни одна прежняя
+            #: сцена от этой правки не меняет вердикта ни на букву.
+            ctx = neighbour.context_arguments(src, name, context)
             #: Счёт обнуляется ПОСЛЕ построения: захват слепка зовёт ВНЕШНЮЮ
             #: дверь, и её открытия этой двери не принадлежат.
             reset()
             if built["state"] != "built":
                 state, why = "unbuilt", built["reason"]
+            elif ctx["state"] == "unmeasured":
+                #: Своя немота прибора печатается КАК СВОЯ. Подставить
+                #: `False` значило бы записать сегодняшнее молчание явно, а
+                #: позвать дверь без контекста — ответить о среде зовущего.
+                state, why = "unbuilt", ctx["reason"]
             else:
                 state, why = "ok", ""
                 try:
@@ -1215,12 +1228,17 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                     #: процесса), `silenced_stdout` — для её ВНУКА (дескриптор).
                     with contextlib.redirect_stdout(buf), silenced_stdout():
                         fn(built["arg"],
-                           *door_rest_arguments(built, message))
+                           *door_rest_arguments(built, message),
+                           **ctx["kwargs"])
                 except BaseException as exc:                        # noqa: BLE001
                     state = "raised"
                     why = (f"дверь подняла {type(exc).__name__}: "
                            f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
-            rows.append({"door": name, "state": state, "tree": tally["tree"],
+            rows.append({"door": name, "state": state,
+                         "context": ctx.get("whence", ""),
+                         "context_state": ctx["state"],
+                         "context_env": ctx.get("env", []),
+                         "tree": tally["tree"],
                          "payload": tally["payload"],
                          "descriptors": tally["descriptor"],
                          "walks": tally["walks"],
@@ -1247,7 +1265,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
 
 
 def _child_tree_counts(root: Path, module_rel: str, paths: list,
-                       prefixes=None, message=None) -> tuple:
+                       prefixes=None, message=None, context=None) -> tuple:
     """Замер в ОТДЕЛЬНОМ процессе → ``({дверь: чтений вне набора}|None, причина)``.
 
     Второй пин запрещён инвариантом ADR-774, и это верно; значит вторая
@@ -1276,7 +1294,16 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
              #: аргументом, а ребёнок объявлял бы их НЕ ИЗМЕРЕННЫМИ, и
              #: дифференциал сводил бы РАЗНЫЕ наборы дверей. Дословно
              #: «половина инъекции — та же бомба» (§ ЛИЧНОСТЬ ПРОЦЕССА).
-             *(("--door-message", message) if message is not None else ())],
+             *(("--door-message", message) if message is not None else ()),
+             #: КОНТЕКСТ едет ребёнку ТЕМ ЖЕ входом и по той же причине.
+             #: Не поехал бы — родитель мерил бы дверь ПОД НАЗВАННЫМ
+             #: контекстом, а ребёнок объявлял бы её НЕ ИЗМЕРЕННОЙ, и
+             #: половины дифференциала сошлись бы по РАЗНЫМ утверждениям:
+             #: у двери не нашлось бы стороны «до», и её род стал бы
+             #: «НЕ ИЗМЕРЕНО» по вине самой меры.
+             *(() if context is None else
+               tuple(x for k, v in sorted(context.items())
+                     for x in (f"--door-{k}", "1" if v else "0")))],
             capture_output=True, text=True, timeout=3600)
     except Exception as exc:                                        # noqa: BLE001
         return None, f"дочерний замер не запустился ({type(exc).__name__}: {exc})"
@@ -1340,7 +1367,7 @@ def half_payload(payload: list) -> list:
 def apply_differential(report: dict, root: Path, module_rel: str,
                        payload: list, threshold: int,
                        spawn_min: int = 1, prefixes=None,
-                       message=None) -> dict:
+                       message=None, context=None) -> dict:
     """Снять вторую нагрузку и проставить род КАЖДОЙ двери → тот же отчёт.
 
     Половина набора — не «поменьше», а СТРОГО МЕНЬШЕ при ≥ 1 странице: на
@@ -1355,7 +1382,7 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                "обеих осей, пропорциональность НЕРАЗРЕШИМА")
     else:
         counts, why = _child_tree_counts(root, module_rel, half, prefixes,
-                                         message)
+                                         message, context)
     report["differential"] = {"pages_half": len(half), "why": why,
                               "taken": counts is not None,
                               "kinds_full": len({kind_key(p) for p in payload}),
@@ -1490,7 +1517,9 @@ def render(report: dict) -> str:
                f" · охват {', '.join(report.get('door_prefixes') or ['—'])}"
                f" ({report.get('door_prefix_whence', '?')})"
                f" · сообщение двери: "
-               f"{report.get('door_message_whence', '?')}")
+               f"{report.get('door_message_whence', '?')}"
+               f" · контекст двери: "
+               f"{report.get('door_context_whence', '?')}")
     out.append(f"нагрузка ({report.get('payload_whence', '?')}): "
                f"{report.get('payload_files', 0)} файл(ов) по образцам "
                f"{', '.join(report.get('payload_globs') or []) or '—'}")
@@ -1626,6 +1655,16 @@ def render(report: dict) -> str:
 
 
 def main(argv=None) -> int:
+    #: Сосед ввозится ДО разбора входов, потому что перечень параметров
+    #: контекста живёт У НЕГО (`CONTEXT_ENV_BY_PARAM`) и своей копии здесь
+    #: НЕТ намеренно: два объявления одного перечня суть ДВА правила, и
+    #: разойдись они — прибор принимал бы вход, которого дверь не знает, либо
+    #: молчал бы о том, который знает (урок ADR-1330 о тождестве двери).
+    #: Соседа нет ⇒ входов контекста нет тоже, и это не потеря: без него
+    #: замер и так кончается НЕ ИЗМЕРЕНО с названной причиной (ниже).
+    neighbour, why = _neighbour(Path(__file__).resolve().parent)
+    context_params = sorted(getattr(neighbour, "CONTEXT_ENV_BY_PARAM", {}))
+
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo-root", default=".")
     ap.add_argument("--delivery-module", default=None,
@@ -1656,13 +1695,25 @@ def main(argv=None) -> int:
                     help="СООБЩЕНИЕ коммита для дверей, требующих его вторым "
                          "обязательным аргументом; без него такая дверь есть "
                          "НЕ ИЗМЕРЕНО с причиной. ВЫБОР ПЕЧАТАЕТСЯ")
+    for _ctx in context_params:
+        ap.add_argument(f"--door-{_ctx}", default=None,
+                        choices=["0", "1"],
+                        help=f"КОНТЕКСТ `{_ctx}` для дверей, читающих его из "
+                             f"окружения; без него такая дверь есть "
+                             f"НЕ ИЗМЕРЕНО с причиной — ответ зависел бы от "
+                             f"среды ЗОВУЩЕГО. ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--no-differential", action="store_true",
                     help="не снимать вторую нагрузку (режим дочернего замера)")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
+    #: Вход ТРЁХЗНАЧЕН, и третье значение — «НЕ НАЗВАН», а не `False`:
+    #: подстановка `False` записала бы сегодняшнее молчание явно и
+    #: утверждала бы о контексте, которого никто не называл.
+    context = {k: v == "1" for k in context_params
+               for v in (getattr(args, f"door_{k}"),) if v is not None} or None
+
     root = Path(args.repo_root).resolve()
-    neighbour, why = _neighbour(Path(__file__).resolve().parent)
     module_rel = args.delivery_module or (
         neighbour.DEFAULT_DELIVERY_MODULE if neighbour else "push_to_github.py")
     report = {"repo_root": str(root), "delivery_module": module_rel,
@@ -1674,6 +1725,13 @@ def main(argv=None) -> int:
               "door_prefix_whence": "ВХОД" if args.door_prefix
               else "умолчание соседа-прибора",
               "counted_door": COUNTED_READ_DOOR,
+              "door_context": dict(context) if context else {},
+              "door_context_whence": (
+                  "ВХОД: " + ", ".join(f"{k}={v}"
+                                       for k, v in sorted(context.items()))
+                  if context else
+                  "НЕ НАЗВАН (двери, читающие контекст из окружения, — "
+                  "НЕ ИЗМЕРЕНО с причиной; подстановки нет)"),
               "door_message_whence": "ВХОД" if args.door_message is not None
               else "НЕ НАЗВАНО (двери со вторым обязательным аргументом — "
                    "НЕ ИЗМЕРЕНО с причиной)"}
@@ -1717,7 +1775,7 @@ def main(argv=None) -> int:
                                "НЕ ИЗМЕРЕНО")})
     else:
         report.update(measure(root, module_rel, payload, neighbour,
-                              args.door_prefix, args.door_message))
+                              args.door_prefix, args.door_message, context))
         if report.get("outcome") == "measured":
             if args.no_differential:
                 seal_rows_without_differential(report, threshold, len(payload),
@@ -1725,7 +1783,7 @@ def main(argv=None) -> int:
             else:
                 apply_differential(report, root, module_rel, payload, threshold,
                                    args.spawn_min, args.door_prefix,
-                                   args.door_message)
+                                   args.door_message, context)
 
     print(json.dumps(report, ensure_ascii=False) if args.json else render(report))
     return exit_code_for(report)
