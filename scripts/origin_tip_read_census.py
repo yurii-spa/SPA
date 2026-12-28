@@ -296,21 +296,104 @@ CONTEXT_ENV_BY_PARAM = {"autonomous": "SPA_AUTONOMOUS",
                         "verified": "SPA_SITE_PUSH_VERIFIED"}
 
 
+#: Выражения, под которыми в разбираемом коде достижимо САМО окружение, и
+#: зовы-читатели поимённо. Порознь их спрашивать нельзя: ``os.getenv`` есть
+#: обёртка над ``os.environ.get``, то есть ОДНА дверь под ДВУМЯ именами —
+#: дословно урок ``io.open ≡ builtins.open`` (ADR-1337). Здесь они не
+#: СЧИТАЮТСЯ, а ПЕРЕЧИСЛЯЮТСЯ, и двойного счёта по построению нет: ответ есть
+#: МНОЖЕСТВО имён переменных, а не число зовов.
+ENVIRON_EXPRS = ("os.environ", "environ")
+ENV_GETTERS = ("os.environ.get", "os.getenv", "environ.get", "getenv")
+
+
+def env_read_names(node: ast.AST) -> dict:
+    """Какие переменные окружения код ЧИТАЕТ САМ → имена и третий исход.
+
+    **Спрашивается ПРОВЕНАНС чтения, а не УПОМИНАНИЕ имени.** Прежняя редакция
+    собирала ВСЕ строковые константы тела двери и пересекала их с объявленным
+    перечнем — то есть отвечала на вопрос «встречается ли слово», а не «читает
+    ли дверь переменную». Ошибается такая мерка в ОБЕ стороны, и у каждой
+    стороны своя цена:
+
+    * дверь, у которой есть строковая константа, РАВНАЯ имени переменной
+      (перечень обходов, который дверь ПЕЧАТАЕТ; текст отказа, состоящий из
+      одного имени), и которая переменную никогда не читает, числилась
+      ``declared`` ⇒ прибор отказывался мерить её без ``--door-autonomous``,
+      то есть краснел на ВЕРНОМ состоянии (урок ADR-1073). ⚠️ Форма уже
+      ПЕРЕМЕРЕНА: пересечение было по РАВЕНСТВУ, а не по вхождению, поэтому
+      имя ВНУТРИ фразы («обход — `SPA_AUTONOMOUS=1`») прежнюю мерку НЕ
+      двигало — населения у неё меньше, чем читается по слову «упоминание»,
+      и сказать это обязано само правило (замер #1534);
+    * дверь, читающая переменную ВНЕ объявленного перечня, числилась
+      ``context_free`` — молча и в ОПАСНУЮ сторону: её цена зависела бы от
+      среды ЗОВУЩЕГО, а строка отчёта утверждала бы обратное. Это ровно
+      дефект ADR-1349, только найденный не у значения, а у СПИСКА ИМЁН.
+
+    Читающих форм ЧЕТЫРЕ, и каждая есть отдельная дверь синтаксиса:
+    ``os.environ.get("X")`` · ``os.getenv("X")`` · ``os.environ["X"]`` ·
+    ``"X" in os.environ``. Пропусти любую — и ответ станет НИЖНЕЙ ГРАНИЦЕЙ под
+    видом замера.
+
+    **Имя, ВЫЧИСЛЯЕМОЕ в рантайме, есть третий исход** (инв. #17), а не пустое
+    множество: ``os.environ.get(var)`` читает окружение по-настоящему, но
+    КАКУЮ переменную — разбором не узнать. Вернуть здесь «ничего не читает»
+    значило бы выдать «не измерено» за ЗАМЕР НУЛЯ, то есть повторить дефект
+    ``pyflakes`` (`.claude/rules/deployment.md` § про pid).
+
+    Ответ — ``{"names": [отсортированные имена], "computed": [выражения]}``.
+    """
+    names, computed = set(), []
+    for n in ast.walk(node):
+        if isinstance(n, ast.Call) and ast.unparse(n.func) in ENV_GETTERS:
+            if not n.args:
+                continue
+            first = n.args[0]
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names.add(first.value)
+            else:
+                computed.append(ast.unparse(n))
+        elif (isinstance(n, ast.Subscript)
+                and ast.unparse(n.value) in ENVIRON_EXPRS):
+            if isinstance(n.slice, ast.Constant) and isinstance(n.slice.value, str):
+                names.add(n.slice.value)
+            else:
+                computed.append(ast.unparse(n))
+        elif isinstance(n, ast.Compare) and len(n.comparators) == 1 and any(
+                isinstance(op, (ast.In, ast.NotIn)) for op in n.ops) and (
+                ast.unparse(n.comparators[0]) in ENVIRON_EXPRS):
+            if isinstance(n.left, ast.Constant) and isinstance(n.left.value, str):
+                names.add(n.left.value)
+            else:
+                computed.append(ast.unparse(n))
+    return {"names": sorted(names), "computed": sorted(set(computed))}
+
+
 def declared_context_params(src: str, door: str) -> dict:
-    """Зависит ли дверь от КОНТЕКСТА, и объявляет ли его входом → два исхода.
+    """Зависит ли дверь от КОНТЕКСТА, и объявляет ли его входом → ЧЕТЫРЕ исхода.
 
     Два вопроса РАЗНЫЕ, и ответ на второй не заменяет первый:
 
-    * **НАЗЫВАЕТ ли дверь переменную контекста** (``env``) — то есть меняется
-      ли её путь от среды зовущего. Отвечает AST по телу двери;
+    * **ЧИТАЕТ ли дверь переменную контекста** (``env``) — то есть меняется
+      ли её путь от среды зовущего. Отвечает ПРОВЕНАНС чтения
+      (:func:`env_read_names`), а не совпадение слова в тексте;
     * **ОБЪЯВЛЯЕТ ли она её параметром** (``params``) — то есть можно ли
       контекст ПЕРЕДАТЬ, не трогая окружение процесса.
 
-    Дверь, не называющая ни одной переменной, к контексту РАВНОДУШНА, и это
+    Дверь, не читающая ни одной переменной, к контексту РАВНОДУШНА, и это
     ЗАМЕР, а не умолчание: её цена от среды не зависит ни при каком входе.
     Поэтому ответ ``context_free`` ничего не запрещает и ни одной прежней
     сцены не двигает — а именно он верен для девятнадцати дверей из двадцати
-    (замер #1533).
+    (замер #1533, перемерено #1534 провенансом: те же 19).
+
+    **Перечень ``CONTEXT_ENV_BY_PARAM`` ЗАМКНУТ, а ось — НЕТ.** Переменная,
+    прочитанная дверью и в перечне ОТСУТСТВУЮЩАЯ, даёт ``unmeasured`` с
+    названной причиной (``form`` = ``ungoverned_env``): передать её входом
+    нечем, значит ответ зависел бы от среды ЗОВУЩЕГО. Население этой формы на
+    ``origin/main`` ИЗМЕРЕНО и равно НУЛЮ (замер #1534: 20 дверей охвата, у 19
+    чтений нет вовсе, у ``owner_gate_verdict`` обе прочитанные переменные
+    объявлены) — это ЗАМЕР нуля, а не предположение, и ось закрывает РОСТ:
+    двадцать первая дверь, добавив своё ``SPA_PUSH_ALLOW_…`` прямо в тело,
+    перестанет выходить ``context_free`` молча.
 
     Вопрос задаётся ПО ОБЪЯВЛЕНИЮ, а не ловлей ``TypeError`` у настоящего
     зова: дверь внутри зовёт сторожа подпроцессом, и ``TypeError`` ОТТУДА
@@ -320,17 +403,34 @@ def declared_context_params(src: str, door: str) -> dict:
     for node in ast.parse(src).body:
         if not (isinstance(node, ast.FunctionDef) and node.name == door):
             continue
-        names = {n.value for n in ast.walk(node)
-                 if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-        env = sorted(names & set(CONTEXT_ENV_BY_PARAM.values()))
+        read = env_read_names(node)
         declared = [p.arg for p in
                     (list(node.args.posonlyargs) + list(node.args.args)
                      + list(node.args.kwonlyargs))
                     if p.arg in CONTEXT_ENV_BY_PARAM]
+        if read["computed"]:
+            return {"state": "unmeasured", "form": "computed_env_name",
+                    "params": declared, "env": [],
+                    "reason": (f"дверь `{door}` читает окружение по "
+                               f"ВЫЧИСЛЯЕМОМУ имени "
+                               f"({'; '.join(read['computed'])}) — КАКАЯ "
+                               f"переменная меняет её путь, разбором не "
+                               f"узнать, а пустое множество выдало бы это за "
+                               f"ЗАМЕР НУЛЯ: НЕ ИЗМЕРЕНО")}
+        env = read["names"]
         if not env:
             return {"state": "context_free", "env": [], "params": declared}
+        ungoverned = [v for v in env if v not in set(CONTEXT_ENV_BY_PARAM.values())]
+        if ungoverned:
+            return {"state": "unmeasured", "form": "ungoverned_env",
+                    "env": env, "params": declared, "ungoverned": ungoverned,
+                    "reason": (f"дверь `{door}` читает переменные окружения "
+                               f"{', '.join(ungoverned)}, которых НЕТ в "
+                               f"перечне `CONTEXT_ENV_BY_PARAM` — передать их "
+                               f"входом нечем, и ответ зависел бы от среды "
+                               f"ЗОВУЩЕГО (дефект ADR-1349): НЕ ИЗМЕРЕНО")}
         return {"state": "declared", "env": env, "params": declared}
-    return {"state": "unmeasured",
+    return {"state": "unmeasured", "form": "door_absent",
             "reason": f"двери `{door}` нет в разобранном модуле: НЕ ИЗМЕРЕНО"}
 
 
@@ -352,7 +452,7 @@ def context_arguments(src: str, door: str, context) -> dict:
 
     Исходы:
 
-    * ``context_free`` — дверь переменных контекста НЕ НАЗЫВАЕТ ⇒ пустые
+    * ``context_free`` — дверь переменных контекста НЕ ЧИТАЕТ ⇒ пустые
       аргументы есть ЗАМЕР: её цена от среды не зависит;
     * ``named`` — вход НАЗВАН и дверь принимает его параметром ⇒ значения
       едут аргументами, окружение процесса НЕ ТРОГАЕТСЯ;

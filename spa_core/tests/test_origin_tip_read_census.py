@@ -485,3 +485,213 @@ def test_cli_json_carries_the_same_verdict_as_the_text(tmp_path):
     data = json.loads(proc.stdout)
     assert data["outcome"] == "measured"
     assert data["payload_whence"] == "ВХОД-СПИСОК"
+
+
+# ─────────────── ось КОНТЕКСТА: ПРОВЕНАНС чтения, а не совпадение слова ──────
+#
+# До #1534 у этой оси НЕ БЫЛО В ЭТОЙ БАТАРЕЕ НИ ОДНОЙ пробы: все четырнадцать
+# жили у СОСЕДА (`test_tree_index_cost_census.py`), то есть у ЧИТАТЕЛЯ оси, а
+# не у её ПРОИЗВОДИТЕЛЯ. Это дословно предмет ADR-1313 («читателей 0 у трёх
+# ключей из шести»), только с другой стороны: правка производителя краснила бы
+# чужую батарею и МОЛЧАЛА бы в своей.
+
+_DOOR = "enforce_delivery_x"
+
+
+def _ctx(body: str) -> dict:
+    return otrc.declared_context_params(body, _DOOR)
+
+
+def test_the_four_reading_forms_are_each_a_door_to_the_environment():
+    """Четыре формы чтения — четыре двери синтаксиса, и каждая НАЙДЕНА.
+
+    Пропусти любую — и ответ станет НИЖНЕЙ ГРАНИЦЕЙ под видом замера: дверь,
+    читающая окружение индексом, вышла бы «ничего не читает».
+    """
+    import ast as _ast
+    forms = {
+        'os.environ.get("SPA_X")': "SPA_X",
+        'os.getenv("SPA_Y")': "SPA_Y",
+        'os.environ["SPA_Z"]': "SPA_Z",
+        '"SPA_W" in os.environ': "SPA_W",
+        '"SPA_V" not in os.environ': "SPA_V",
+    }
+    for expr, name in forms.items():
+        node = _ast.parse(f"def f():\n    return {expr}\n").body[0]
+        got = otrc.env_read_names(node)
+        assert got["names"] == [name], (expr, got)
+        assert got["computed"] == [], (expr, got)
+
+
+def test_a_mention_is_not_a_read_and_a_read_is_not_a_mention():
+    """Обе половины на ОДНОЙ оси: упоминание ≠ чтение, чтение ≠ упоминание.
+
+    Зелёная только в одну сторону, эта проба не утверждала бы ничего: мерка
+    «пересечь строковые константы с перечнем» зелена на второй половине и
+    ЛОЖНА на первой.
+    """
+    import ast as _ast
+    mention = _ast.parse(
+        'def f():\n'
+        '    for name in ("SPA_AUTONOMOUS", "SPA_SITE_PUSH_VERIFIED"):\n'
+        '        print(f"осознанный обход: {name}=1")\n').body[0]
+    assert otrc.env_read_names(mention)["names"] == [], "упоминание зачтено чтением"
+
+    read = _ast.parse(
+        'def f():\n'
+        '    return os.environ.get("SPA_AUTONOMOUS") == "1"\n').body[0]
+    assert otrc.env_read_names(read)["names"] == ["SPA_AUTONOMOUS"]
+
+
+def test_a_printed_list_of_overrides_is_context_free_not_declared():
+    """Перечень обходов, который дверь ПЕЧАТАЕТ, контекстом её не делает.
+
+    Прежняя мерка называла такую дверь ``declared`` — и прибор отказывался
+    мерить её без ``--door-autonomous``, то есть краснел на ВЕРНОМ состоянии
+    (урок ADR-1073). Обратная половина — ниже: та же дверь, но ЧИТАЮЩАЯ.
+    """
+    printed = _ctx('def enforce_delivery_x(all_files):\n'
+                   '    for name in ("SPA_AUTONOMOUS",):\n'
+                   '        print(name)\n'
+                   '    return {"ok": True}\n')
+    assert printed["state"] == "context_free", printed
+    assert printed["env"] == [], printed
+
+    reading = _ctx('def enforce_delivery_x(all_files, *, autonomous=None):\n'
+                   '    if autonomous is None:\n'
+                   '        autonomous = os.environ.get("SPA_AUTONOMOUS") == "1"\n'
+                   '    return {"ok": autonomous}\n')
+    assert reading["state"] == "declared", reading
+    assert reading["env"] == ["SPA_AUTONOMOUS"], reading
+    assert reading["params"] == ["autonomous"], reading
+
+
+def test_an_ungoverned_variable_is_unmeasured_and_names_itself():
+    """Переменная ВНЕ замкнутого перечня — третий исход, а не ``context_free``.
+
+    Это и есть тринадцатый долг заказа G1301: ось судила ДВЕ ОБЪЯВЛЕННЫЕ
+    переменные, и дверь, читающая третью, выходила «к контексту равнодушна» —
+    молча и в ОПАСНУЮ сторону.
+    """
+    got = _ctx('def enforce_delivery_x(all_files):\n'
+               '    return {"ok": os.environ.get("SPA_PUSH_ALLOW_BYTES_DRIFT") == "1"}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "ungoverned_env", got
+    assert "SPA_PUSH_ALLOW_BYTES_DRIFT" in got["reason"], got["reason"]
+    assert "НЕ ИЗМЕРЕНО" in got["reason"], got["reason"]
+    assert got["ungoverned"] == ["SPA_PUSH_ALLOW_BYTES_DRIFT"], got
+
+
+def test_the_reason_names_the_variable_that_is_read_not_the_one_mentioned():
+    """Дверь ЧИТАЕТ одну переменную, а НАЗЫВАЕТ в тексте другую — что в отказе.
+
+    Прежняя мерка отвечала ``declared`` с переменной ``SPA_AUTONOMOUS``, то
+    есть называла НЕ ТУ, что меняет путь, и принимала бы ``--door-autonomous``
+    как управляющий вход. Подменить предмет вопроса хуже, чем промолчать.
+    """
+    got = _ctx('def enforce_delivery_x(all_files):\n'
+               '    print("SPA_AUTONOMOUS")\n'
+               '    return {"ok": os.environ.get("SPA_PUSH_ALLOW_NOT_PYTHON") == "1"}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "ungoverned_env", got
+    assert got["env"] == ["SPA_PUSH_ALLOW_NOT_PYTHON"], got
+    assert "SPA_AUTONOMOUS" not in got["reason"], got["reason"]
+
+
+def test_a_computed_variable_name_is_a_third_outcome_not_an_empty_set():
+    """Имя, вычисляемое в рантайме: окружение ЧИТАЕТСЯ, а КАКОЕ — неизвестно.
+
+    Пустое множество выдало бы «не измерено» за ЗАМЕР НУЛЯ — дословно дефект
+    ``pyflakes`` (`.claude/rules/deployment.md` § про pid).
+    """
+    got = _ctx('def enforce_delivery_x(all_files):\n'
+               '    for var in ("SPA_A", "SPA_B"):\n'
+               '        if os.environ.get(var):\n'
+               '            return {"ok": True}\n'
+               '    return {"ok": False}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "computed_env_name", got
+    assert "ВЫЧИСЛЯЕМОМУ" in got["reason"], got["reason"]
+
+    #: Форм вычисляемого имени СТОЛЬКО ЖЕ, сколько форм чтения, и каждая —
+    #: своя ветка разбора. Проверить одну значило бы оставить остальные
+    #: молчащими: `os.environ[var]` и `var in os.environ` читают окружение
+    #: ровно так же, и пустое множество у них — та же подмена.
+    import ast as _ast
+    for expr in ('os.environ.get(var)', 'os.getenv(var)', 'os.environ[var]',
+                 'var in os.environ'):
+        node = _ast.parse(f"def f(var):\n    return {expr}\n").body[0]
+        seen = otrc.env_read_names(node)
+        assert seen["names"] == [], (expr, seen)
+        assert seen["computed"] == [expr], (expr, seen)
+
+
+def test_reading_nothing_is_a_measurement_of_zero():
+    """``context_free`` обязан оставаться ЗАМЕРОМ, а не вежливым молчанием."""
+    got = _ctx('def enforce_delivery_x(all_files):\n    return {"ok": True}\n')
+    assert got["state"] == "context_free", got
+    assert got["env"] == [] and got["params"] == [], got
+
+
+def test_a_door_absent_from_the_module_is_its_own_third_outcome():
+    got = _ctx('def enforce_delivery_other(all_files):\n    return {}\n')
+    assert got["state"] == "unmeasured", got
+    assert got["form"] == "door_absent", got
+    assert "НЕ ИЗМЕРЕНО" in got["reason"], got["reason"]
+
+
+def test_the_axis_asks_provenance_through_its_single_door():
+    """Разбор — ОДНОЙ дверью, и это меряется AST, а не чтением глазами.
+
+    Своя копия правила чтения окружения означала бы, что ось пускает через
+    себя ровно те формы, из-за которых понадобилась (урок ADR-1330 о тождестве
+    двери). Мутация, вернувшая пересечение строковых констант, обязана
+    КРАСНИТЬ эту пробу, а не только соседние.
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    fn = next(n for n in _ast.walk(_ast.parse(src))
+              if isinstance(n, _ast.FunctionDef)
+              and n.name == "declared_context_params")
+    called = {_ast.unparse(n.func) for n in _ast.walk(fn)
+              if isinstance(n, _ast.Call)}
+    assert "env_read_names" in called, sorted(called)
+
+
+def test_the_live_doors_keep_the_verdicts_the_measurement_found():
+    """ЖИВОЙ охват: 19 дверей ``context_free`` + ``owner_gate_verdict``.
+
+    Это ЗАМЕР (#1533, перемерен #1534 провенансом), и на нём держится вся
+    правка: объяви ось двери, контекста не читающие, «не измеренными» — и она
+    покрасила бы ВЕРНОЕ состояние у ВСЕГО охвата, то есть вышла бы ослаблением
+    под видом починки.
+    """
+    module = Path(__file__).resolve().parents[2] / otrc.DEFAULT_DELIVERY_MODULE
+    if not module.is_file():
+        pytest.skip(f"живого модуля доставки {module} в дереве нет")
+    src = module.read_text(encoding="utf-8")
+    doors = otrc.declared_doors(src, ["enforce_", "mutation_window_verdict",
+                                      "owner_gate_verdict",
+                                      "publication_gate_verdict"])
+    assert doors, "охват пуст — судить нечего"
+    states = {}
+    for door in doors:
+        states.setdefault(otrc.declared_context_params(src, door)["state"],
+                          []).append(door)
+    assert set(states) <= {"context_free", "declared"}, states
+    assert states.get("declared") == ["owner_gate_verdict"], states
+    assert len(states.get("context_free", [])) == len(doors) - 1, states
+
+
+def test_the_consumer_gets_the_new_refusal_with_its_reason():
+    """``context_arguments`` обязан ПРОПУСТИТЬ новый отказ вместе с причиной.
+
+    Читатель оси печатает ``ctx["reason"]`` и ставит строке ``unbuilt``; съешь
+    его дверь аргументов — и находка стала бы `context_free` у потребителя,
+    то есть починка существовала бы только внутри одной функции.
+    """
+    body = ('def enforce_delivery_x(all_files):\n'
+            '    return {"ok": os.environ.get("SPA_PUSH_ALLOW_BYTES_DRIFT") == "1"}\n')
+    got = otrc.context_arguments(body, _DOOR, {"autonomous": True})
+    assert got["state"] == "unmeasured", got
+    assert "SPA_PUSH_ALLOW_BYTES_DRIFT" in got["reason"], got["reason"]
