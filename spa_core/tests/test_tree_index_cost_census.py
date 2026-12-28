@@ -2642,3 +2642,127 @@ def test_an_unasked_import_axis_prints_its_reason_in_the_report(tmp_path):
                   "fake_delivery.py", "--payload", "pages/*.md",
                   "--no-differential"])
     assert "ось НЕ СПРОШЕНА у" not in asked.stdout, asked.stdout
+
+
+def test_the_report_prints_the_named_unopened_import_form(tmp_path):
+    """Печатается РОД «форма не раскрывается, имени в дереве НЕТ» (ADR-1353).
+
+    Родов у оси ввоза стало два, и схлопывать их в одно число нельзя: имя,
+    которого в дереве нет, есть ЗАМЕР (байтов нет — читать нечего), а имя,
+    разрешающееся в файл дерева, есть НЕ ИЗМЕРЕНО. Напечатай читатель одну
+    сумму — починка «ввоз стал stdlib-ным» читалась бы как нерешённая.
+
+    Обратная половина — проба ниже: число берётся у ЕДИНСТВЕННОЙ двери
+    сводки, а не считается читателем заново.
+    """
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential"])
+    assert "форма ввоза НЕ раскрывается, РАЗНЫХ имён в дереве НЕТ" in \
+        got.stdout, got.stdout
+    assert "(ЗАМЕР, не долг)" in got.stdout, got.stdout
+    #: И род остаётся ОТДЕЛЬНЫМ от «НЕ ИЗМЕРЕНО ввозов»: оба в строке.
+    assert "НЕ ИЗМЕРЕНО ввозов" in got.stdout, got.stdout
+
+
+def test_the_reader_takes_the_unopened_count_from_the_single_tally_door():
+    """Число названных форм читатель БЕРЁТ у сводки, а не считает сам.
+
+    Своя копия счёта означала бы два места, производящих одно число; разойдись
+    они — «названных форм 0» у читателя читалось бы замером нуля при
+    непустом ответе двери (дословно урок ADR-1073 о второй копии разбора).
+    """
+    import ast as _ast
+    src = _SCRIPT.read_text(encoding="utf-8")
+    tree = _ast.parse(src)
+    #: Читатель обязан СПРАШИВАТЬ ключ `unopened`, а не строить его.
+    assert "'unopened'" in src or '"unopened"' in src, "ключ рода не читается"
+    for node in _ast.walk(tree):
+        if (isinstance(node, _ast.Call)
+                and _ast.unparse(node.func).endswith("import_forms")):
+            raise AssertionError("у читателя своя дверь разбора формы ввоза")
+
+
+def test_the_report_carries_the_union_not_a_sum_over_doors(tmp_path):
+    """Отчёт несёт ОБЪЕДИНЕНИЕ имён, посчитанное дверью СОСЕДА.
+
+    Сумма сводок по дверям докладывала бы о числе ДВЕРЕЙ под видом числа
+    ИМЁН (замер #1537 на живом охвате: 240 против 23). Число обязано приходить
+    из отчёта, а не складываться в строке печати.
+    """
+    root, _pages = _fake_tree(tmp_path, pages=4)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--no-differential", "--json"])
+    import json as _json
+    report = _json.loads(got.stdout)
+    assert "imports_union" in report, sorted(report)
+    union = report["imports_union"]
+    assert set(union) >= {"asked", "doors", "unopened"}, union
+    #: И печать берёт ИМЕННО его, а не сумму: слово «РАЗНЫХ» в строке.
+    shown = _cli(["--repo-root", str(root), "--delivery-module",
+                  "fake_delivery.py", "--payload", "pages/*.md",
+                  "--no-differential"])
+    assert "РАЗНЫХ имён в дереве НЕТ" in shown.stdout, shown.stdout
+
+_TWO_KINDS_DELIVERY = """
+import os
+from pathlib import Path
+
+
+def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
+    return {"taken": True}
+
+
+def enforce_delivery_imports_stdlib(file_args: list, allow=False, runner_file=None,
+                                    branch="main"):
+    import fnmatch
+    return bool(fnmatch and file_args)
+
+
+def enforce_delivery_imports_a_tree_module(file_args: list, allow=False,
+                                           runner_file=None, branch="main"):
+    import helper_in_tree
+    return bool(helper_in_tree and file_args)
+"""
+
+
+def test_the_two_kinds_stay_two_numbers_and_do_not_collapse(tmp_path):
+    """ЗАМЕР и НЕ ИЗМЕРЕНО печатаются ДВУМЯ числами, а не одной суммой.
+
+    ⚠️ **Сцена дописана по ВЫЖИВШЕЙ мутации** (#1537, M24): прежние пробы этой
+    строки утверждали только НАЛИЧИЕ обоих ЯРЛЫКОВ, поэтому мутация, сложившая
+    два рода в одно число, ВЫЖИВАЛА — при зелёном наборе. Это была ДЫРА СЦЕН,
+    а не эквивалентный мутант: утверждение «родов два» настоящее, и его никто
+    не проверял.
+
+    Различает их сцена, где оба рода НЕПУСТЫ и РАЗНЫ: одна дверь ввозит stdlib
+    (род ЗАМЕР), вторая — модуль, лежащий В ДЕРЕВЕ (род НЕ ИЗМЕРЕНО). Схлопни
+    читатель их — напечатанное число ЗАМЕРА перестало бы совпадать с
+    `imports_union` отчёта.
+    """
+    root = tmp_path / "tree"
+    (root / "pages").mkdir(parents=True)
+    page = root / "pages" / "0.md"
+    page.write_text("x", encoding="utf-8")
+    (root / "helper_in_tree.py").write_text("V = 1\n", encoding="utf-8")
+    (root / "fake_delivery.py").write_text(_TWO_KINDS_DELIVERY, encoding="utf-8")
+
+    args = ["--repo-root", str(root), "--delivery-module", "fake_delivery.py",
+            "--payload", "pages/*.md", "--no-differential"]
+    import json as _json
+    report = _json.loads(_cli(args + ["--json"]).stdout)
+    union = (report.get("imports_union") or {}).get("unopened")
+    unresolved = sum((r.get("imports") or {}).get("unresolved", 0)
+                     for r in (report.get("rows") or []))
+    #: Сцена обязана РАЗЛИЧАТЬ: оба рода непусты, и сумма НЕ равна союзу.
+    assert union and union > 0, report.get("imports_union")
+    assert unresolved > 0, report
+    assert union + unresolved != union, "сцена не различает схлопывание"
+
+    shown = _cli(args).stdout
+    assert f"(ЗАМЕР, не долг) {union} ·" in shown, shown
+    assert f"НЕ ИЗМЕРЕНО ввозов {unresolved}" in shown, shown
+    #: И обратная половина: сумма в строке НЕ стои́т ни на одном из двух мест.
+    assert f"(ЗАМЕР, не долг) {union + unresolved} ·" not in shown, shown

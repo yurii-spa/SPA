@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import subprocess
@@ -1289,3 +1290,311 @@ def test_a_partly_resolvable_address_is_not_assembled_halfway(tmp_path):
     #: И именно ЭТО отличает отказ разбора от отказа чтения: прочитай ось
     #: `scripts/`, причина сменилась бы на «не прочитан».
     assert "не прочитан" not in why, why
+
+
+# ───────────────────── ФОРМА ВВОЗА — ось, которой не было (ADR-1353) ─────────
+
+_STDLIB_IMPORTER = _LOADER.replace(
+    'def enforce_delivery_x(all_files):\n'
+    '    mod, why = _load_helper()\n',
+    'def enforce_delivery_x(all_files):\n'
+    '    import fnmatch\n'
+    '    from collections import Counter\n'
+    '    mod, why = _load_helper()\n', 1)
+
+_TREE_IMPORTER = _LOADER.replace(
+    'def enforce_delivery_x(all_files):\n'
+    '    mod, why = _load_helper()\n',
+    'def enforce_delivery_x(all_files):\n'
+    '    import scripts.helper_x\n'
+    '    mod, why = _load_helper()\n', 1)
+
+
+def test_an_unopened_import_form_is_named_not_swallowed(tmp_path):
+    """Форма ввоза, которую ось НЕ раскрывает, НАЗЫВАЕТСЯ.
+
+    До ADR-1353 ось следовала РОВНО одной форме
+    (:data:`otrc.OPENED_IMPORT_FORM`), а ``import X`` / ``from X import f`` в
+    теле двери не судились ВОВСЕ. Дверь, ввёзшая помощника любой из них,
+    получала ``context_free`` — «путь двери от среды не зависит» — не потому,
+    что измерено, а потому, что ось этой формы НЕ ВИДЕЛА.
+
+    Сцена: дверь ввозит ТОЛЬКО stdlib. Ось обязана их НАЗВАТЬ — и обязана
+    НЕ объявить долгом: байтов в дереве у них нет, читать нечего, и «не
+    раскрыт» про них есть ЗАМЕР.
+    """
+    got = _imp(tmp_path, _QUIET_HELPER, module_src=_STDLIB_IMPORTER)
+    axis = got["import_axis"]
+    assert axis["asked"] is True, axis
+    names = {(u["form"], u["name"]) for u in axis["unopened"]}
+    assert ("import", "fnmatch") in names, names
+    assert ("from..import", "collections") in names, names
+    assert ("from..import", "collections.Counter") in names, names
+    #: Обратная половина: ни одно stdlib-имя НЕ ушло в долг.
+    assert axis["unresolved"] == [], axis["unresolved"]
+
+
+def test_an_import_resolving_into_the_tree_is_unmeasured_not_a_named_kind(tmp_path):
+    """Имя, РАЗРЕШАЮЩЕЕСЯ в файл дерева, — НЕ ИЗМЕРЕНО, а не названный род.
+
+    Обратная половина пробы выше, и схлопывать их нельзя: байты помощника,
+    лежащего В ДЕРЕВЕ, могли бы читать окружение, и ответить за них «чтений
+    нет» значило бы выдать немоту за ЗАМЕР НУЛЯ. Причина обязана назвать
+    РАЗРЕШЁННЫЙ путь — иначе починить отказ было бы не по чему.
+    """
+    got = _imp(tmp_path, _READING_HELPER, module_src=_TREE_IMPORTER)
+    axis = got["import_axis"]
+    assert axis["asked"] is True, axis
+    whys = [u["why"] for u in axis["unresolved"]]
+    assert len(whys) == 1, axis["unresolved"]
+    assert "scripts/helper_x.py" in whys[0], whys
+    assert "НЕ ИЗМЕРЕНО" in whys[0], whys
+    #: Путь назван ОТНОСИТЕЛЬНО дерева замера. Абсолютный говорил бы о
+    #: машине, на которой запущен прибор, — а вопрос задан о ДЕРЕВЕ.
+    assert str(tmp_path) not in whys[0], whys
+    #: И имя НЕ числится одновременно названным родом: родов два, и один
+    #: ввоз принадлежит РОВНО одному из них.
+    assert ("import", "scripts.helper_x") not in {
+        (u["form"], u["name"]) for u in axis["unopened"]}, axis["unopened"]
+
+
+def test_the_form_axis_asks_the_measured_tree_not_the_probers_sys_path(tmp_path):
+    """Разрешение имени спрашивает ДЕРЕВО ЗАМЕРА, а не ``sys.path`` прибора.
+
+    Эта сцена и есть различающая: ``os`` импортируем на ЛЮБОЙ машине, а в
+    дереве замера его нет — значит ``unopened`` (ЗАМЕР). Положи рядом файл
+    ``os.py`` В ДЕРЕВО, и тот же самый ввоз обязан стать ``unresolved``:
+    ответ поменялся от ДЕРЕВА, а не от машины.
+
+    Спроси мера ``importlib.util.find_spec`` или ``sys.modules`` — оба ответа
+    были бы ОДИНАКОВЫ в обеих половинах, то есть о машине прибора, а не о
+    дереве, о котором задан вопрос (дефект «усечённый клон», поправка #1031).
+    """
+    importer = _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n    import os\n', 1)
+    before = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    assert ("import", "os") in {(u["form"], u["name"])
+                                for u in before["unopened"]}, before
+    assert before["unresolved"] == [], before
+
+    (tmp_path / "os.py").write_text("x = 1\n", encoding="utf-8")
+    after = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    assert ("import", "os") not in {(u["form"], u["name"])
+                                    for u in after["unopened"]}, after
+    assert any("os.py" in u["why"] for u in after["unresolved"]), after
+
+
+def test_a_computed_import_name_is_a_third_outcome(tmp_path):
+    """Имя ввоза, ВЫЧИСЛЯЕМОЕ в рантайме, — третий исход, не пустота.
+
+    ``import_module(var)`` ввозит по-настоящему, но ЧТО именно — разбором не
+    узнать. Вернуть здесь «ничего не ввезено» значило бы выдать «не измерено»
+    за ЗАМЕР НУЛЯ (инв. #17), дословно порядок :func:`otrc.env_read_names`.
+    """
+    importer = _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n'
+        '    import importlib\n'
+        '    importlib.import_module(all_files[0])\n', 1)
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    computed = [u["why"] for u in axis["unresolved"] if "ВЫЧИСЛЯЕТСЯ" in u["why"]]
+    assert len(computed) == 1, axis["unresolved"]
+    assert "all_files[0]" in computed[0], computed
+    #: Обратная половина: НАЗВАННОЕ константой имя вычисляемым НЕ становится.
+    named = _imp(tmp_path, _QUIET_HELPER, module_src=_LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n'
+        '    import importlib\n'
+        '    importlib.import_module("fnmatch")\n', 1))["import_axis"]
+    assert not [u for u in named["unresolved"] if "ВЫЧИСЛЯЕТСЯ" in u["why"]], named
+    assert ("importlib.import_module", "fnmatch") in {
+        (u["form"], u["name"]) for u in named["unopened"]}, named
+
+
+def test_a_relative_import_is_unmeasured_with_its_own_reason(tmp_path):
+    """Относительный ввоз без пакетного контекста — НЕ ИЗМЕРЕНО с ПРИЧИНОЙ.
+
+    ``from . import x`` разрешить разбором нечем: какой пакет окажется
+    родителем, знает только импортёр в рантайме. Молча отправить такой ввоз
+    в ``unopened`` значило бы назвать ЗАМЕРОМ то, что не измерялось.
+    """
+    importer = _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n    from . import neighbour\n', 1)
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    rel = [u["why"] for u in axis["unresolved"] if "относительный" in u["why"]]
+    assert len(rel) == 1, axis["unresolved"]
+    assert "уровня 1" in rel[0], rel
+    assert "neighbour" not in {u["name"] for u in axis["unopened"]}, axis
+
+
+def test_the_tally_counts_names_not_lines(tmp_path):
+    """Сводка считает ПАРУ ``(форма, имя)``, а не строки ввоза.
+
+    Один и тот же ``import fnmatch`` стои́т и в двери, и в её местном
+    помощнике. Считай сводка СТРОКИ — она доложила бы о числе МЕСТ под видом
+    числа ИМЁН, и «ввозов стало вдвое больше» читалось бы как рост класса.
+    """
+    importer = _STDLIB_IMPORTER.replace(
+        'def _load_helper(runner_file=None):\n',
+        'def _load_helper(runner_file=None):\n    import fnmatch\n', 1)
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    tally = otrc.import_axis_tally(axis)
+    lines = [u for u in axis["unopened"] if u["name"] == "fnmatch"]
+    assert len(lines) == 2, lines                 # ДВА места
+    assert tally["unopened"] == len({(u["form"], u["name"])
+                                     for u in axis["unopened"]}), tally
+    assert len({u["where"] for u in lines}) == 2, lines   # и места РАЗНЫЕ
+
+
+def test_an_unasked_axis_reports_no_named_kinds_either(tmp_path):
+    """Корень НЕ НАЗВАН ⇒ названных родов тоже НЕТ, а не «их ноль».
+
+    Ветка ``asked=False`` обязана остаться ВАКУУМОМ целиком: доложи она
+    ``unopened`` числом, читатель получил бы замер формы при неизмеренном
+    дереве — «не измерено» под видом ответа.
+    """
+    axis = otrc.declared_context_params(
+        _STDLIB_IMPORTER, _DOOR, root=None)["import_axis"]
+    assert axis["asked"] is False, axis
+    assert axis["unopened"] == [], axis
+    assert otrc.import_axis_tally(axis)["unopened"] == 0, axis
+
+
+def test_the_form_axis_does_not_pay_on_the_traversal_axis():
+    """Дверь разрешения имени НЕ перечисляет каталогов — меряется AST.
+
+    Прибор докладывает о ЦЕНЕ ОБХОДА дерева. Спроси он «есть ли такой
+    модуль» через ``glob``/``iterdir``/``walk`` — он двигал бы РОВНО то
+    число, которое меряет (память «дверь, судящая ось, НЕ ВПРАВЕ на ней
+    платить»). Разрешено только ``exists``.
+    """
+    src = _SCRIPT.read_text(encoding="utf-8")
+    fn = next(n for n in ast.walk(ast.parse(src))
+              if isinstance(n, ast.FunctionDef)
+              and n.name == "_module_rel_in_tree")
+    called = {c.func.attr for c in ast.walk(fn)
+              if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)}
+    assert "exists" in called, called
+    for forbidden in ("glob", "rglob", "iterdir", "walk", "listdir", "scandir"):
+        assert forbidden not in called, (forbidden, called)
+
+
+def test_the_live_delivery_surface_is_actually_asked_about_forms():
+    """На ЖИВОМ охвате ось формы действительно СПРОШЕНА, а не молчит.
+
+    Проба утверждает ПРОВОДКУ, а не состояние: «долга нет» состоянием
+    меняется, и закрепи я его числом — сторож покраснел бы на ВЕРНОЙ
+    починке (урок ADR-1073). Утверждается, что дверь живой охват ВИДИТ:
+    названных имён больше нуля, и сводка считает их ТОЙ ЖЕ дверью.
+    """
+    root = Path(__file__).resolve().parents[2]
+    module = root / otrc.DEFAULT_DELIVERY_MODULE
+    if not module.is_file():
+        pytest.skip(f"живого модуля доставки {module} в дереве нет")
+    src = module.read_text(encoding="utf-8")
+    doors = otrc.declared_doors(src, ["enforce_"])
+    assert doors, "охват пуст — судить нечего"
+    seen = 0
+    for door in doors:
+        axis = otrc.declared_context_params(src, door, root=root)["import_axis"]
+        assert axis["asked"] is True, (door, axis["why"])
+        tally = otrc.import_axis_tally(axis)
+        #: ИМЕНА обязаны ехать вместе с числом: без них объединить сводки
+        #: нескольких дверей нечем, и читатель вернулся бы к сумме.
+        assert len(tally["unopened_names"]) == tally["unopened"], tally
+        seen += tally["unopened"]
+    assert seen > 0, "ось формы на живом охвате не увидела НИ ОДНОГО ввоза"
+
+
+def test_a_package_is_resolved_by_its_init_not_only_by_a_module_file(tmp_path):
+    """Имя РАЗРЕШАЕТСЯ и пакетом (``__init__.py``), не только файлом модуля.
+
+    Различающая сцена: ``spa_core`` в дереве есть ПАКЕТОМ, файла
+    ``spa_core.py`` нет ни одного. Спрашивай дверь только ``<имя>.py`` — и
+    ввоз целого пакета дерева числился бы «имени в дереве НЕТ», то есть
+    ЗАМЕРОМ там, где лежат читаемые байты.
+    """
+    pkg = tmp_path / "spa_core"
+    pkg.mkdir(parents=True, exist_ok=True)
+    (pkg / "__init__.py").write_text("x = 1\n", encoding="utf-8")
+    assert not (tmp_path / "spa_core.py").exists()
+    importer = _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n    import spa_core\n', 1)
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    assert any("spa_core/__init__.py" in u["why"]
+               for u in axis["unresolved"]), axis
+    assert ("import", "spa_core") not in {(u["form"], u["name"])
+                                         for u in axis["unopened"]}, axis
+
+
+def test_one_name_imported_twice_in_one_scope_is_one_named_kind(tmp_path):
+    """Один и тот же ввоз ДВАЖДЫ в ОДНОМ теле — один названный род.
+
+    Отличается от пробы «сводка считает имена, а не строки»: та про ДВА
+    РАЗНЫХ места, эта — про ОДНО. Без отсева повтора перечень родов нёс бы
+    два одинаковых объявления, и читатель отчёта увидел бы рост класса там,
+    где автор просто написал строку дважды.
+    """
+    importer = _LOADER.replace(
+        'def enforce_delivery_x(all_files):\n',
+        'def enforce_delivery_x(all_files):\n'
+        '    import fnmatch\n'
+        '    import fnmatch\n', 1)
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    same = [u for u in axis["unopened"]
+            if u["name"] == "fnmatch" and u["where"] == _DOOR]
+    assert len(same) == 1, same
+
+
+def test_a_star_import_names_the_module_and_not_a_star(tmp_path):
+    """``from X import *`` называет МОДУЛЬ, а не имя ``X.*``.
+
+    ``*`` именем модуля не является, и разрешать его в путь нечем. Пропусти
+    дверь эту оговорку — в перечне родов появилось бы имя, которого не
+    существует, и счёт РАЗНЫХ имён вырос бы на ровном месте.
+    """
+    importer = "from fnmatch import *\n" + _LOADER
+    axis = _imp(tmp_path, _QUIET_HELPER, module_src=importer)["import_axis"]
+    names = {u["name"] for u in axis["unopened"]}
+    assert "fnmatch" in names, names
+    assert "fnmatch.*" not in names, names
+
+
+def test_the_union_counts_names_across_doors_not_doors_times_names():
+    """По НЕСКОЛЬКИМ дверям считаются РАЗНЫЕ имена, а не сумма сводок.
+
+    ⚠️ **Проба написана по дефекту СОБСТВЕННОЙ проводки ADR-1353**, найденному
+    до доставки: модульный ввоз принадлежит МОДУЛЮ, а не двери, поэтому те же
+    имена видит КАЖДАЯ дверь набора. Сумма сводок давала на живом охвате
+    **240** при РАЗНЫХ именах **23** — число ДВЕРЕЙ под видом числа ИМЁН,
+    дословно тот же дефект, что отсев строк внутри одной двери, этажом выше.
+
+    Различающая сцена: две двери с ОДИНАКОВЫМ именем и одна со своим. Сумма
+    дала бы 3, объединение обязано дать 2.
+    """
+    tallies = [
+        {"asked": True, "unopened_names": ["import::fnmatch"]},
+        {"asked": True, "unopened_names": ["import::fnmatch"]},
+        {"asked": True, "unopened_names": ["import::io"]},
+    ]
+    got = otrc.import_axis_union(tallies)
+    assert got["unopened"] == 2, got
+    assert got["asked"] == 3, got
+    assert sum(len(t["unopened_names"]) for t in tallies) == 3, "сцена не различает"
+
+
+def test_the_union_does_not_count_an_unasked_door_as_a_measured_zero():
+    """Дверь, у которой ось НЕ СПРОШЕНА, в объединение не входит.
+
+    Обратная половина: ноль СПРОШЕННЫХ дверей обязан быть виден отдельно,
+    иначе `unopened=0` читался бы ЗАМЕРОМ нуля при вакууме (инв. #17) — ровно
+    урок «ветка третьего исхода может быть НЕДОСТИЖИМА».
+    """
+    got = otrc.import_axis_union([{"asked": False, "unopened_names": ["import::x"]},
+                                  {"asked": False}])
+    assert got["unopened"] == 0, got
+    assert got["asked"] == 0, got
+    assert got["doors"] == 2, got

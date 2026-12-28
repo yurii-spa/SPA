@@ -421,6 +421,131 @@ def _module_str_consts(tree: ast.AST) -> dict:
     return out
 
 
+#: Форма ввоза, которую ось РАСКРЫВАЕТ. Она ОДНА намеренно: именно её
+#: пересекают одиннадцать дверей доставки (ADR-796 — «разбор ЕДИНСТВЕННОЙ
+#: дверью, ВВЕЗЁННОЙ из дерева запущенного CLI»), и адрес помощника у неё
+#: назван аргументом, то есть РАЗРЕШИМ разбором.
+OPENED_IMPORT_FORM = "spec_from_file_location"
+
+#: Формы ввоза, которые ось НЕ раскрывает. До ADR-1353 они не судились ВОВСЕ:
+#: дверь, ввёзшая помощника любой из них, получала `context_free` — «путь
+#: двери от среды не зависит» — не потому, что измерено, а потому, что ось
+#: этой формы НЕ ВИДЕЛА. Молчание тут идёт в ОПАСНУЮ сторону, и население
+#: формы было НЕ ИЗМЕРЕНО (долг G1304 п. 10, ДЕВЯТНАДЦАТЫЙ).
+IMPORT_BY_NAME_CALLS = ("importlib.import_module", "import_module", "__import__")
+
+
+def _module_rel_in_tree(name: str, root) -> str | None:
+    """Имя модуля → путь В ДЕРЕВЕ ``root``, либо ``None``.
+
+    **Спрашивается ДЕРЕВО ЗАМЕРА, а не ``sys.path`` прибора.** Отвечал бы
+    второй — ответ был бы о машине, на которой прибор запущен, а не о дереве,
+    о котором задан вопрос; дословно тот же дефект, что «усечённый клон»
+    (`.claude/rules/deployment.md`, поправка #1031).
+
+    **Дверь ЧИТАЕТ ТОЛЬКО ``exists``** и ни одного каталога не перечисляет.
+    Это не косметика: ось, о которой прибор докладывает, есть ЦЕНА ОБХОДА
+    дерева, и заплати мера на собственной оси — она двигала бы то самое
+    число, которое меряет.
+
+    ``stdlib`` и сторонний пакет дают ``None`` ПО ПОСТРОЕНИЮ: их байтов в
+    дереве нет, читать нечего, и «не раскрыт» про них есть ЗАМЕР, а не долг.
+    """
+    head = name.split(".")
+    base = Path(root)
+    for cand in (base.joinpath(*head).with_suffix(".py"),
+                 base.joinpath(*head, "__init__.py")):
+        try:
+            if cand.exists():
+                return cand.relative_to(base).as_posix()
+        except (OSError, ValueError):                           # noqa: PERF203
+            continue
+    return None
+
+
+def import_forms(bodies, module_body, root) -> tuple:
+    """Ввозы, которые ось НЕ раскрывает → ``(unopened, unresolved)``.
+
+    Родов ДВА, и схлопывать их нельзя — они утверждают РАЗНОЕ:
+
+    * ``unopened`` — имя НАЗВАНО и в дереве замера его НЕТ (stdlib, сторонний
+      пакет). Это **ЗАМЕР**, а не долг: байтов нет, читать нечего, и прочитай
+      мы их — ответ не изменился бы;
+    * ``unresolved`` — имя РАЗРЕШАЕТСЯ в файл дерева, но ось его НЕ ОТКРЫВАЛА,
+      либо имя ВЫЧИСЛЯЕТСЯ в рантайме. Это **НЕ ИЗМЕРЕНО** с названной
+      причиной (инв. #17): байты помощника могли бы читать окружение, и
+      ответить за них «чтений нет» значило бы выдать немоту за замер нуля.
+
+    Сложи их в одно число — и починка «ввоз стал stdlib-ным» читалась бы как
+    нерешённая, а настоящий долг утонул бы среди двадцати stdlib-ных строк
+    (замер #1537: их РОВНО двадцать, и в дереве нет НИ ОДНОЙ).
+
+    **Вычисляемое имя есть ТРЕТИЙ исход, а не пустое множество** —
+    ``import_module(var)`` ввозит по-настоящему, но ЧТО именно, разбором не
+    узнать. Тот же порядок, что у :func:`env_read_names`.
+
+    Относительный ввоз (``from . import x``) разрешить без пакетного контекста
+    нечем, и он тоже идёт третьим исходом, а не молча в ``unopened``.
+
+    **``root`` ОБЯЗАТЕЛЕН.** Третий исход «корень не назван» принадлежит
+    :func:`import_reach` и живёт там ОДИН: она отказывает ``asked=False``
+    раньше, чем зовёт эту дверь. Второй такой страховки здесь НЕТ намеренно —
+    она была, и мутация доказала её недостижимость (#1537, M05).
+    """
+    unopened, unresolved = [], []
+    seen = set()
+
+    def note(form, name, where):
+        if (form, name, where) in seen:
+            return
+        seen.add((form, name, where))
+        #: Корень здесь УЖЕ НАЗВАН: единственный зовущий (:func:`import_reach`)
+        #: отказывает `asked=False` РАНЬШЕ, чем доходит сюда. Прежняя редакция
+        #: страховала `root is None` ещё раз, и мутационный прогон #1537 (M05)
+        #: доказал, что ветка НЕДОСТИЖИМА: подмена её на любой путь ВЫЖИЛА при
+        #: 24 зелёных пробах. Гейт, которого не убьёт ни одна мутация, СНИМАЮТ,
+        #: а не оставляют «на всякий случай» (урок M15, #1521) — иначе читатель
+        #: кода верит в третий исход, которого в этой двери нет.
+        rel = _module_rel_in_tree(name, root)
+        if rel is None:
+            unopened.append({"form": form, "name": name, "where": where})
+        else:
+            unresolved.append({"loader": where, "why": (
+                f"ввоз `{name}` формы `{form}` в `{where}` РАЗРЕШАЕТСЯ в "
+                f"`{rel}` дерева, но ось эту форму НЕ раскрывает "
+                f"— НЕ ИЗМЕРЕНО")})
+
+    for scope, nodes in [(b.name, ast.walk(b)) for b in bodies] + [
+            ("<модуль>", iter(module_body))]:
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    note("import", alias.name, scope)
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    unresolved.append({"loader": scope, "why": (
+                        f"относительный ввоз уровня {node.level} в `{scope}` "
+                        f"без пакетного контекста не разрешается "
+                        f"— НЕ ИЗМЕРЕНО")})
+                    continue
+                base = node.module or ""
+                note("from..import", base, scope)
+                for alias in node.names:
+                    if alias.name != "*":
+                        note("from..import", f"{base}.{alias.name}", scope)
+            elif (isinstance(node, ast.Call)
+                    and ast.unparse(node.func) in IMPORT_BY_NAME_CALLS):
+                form = ast.unparse(node.func)
+                first = node.args[0] if node.args else None
+                if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                    note(form, first.value, scope)
+                else:
+                    unresolved.append({"loader": scope, "why": (
+                        f"имя ввоза в `{scope}` ВЫЧИСЛЯЕТСЯ "
+                        f"({ast.unparse(node)}) — НЕ ИЗМЕРЕНО")})
+    return unopened, unresolved
+
+
 def _joined_rel(node: ast.AST, consts: dict) -> str | None:
     """``base / 'scripts' / X`` → ``'scripts/<значение X>'``, иначе ``None``.
 
@@ -473,16 +598,24 @@ def import_reach(tree: ast.AST, door: str, root, max_hops: int | None = None,
     Поэтому ``root=None`` даёт ``asked=False`` с причиной, а не пустое
     множество.
 
+    **ФОРМА ВВОЗА — тоже ось, и до ADR-1353 её не судил никто.** Раскрывается
+    РОВНО одна форма (:data:`OPENED_IMPORT_FORM`); прочие — ``import X`` и
+    ``from X import f`` в теле двери, ``importlib.import_module``,
+    ``__import__`` — не судились ВОВСЕ, то есть дверь, ввёзшая помощника любой
+    из них, получала ``context_free`` молча и в ОПАСНУЮ сторону. Теперь они
+    НАЗЫВАЮТСЯ :func:`import_forms`, и родов два: имя не в дереве — ЗАМЕР,
+    имя в дереве либо вычисляемое — НЕ ИЗМЕРЕНО с причиной.
+
     Ответ — ``{"asked": bool, "why": str, "hops": int, "carriers":
-    [{"loader", "rel", "called", "subject", "weak"}], "unresolved":
-    [{"loader", "why"}]}``.
+    [{"loader", "rel", "called", "subject", "weak"}], "unopened":
+    [{"form", "name", "where"}], "unresolved": [{"loader", "why"}]}``.
     """
     if max_hops is None:
         max_hops = CONTEXT_MAX_HOPS
     if import_hops is None:
         import_hops = IMPORT_MAX_HOPS
     empty = {"asked": False, "hops": import_hops, "carriers": [],
-             "unresolved": []}
+             "unopened": [], "unresolved": []}
     if import_hops < 1:
         return {**empty, "why": (
             f"предел хопов через ввоз назван нулём ({import_hops}) — граница "
@@ -510,7 +643,7 @@ def import_reach(tree: ast.AST, door: str, root, max_hops: int | None = None,
         for call in ast.walk(body):
             if not (isinstance(call, ast.Call)
                     and isinstance(call.func, ast.Attribute)
-                    and call.func.attr == "spec_from_file_location"):
+                    and call.func.attr == OPENED_IMPORT_FORM):
                 continue
             expr = call.args[1] if len(call.args) > 1 else None
             if isinstance(expr, ast.Name) and expr.id in local:
@@ -552,8 +685,15 @@ def import_reach(tree: ast.AST, door: str, root, max_hops: int | None = None,
             carriers.append({"loader": body.name, "rel": rel,
                              "called": sorted(called & set(h_funcs)),
                              "subject": subject, "weak": weak})
+    #: Формы, которые ось НЕ раскрывает, спрашиваются ЕДИНСТВЕННОЙ дверью и
+    #: ТЕМ ЖЕ набором тел, которым считается `subject`: спроси их другим
+    #: набором — и ответ был бы о ДРУГОЙ двери, то есть ровно тот дефект,
+    #: ради которого ось вообще пишется.
+    unopened, unopened_unresolved = import_forms(
+        bodies, getattr(tree, "body", []), root)
     return {"asked": True, "why": "", "hops": import_hops,
-            "carriers": carriers, "unresolved": unresolved}
+            "carriers": carriers, "unopened": unopened,
+            "unresolved": unresolved + unopened_unresolved}
 
 
 def import_axis_tally(axis: dict) -> dict:
@@ -566,16 +706,50 @@ def import_axis_tally(axis: dict) -> dict:
 
     ``helpers`` — сколько помощников РАСКРЫТО; ``subject`` и ``weak`` — число
     прочитанных имён по каждой из двух осей (вторая есть ВЕРХНЯЯ граница);
-    ``unresolved`` — сколько ввозов остались НЕ ИЗМЕРЕННЫМИ с причиной.
+    ``unopened`` — сколько РАЗНЫХ имён ввезено формой, которую ось не
+    раскрывает, и которых в дереве НЕТ (ЗАМЕР, не долг); ``unresolved`` —
+    сколько ввозов остались НЕ ИЗМЕРЕННЫМИ с причиной.
+
+    ``unopened`` считается по ПАРЕ ``(форма, имя)``, а не по строкам: одно и
+    то же ``import importlib.util`` стои́т в десяти дверях, и счёт строк
+    докладывал бы о числе дверей под видом числа имён.
     """
     carriers = axis.get("carriers", []) or []
+    unopened = axis.get("unopened", []) or []
     return {"asked": bool(axis.get("asked")),
             "why": axis.get("why", ""),
             "hops": axis.get("hops"),
             "helpers": len(carriers),
             "subject": len({k for c in carriers for k in c["subject"]}),
             "weak": len({k for c in carriers for k in c["weak"]}),
+            "unopened": len({(u["form"], u["name"]) for u in unopened}),
+            #: ИМЕНА едут вместе с числом, потому что объединить сводки
+            #: НЕСКОЛЬКИХ дверей иначе нечем — см. :func:`import_axis_union`.
+            "unopened_names": sorted({f'{u["form"]}::{u["name"]}'
+                                      for u in unopened}),
             "unresolved": len(axis.get("unresolved", []) or [])}
+
+
+def import_axis_union(tallies) -> dict:
+    """РАЗНЫХ имён нераскрытой формы ПО НЕСКОЛЬКИМ дверям → одно число.
+
+    **Модульный ввоз принадлежит МОДУЛЮ, а не двери:** те же пятнадцать имён
+    видит КАЖДАЯ дверь набора. Сложи читатель их сводки — он напечатал бы
+    **240** там, где РАЗНЫХ имён **23** (замер #1537 на живом охвате), то есть
+    число ДВЕРЕЙ под видом числа ИМЁН. Это дословно тот же дефект, который
+    :func:`import_axis_tally` уже отсеивает ВНУТРИ одной двери, только этажом
+    выше — и найден он был мутационным прогоном собственной проводки.
+
+    Дверь ОДНА намеренно: посчитай читатель объединение сам, мест,
+    производящих это число, стало бы два (урок ADR-1073 о второй копии).
+
+    ``asked`` — сколько дверей ось вообще СПРОСИЛА: ноль дверей дал бы
+    ``unopened=0``, который читался бы замером нуля, а является вакуумом.
+    """
+    asked = [t for t in tallies if t.get("asked")]
+    names = {n for t in asked for n in (t.get("unopened_names") or [])}
+    return {"asked": len(asked), "doors": len(list(tallies)),
+            "unopened": len(names)}
 
 
 def env_read_names(node: ast.AST) -> dict:

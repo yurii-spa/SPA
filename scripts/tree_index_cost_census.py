@@ -1269,7 +1269,14 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         restore_walks()
         restore_spawn()
 
-    return {"outcome": "measured", "why": "", "rows": rows,
+    #: Объединение имён нераскрытой формы считает ДВЕРЬ СОСЕДА и считает
+    #: ЗДЕСЬ, где сосед ввезён: печать соседа не видит, а сумма по дверям
+    #: докладывала бы о числе ДВЕРЕЙ под видом числа ИМЁН (замер #1537:
+    #: 240 против 23).
+    return {"outcome": "measured", "why": "",
+            "imports_union": neighbour.import_axis_union(
+                [r.get("imports") or {} for r in rows]),
+            "rows": rows,
             "doors": len(names), "counted_door": COUNTED_READ_DOOR,
             "walk_doors_counted": walk_named,
             "walk_doors_missing": walk_missing,
@@ -1599,7 +1606,10 @@ def render(report: dict) -> str:
             f"{len(imp)} · предмет (зовомые `def`) "
             f"{sum(i.get('subject', 0) for i in asked)} · слабая ось "
             f"(ВЕРХНЯЯ граница, вердиктом НЕ движет) "
-            f"{sum(i.get('weak', 0) for i in asked)} · НЕ ИЗМЕРЕНО ввозов "
+            f"{sum(i.get('weak', 0) for i in asked)} · форма ввоза НЕ "
+            f"раскрывается, РАЗНЫХ имён в дереве НЕТ (ЗАМЕР, не долг) "
+            f"{(report.get('imports_union') or {}).get('unopened', '?')}"
+            f" · НЕ ИЗМЕРЕНО ввозов "
             f"{sum(i.get('unresolved', 0) for i in asked)}" +
             ("" if len(asked) == len(imp) else
              f" · ось НЕ СПРОШЕНА у {len(imp) - len(asked)}: " +
