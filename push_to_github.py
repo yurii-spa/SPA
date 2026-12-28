@@ -8442,7 +8442,7 @@ class AdrNumberCollision(Exception):
     """Набор доставки берёт номер ADR, который уже занят другим решением."""
 
 
-def enforce_adr_numbers(all_files, allow: bool = False,
+def enforce_adr_numbers(all_files: list, allow: bool = False,
                         runner_file: Optional[str] = None) -> bool:
     """Отказать, если уезжающие решения сталкиваются номерами. ОДНА реализация на ВСЕ CLI.
 
@@ -8541,7 +8541,7 @@ class DeliveredMutant(RuntimeError):
     """
 
 
-def mutation_window_verdict(all_files, runner_file: Optional[str] = None) -> dict:
+def mutation_window_verdict(all_files: list, runner_file: Optional[str] = None) -> dict:
     """Спросить у ЧИТАТЕЛЯ ОКНА про каждое дерево, из которого едут файлы.
 
     Возвращает ``{"findings": [...], "unmeasured": [...], "trees": {top: rc}}``.
@@ -8611,7 +8611,7 @@ def mutation_window_verdict(all_files, runner_file: Optional[str] = None) -> dic
     return out
 
 
-def enforce_no_delivered_mutant(all_files, allow: bool = False,
+def enforce_no_delivered_mutant(all_files: list, allow: bool = False,
                                 runner_file: Optional[str] = None) -> dict:
     """Отказать, если набор доставки лежит под открытым окном прибора. ОДНА реализация.
 
@@ -8651,7 +8651,7 @@ class ChangeEvidenceMissing(Exception):
     """Набор удаляет значимую функцию без записи изменения (ADR-537)."""
 
 
-def enforce_change_evidence(all_files, message: str, allow_unmeasured: bool = False,
+def enforce_change_evidence(all_files: list, message: str, allow_unmeasured: bool = False,
                             runner_file: Optional[str] = None) -> bool:
     """Значимое удаление уезжает только со ссылкой на запись изменения. ОДНА реализация на ВСЕ CLI.
 
@@ -8713,7 +8713,7 @@ class OwnerChoiceUnmeasured(OwnerChoiceUnattributed):
     """
 
 
-def enforce_owner_choice_authorship(all_files, allow: bool = False,
+def enforce_owner_choice_authorship(all_files: list, allow: bool = False,
                                     runner_file: Optional[str] = None) -> bool:
     """Отказать, если пуш ставит ``owner_choice`` без единого признака авторства.
 
@@ -8819,7 +8819,7 @@ PUB_GATE_REFUSED = "refused"
 PUB_GATE_UNMEASURED = "unmeasured"
 
 
-def publication_gate_verdict(all_files, runner_file: Optional[str] = None) -> dict:
+def publication_gate_verdict(all_files: list, runner_file: Optional[str] = None) -> dict:
     """Спросить у ВОРОТ ПУБЛИКАЦИИ про витрину чисел сайта в наборе (ADR-630).
 
     Возвращает ``{"kind": …, "rc": int|None, "shelf": str|None, "gate": str|None,
@@ -8908,7 +8908,7 @@ OWNER_GATE_RC_TOOL_ERROR = 1
 OWNER_GATE_RC_GATED = 2
 
 
-def owner_gate_verdict(all_files, message, runner_file: Optional[str] = None,
+def owner_gate_verdict(all_files: list, message, runner_file: Optional[str] = None,
                        autonomous: Optional[bool] = None,
                        verified: Optional[bool] = None) -> dict:
     """Спросить у ВНЕШНЕГО owner-gate про файлы сайта в наборе (ADR-OWN-2026-07).

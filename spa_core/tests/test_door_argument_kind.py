@@ -58,6 +58,12 @@ def _load(name: str):
 otrc = _load("origin_tip_read_census")
 ticc = _load("tree_index_cost_census")
 
+#: ОХВАТ, которым спрашивают о гейтах живого пушера СВЕРХ `enforce_delivery`.
+#: Это ВХОД прибора (ADR-1346), а не вторая константа правила: перечень ИМЁН
+#: был бы ровно ошибкой ADR-1219 — новый гейт выпал бы из замера молча.
+_WIDE_PREFIXES = ["enforce_", "mutation_window_verdict",
+                  "owner_gate_verdict", "publication_gate_verdict"]
+
 
 # ───────────────────────── род снимается с ОБЪЯВЛЕНИЯ ────────────────────────
 
@@ -443,3 +449,347 @@ def test_the_scribe_adds_no_execution_of_the_door(tmp_path):
     finally:
         neighbour.door_argument = real
     assert ledger.read_text(encoding="utf-8").count("call") == clean + 1
+
+
+# ─────────── ВТОРОЙ ОБЯЗАТЕЛЬНЫЙ АРГУМЕНТ — своя немота (#1531) ──────────────
+#
+# Восьмой долг заказа G1298: ШЕСТЬ гейтов живого пушера прибором НЕ СУДЯТСЯ.
+# Причина ДВОЙНАЯ — они вне охвата `enforce_delivery` И род первого параметра
+# не объявляют. Аннотация (эта доставка) снимает вторую половину, и ровно на
+# ней вскрывается ТРЕТЬЯ: прибор зовёт дверь РОВНО одним аргументом, а две
+# двери расширенного охвата требуют ВТОРОЙ обязательный — `message`.
+
+def test_a_door_needing_a_second_argument_is_unmeasured_not_blamed():
+    """ОБЕ половины: со вторым обязательным — немота, без него — построено.
+
+    Без обратной половины проба зелена и на приборе, который объявил бы
+    немотой ЛЮБУЮ дверь: «всегда не измерено» — не мера.
+    """
+    needs = textwrap.dedent('''
+        def enforce_delivery_x(file_args: list, message: str):
+            return []
+    ''')
+    alone = textwrap.dedent('''
+        def enforce_delivery_x(file_args: list):
+            return []
+    ''')
+    mod = types.ModuleType("scene")
+    mod.enforce_delivery_x = lambda *a, **k: []
+
+    got = otrc.door_argument(mod, needs, "enforce_delivery_x", ["a.md"])
+    assert got["state"] == "unmeasured"
+    assert "message" in got["reason"]
+    #: Причина НАЗВАНА СВОЯ: читателя нельзя посылать чинить дверь, которая
+    #: цела, — это дефект ADR-897 п. 2 в опасную сторону.
+    assert "дверь подняла" not in got["reason"]
+    assert "TypeError" not in got["reason"]
+    assert "arg" not in got
+
+    ok = otrc.door_argument(mod, alone, "enforce_delivery_x", ["a.md"])
+    assert ok["state"] == "built" and ok["arg"] == ["a.md"]
+
+
+def test_a_second_positional_with_a_default_blocks_nothing():
+    """Значения по умолчанию прилегают к ХВОСТУ — `allow` обязательным не является.
+
+    Мера, считающая «позиционных больше одного» без оглядки на значения,
+    объявила бы немотой ВСЕ тринадцать живых дверей доставки сразу.
+    """
+    src = textwrap.dedent('''
+        def enforce_delivery_x(file_args: list, allow: bool = False,
+                               runner_file: str | None = None):
+            return []
+    ''')
+    mod = types.ModuleType("scene")
+    mod.enforce_delivery_x = lambda *a, **k: []
+    got = otrc.door_argument(mod, src, "enforce_delivery_x", ["a.md"])
+    assert got["state"] == "built", got.get("reason")
+    assert otrc.unsatisfied_positionals(src, "enforce_delivery_x")["names"] == []
+
+
+@pytest.mark.parametrize("src, door, needle", [
+    ("def enforce_delivery_x():\n    return []\n",
+     "enforce_delivery_x", "нет ни одного позиционного"),
+    ("def enforce_delivery_y(file_args: list):\n    return []\n",
+     "enforce_delivery_x", "нет в разобранном модуле"),
+])
+def test_the_arity_question_has_its_own_third_outcome(src, door, needle):
+    """Две немоты самого вопроса об арности РАЗЛИЧИМЫ и не выдаются за «звать можно»."""
+    got = otrc.unsatisfied_positionals(src, door)
+    assert got["state"] == "unmeasured"
+    assert needle in got["reason"]
+    assert "names" not in got
+
+
+def test_the_live_gates_of_the_pusher_declare_their_argument_kind():
+    """ЖИВОЙ замер доставленной правки, а не сцена.
+
+    Семь дверей живого пушера СВЕРХ умолчания охвата обязаны объявлять род
+    первого параметра. До #1531 все семь отвечали «род не ОБЪЯВЛЯЕТ», и
+    прибор выдавал по ним ВЕЧНОЕ «НЕ ИЗМЕРЕНО» — при том, что каждая из них
+    отказывает в доставке и порождает ребёнка.
+    """
+    src = (_ROOT / "push_to_github.py").read_text(encoding="utf-8")
+    wide = otrc.declared_doors(src, _WIDE_PREFIXES)
+    narrow = otrc.declared_doors(src)
+    beyond = [d for d in wide if d not in narrow]
+    assert len(beyond) == 7, beyond
+    for door in beyond:
+        got = otrc.declared_arg_kind(src, door)
+        assert got["state"] == "declared", (door, got)
+        assert got["kind"] == otrc.ARG_PATH_LIST, (door, got)
+
+
+def test_exactly_two_live_gates_need_a_second_argument_and_they_are_named():
+    """ЖИВОЙ замер населения класса — и ЗАМЕР НУЛЯ у прежнего охвата.
+
+    Вторая половина несущая: у тринадцати дверей умолчания второго
+    обязательного параметра НЕТ ни у одной, то есть новый вопрос прежнему
+    классу не переписывает НИ ОДНОЙ строки. Без неё правка могла бы тихо
+    превратить измеренные двери в немые.
+    """
+    src = (_ROOT / "push_to_github.py").read_text(encoding="utf-8")
+    needs = {d: otrc.unsatisfied_positionals(src, d)["names"]
+             for d in otrc.declared_doors(src, _WIDE_PREFIXES)}
+    assert {d: v for d, v in needs.items() if v} == {
+        "enforce_change_evidence": ["message"],
+        "owner_gate_verdict": ["message"],
+    }
+    assert all(not needs[d] for d in otrc.declared_doors(src))
+
+
+def test_the_arity_door_is_single_and_the_cost_prober_has_no_copy():
+    """Реализация ОДНА: своей копии вопроса у прибора цены нет (меряется AST)."""
+    text = (_SCRIPTS / "tree_index_cost_census.py").read_text(encoding="utf-8")
+    own = [n.name for n in ast.walk(ast.parse(text))
+           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+           and n.name == "unsatisfied_positionals"]
+    assert own == []
+    assert otrc.door_argument.__globals__["unsatisfied_positionals"] is (
+        otrc.unsatisfied_positionals)
+
+
+def test_the_measure_level_says_unbuilt_not_raised_for_a_second_argument(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ КЛАССА: авария воспроизведена и отличима.
+
+    Обратная половина — ВТОРОЙ прогон той же сцены прибором БЕЗ вопроса об
+    арности: он обязан дать РОВНО ту аварию, против которой правка написана
+    (`raised` + `TypeError`, то есть находка о ДВЕРИ вместо находки о зове).
+    """
+    root, pages = _scene_tree(tmp_path)
+    src = (root / "fake_delivery.py").read_text(encoding="utf-8")
+    (root / "fake_delivery.py").write_text(
+        src.replace("def enforce_delivery_outer(file_args: list,",
+                    "def enforce_delivery_outer(file_args: list, message: str,"),
+        encoding="utf-8")
+    neighbour, why = ticc._neighbour(_SCRIPTS)
+    assert neighbour is not None, why
+
+    got = ticc.measure(root, "fake_delivery.py", pages, neighbour)
+    outer = {r["door"]: r for r in got["rows"]}["enforce_delivery_outer"]
+    assert outer["state"] == "unbuilt", outer
+    assert "message" in outer["why"]
+    assert "дверь подняла" not in outer["why"]
+
+    #: ПРЕЖНИЙ прибор — без вопроса об арности — на той же сцене.
+    was = neighbour.door_argument
+
+    def without_the_arity_question(mod, source, door, payload):
+        kind = neighbour.declared_arg_kind(source, door)
+        if kind["state"] != "declared":
+            return kind
+        if kind["kind"] == neighbour.ARG_PATH_LIST:
+            return {"state": "built", "arg": payload,
+                    "kind": neighbour.ARG_PATH_LIST, "whence": "прежний прибор"}
+        return was(mod, source, door, payload)
+
+    neighbour.door_argument = without_the_arity_question
+    try:
+        before = ticc.measure(root, "fake_delivery.py", pages, neighbour)
+    finally:
+        neighbour.door_argument = was
+    broken = {r["door"]: r for r in before["rows"]}["enforce_delivery_outer"]
+    assert broken["state"] == "raised"
+    assert "TypeError" in broken["why"]
+
+
+# ─────── ПОДМЕНА ВЫВОДА КОНЧАЕТСЯ НА ГРАНИЦЕ ПОДПРОЦЕССА (#1531) ────────────
+
+_NOISY_SCENE = '''
+import subprocess
+import sys
+
+
+def pin_delivery_bytes(file_args: list, allow_drift: bool = False,
+                       runner_file: str | None = None) -> dict:
+    return {{}}
+
+
+def enforce_delivery_noisy(file_args: list, allow: bool = False) -> int:
+    #: Дверь зовёт СТОРОЖА подпроцессом и читает ТОЛЬКО его код возврата —
+    #: ровно так устроены `enforce_owner_choice_authorship`, `enforce_adr_numbers`
+    #: и соседи. Вывод сторожа идёт в УНАСЛЕДОВАННЫЙ дескриптор 1.
+    return subprocess.run(
+        [r"{python}", "-c", "print('ШУМ СТОРОЖА')"]).returncode
+'''
+
+
+def _noisy_tree(tmp_path):
+    import sys as _sys
+    root = tmp_path / "noisy"
+    (root / "pages").mkdir(parents=True)
+    pages = []
+    for i in range(2):
+        page = root / "pages" / f"{i}.md"
+        page.write_text("текст\n", encoding="utf-8")
+        pages.append(str(page))
+    (root / "fake_delivery.py").write_text(
+        _NOISY_SCENE.format(python=_sys.executable), encoding="utf-8")
+    return root, pages
+
+
+def test_a_grandchilds_output_does_not_corrupt_the_machine_channel(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ КЛАССА: авария воспроизведена и отличима.
+
+    `contextlib.redirect_stdout` подменяет АТРИБУТ `sys.stdout` и дескриптора
+    1 не трогает, поэтому вывод ВНУКА (сторожа, позванного дверью) встаёт в
+    машинный канал прибора ПЕРЕД JSON. Замер 28.12 на живом дереве: две
+    строки сторожа `check_owner_choice_authorship.py` сделали дочерний замер
+    нечитаемым, дифференциал НЕ СНЯЛСЯ, и вилка предмета схлопнулась
+    **7…7 → 0…13** — мера доложила «предмета нет» там, где предмет есть.
+
+    Обратная половина — ВТОРОЙ прогон той же сцены с заглушкой, снятой до
+    прежнего поведения: он обязан дать РОВНО ту порчу канала. Без неё проба
+    зелена и на приборе, который дверь просто перестал звать.
+    """
+    import contextlib as _ctx
+    import json as _json
+
+    root, pages = _noisy_tree(tmp_path)
+    neighbour, why = ticc._neighbour(_SCRIPTS)
+    assert neighbour is not None, why
+
+    def run_and_capture():
+        #: Канал читается ДЕСКРИПТОРОМ, как его читает родитель, а не
+        #: `sys.stdout`: спроси атрибут — и проба прошла бы мимо предмета.
+        import os
+        import tempfile
+        with tempfile.TemporaryFile() as sink:
+            saved = os.dup(1)
+            try:
+                os.dup2(sink.fileno(), 1)
+                got = ticc.measure(root, "fake_delivery.py", pages, neighbour)
+                #: Пишем ДЕСКРИПТОРОМ, как это делает настоящий CLI: под
+                #: pytest `sys.stdout` подменён собственным перехватом, и
+                #: `print` ушёл бы МИМО канала, который читает родитель.
+                os.write(1, _json.dumps(
+                    {"rows": [{"door": r["door"], "state": r["state"]}
+                              for r in got["rows"]]}).encode("utf-8"))
+            finally:
+                os.dup2(saved, 1)
+                os.close(saved)
+            sink.seek(0)
+            return got, sink.read().decode("utf-8", "replace")
+
+    got, channel = run_and_capture()
+    assert {r["door"]: r["state"] for r in got["rows"]} == {
+        "enforce_delivery_noisy": "ok"}, got["rows"]
+    assert "ШУМ СТОРОЖА" not in channel
+    _json.loads(channel)                       # канал читается как JSON целиком
+
+    #: ПРЕЖНЕЕ поведение: заглушка только внутри процесса.
+    was = ticc.silenced_stdout
+
+    @_ctx.contextmanager
+    def attribute_only():
+        yield
+
+    ticc.silenced_stdout = attribute_only
+    try:
+        _, dirty = run_and_capture()
+    finally:
+        ticc.silenced_stdout = was
+    assert "ШУМ СТОРОЖА" in dirty
+    with pytest.raises(_json.JSONDecodeError):
+        _json.loads(dirty)
+
+
+def test_the_silencer_does_not_outlive_the_scene_and_pays_no_read():
+    """Возврат дескриптора стои́т в `finally`, и заглушка НЕ платит по оси чтения.
+
+    Вторая половина — несущая: заглушка открывает `os.devnull` дверью
+    `os.open`, а не посчитанной `io.open`. Читай она счётной — каждое
+    заглушение прибавляло бы приборý чтение ВНЕ набора, то есть мера двигала
+    бы собственное число в сторону находки (ADR-1346 п. 4).
+    """
+    import os
+    import ast as _ast
+
+    before = os.dup(1)
+    try:
+        with ticc.silenced_stdout():
+            pass
+        after = os.dup(1)
+        os.close(after)
+    finally:
+        os.close(before)
+
+    with pytest.raises(RuntimeError):
+        with ticc.silenced_stdout():
+            raise RuntimeError("сцена оборвана")
+    #: Дескриптор 1 жив и пишется после обрыва.
+    os.write(1, b"")
+
+    text = (_SCRIPTS / "tree_index_cost_census.py").read_text(encoding="utf-8")
+    fn = [n for n in _ast.walk(_ast.parse(text))
+          if isinstance(n, _ast.FunctionDef) and n.name == "silenced_stdout"]
+    assert len(fn) == 1
+    opens = [n for n in _ast.walk(fn[0]) if isinstance(n, _ast.Call)]
+    named = {_ast.unparse(c.func) for c in opens}
+    assert "os.open" in named
+    assert "io.open" not in named and "open" not in named
+
+
+def test_the_silencer_flushes_on_both_sides_of_the_window():
+    """Буферизованный вывод не ПРОВАЛИВАЕТСЯ в заглушку и не ПРОТЕКАЕТ из неё.
+
+    Две половины на одной сцене, и они ПРОТИВОПОЛОЖНЫ. Слив на ВХОДЕ: текст,
+    написанный до окна и ещё не слитый, обязан уйти в НАСТОЯЩИЙ канал — без
+    него его слил бы `finally`, то есть уже в `devnull`. Слив на ВЫХОДЕ:
+    текст, написанный ВНУТРИ окна, обязан уйти в `devnull` — без него он
+    протёк бы в канал после возврата дескриптора.
+
+    Канал подаётся ДЕСКРИПТОРОМ и обёрнут БУФЕРИЗОВАННЫМ писателем нарочно:
+    на небуферизованном оба слива были бы эквивалентными мутациями, и сцена
+    не различала бы ничего (урок «вилка, у которой концы СОВПАЛИ»).
+    """
+    import io as _io
+    import os
+    import sys as _sys
+    import tempfile
+
+    with tempfile.TemporaryFile() as sink:
+        saved = os.dup(1)
+        real = _sys.stdout
+        try:
+            os.dup2(sink.fileno(), 1)
+            #: `closefd=False` — иначе сборщик закрыл бы дескриптор 1 сессии.
+            _sys.stdout = _io.TextIOWrapper(_io.FileIO(1, "w", closefd=False),
+                                            line_buffering=False)
+            _sys.stdout.write("ДО ОКНА")
+            with ticc.silenced_stdout():
+                _sys.stdout.write("ВНУТРИ ОКНА")
+            _sys.stdout.flush()
+        finally:
+            try:
+                _sys.stdout.flush()
+            except ValueError:                       # поток уже закрыт
+                pass
+            _sys.stdout = real
+            os.dup2(saved, 1)
+            os.close(saved)
+        sink.seek(0)
+        got = sink.read().decode("utf-8", "replace")
+
+    assert "ДО ОКНА" in got, got
+    assert "ВНУТРИ ОКНА" not in got, got

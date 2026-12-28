@@ -466,9 +466,20 @@ class ProbeDoesNotPassBySubstring(unittest.TestCase):
         Мутация переименовывает САМУ функцию, оставляя её имя в прозе файла
         (а оно там встречается). Проба обязана ответить «НЕ ИЗМЕРЕНО», а не
         найти имя подстрокой.
+
+        ⚠️ **ЯКОРЬ ПЕРЕСТАВЛЕН #1531 (инв. #16, обе половины).** Он держал
+        ДОСЛОВНУЮ копию сигнатуры живого пушера, и ADR-1347 добавил двери
+        ОБЪЯВЛЕННЫЙ род первого параметра (`all_files: list`) — якорь перестал
+        находиться, проба честно ответила «встречается 0 раз(а), а не ровно
+        один» и покраснела. Красна ВЕРНО и НЕ о предмете: мутант не применился
+        вовсе. Предмет пробы («имя в прозе дверью не является») не тронут; взята
+        НОВАЯ сигнатура, а проверка «ровно одно вхождение» сохранена — именно
+        она это и поймала. Дословная копия чужой сигнатуры в якоре — тот же
+        класс, что литеральная дата в фикстуре: взрывается от правки, к предмету
+        отношения не имеющей.
         """
-        root = _Root(mutation=("def enforce_no_delivered_mutant(all_files, allow: bool = False,",
-                               "def enforce_no_delivered_mutant_renamed(all_files, allow: bool = False,"))
+        root = _Root(mutation=("def enforce_no_delivered_mutant(all_files: list, allow: bool = False,",
+                               "def enforce_no_delivered_mutant_renamed(all_files: list, allow: bool = False,"))
         try:
             self.assertTrue(root.applied, root.why)
             st, why = root.ask()

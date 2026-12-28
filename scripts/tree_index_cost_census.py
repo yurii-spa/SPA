@@ -960,6 +960,51 @@ def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
     return "enum_scaled", ""
 
 
+@contextlib.contextmanager
+def silenced_stdout():
+    """Заглушить вывод НА УРОВНЕ ДЕСКРИПТОРА 1, а не только ``sys.stdout``.
+
+    **Зачем, и это ЗАМЕР, а не предосторожность (#1531).**
+    ``contextlib.redirect_stdout`` подменяет АТРИБУТ ``sys.stdout`` внутри
+    процесса — и ничего не делает с дескриптором 1, который порождённый
+    ребёнок НАСЛЕДУЕТ. Дверь доставки, зовущая сторожа подпроцессом и
+    читающая только его код возврата, печатает его вывод МИМО подмены прямо
+    в стандартный выход прибора. Это дословно девятая дверь семейства
+    (`.claude/rules/deployment.md` § «ИНЪЕКЦИЯ ЧАСОВ КОНЧАЕТСЯ НА ГРАНИЦЕ
+    ПОДПРОЦЕССА»), только про вывод: подмена ВНУТРИ процесса на границе
+    подпроцесса КОНЧАЕТСЯ.
+
+    Цена ИЗМЕРЕНА на живом дереве 28.12: расширение охвата привело
+    ``enforce_owner_choice_authorship``, её сторож напечатал ДВЕ строки, и
+    они встали ПЕРЕД JSON дочернего замера ⇒ родитель прочёл «дочерний замер
+    не отдал JSON (код 2: без текста)», дифференциал НЕ СНЯЛСЯ, а
+    :func:`seal_rows_without_differential` перевела в «НЕ ИЗМЕРЕНО» ОБЕ
+    по-настоящему дорогие двери. Вилка предмета схлопнулась **7…7 → 0…13**:
+    мера доложила «предмета нет» ровно там, где предмет есть, и доложила
+    ТИХО, с причиной, называющей симптом вместо причины.
+
+    Заглушка открывает ``os.devnull`` дверью ``os.open``, а НЕ посчитанной
+    ``io.open``: дверь, судящая ось чтения, не вправе на ней платить
+    (ADR-1346 п. 4) — иначе каждое заглушение прибавляло бы приборý по
+    чтению ВНЕ набора, то есть двигало бы его собственное число в сторону
+    находки.
+
+    Возврат стои́т в ``finally``: подмена, пережившая сцену, есть дефект,
+    даже когда зелена (§ «СОСЕД ПО ПРОЦЕССУ»).
+    """
+    sys.stdout.flush()
+    saved = os.dup(1)
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(null, 1)
+        yield
+    finally:
+        sys.stdout.flush()
+        os.dup2(saved, 1)
+        os.close(null)
+        os.close(saved)
+
+
 def measure(root: Path, module_rel: str, payload: list, neighbour,
             prefixes=None) -> dict:
     """Позвать КАЖДУЮ дверь на нагрузке и посчитать ОТКРЫТИЯ → отчёт.
@@ -1064,6 +1109,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     restore_walks, walk_named, walk_missing = install_walk_counters(bump_walk)
     restore_spawn, spawn_named, spawn_missing = install_spawn_counter(bump_spawn)
     try:
+        #: Пин заглушкой дескриптора НЕ оборачивается НАМЕРЕННО: замер 28.12
+        #: показал, что машинный канал портили РОВНО две строки, и обе — из
+        #: ИЗМЕРЯЕМОГО зова двери. Гейт, которого не убьёт ни одна мутация,
+        #: СНИМАЮТ, а не ставят «на всякий случай» (урок M15, #1521); начни
+        #: пин печатать — это станет НАХОДКОЙ, а не тихо закрытой дырой.
         with contextlib.redirect_stdout(buf):
             mod.pin_delivery_bytes(payload)
         for name in names:
@@ -1092,7 +1142,10 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             else:
                 state, why = "ok", ""
                 try:
-                    with contextlib.redirect_stdout(buf):
+                    #: ДВЕ двери вывода, и ни одна не заменяет другую:
+                    #: `redirect_stdout` — для печати САМОЙ двери (внутри
+                    #: процесса), `silenced_stdout` — для её ВНУКА (дескриптор).
+                    with contextlib.redirect_stdout(buf), silenced_stdout():
                         fn(built["arg"])
                 except BaseException as exc:                        # noqa: BLE001
                     state = "raised"
