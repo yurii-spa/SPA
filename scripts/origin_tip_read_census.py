@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import builtins as _builtins
 import contextlib
 import importlib.util
 import io
@@ -306,6 +307,53 @@ ENVIRON_EXPRS = ("os.environ", "environ")
 ENV_GETTERS = ("os.environ.get", "os.getenv", "environ.get", "getenv")
 
 
+#: РОД записи ГРАНИЦЫ оси контекста. **ОБЪЯВЛЕНИЕ ОДНО** (урок ADR-1355 M13:
+#: перечень, набранный в разборе и в своде порознь, суть ДВА ПРАВИЛА, и мутация,
+#: убравшая род из разбора, оставляет его в своде нулём — немота под видом ЗАМЕРА
+#: НУЛЯ). Делит роды НЕ удобство, а то, **разрешим ли следующий хоп в принципе**:
+#:
+#: * ``local`` — зов местного ``def``; границей он НЕ является, ось его открывает;
+#: * ``address_imported`` / ``address_builtin`` / ``address_dotted`` /
+#:   ``address_local_class`` / ``address_unresolved`` — граница НАЗВАЛА АДРЕС:
+#:   написание указывает на имя, которое можно искать дальше (ввоз — ADR-1352,
+#:   встроенное — ADR-1324, точечное — ADR-1322, **МЕСТНЫЙ КЛАСС того же модуля**
+#:   — замер #1541, остаток — нераспознанное голое имя);
+#:
+#: ⚠️ ``address_local_class`` отделён от остатка ЗАМЕРОМ, а не для полноты:
+#: ось собирает открываемое в ``funcs`` РОВНО из ``FunctionDef``, поэтому зов
+#: модульного ``class`` попадал в границу как ЧУЖОЙ — и на живой поверхности
+#: доставки это были ВСЕ 60 мест остатка (16 разных имён, все до одного —
+#: классы отказа того же модуля). Остаток после отделения — **0, и это ЗАМЕР
+#: нуля**: голого имени, не разрешённого НИЧЕМ, на этой поверхности нет.
+#: * ``nonaddress_*`` — граница АДРЕСА НЕ НАЗВАЛА: зовомое добыто выражением
+#:   (метод литерала, элемента таблицы, результата зова; таблица функций;
+#:   ``getattr``; лямбда), и **искать дальше нечего НИКАКИМ написанием**.
+#:
+#: До ADR-1356 ось печатала все эти роды ОДНОЙ строкой ``blocked``, то есть
+#: читатель не мог отличить «граница объявлена и разрешима следующим хопом» от
+#: «граница не разрешима ничем» — дословно дефект ADR-1348 (одна причина над
+#: двумя состояниями), и ошибался он в ОПАСНУЮ сторону: ``blocked`` выглядел
+#: списком адресов, которые кто-то однажды догонит.
+BORDER_LOCAL = "local"
+BORDER_ADDRESS_FORMS = ("address_imported", "address_builtin",
+                        "address_dotted", "address_local_class",
+                        "address_unresolved")
+BORDER_NONADDRESS_FORMS = ("nonaddress_literal_method",
+                           "nonaddress_subscript_method",
+                           "nonaddress_call_method",
+                           "nonaddress_expr_method",
+                           "nonaddress_table",
+                           "nonaddress_call_result",
+                           "nonaddress_lambda",
+                           "nonaddress_other")
+BORDER_KINDS = (BORDER_LOCAL,) + BORDER_ADDRESS_FORMS + BORDER_NONADDRESS_FORMS
+
+#: Встроенные имена языка. Спрашиваются У ИНТЕРПРЕТАТОРА, а не набраны
+#: списком: набранный список стареет молча с каждой версией Python и
+#: отвечал бы о том, что помнил автор, а не о том, что есть (дословно урок
+#: § «ЛИЧНОСТЬ ПРОЦЕССА» — версия спрашивается У интерпретатора).
+_BUILTIN_NAMES = frozenset(dir(_builtins))
+
 #: Предел ХОПОВ оси контекста: сколько уровней МЕСТНЫХ ``def`` того же модуля
 #: дверь открывает, собирая своё чтение окружения. **ВХОД** (``--context-depth``
 #: у читателя оси), и ВЫБОР ПЕЧАТАЕТСЯ — константой он был РОВНО до ADR-1351, и
@@ -348,6 +396,80 @@ CONTEXT_MAX_HOPS = 4
 IMPORT_MAX_HOPS = 1
 
 
+def border_kind(func: ast.AST, local_funcs, local_classes,
+                imported) -> tuple:
+    """Род записи ГРАНИЦЫ → ``(род, адрес|None)``. **ЕДИНСТВЕННАЯ дверь.**
+
+    Род читается у **УЗЛА** зовомого, а не у его распечатки. Разница не
+    косметическая и измерена: первая редакция замера классифицировала
+    ``ast.unparse`` регулярными выражениями и назвала ``_DELIVERY_PIN['digests']
+    .get`` «таблицей функций» — на деле это МЕТОД элемента таблицы, то есть
+    совсем другой род. Греп мерой не является (дословно урок ADR-1355 п. 4:
+    ``module_from_spec`` даёт 1032 СТРОКИ при НОЛЕ настоящих находок).
+
+    ``local_funcs`` — имена модульных ``def``, которые ось открывает сама;
+    ``local_classes`` — имена модульных ``class`` того же модуля; ``imported``
+    — имена, ввезённые в него. Все три передаются ВХОДОМ, а не добываются
+    здесь: спроси их дверь сама — и она отвечала бы о СВОЁМ дереве, а не о том,
+    чьё тело ей подали (дословно урок «усечённый клон»,
+    `.claude/rules/deployment.md`, поправка #1031). ``local_classes`` —
+    ОТДЕЛЬНЫЙ вход, а не «ещё одно местное имя»: слей его с ``local_funcs`` —
+    и зов класса вышел бы ``local``, то есть ось объявила бы ОТКРЫТЫМ тело,
+    которого она не открывает (``funcs`` собирается только из ``def``), и
+    ошибка пошла бы в сторону «границы нет».
+
+    **Адрес возвращается ТОЛЬКО у адресных родов.** У ``nonaddress_*`` он
+    ``None`` НАМЕРЕННО: вернуть там распечатку выражения значило бы отдать
+    читателю строку, которая ВЫГЛЯДИТ адресом и адресом не является, — ровно та
+    подмена, против которой род и заведён.
+    """
+    if isinstance(func, ast.Name):
+        name = func.id
+        if name in local_funcs:
+            return BORDER_LOCAL, name
+        if name in local_classes:
+            return "address_local_class", name
+        if name in imported:
+            return "address_imported", name
+        if name in _BUILTIN_NAMES:
+            return "address_builtin", name
+        return "address_unresolved", name
+    if isinstance(func, ast.Attribute):
+        base = func.value
+        if isinstance(base, (ast.Name, ast.Attribute)):
+            return "address_dotted", ast.unparse(func)
+        if isinstance(base, ast.Constant):
+            return "nonaddress_literal_method", None
+        if isinstance(base, ast.Subscript):
+            return "nonaddress_subscript_method", None
+        if isinstance(base, ast.Call):
+            return "nonaddress_call_method", None
+        return "nonaddress_expr_method", None
+    if isinstance(func, ast.Subscript):
+        return "nonaddress_table", None
+    if isinstance(func, ast.Call):
+        return "nonaddress_call_result", None
+    if isinstance(func, ast.Lambda):
+        return "nonaddress_lambda", None
+    return "nonaddress_other", None
+
+
+def imported_names(tree: ast.AST) -> set:
+    """Имена, ВВЕЗЁННЫЕ в модуль, — вход рода ``address_imported``.
+
+    Берётся ПЕРВЫЙ сегмент (``import a.b`` связывает имя ``a``), и псевдоним
+    вытесняет исходное имя: ``import sys as s`` связывает ``s``, а ``sys``
+    в этом модуле не связывает НИЧЕГО, и числить его ввезённым значило бы
+    объявить адресом имя, которого в модуле нет.
+    """
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                out.add((alias.asname or alias.name).split(".")[0])
+    return out
+
+
 def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
     """МЕСТНЫЕ ``def``, которые дверь открывает за ``max_hops`` хопов → и ГРАНИЦА.
 
@@ -371,14 +493,31 @@ def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
     замером с названным пределом.
 
     Ответ — ``{"funcs": [имена местных def в порядке обхода], "blocked":
-    [имена не-местных зовов], "hops": max_hops}``. Рекурсия и взаимные зовы
+    [имена не-местных зовов], "blocked_kinds": [{"kind", "address", "carrier",
+    "lineno", "code"}], "hops": max_hops}``. Рекурсия и взаимные зовы
     безопасны: имя, уже открытое, второй раз не открывается.
+
+    ``blocked`` оставлен **НЕТРОНУТЫМ ни байтом** (множество распечаток) —
+    сузить его ради нового ключа значило бы молча ослабить то, что читают
+    существующие пробы (инв. #16). ``blocked_kinds`` отвечает на ДРУГОЙ
+    вопрос — «какого РОДА каждая запись границы и назвала ли она АДРЕС»
+    (ADR-1356), — и живёт рядом, а не вместо.
     """
     funcs = {n.name: n for n in ast.walk(tree)
              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     if door not in funcs:
-        return {"funcs": [], "blocked": [], "hops": max_hops}
+        return {"funcs": [], "blocked": [], "blocked_kinds": [],
+                "hops": max_hops}
+    imported = imported_names(tree)
+    local_classes = {n.name for n in ast.walk(tree)
+                     if isinstance(n, ast.ClassDef)}
     opened, reached, blocked = {door}, [], set()
+    #: Род каждой записи границы — ПО МЕСТУ ЗОВА, и места считаются РОВНО раз.
+    #: Ключ — тождество УЗЛА: вложенный ``def`` приходит и в обходе своего
+    #: внешнего, и своим чередом, когда ось его откроет, поэтому счёт «сколько
+    #: раз встретилось» завысил бы население без единого нового байта в дереве
+    #: (дословно урок ADR-1355 «ТЕЛА БЕРУТСЯ НЕПЕРЕСЕКАЮЩИМИСЯ»).
+    seen_sites, kinds = set(), []
     frontier = [(door, 0)]
     while frontier:
         name, depth = frontier.pop(0)
@@ -388,6 +527,13 @@ def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
         for call in ast.walk(node):
             if not isinstance(call, ast.Call):
                 continue
+            kind, address = border_kind(
+                call.func, set(funcs), local_classes, imported)
+            if kind != BORDER_LOCAL and id(call) not in seen_sites:
+                seen_sites.add(id(call))
+                kinds.append({"kind": kind, "address": address,
+                              "carrier": name, "lineno": call.lineno,
+                              "code": ast.unparse(call.func)[:120]})
             if not isinstance(call.func, ast.Name):
                 blocked.add(ast.unparse(call.func))
                 continue
@@ -400,7 +546,8 @@ def context_reach(tree: ast.AST, door: str, max_hops: int) -> dict:
             opened.add(callee)
             reached.append(callee)
             frontier.append((callee, depth + 1))
-    return {"funcs": reached, "blocked": sorted(blocked), "hops": max_hops}
+    return {"funcs": reached, "blocked": sorted(blocked),
+            "blocked_kinds": kinds, "hops": max_hops}
 
 
 def _module_str_consts(tree: ast.AST) -> dict:
@@ -1094,9 +1241,14 @@ def declared_context_params(src: str, door: str,
                 {k: v for c in imports["carriers"]
                  for k, v in c["subject"].items()}.items()):
             by_name.setdefault(var, carrier)
+        #: Род КАЖДОЙ записи границы едет рядом со списком её распечаток
+        #: (ADR-1356). Свод отдельным ключом НЕ СОБИРАЕТСЯ: он есть функция
+        #: того же перечня, и второе его объявление сделало бы «родов в своде»
+        #: и «родов в разборе» ДВУМЯ правилами — дословно M13 ADR-1355.
         boundary = {"hops": max_hops, "reached": reach["funcs"],
-                    "blocked": reach["blocked"], "carriers": by_name,
-                    "import_axis": imports}
+                    "blocked": reach["blocked"],
+                    "blocked_kinds": reach["blocked_kinds"],
+                    "carriers": by_name, "import_axis": imports}
         if computed:
             return {"state": "unmeasured", "form": "computed_env_name",
                     "params": declared, "env": [], **boundary,

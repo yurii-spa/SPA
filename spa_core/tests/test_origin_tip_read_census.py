@@ -1895,3 +1895,214 @@ def test_the_same_handle_named_twice_counts_once(tmp_path):
         '    sys.modules["shlex"].split\n'))
     assert len([u for u in two["unopened"]
                 if u["form"] == "sys.modules"]) == 2, two["unopened"]
+
+
+# ---------------------------------------------------------------------------
+# РОД ЗАПИСИ ГРАНИЦЫ (ADR-1356, СЕМНАДЦАТЫЙ долг G1307)
+#
+# Граница `blocked` печаталась ОДНОЙ строкой над несколькими РАЗНЫМИ
+# состояниями: «АДРЕС назван, его догонит следующий хоп» было неотличимо от
+# «АДРЕСА нет — искать нечего никаким написанием». Ошибка шла в ОПАСНУЮ
+# сторону: `blocked` выглядел списком адресов, которые однажды догонят.
+#
+# Пробы ОСИ живут У ЕЁ ПРОИЗВОДИТЕЛЯ (заказ G1307 п. 20), то есть здесь.
+# ---------------------------------------------------------------------------
+
+def _kind(code: str):
+    """Род зовомого в выражении ``code`` при ПУСТОМ окружении имён."""
+    import ast as _ast
+    call = _ast.parse(code).body[0].value
+    return otrc.border_kind(call.func, set(), set(), set())
+
+
+def test_the_kind_vocabulary_is_declared_once():
+    """Перечень родов ОБЪЯВЛЕН ОДИН раз и СОБИРАЕТСЯ из частей.
+
+    Набери его дважды — в разборе и в своде — и мутация, убравшая род из
+    разбора, оставит его в своде нулём: немота под видом ЗАМЕРА НУЛЯ (дословно
+    находка M13 мутационного прогона ADR-1355).
+    """
+    assert otrc.BORDER_KINDS == ((otrc.BORDER_LOCAL,)
+                                 + otrc.BORDER_ADDRESS_FORMS
+                                 + otrc.BORDER_NONADDRESS_FORMS)
+    assert len(set(otrc.BORDER_KINDS)) == len(otrc.BORDER_KINDS), \
+        otrc.BORDER_KINDS
+    assert not (set(otrc.BORDER_ADDRESS_FORMS)
+                & set(otrc.BORDER_NONADDRESS_FORMS)), \
+        "род объявлен И адресным, И безадресным — вердикт зависел бы от порядка"
+
+
+def test_an_address_kind_returns_an_address_and_a_nonaddress_returns_none():
+    """АДРЕС несёт адрес, НЕ-АДРЕС несёт ``None`` — и это разные исходы.
+
+    Вернуть у безадресного рода распечатку выражения значило бы отдать
+    читателю строку, которая ВЫГЛЯДИТ адресом и адресом не является.
+    """
+    for code in ("len(x)", "obj.meth(x)", "nowhere(x)"):
+        kind, address = _kind(code)
+        assert kind in otrc.BORDER_ADDRESS_FORMS, (code, kind)
+        assert address, (code, kind, address)
+    for code in ("','.join(x)", "T['k'](x)", "getattr(o, n)(x)",
+                 "(lambda y: y)(x)", "T['k'].get(x)", "f(x).meth(y)"):
+        kind, address = _kind(code)
+        assert kind in otrc.BORDER_NONADDRESS_FORMS, (code, kind)
+        assert address is None, (code, kind, address)
+
+
+def test_a_method_of_a_table_element_is_not_a_table_of_functions():
+    """``T['k'].get()`` — МЕТОД элемента, ``T['k']()`` — таблица функций.
+
+    Разведка #1541 грепом по ``ast.unparse`` слила их в один род: оба написания
+    несут ``[``. Род читается у УЗЛА.
+    """
+    assert _kind("T['k'].get(x)")[0] == "nonaddress_subscript_method"
+    assert _kind("T['k'](x)")[0] == "nonaddress_table"
+
+
+def test_a_local_class_is_an_address_and_not_the_unresolved_remainder():
+    """Местный ``class`` — свой род, а не «имя, не разрешённое ничем».
+
+    На живой поверхности доставки замер #1541 нашёл так ВСЕ 60 мест остатка
+    (16 разных имён, все до одного — классы отказа того же модуля).
+    """
+    import ast as _ast
+    call = _ast.parse("Boom('x')").body[0].value
+    assert otrc.border_kind(call.func, set(), {"Boom"}, set()) == (
+        "address_local_class", "Boom")
+    assert otrc.border_kind(call.func, set(), set(), set()) == (
+        "address_unresolved", "Boom")
+
+
+def test_a_local_class_is_not_reported_as_an_opened_local_def():
+    """Класс НЕ ``local``: ось его тело не открывает, и врать об этом нельзя.
+
+    Слей ``local_classes`` с ``local_funcs`` — и ось объявила бы ОТКРЫТЫМ
+    тело, которого она не открывает, то есть ошибка пошла бы в сторону
+    «границы нет».
+    """
+    import ast as _ast
+    call = _ast.parse("Boom('x')").body[0].value
+    kind, _ = otrc.border_kind(call.func, {"other"}, {"Boom"}, set())
+    assert kind != otrc.BORDER_LOCAL, kind
+
+
+def test_the_imported_alias_binds_the_alias_and_not_the_original():
+    """``import sys as s`` связывает ``s``; ``sys`` в модуле — НЕ адрес.
+
+    Числить исходное имя ввезённым значило бы объявить адресом имя, которого
+    в модуле нет вовсе.
+    """
+    import ast as _ast
+    got = otrc.imported_names(_ast.parse("import sys as s\nimport json\n"))
+    assert "s" in got and "json" in got, got
+    assert "sys" not in got, got
+
+
+def test_the_reach_reports_the_kind_of_every_border_entry():
+    """``context_reach`` несёт ``blocked_kinds`` рядом с ``blocked``.
+
+    Обратная половина — ниже: ``blocked`` НЕ сужен ни на одну запись, иначе
+    существующие читатели потеряли бы то, что читают (инв. #16).
+    """
+    import ast as _ast
+    src = ('def _h(x):\n    return ",".join(x)\n'
+           'def enforce_delivery_x(all_files):\n    return _h(all_files)\n')
+    got = otrc.context_reach(_ast.parse(src), "enforce_delivery_x", 4)
+    kinds = [r["kind"] for r in got["blocked_kinds"]]
+    assert kinds == ["nonaddress_literal_method"], got["blocked_kinds"]
+    assert got["blocked_kinds"][0]["carrier"] == "_h", got["blocked_kinds"]
+    #: ``ast.unparse`` нормализует кавычки к одинарным — сверка с теми, что
+    #: набраны в сцене, была бы догадкой о ПЕЧАТИ, а не замером о границе.
+    assert got["blocked"] == ["','.join"], got["blocked"]
+
+
+def test_a_local_call_is_not_a_border_entry_at_all():
+    """Зов местного ``def`` в ``blocked_kinds`` не попадает — он ОТКРЫТ."""
+    import ast as _ast
+    src = ('def _h(x):\n    return x\n'
+           'def enforce_delivery_x(all_files):\n    return _h(all_files)\n')
+    got = otrc.context_reach(_ast.parse(src), "enforce_delivery_x", 4)
+    assert got["blocked_kinds"] == [], got["blocked_kinds"]
+    assert got["funcs"] == ["_h"], got
+
+
+def test_a_nested_def_border_site_is_counted_exactly_once():
+    """Место границы вложенного ``def`` считается РОВНО раз.
+
+    Замер #1541 на живой поверхности доставки: без тождества УЗЛА выходит 2142
+    места, с ним — 2135, и разница РОВНО 7 повторных посещений.
+    """
+    import ast as _ast
+    src = ('def enforce_delivery_x(all_files):\n'
+           '    def _inner(x):\n'
+           '        return ",".join(x)\n'
+           '    return _inner(all_files)\n')
+    got = otrc.context_reach(_ast.parse(src), "enforce_delivery_x", 4)
+    lit = [r for r in got["blocked_kinds"]
+           if r["kind"] == "nonaddress_literal_method"]
+    assert len(lit) == 1, got["blocked_kinds"]
+
+
+def test_a_missing_door_reports_the_kind_key_too():
+    """Двери нет ⇒ ключ рода ЕСТЬ и пуст, а не отсутствует.
+
+    Отсутствующий ключ заставил бы читателя писать `.get(...)` и получать
+    `None`, то есть «не измерено» выглядело бы как «границы нет».
+    """
+    import ast as _ast
+    got = otrc.context_reach(_ast.parse("x = 1\n"), "enforce_delivery_x", 4)
+    assert got["blocked_kinds"] == [], got
+    assert "blocked_kinds" in got, got
+
+
+def test_the_context_axis_carries_the_kind_to_its_consumer():
+    """Проброс до ПОТРЕБИТЕЛЯ: `declared_context_params` несёт род границы.
+
+    Съешь проброс — и находка осталась бы видна только в батарее
+    производителя, а читатель оси получал бы прежнюю одну строку.
+    """
+    got = otrc.declared_context_params(
+        'def _h(x):\n    return ",".join(x)\n'
+        'def enforce_delivery_x(all_files):\n    return _h(all_files)\n',
+        "enforce_delivery_x")
+    assert "blocked_kinds" in got, sorted(got)
+    assert [r["kind"] for r in got["blocked_kinds"]] == [
+        "nonaddress_literal_method"], got["blocked_kinds"]
+
+
+def test_a_builtin_is_its_own_kind_and_not_the_unresolved_remainder():
+    """``len`` — ``address_builtin``, а не «не разрешено ничем».
+
+    Схлопни их — и «имя языка, открывать нечего» стало бы неотличимо от
+    «имени, которого нет нигде»; оба остались бы адресными родами, и проба на
+    членство в наборе такую подмену ПЕРЕЖИЛА БЫ.
+    """
+    import ast as _ast
+    call = _ast.parse("len(x)").body[0].value
+    assert otrc.border_kind(call.func, set(), set(), set()) == (
+        "address_builtin", "len")
+    #: Посылка: встроенные имена спрашиваются У ИНТЕРПРЕТАТОРА, а не набраны.
+    assert "len" in otrc._BUILTIN_NAMES and len(otrc._BUILTIN_NAMES) > 50
+
+
+def test_a_lambda_callee_is_its_own_kind():
+    """Лямбда — свой род: тело её НАЗВАНО прямо здесь, а не добывается адресом.
+
+    Сложи её с «иным выражением» — и починка «раскрыть лямбду на месте»
+    перестала бы отличаться от «тут вообще неизвестно что».
+    """
+    import ast as _ast
+    call = _ast.parse("(lambda y: y)(x)").body[0].value
+    assert otrc.border_kind(call.func, set(), set(), set())[0] == (
+        "nonaddress_lambda")
+
+
+def test_a_dotted_import_binds_only_its_first_segment():
+    """``import a.b`` связывает ``a``: зовут в модуле именно его.
+
+    Верни ``a.b`` — и зов ``a.b.f()`` разрешался бы не тем именем, а зов
+    ``a(...)`` остался бы «не разрешён ничем» при живом ввозе.
+    """
+    import ast as _ast
+    got = otrc.imported_names(_ast.parse("import importlib.util\n"))
+    assert got == {"importlib"}, got
