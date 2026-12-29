@@ -3936,7 +3936,7 @@ def _provenance_prober(runner_file: Optional[str] = None):
         return None, (f"{path} не ввезён ({type(exc).__name__}: {exc}) — рост "
                       f"долга непроверенных чтений НЕ ИЗМЕРЕН")
     for door in ("main", "census", "subject_keys", "unresolved_keys",
-                 "BASELINE_SCHEMA", "on_surface"):
+                 "BASELINE_SCHEMA", "on_surface", "scan_cache"):
         if not hasattr(mod, door):
             return None, (f"{path} не несёт двери `{door}` — единственной двери "
                           f"разбора нет, свою здесь заводить ЗАПРЕЩЕНО")
@@ -4291,25 +4291,35 @@ def enforce_delivery_ref_provenance(file_args: list, allow: bool = False,
         if shadow is None:
             return _unmeasured(why)
 
-        new_before, why = _ratchet_verdict(mod, shadow, base_path)
-        if new_before is None:
-            return _unmeasured(f"сторона «до доставки»: {why}")
+        # ⚠️ ОБЕ стороны снимаются ПОД ОДНИМ снимком разбора (ADR-1359).
+        # Замер 29.12 ПРЕЖДЕ правки: перепись 16,26 с, из них `ast.parse`
+        # **9,02 с** (55 %) и чтение 0,40 с (2,5 %) — а дверь зовёт перепись
+        # ДВАЖДЫ, и между зовами меняются РОВНО уезжающие файлы. Снимок
+        # годность записи спрашивает У ДИСКА (`os.stat`), а не у нас: «забыл
+        # объявить» было бы fail-OPEN — «долг не вырос» на непрочитанных
+        # байтах. Своего снимка здесь НЕТ НИ ОДНОЙ строки, дверь ОДНА и живёт
+        # у прибора (`scan_cache`), как и всё правило разбора.
+        with mod.scan_cache() as scans:
+            new_before, why = _ratchet_verdict(mod, shadow, base_path)
+            if new_before is None:
+                return _unmeasured(f"сторона «до доставки»: {why}")
 
         # Уезжающие байты кладутся в тень ЕДИНСТВЕННОЙ дверью к ним: своё чтение
         # с диска вернуло бы предмет ADR-774 на новом месте — гейт судил бы одни
         # байты, а уехали бы другие. Порядок «сначала вердикт чистой тени, потом
         # наложение» НЕСУЩИЙ: переставь их — и обе стороны снялись бы с одного
         # состояния, то есть дифференциал схлопнулся бы в вечное «не растит».
-        placed = []
-        for key in delivered_py:
-            dst = shadow / rels[key]
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_bytes(read_delivery_bytes(key))
-            placed.append(rels[key])
+            placed = []
+            for key in delivered_py:
+                dst = shadow / rels[key]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(read_delivery_bytes(key))
+                placed.append(rels[key])
 
-        new_after, why = _ratchet_verdict(mod, shadow, base_path)
-        if new_after is None:
-            return _unmeasured(f"сторона «после доставки»: {why}")
+            new_after, why = _ratchet_verdict(mod, shadow, base_path)
+            if new_after is None:
+                return _unmeasured(f"сторона «после доставки»: {why}")
+            scan_note = scans.summary()
     finally:
         _shutil.rmtree(work, ignore_errors=True)
 
@@ -4326,6 +4336,7 @@ def enforce_delivery_ref_provenance(file_args: list, allow: bool = False,
     print(f"  {delivery_ref_provenance_summary()}")
     print(f"    вершина origin {sha_whence}; база храповика: {whence}; "
           f"уезжающих `*.py` {len(placed)}")
+    print(f"    {scan_note}")
     for key in grown:
         print(f"    РАСТИТ ДОЛГ   {key}")
     if debt:

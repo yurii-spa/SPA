@@ -967,3 +967,228 @@ class BothSidesOfTheDifferenceAreNamed(unittest.TestCase):
         d = self.P.population_delta([], ["scripts/a.py::f::None:None#1",
                                          "scripts/a.py::f::None:None#2"])
         self.assertEqual({"scripts/a.py": (0, 2)}, d)
+
+
+class TestScanSnapshot(unittest.TestCase):
+    """Ось СНИМКА РАЗБОРА (ADR-1359): перепись платит разбором, а не чтением.
+
+    Замер 29.12 (цикл #1545), снятый ПРЕЖДЕ правки, на тени вершины
+    `5e15f219f`: перепись 16,26 с, из них `ast.parse` **9,02 с** (55 %) и
+    чтение 0,40 с (2,5 %). Дверь доставки ADR-1112 зовёт перепись ДВАЖДЫ, и
+    между зовами меняются РОВНО уезжающие файлы.
+
+    Главная проба здесь — :meth:`test_a_rewritten_file_is_re_read`: снимок,
+    который не заметил бы перезаписи, отвечал бы «долг не вырос» на
+    НЕПРОЧИТАННЫХ байтах, то есть ломал бы дверь в сторону «чисто». Остальные
+    пробы — вокруг неё: без ПОПАДАНИЙ снимок пуст и контроль ВАКУУМЕН, а с
+    одними попаданиями он не различил бы перезаписи вовсе.
+    """
+
+    READER = ("import subprocess\n\n\n"
+              "def look(root):\n"
+              "    return subprocess.run(['git', '-C', root, 'show',\n"
+              "                           'origin/main'], capture_output=True)\n")
+    OTHER = ("import subprocess\n\n\n"
+             "def other(root):\n"
+             "    return subprocess.run(['git', '-C', root, 'status'],\n"
+             "                          capture_output=True)\n")
+
+    def setUp(self):
+        import python_git_ref_provenance as P
+        self.P = P
+        self.tmp = Path(tempfile.mkdtemp(prefix="c1545-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.write("scripts/a.py", self.READER)
+        self.write("scripts/b.py", self.OTHER)
+
+    def write(self, rel, body):
+        p = self.tmp / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+        return p
+
+    @staticmethod
+    def keys(doc):
+        return sorted(f"{r['file']}::{r['func']}::{r['sub']}:{r['ref']}"
+                      for r in doc["rows"])
+
+    # ── несущая проба: снимок НЕ ВЕРИТ ЗОВУЩЕМУ, а спрашивает диск ─────────
+    def test_a_rewritten_file_is_re_read(self):
+        """ПЕРЕЗАПИСАННЫЙ между переписями файл читается ЗАНОВО.
+
+        Это форма самой двери доставки: тень вершины, затем ТА ЖЕ тень с
+        уезжающими байтами. Снимок, отдавший старый разбор, объявил бы «долг
+        не вырос» о байтах, которых не видел, — fail-OPEN тише красного.
+        """
+        with self.P.scan_cache() as cache:
+            before = self.keys(self.P.census(self.tmp))
+            self.write("scripts/b.py", self.READER.replace("look", "look_two"))
+            after = self.keys(self.P.census(self.tmp))
+        self.assertEqual(["scripts/a.py::look::show:origin/main"], before)
+        self.assertEqual(["scripts/a.py::look::show:origin/main",
+                          "scripts/b.py::look_two::show:origin/main"], after,
+                         "снимок отдал СТАРЫЙ разбор перезаписанного файла")
+        self.assertEqual(1, cache.stale,
+                         "перезапись обязана быть УСТАРЕВШЕЙ записью, а не промахом")
+        self.assertGreater(cache.hits, 0,
+                           "ни одного ПОПАДАНИЯ — снимок пуст, контроль ВАКУУМЕН")
+
+    def test_a_rewrite_of_the_very_same_length_is_re_read_too(self):
+        """Размер СОВПАЛ, содержимое — нет: годность держит не только размер.
+
+        Ключ из одного размера был бы fail-OPEN РОВНО здесь, и форма не
+        выдуманная: переименование внутри строки той же длины — обычная правка.
+        """
+        same = self.READER.replace("look", "l00k")
+        self.assertEqual(len(self.READER), len(same), "сцена не различает длины")
+        with self.P.scan_cache() as cache:
+            self.keys(self.P.census(self.tmp))
+            self.write("scripts/a.py", same)
+            after = self.keys(self.P.census(self.tmp))
+        self.assertEqual(["scripts/a.py::l00k::show:origin/main"], after)
+        self.assertEqual(1, cache.stale)
+
+    def test_a_rewrite_that_preserved_mtime_is_re_read_by_size(self):
+        """`mtime` СОХРАНЁН, содержимое — нет: годность держит не только он.
+
+        Форма НЕ синтетическая: `git archive` ставит записям время КОММИТА, а
+        `tarfile.extractall` его ВОССТАНАВЛИВАЕТ — то есть переизвлечённая тень
+        приходит со СТАРЫМ `mtime` при других байтах. Ключ из одного `mtime`
+        был бы fail-OPEN ровно здесь.
+        """
+        import os as _os
+        target = self.tmp / "scripts" / "a.py"
+        was = _os.stat(target)
+        with self.P.scan_cache() as cache:
+            self.keys(self.P.census(self.tmp))
+            self.write("scripts/a.py", self.READER.replace("look", "look_wide"))
+            _os.utime(target, ns=(was.st_atime_ns, was.st_mtime_ns))
+            self.assertEqual(was.st_mtime_ns, _os.stat(target).st_mtime_ns,
+                             "сцена не сохранила mtime — она мерит не то")
+            self.assertNotEqual(was.st_size, _os.stat(target).st_size,
+                                "сцена не изменила размер — различать нечем")
+            after = self.keys(self.P.census(self.tmp))
+        self.assertEqual(["scripts/a.py::look_wide::show:origin/main"], after,
+                         "снимок поверил СОХРАНЁННОМУ mtime и отдал старый разбор")
+        self.assertEqual(1, cache.stale)
+
+    def test_a_file_rewritten_DURING_its_own_read_is_not_cached_as_fresh(self):
+        """Личность снимается ДО чтения: иначе снимок заверил бы СТАРОЕ дерево.
+
+        Сними личность ПОСЛЕ чтения — и у записи стояла бы уже НОВАЯ личность
+        при СТАРОМ дереве: следующий зов ПОПАЛ бы и вернул разбор байтов,
+        которых на диске нет. Ошибка обязана идти в сторону лишней работы.
+        """
+        target = self.tmp / "scripts" / "a.py"
+        fresh = self.READER.replace("look", "look_mid")
+        real_read = Path.read_text
+        state = {"done": False}
+
+        def read_then_rewrite(self_path, *a, **kw):
+            got = real_read(self_path, *a, **kw)
+            if Path(self_path) == target and not state["done"]:
+                state["done"] = True
+                target.write_text(fresh, encoding="utf-8")
+            return got
+
+        with self.P.scan_cache() as cache:
+            Path.read_text = read_then_rewrite
+            try:
+                self.P.census(self.tmp)
+            finally:
+                Path.read_text = real_read
+            self.assertTrue(state["done"], "сцена не переписала файл — контроль ВАКУУМЕН")
+            after = self.keys(self.P.census(self.tmp))
+        self.assertEqual(["scripts/a.py::look_mid::show:origin/main"], after,
+                         "снимок заверил разбор байтов, которых на диске уже нет")
+
+    def test_the_snapshot_is_reused_and_says_the_same_as_no_snapshot(self):
+        """ОДИН и ТОТ ЖЕ ответ со снимком и без — и ПОПАДАНИЯ не нулевые."""
+        plain = self.keys(self.P.census(self.tmp))
+        with self.P.scan_cache() as cache:
+            first = self.keys(self.P.census(self.tmp))
+            second = self.keys(self.P.census(self.tmp))
+        self.assertEqual(plain, first)
+        self.assertEqual(plain, second)
+        self.assertEqual(2, cache.hits, "вторая перепись обязана переиспользовать оба файла")
+        self.assertEqual(2, cache.misses, "первая перепись обязана быть ПРОМАХОМ по обоим")
+        self.assertEqual(0, cache.stale)
+
+    def test_the_outcomes_are_counted_apart(self):
+        """Четыре исхода РАЗЛИЧИМЫ (инв. #17): сложи их — и счёт потеряет смысл."""
+        cache = self.P.ScanCache()
+        self.assertEqual((0, 0, 0, 0), (cache.hits, cache.misses, cache.stale,
+                                        cache.unstatable))
+        self.assertIn("ПОПАДАНИЙ", cache.summary())
+        self.assertIn("промахов", cache.summary())
+        self.assertIn("УСТАРЕЛО", cache.summary())
+        self.assertIn("НЕ ОПРОШЕН", cache.summary())
+
+    def test_an_unstatable_path_is_counted_apart_and_is_not_a_hit(self):
+        """`os.stat` отказал ⇒ о годности НЕ ИЗВЕСТНО, и запись не кладётся."""
+        cache = self.P.ScanCache()
+        missing = self.tmp / "scripts" / "net.py"
+        self.assertIsNone(cache.identity(missing))
+        self.assertEqual(1, cache.unstatable)
+        kind, payload = self.P.scan_for_census(missing, "scripts/net.py", cache)
+        self.assertEqual("unread", kind)
+        self.assertNotIn("scripts/net.py", cache.store,
+                         "запись без известной годности в снимок попасть не вправе")
+
+    def test_without_a_snapshot_the_prober_keeps_todays_road(self):
+        """Умолчание — СНИМКА НЕТ: снимок есть вход ЗОВУЩЕГО, а не поведение."""
+        self.assertIsNone(self.P._SCAN_CACHE)
+        kind, payload = self.P.scan_for_census(self.tmp / "scripts/a.py",
+                                               "scripts/a.py")
+        self.assertEqual("module", kind)
+        self.assertIsNone(self.P._SCAN_CACHE)
+
+    def test_nesting_a_second_snapshot_refuses(self):
+        """Два снимка поверх одной записи = две годности, и какая ответила — НЕ ИЗМЕРЕНО."""
+        with self.P.scan_cache():
+            with self.assertRaises(RuntimeError):
+                with self.P.scan_cache():
+                    pass
+        self.assertIsNone(self.P._SCAN_CACHE)
+
+    def test_the_snapshot_is_removed_even_when_the_block_raises(self):
+        """Снимок, переживший свой блок, отвечал бы о ЧУЖОМ дереве."""
+        with self.assertRaises(ValueError):
+            with self.P.scan_cache():
+                raise ValueError("сцена")
+        self.assertIsNone(self.P._SCAN_CACHE)
+
+    def test_the_snapshot_keeps_the_tree_and_not_the_modulescan(self):
+        """Хранится `(исходник, дерево)`, а НЕ :class:`ModuleScan`.
+
+        `collect` МУТИРУЕТ `ModuleScan` (`res.enter`, `res.local`); передай его
+        во второй прогон — и ответ о дереве нёс бы остатки прошлого вопроса.
+        """
+        with self.P.scan_cache() as cache:
+            self.P.census(self.tmp)
+            ident, value = cache.store["scripts/a.py"]
+        kind, payload = value
+        self.assertEqual("module", kind)
+        src, tree = payload
+        self.assertIsInstance(src, str)
+        self.assertNotIsInstance(tree, self.P.ModuleScan)
+        self.assertTrue(hasattr(tree, "body"), "в снимке обязано лежать ДЕРЕВО")
+
+    def test_the_census_has_no_second_copy_of_the_read_and_parse(self):
+        """Дверь чтения+разбора ОДНА, и это меряется AST, а не обещанием.
+
+        Вторая копия означала бы, что «что прибор прочитал» зависит от того,
+        чьими глазами на файл смотрят, — и снимок обходил бы одну из двух.
+        """
+        import ast as _ast
+        src = Path(self.P.__file__).read_text(encoding="utf-8")
+        fn = next(n for n in _ast.walk(_ast.parse(src))
+                  if isinstance(n, _ast.FunctionDef) and n.name == "census")
+        called = {n.func.attr for n in _ast.walk(fn)
+                  if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Attribute)}
+        called |= {n.func.id for n in _ast.walk(fn)
+                   if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Name)}
+        self.assertIn("scan_for_census", called,
+                      "перепись обязана звать ЕДИНСТВЕННУЮ дверь чтения+разбора")
+        self.assertNotIn("read_text", called, "в переписи СВОЁ чтение")
+        self.assertNotIn("parse", called, "в переписи СВОЙ разбор")

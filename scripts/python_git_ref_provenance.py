@@ -101,6 +101,7 @@ remote-tracking ссылки, — ДВА. Всё остальное ходит �
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import re
 import sys
@@ -1112,6 +1113,147 @@ def _writes_this_ref(updater, reader, remotes) -> bool:
 PRESCREEN = ("git", "origin", "refs/remotes")
 
 
+# ─── СНИМОК РАЗБОРА: перепись платит РАЗБОРОМ, а не чтением ─────────────────
+#
+# **Замер 29.12 (цикл #1545), снятый ПРЕЖДЕ правки**, на тени вершины
+# `5e15f219f` (записей `*.py` 6240, из них на поверхности 2760, после
+# предотсева 602 модуля): обход 0,071 с · ЧТЕНИЕ 0,399 с · предотсев 0,064 с ·
+# **`ast.parse` 9,021 с** · `inherited_params` 4,839 с · `collect` 2,330 с ·
+# `find_readers` 1,485 с — перепись целиком **16,26 с**. Разбор есть **55 %**
+# цены, а чтение — 2,5 %: форма «читать меньше» целилась бы в ось, которой
+# цены почти нет (и ровно этим формы (а)…(в) G1297 п. 4 были отвергнуты).
+#
+# Дверь доставки ADR-1112 зовёт перепись ДВАЖДЫ: тень вершины «до» и ТА ЖЕ
+# тень с уезжающими байтами. Второй зов заново читает 2760 файлов и заново
+# строит 602 дерева, чтобы узнать, что изменилось в N уезжающих, — а между
+# зовами меняются РОВНО они, и ничего больше.
+#
+# Снимок хранит `(исходник, дерево)` и НЕ хранит :class:`ModuleScan`: тот
+# несёт состояние, которое `collect` МУТИРУЕТ (`res.enter`, `res.local`), и
+# передача его во второй прогон означала бы ответ о дереве остатками прошлого
+# вопроса. Каждая перепись строит свой `ModuleScan` заново — из снятого дерева.
+
+
+class ScanCache:
+    """Снимок «прочитано и разобрано» на ОДНУ пару переписей.
+
+    Ключ — путь, а ГОДНОСТЬ записи — **ЛИЧНОСТЬ ФАЙЛА НА ДИСКЕ** (`os.stat`:
+    размер, `mtime` в наносекундах, инод). Имя переживает перезапись, личность
+    — нет, и поэтому снимок НЕ ВЕРИТ ЗОВУЩЕМУ НА СЛОВО: дверь доставки кладёт
+    уезжающие байты в тень сама и могла бы объявить, что именно переписала, но
+    «забыл объявить» и «объявил не то» были бы fail-OPEN — вердикт «долг не
+    вырос» на НЕПРОЧИТАННЫХ байтах. Снимок спрашивает диск, а `os.stat`
+    чтением не является: ни одной записи на оси чтения прибора цены дверей.
+
+    **Личность снимается ДО чтения, а не после.** Изменись файл ВО ВРЕМЯ
+    чтения — и записанная личность была бы уже НОВОЙ при СТАРОМ дереве, то
+    есть снимок принял бы устаревший разбор за свежий. Со старой личностью
+    следующий зов промахивается и перечитывает: ошибка идёт в сторону лишней
+    работы, а не в сторону молчаливого «чисто».
+
+    Исходы РАЗЛИЧИМЫ (инв. #17) и считаются ПОРОЗНЬ: ПОПАДАНИЕ (личность
+    совпала) · ПРОМАХ (записи нет) · УСТАРЕЛО (запись есть, личность другая) ·
+    НЕ ОПРОШЕН (`os.stat` отказал — о годности не известно НИЧЕГО, и запись
+    не кладётся вовсе). Сложи их — и «переиспользовано 2758» стало бы
+    неотличимо от «спрошено 2758».
+    """
+
+    def __init__(self):
+        self.store = {}
+        self.hits = 0
+        self.misses = 0
+        self.stale = 0
+        self.unstatable = 0
+
+    def identity(self, path):
+        """Личность файла НА ДИСКЕ → кортеж либо ``None`` (не опрошен)."""
+        try:
+            st = os.stat(path)
+        except OSError:
+            self.unstatable += 1
+            return None
+        return (st.st_size, st.st_mtime_ns, st.st_ino)
+
+    def lookup(self, path, rel):
+        """Годная запись → ``(род, полезное)``; иначе ``None``."""
+        got = self.store.get(rel)
+        if got is None:
+            self.misses += 1
+            return None
+        ident = self.identity(path)
+        if ident is None or got[0] != ident:
+            self.stale += 1
+            return None
+        self.hits += 1
+        return got[1]
+
+    def remember(self, rel, ident, value):
+        self.store[rel] = (ident, value)
+
+    def summary(self) -> str:
+        return (f"снимок разбора: ПОПАДАНИЙ {self.hits} · промахов "
+                f"{self.misses} · УСТАРЕЛО {self.stale} · НЕ ОПРОШЕН "
+                f"{self.unstatable}")
+
+
+#: Установленный снимок. Умолчание — СНИМКА НЕТ: прибор, запущенный как CLI
+#: либо любым другим читателем, идёт сегодняшней дорогой и не переиспользует
+#: ни одной записи. Снимок — вход ЗОВУЩЕГО, а не поведение прибора.
+_SCAN_CACHE = None
+
+
+@contextlib.contextmanager
+def scan_cache():
+    """Установить снимок на время БЛОКА → объект со счётчиками.
+
+    Вложение ОТКАЗЫВАЕТ: второй снимок поверх первого означал бы две разные
+    годности у одной записи, и какая из них ответила — было бы НЕ ИЗМЕРЕНО.
+    """
+    global _SCAN_CACHE
+    if _SCAN_CACHE is not None:
+        raise RuntimeError("снимок разбора уже установлен — вложение ЗАПРЕЩЕНО: "
+                           "две годности у одной записи неразличимы")
+    cache = ScanCache()
+    _SCAN_CACHE = cache
+    try:
+        yield cache
+    finally:
+        _SCAN_CACHE = None
+
+
+def scan_for_census(path: Path, rel: str, cache=None) -> tuple:
+    """Файл → ``(род, полезное)``; ЕДИНСТВЕННАЯ дверь чтения+разбора переписи.
+
+    Роды ОБЪЯВЛЕНЫ, и четвёртого нет: ``module`` (полезное —
+    ``(исходник, дерево)``) · ``screened`` (предотсев, ``None``) · ``unread``
+    (причина строкой). Своей копии этой тройки нет ни у одного читателя:
+    вторая копия означала бы, что «что прибор прочитал» зависит от того, чьими
+    глазами на файл смотрят (урок ADR-1073 о двух копиях разбора).
+    """
+    if cache is not None:
+        got = cache.lookup(path, rel)
+        if got is not None:
+            return got
+        ident = cache.identity(path)
+    else:
+        ident = None
+    try:
+        src = path.read_text(encoding="utf-8", errors="replace")
+    except Exception as exc:                              # noqa: BLE001
+        out = ("unread", f"{type(exc).__name__}: {exc}")
+    else:
+        if not any(w in src for w in PRESCREEN):
+            out = ("screened", None)
+        else:
+            try:
+                out = ("module", (src, ast.parse(src)))
+            except Exception as exc:                      # noqa: BLE001
+                out = ("unread", f"{type(exc).__name__}: {exc}")
+    if cache is not None and ident is not None:
+        cache.remember(rel, ident, out)
+    return out
+
+
 def census(root: Path) -> dict:
     files = python_files(root)
     if not files:
@@ -1119,18 +1261,14 @@ def census(root: Path) -> dict:
                                     "мерить нечего; это НЕ «чисто»"}
     mods, unread, screened = [], [], 0
     for path, rel in files:
-        try:
-            src = path.read_text(encoding="utf-8", errors="replace")
-        except Exception as exc:                          # noqa: BLE001
-            unread.append(f"{rel}: {type(exc).__name__}: {exc}")
-            continue
-        if not any(w in src for w in PRESCREEN):
+        kind, payload = scan_for_census(path, rel, _SCAN_CACHE)
+        if kind == "unread":
+            unread.append(f"{rel}: {payload}")
+        elif kind == "screened":
             screened += 1
-            continue
-        try:
-            mods.append(ModuleScan(path, rel, ast.parse(src), src))
-        except Exception as exc:                          # noqa: BLE001
-            unread.append(f"{rel}: {type(exc).__name__}: {exc}")
+        else:
+            src, tree = payload
+            mods.append(ModuleScan(path, rel, tree, src))
     inherit = inherited_params(mods)
     invocations, doors = collect(mods, inherit)
     remotes = known_remotes(invocations)

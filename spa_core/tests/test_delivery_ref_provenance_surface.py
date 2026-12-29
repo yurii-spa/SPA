@@ -235,11 +235,23 @@ class GateShortCircuitsOffSurface(unittest.TestCase):
         обязательных дверей :func:`_provenance_prober`, и спрашивается там.
         """
         import tempfile
+        # ⚠️ ПРАВКА СЦЕНЫ, цикл #1545 (ADR-1359), обоснование В ТЕЛЕ (инв. #16).
+        # Перечень обязательных дверей прибора ВЫРОС на `scan_cache` — снимок
+        # разбора, под которым дверь берёт ОБЕ стороны дифференциала. Сцена
+        # называет «всё, кроме проверяемой двери», и без нового имени её
+        # ОБРАТНАЯ половина («дверь дописана ⇒ прибор ПРИНЯТ») падала на
+        # НЕДОСТАЧЕ ДРУГОЙ двери — то есть проба перестала бы мерить своё
+        # утверждение. Проверка при этом УСИЛЕНА, а не ослаблена: требуемых
+        # дверей стало шесть вместо пяти, и предмет пробы (`on_surface`) не
+        # тронут ни байтом.
         BASE = ("BASELINE_SCHEMA = 'x'\n"
                 "def main(argv=None): return 0\n"
                 "def census(root): return {}\n"
                 "def subject_keys(rows): return []\n"
-                "def unresolved_keys(rows): return []\n")
+                "def unresolved_keys(rows): return []\n"
+                "import contextlib\n"
+                "@contextlib.contextmanager\n"
+                "def scan_cache():\n    yield None\n")
         with tempfile.TemporaryDirectory() as td:
             fake = Path(td)
             (fake / "scripts").mkdir()

@@ -436,3 +436,111 @@ class TheGateHasNoSecondParser(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SnapshotWiring(unittest.TestCase):
+    """Ось СНИМКА РАЗБОРА (ADR-1359): обе стороны — ПОД ОДНИМ снимком.
+
+    Дверь зовёт перепись ДВАЖДЫ, и замер 29.12 (цикл #1545) назвал цену
+    второго зова: `ast.parse` **9,02 с** из 16,26 с. Живой A/B на наборе из
+    двух `*.py`: **39,49 с → 30,19 с** при вердиктах, СОВПАВШИХ побайтово
+    (`debt` 44 с обеих сторон), и снимок доложил «ПОПАДАНИЙ 2758 · промахов
+    2760 · УСТАРЕЛО 2» — устарели РОВНО уезжающие файлы.
+
+    Пробы здесь о ПРОВОДКЕ, а не о самом снимке: его исходы и его годность
+    меряет батарея производителя
+    (`spa_core/tests/test_python_git_ref_provenance.py::TestScanSnapshot`) —
+    пробы оси живут у её производителя.
+    """
+
+    @staticmethod
+    def _gate_fn():
+        src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
+        return src, next(n for n in ast.walk(ast.parse(src))
+                         if isinstance(n, ast.FunctionDef)
+                         and n.name == "enforce_delivery_ref_provenance")
+
+    def test_both_sides_are_taken_under_one_snapshot(self):
+        """ОБА зова переписи стоя́т ВНУТРИ одного `with mod.scan_cache()`.
+
+        Вынеси любой наружу — и он заплатил бы разбором заново, то есть ось
+        вернулась бы к сегодняшней цене МОЛЧА, при зелёном вердикте.
+        """
+        _src, fn = self._gate_fn()
+        withs = [n for n in ast.walk(fn) if isinstance(n, ast.With)
+                 and any(isinstance(it.context_expr, ast.Call)
+                         and isinstance(it.context_expr.func, ast.Attribute)
+                         and it.context_expr.func.attr == "scan_cache"
+                         for it in n.items)]
+        self.assertEqual(1, len(withs),
+                         "снимок разбора у двери обязан быть РОВНО один")
+        inside = sum(1 for n in ast.walk(withs[0])
+                     if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                     and n.func.id == "_ratchet_verdict")
+        total = sum(1 for n in ast.walk(fn)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                    and n.func.id == "_ratchet_verdict")
+        self.assertEqual(2, total, "сторон у дифференциала обязано быть ДВЕ")
+        self.assertEqual(total, inside,
+                         "сторона переписи осталась ВНЕ снимка — она заплатит "
+                         "разбором заново, и это не будет видно по вердикту")
+
+    def test_the_snapshot_counters_are_printed(self):
+        """Счётчики снимка ПЕЧАТАЮТСЯ: «переиспользовано» ≠ «спрошено».
+
+        Молча снимок сделал бы «перепись заплатила разбором» неотличимым от
+        «переиспользовала разбор» — то есть цену двери нельзя было бы
+        перемерить, глядя на её же вывод.
+        """
+        _src, fn = self._gate_fn()
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Attribute)
+                 and n.func.attr == "summary"]
+        self.assertEqual(1, len(calls), "сводка снимка не берётся у него самого")
+        printed = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                      and n.func.id == "print"
+                      and "scan_note" in ast.dump(n)
+                      for n in ast.walk(fn))
+        self.assertTrue(printed, "сводка снимка НЕ ПЕЧАТАЕТСЯ")
+
+    def test_the_gate_has_no_snapshot_of_its_own(self):
+        """Своей копии снимка у двери НЕТ: дверь разбора ОДНА, у прибора."""
+        src, _fn = self._gate_fn()
+        self.assertNotIn("class ScanCache", src,
+                         "у двери доставки ЗАВЕДЕНА своя копия снимка")
+        self.assertNotIn("_SCAN_CACHE", src,
+                         "дверь трогает внутренность снимка мимо его двери")
+
+    def test_the_snapshot_is_a_required_door_of_the_prober(self):
+        """Прибор БЕЗ снимка ⇒ НЕ ИЗМЕРЕНО с причиной, а не падение двери.
+
+        «Годен ли прибор» спрашивается РОВНО ОДИН раз — в
+        `_provenance_prober`; второй сети здесь нет намеренно (мутация любой
+        из двух выжила бы).
+        """
+        src = (REPO / "push_to_github.py").read_text(encoding="utf-8")
+        fn = next(n for n in ast.walk(ast.parse(src))
+                  if isinstance(n, ast.FunctionDef)
+                  and n.name == "_provenance_prober")
+        names = {c.value for n in ast.walk(fn) if isinstance(n, ast.Tuple)
+                 for c in n.elts if isinstance(c, ast.Constant)}
+        self.assertIn("scan_cache", names,
+                      "снимок не объявлен обязательной дверью прибора — "
+                      "прибор без него уронил бы дверь, а не ответил НЕ ИЗМЕРЕНО")
+
+    def test_a_prober_without_the_snapshot_door_is_unmeasured(self):
+        """Живая проба того же утверждения: дверь ОТВЕЧАЕТ, а не падает."""
+        tmp = Path(tempfile.mkdtemp(prefix="c1545w-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        (tmp / "scripts").mkdir(parents=True)
+        (tmp / "push_to_github.py").write_text("# шим\n", encoding="utf-8")
+        (tmp / "scripts" / "python_git_ref_provenance.py").write_text(
+            "BASELINE_SCHEMA = 'x'\n"
+            "def main(argv=None):\n    return 0\n"
+            "def census(root):\n    return {}\n"
+            "def subject_keys(doc):\n    return []\n"
+            "def unresolved_keys(doc):\n    return []\n"
+            "def on_surface(rel):\n    return True\n", encoding="utf-8")
+        mod, why = P2G._provenance_prober(str(tmp / "push_to_github.py"))
+        self.assertIsNone(mod)
+        self.assertIn("scan_cache", why)
