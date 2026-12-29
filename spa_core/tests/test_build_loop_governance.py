@@ -450,11 +450,16 @@ class TestScenarioDPressure:
 
     def test_classification_protects_critical_and_slows_only_disposable(self, tmp_path):
         pol = _policy(tmp_path)
-        assert rg.classify("python3 -m spa_core.paper_trading.hy_cycle --run", "com.spa.hy_cycle", pol) == "CRITICAL"
-        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.hy_cycle", pol) == "CRITICAL"
-        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.orchestrator", pol) == "DISPOSABLE"
-        assert rg.classify("/x/claude -p do", None, pol) == "DISPOSABLE"
-        assert rg.classify("bash agent_orchestrator.sh", "com.spa.orchestrator", pol) == "IMPORTANT"
+        # ADR-1190: `program` — исполняемый файл, названный ядром; умолчания у него нет намеренно.
+        # Здесь ядро ПОДТВЕРЖДАЕТ голову каждой строки, поэтому вердикты те же, что до ADR-1190.
+        assert rg.classify("python3 -m spa_core.paper_trading.hy_cycle --run", "com.spa.hy_cycle", pol, "python3") == "CRITICAL"
+        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.hy_cycle", pol, "python3") == "CRITICAL"
+        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.orchestrator", pol, "python3") == "DISPOSABLE"
+        assert rg.classify("/x/claude -p do", None, pol, "/x/claude") == "DISPOSABLE"
+        assert rg.classify("bash agent_orchestrator.sh", "com.spa.orchestrator", pol, "bash") == "IMPORTANT"
+        # Ядро программу не назвало ⇒ класс НЕ ИЗМЕРЕН, а не «не расходный»; ярлык CRITICAL от программы не зависит.
+        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.orchestrator", pol, None) == rg.NOT_CLASSIFIED
+        assert rg.classify("python3 -m pytest spa_core/tests", "com.spa.hy_cycle", pol, None) == "CRITICAL"
         calls = []
         rep = {"memory": {"state": rg.WARN},
                "processes": {"disposable": [{"pid": 1234567, "cmd": "pytest"}]}}
