@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-29T14:41:44Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-29T18:01:43Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (ae5553d0e) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (4a8c26de5) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1832** · ждёт владельца: **24** · занято сессиями: **13**.
+> Всего карточек: **1833** · ждёт владельца: **25** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -31,6 +31,7 @@
 - **Считать ли портфель по-настоящему оптимально — или оставить сегодняшнюю приближённую раскладку** · _high_  ·  `owner-decision-schitat-li-portfel-po-nastoyaschemu-opti.md`
 - **Система не говорит, на какой ступени выпуска она стои́т — а три книги уже взведены и подписаны «ничего не двинуто»**  ·  `owner-decision-sistema-ne-govorit-na-kakoi-stupeni-vypu.md`
 - **Три вклада в одном риске считаются тремя разными — включить ли защиту, которая уже написана**  ·  `owner-decision-tri-vklada-v-odnom-riske-schitayutsya-tr.md`
+- **Уточнение по заметке: Третья дверь класса «ярлык спорит с поведением»: shadow_trigger_evaluation.json подписан ADVISORY, а читает его money-path**  ·  `owner-decision-utochnenie-po-zametke-tretya-dver-klassa.md`
 - **Включить сторожа находок: проверка перед установкой отказывала ошибочно, и 143 находки в день теряются** · _high_  ·  `owner-decision-vklyuchit-storozha-nahodok-proverka-pere.md`
 - **Влить ли готовую правку про потолок 8 позиций (ADR-902): ты решил «да» 2 ноября, доставка ждёт твоего слова** · _high_  ·  `owner-decision-vlit-li-gotovuyu-pravku-pro-potolok-8-po.md`
 - **Второй выключенный агент: включить com.spa.mission_tick, объявить его отставным — или оставить как есть** · _high_  ·  `owner-decision-vtoroi-vyklyuchennyi-agent-vklyuchit-com.md`
@@ -55,13 +56,13 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1832 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1812 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1833 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1813 · НЕ ИЗМЕРЕНО 0.
 
-- **76.9% хроники** · 176592 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **76.9% хроники** · 176585 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
-## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (407)
+## 🧑‍⚖️ Owner Decisions (что нужно от владельца)  (408)
 
 ### · needs-owner
 - Включить агента-мост: починку доставили 30.10, а он до сих пор выключен — 27 суток без замеров  ·  `own-vklyuchit-agenta-mosta-on-pochinen-i-vyklyuchen.md` · 2026-11-25
@@ -85,6 +86,7 @@
 - Считать ли портфель по-настоящему оптимально — или оставить сегодняшнюю приближённую раскладку  ·  `owner-decision-schitat-li-portfel-po-nastoyaschemu-opti.md` · 2026-10-30
 - Система не говорит, на какой ступени выпуска она стои́т — а три книги уже взведены и подписаны «ничего не двинуто»  ·  `owner-decision-sistema-ne-govorit-na-kakoi-stupeni-vypu.md` · 2026-11-22
 - Три вклада в одном риске считаются тремя разными — включить ли защиту, которая уже написана  ·  `owner-decision-tri-vklada-v-odnom-riske-schitayutsya-tr.md` · 2026-11-09
+- Уточнение по заметке: Третья дверь класса «ярлык спорит с поведением»: shadow_trigger_evaluation.json подписан ADVISORY, а читает его money-path  ·  `owner-decision-utochnenie-po-zametke-tretya-dver-klassa.md` · 2026-12-19
 - Включить сторожа находок: проверка перед установкой отказывала ошибочно, и 143 находки в день теряются  ·  `owner-decision-vklyuchit-storozha-nahodok-proverka-pere.md` · 2026-11-19
 - Влить ли готовую правку про потолок 8 позиций (ADR-902): ты решил «да» 2 ноября, доставка ждёт твоего слова  ·  `owner-decision-vlit-li-gotovuyu-pravku-pro-potolok-8-po.md` · 2026-11-04
 - Второй выключенный агент: включить com.spa.mission_tick, объявить его отставным — или оставить как есть  ·  `owner-decision-vtoroi-vyklyuchennyi-agent-vklyuchit-com.md` · 2026-12-03

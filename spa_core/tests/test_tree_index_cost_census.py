@@ -714,6 +714,43 @@ def enforce_delivery_parses_an_unkeyable_source(file_args: list, allow=False,
     compile(bytearray(b"UNKEYED = 1"), "<scene>", "exec")
 
 
+def enforce_delivery_parses_one_huge_source(file_args: list, allow=False,
+                                            runner_file=None, branch="main"):
+    #: РАЗЛИЧАЮЩАЯ СЦЕНА СЕДЬМОЙ ОСИ (ADR-1361): разбор РОВНО ОДИН, то есть по
+    #: оси РАЗБОРА это «мелочь», а ОБЪЁМ его больше всего набора в тысячи раз.
+    #: Без такой сцены мутация «считать события вместо размера» ВЫЖИЛА БЫ: у
+    #: всех прочих дверей сцены счёт и объём растут вместе.
+    ast.parse("HUGE = 1\\n" * 6000)
+
+
+def enforce_delivery_parses_bytes_not_text(file_args: list, allow=False,
+                                           runner_file=None, branch="main"):
+    #: ОБРАТНАЯ ПОЛОВИНА ЕДИНИЦЫ: тот же объём, но БАЙТАМИ. Единица обязана
+    #: приехать СВОИМ ключом — сложи её с символами, и число перестало бы
+    #: иметь единицу вовсе.
+    ast.parse(b"BYTES = 1\\n" * 6000)
+
+
+def enforce_delivery_parses_both_units(file_args: list, allow=False,
+                                       runner_file=None, branch="main"):
+    #: СМЕШЕНИЕ ЕДИНИЦ: дверь подала разбору И текст, И байты. Сумма была бы
+    #: величиной без единицы, поэтому ось обязана сказать НЕ ИЗМЕРЕНО —
+    #: и сказать это ТОЛЬКО про объём, не тронув счёт разборов.
+    ast.parse("MIXED = 1\\n" * 3000)
+    ast.parse(b"MIXED = 2\\n" * 3000)
+
+
+def enforce_delivery_parses_a_ready_tree(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: ТРЕТИЙ ИСХОД РАЗМЕРА, и он ДОСТИЖИМ: `compile` принимает УЖЕ РАЗОБРАННОЕ
+    #: дерево, у которого `len` нет вовсе. Дерево собрано РУКАМИ намеренно —
+    #: позови сцена `ast.parse`, и в счёт лёг бы ВТОРОЙ разбор, уже со
+    #: строковым исходником, то есть сцена перестала бы различать «размер НЕ
+    #: ВЗЯТ» от «единицы смешаны».
+    compile(ast.fix_missing_locations(ast.Module(body=[], type_ignores=[])),
+            "<scene>", "exec")
+
+
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
@@ -1607,9 +1644,19 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     #: предмет и на ТРЕТЬЕЙ оси (дверь, за которую перечисляет дочерний `git`),
     #: а утверждение этой пробы — про ось ЧТЕНИЯ. Оставь один порог — и код
     #: стал бы 1 по ЧУЖОЙ оси, то есть проба отвечала бы не о своём предмете.
+    #: ⚠️ **Намеренная правка ADR-1361 (инв. #16): порогов стало ТРИ.** Седьмая
+    #: ось (РАЗМЕР разбора) несёт СВОЙ порог — объём набора, — и `--tree-min`
+    #: его не трогает ПО ПОСТРОЕНИЮ: страница и символ разные единицы. Сцена
+    #: разбирает исходники объёмом в тысячи символов при наборе в восемь, то
+    #: есть предмет седьмой оси у неё ЕСТЬ и он ВЕРЕН. Не подними порог — и
+    #: код стал бы 1 по ЧУЖОЙ оси, то есть проба снова отвечала бы не о своём
+    #: предмете. Проверка при этом СТРОЖЕ: утверждение «код 2» теперь требует,
+    #: чтобы предмет был снят с ТРЁХ осей, а не с двух. Обоснование — в теле
+    #: изменения, в ADR-1361 и в журнале цикла #1548.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
-                "--tree-min", "9999", "--spawn-min", "9999"])
+                "--tree-min", "9999", "--spawn-min", "9999",
+                "--volume-min", "99999999"])
     assert got.returncode == 2, got.stdout
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
@@ -1788,6 +1835,18 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     `the_child_measurement_carries_the_parse_axis_too` — здесь дверь сцены
     ничего не разбирает, и требовать от неё разборов значило бы покраснеть на
     ВЕРНОМ состоянии. Обоснование — в теле изменения, в ADR и в журнале цикла.
+
+    ⚠️ **Пятая намеренная правка (ADR-1361, инв. #16: проверка УСИЛЕНА в пятый
+    раз).** Осей стало СЕМЬ, и ключи `parse_chars`/`parse_bytes` обязаны ехать
+    из дочернего замера по той же причине, что `parses`: не поедут — у оси
+    РАЗМЕРА останется ОДНА точка, и род каждой двери станет `unmeasured` по
+    вине самой меры. Ключей ДВА, а не один, потому что единицы РАЗНЫЕ:
+    символы и байты сложить нельзя. Равенство множеству строже ещё на ДВА
+    ОБЯЗАТЕЛЬНЫХ ключа, а не слабее; что они доезжают НЕПУСТЫМИ, утверждает
+    отдельная проба `the_child_measurement_carries_the_volume_axis_too` —
+    здесь дверь сцены не разбирает ничего, и требовать от неё объёма значило
+    бы покраснеть на ВЕРНОМ состоянии. Обоснование — в теле изменения, в ADR и
+    в журнале цикла.
     """
     root, pages = _fake_tree(tmp_path)
     counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
@@ -1795,7 +1854,8 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
     assert set(seen) == {"tree", "walks", "walk_doors", "walk_names",
-                         "spawn_enum", "child_records", "parses"}, seen
+                         "spawn_enum", "child_records", "parses",
+                         "parse_chars", "parse_bytes"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -4152,3 +4212,396 @@ def test_a_source_whose_identity_cannot_be_taken_is_its_own_outcome():
     #: ОБРАТНАЯ ПОЛОВИНА: у дерева `ast` личность БЕРЁТСЯ, поэтому объявить
     #: причиной «дерево ast» значило бы описать НЕДОСТИЖИМУЮ ветку.
     assert isinstance(hash(seen[2]), int)
+
+
+# ────────────────────────── СЕДЬМАЯ ОСЬ: РАЗМЕР РАЗБОРА (ADR-1361) ──────────
+#
+# Шесть осей считают СОБЫТИЯ, а цена живёт в их РАЗМЕРЕ: разбор файла в сто
+# строк и в десять тысяч до этой оси были ОДНИМ числом. Долг назван заказом
+# владельца G1312 п. 6 (ВТОРОЙ) дословно.
+
+
+def test_the_unit_door_answers_each_form_of_a_source():
+    """ЕДИНИЦА возвращается ВМЕСТЕ с числом, иначе символы сложатся с байтами.
+
+    Голое число было бы величиной без единицы: ``len`` у ``str`` отдаёт
+    СИМВОЛЫ, у ``bytes`` — БАЙТЫ, и на кириллице они расходятся ВДВОЕ (тот же
+    урок, что у храповика веса ``STATE.md``, где `wc -c` мерил байты при
+    пределе, объявленном в символах).
+    """
+    assert ticc.parse_source_size("абв") == (3, "chars")
+    assert ticc.parse_source_size("абв".encode()) == (6, "bytes")
+    #: Те же три буквы — ТРИ символа и ШЕСТЬ байт. Это и есть довод против
+    #: общей суммы, и он ЗАМЕР, а не рассуждение.
+    assert ticc.parse_source_size(bytearray(b"xy")) == (2, "bytes")
+    assert ticc.parse_source_size(memoryview(b"xyz")) == (3, "bytes")
+    #: ТРЕТИЙ ИСХОД: у готового дерева `ast` размера нет вовсе.
+    assert ticc.parse_source_size(
+        ast.Module(body=[], type_ignores=[])) == (None, None)
+    assert ticc.parse_source_size(None) == (None, None)
+
+
+def test_the_volume_tally_is_zeroed_by_the_door_that_declares_it():
+    """Ключи объёма объявлены ТАМ ЖЕ, где обнуляются, — иначе нарастающий итог.
+
+    Выпади ключ из обнулителя — и объём двери стал бы суммой по ВСЕМ
+    предыдущим дверям, то есть ось начала бы отвечать о СОСЕДЯХ (ровно так
+    29.12 поползли `names_exhausted`/`names_abandoned`).
+    """
+    zero = ticc.fresh_tally()
+    for key in ("parse_chars", "parse_bytes", "parse_sizeless"):
+        assert zero[key] == 0, key
+
+
+def test_the_payload_volume_is_measured_in_both_units(tmp_path):
+    """Порог оси — ОБЪЁМ НАБОРА, и он НЕ РАВЕН числу страниц."""
+    a = tmp_path / "a.md"
+    a.write_text("абв", encoding="utf-8")
+    b = tmp_path / "b.md"
+    b.write_text("xy", encoding="utf-8")
+    chars, byts, why = ticc.payload_volume([str(a), str(b)])
+    assert (chars, byts, why) == (5, 8, ""), (chars, byts, why)
+    #: И это ДРУГОЕ число, чем «страниц 2»: порог шести осей тут был бы 2.
+    assert chars != 2 and byts != 2
+
+
+def test_an_unreadable_page_mutes_only_the_unit_it_broke(tmp_path):
+    """НЕ ИЗМЕРЕНО по одной единице — не повод гасить ВТОРУЮ (инв. #17).
+
+    `os.stat` на том же файле отвечает ВЕРНО, и объявить неизмеренными обе
+    значило бы потерять измеренную.
+    """
+    good = tmp_path / "good.md"
+    good.write_text("ok", encoding="utf-8")
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"\xff\xfe\x00broken")
+    chars, byts, why = ticc.payload_volume([str(good), str(bad)])
+    assert chars is None, chars
+    assert byts == 2 + len(b"\xff\xfe\x00broken"), byts
+    assert "СИМВОЛАХ" in why, why
+
+
+def test_the_volume_axis_names_a_door_the_parse_count_calls_small(tmp_path):
+    """ПРЕДМЕТ СЕДЬМОЙ ОСИ: ОДИН разбор, а объём — больше всего набора.
+
+    РАЗЛИЧАЮЩАЯ СЦЕНА. У всех прочих дверей сцены счёт разборов и их объём
+    растут ВМЕСТЕ, поэтому мутация «считать события вместо размера» на них
+    ВЫЖИЛА БЫ. Здесь ось РАЗБОРА честно говорит «мелочь» (разбор РОВНО один
+    при пороге 8), а ось РАЗМЕРА называет дверь предметом — и это ровно та
+    цена, о которой шесть осей молчали.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_one_huge_source"]
+    assert row["parses"] == 1, row
+    assert row["parses_kind"] == "parse_small", row
+    assert row["parse_chars"] == len("HUGE = 1\n") * 6000, row
+    assert row["parse_bytes"] == 0, row
+    assert row["volume_kind"] == "tree_volume", row
+
+
+def test_a_volume_that_scales_with_the_payload_is_not_the_subject(tmp_path):
+    """ОБРАТНАЯ ПОЛОВИНА: объём ПО НАБОРУ предметом НЕ является.
+
+    Без неё порог «объём больше нуля» объявил бы предметом гейт ADR-886,
+    обязанный разобрать КАЖДУЮ уезжающую страницу, то есть краснота пришла бы
+    на ВЕРНОМ состоянии (урок ADR-1073).
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_once_per_page"]
+    assert row["parse_chars"] > 0, row
+    assert row["parse_chars_half"] is not None and \
+        row["parse_chars_half"] < row["parse_chars"], row
+    assert row["volume_kind"] == "volume_scaled", row
+
+
+def test_the_two_units_are_carried_by_different_keys(tmp_path):
+    """Единица приезжает СВОИМ ключом: байты — не символы."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_bytes_not_text"]
+    assert row["parse_bytes"] == len(b"BYTES = 1\n") * 6000, row
+    assert row["parse_chars"] == 0, row
+    assert row["volume_kind"] == "tree_volume", row
+
+
+def test_mixed_units_are_judged_apart_and_never_summed(tmp_path):
+    """СМЕШЕНИЕ единиц судится ПОРОЗНЬ, а не гасит ось и не складывается.
+
+    ⚠️ Первая редакция объявляла смешение исходом НЕ ИЗМЕРЕНО, и замер 29.12
+    её ОПРОВЕРГ: у живой двери `enforce_delivery_ref_provenance` постоянная
+    часть — **24 757 051 символ** при пороге 6 422 149 И **90 235 байт** по
+    набору, то есть отказ прятал бы ЕДИНСТВЕННУЮ находку оси за словом «не
+    измерено». Сложения при этом не нужно ни одного: у каждой единицы свой
+    порог, и строке достаётся САМЫЙ СТРОГИЙ род.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_both_units"]
+    assert row["parses"] == 2, row
+    #: ОБЕ единицы измерены и приехали СВОИМИ числами.
+    assert row["parse_chars"] > 0 and row["parse_bytes"] > 0, row
+    assert row["volume_kind"] == "tree_volume", row
+    #: И причина НАЗЫВАЕТ единицу: читатель, увидевший голое число, не знал бы,
+    #: что именно сравнили с порогом.
+    assert "символах" in row["volume_why"], row["volume_why"]
+    assert row["parses_kind"] != "unmeasured", row
+
+
+def test_the_units_are_never_added_to_clear_the_threshold():
+    """РАЗЛИЧАЮЩАЯ ПРОБА СЛОЖЕНИЯ: порознь мелочь — и СУММОЙ не предмет.
+
+    Шесть символов и шесть байт при пороге десять по КАЖДОЙ единице дают
+    «мелочь». Сложи их — выйдет двенадцать, то есть ПРЕДМЕТ, и дверь была бы
+    названа по числу, не имеющему единицы вовсе. Без этой пробы мутация
+    «сложить единицы» ВЫЖИЛА БЫ: на живом наборе суммы и так за порогом.
+    """
+    kind, _why = ticc.volume_verdict_for(6, 6, 0, 2, 6, 6, 10, 10,
+                                         8, 4, "ok")
+    assert kind == "volume_small", kind
+    #: ОБРАТНАЯ ПОЛОВИНА: одной единицы ДОСТАТОЧНО, когда она сама за порогом.
+    kind2, why2 = ticc.volume_verdict_for(6, 60, 0, 2, 6, 60, 10, 10,
+                                          8, 4, "ok")
+    assert kind2 == "tree_volume" and "байтах" in why2, (kind2, why2)
+
+
+def test_parsing_only_empty_sources_is_a_measured_zero_volume():
+    """ПУСТОЙ исходник — разбор ЕСТЬ, объём НОЛЬ, и это ЗАМЕР, а не немота.
+
+    Ветка ДОСТИЖИМА: ``compile("", …)`` считается разбором, размер у него
+    берётся и равен нулю. Объявить её «на всякий случай» нельзя — такие ветки
+    СНИМАЮТ; здесь она отвечает ВЕРНО.
+    """
+    kind, why = ticc.volume_verdict_for(0, 0, 0, 3, 0, 0, 10, 10,
+                                        8, 4, "ok")
+    assert (kind, why) == ("no_volume", ""), (kind, why)
+
+
+def test_a_source_whose_size_cannot_be_taken_is_its_own_outcome(tmp_path):
+    """РАЗМЕР НЕ ВЗЯТ — третий исход, а не прибавленный ноль (инв. #17).
+
+    Ветка ДОСТИЖИМА, и это ЗАМЕР: ``compile`` принимает УЖЕ РАЗОБРАННОЕ дерево
+    ``ast``, у которого ``len`` нет вовсе. Прибавь такой разбор нулём — и
+    объём стал бы НИЖНЕЙ ГРАНИЦЕЙ под видом объёма.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_a_ready_tree"]
+    assert row["parses"] == 1, row
+    assert row["parse_sizeless"] == 1, row
+    assert row["parse_chars"] == 0 and row["parse_bytes"] == 0, row
+    assert row["volume_kind"] == "unmeasured", row
+    assert "РАЗМЕР НЕ ВЗЯТ" in row["volume_why"], row["volume_why"]
+
+
+def test_a_door_that_parses_nothing_has_a_measured_zero_volume(tmp_path):
+    """ЗАМЕР НУЛЯ объёма отличим от «не измерено» своим словом."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    silent = rows["enforce_delivery_silent"]
+    assert silent["volume_kind"] == "no_volume", silent
+    assert silent["volume_why"] == "", silent
+
+
+def test_the_volume_axis_is_unmeasured_when_nobody_asked_it():
+    """«Объём ноль» без стока есть молчание под видом замера."""
+    kind, why = ticc.volume_verdict_for(0, 0, 0, 0, None, None, 10, 10,
+                                        8, 4, "ok", (), (), asked=False)
+    assert kind == "unmeasured" and "НЕ СПРОШЕНА" in why, (kind, why)
+
+
+def test_a_missing_parse_door_mutes_the_volume_axis_too():
+    """Пропажа двери счёта гасит и объём: он был бы нижней границей."""
+    kind, why = ticc.volume_verdict_for(99, 0, 0, 3, 0, 0, 10, 10,
+                                        8, 4, "ok", ("builtins.compile",), ())
+    assert kind == "unmeasured" and "НИЖНЕЙ ГРАНИЦЕЙ" in why, (kind, why)
+
+
+def test_a_foreign_parse_door_mutes_the_volume_axis_too():
+    """ЧУЖАЯ дверь разбора: разобранного ею объёма мера не видит."""
+    kind, why = ticc.volume_verdict_for(99, 0, 0, 3, 0, 0, 10, 10,
+                                        8, 4, "ok", (), ("exec",))
+    assert kind == "unmeasured" and "ЧУЖАЯ" in why, (kind, why)
+
+
+def test_the_volume_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «объём от набора не зависит» и «растёт» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.volume_verdict_for(99, 0, 0, 3, None, None, 10, 10,
+                                        8, None, "ok")
+    assert kind == "unmeasured" and "дифференциал" in why, (kind, why)
+
+
+def test_an_unmeasured_payload_volume_is_not_a_zero_threshold():
+    """Порога НЕТ ⇒ НЕ ИЗМЕРЕНО. Нулевой порог объявил бы предметом всё.
+
+    Это обратная сторона предыдущей пробы: подставь мера ноль вместо
+    «не измерено» — и ЛЮБАЯ дверь с одним разбором стала бы предметом, то есть
+    ошибка пошла бы в сторону выдуманной находки.
+    """
+    kind, why = ticc.volume_verdict_for(99, 0, 0, 3, 99, 0, None, None,
+                                        8, 4, "ok")
+    assert kind == "unmeasured" and "ОБЪЁМ НАБОРА" in why, (kind, why)
+    #: ОБРАТНАЯ ПОЛОВИНА: порог ЕСТЬ ⇒ род считается, а не гаснет.
+    kind2, _why2 = ticc.volume_verdict_for(99, 0, 0, 3, 99, 0, 10, 10,
+                                           8, 4, "ok")
+    assert kind2 == "tree_volume", kind2
+
+
+def test_the_volume_threshold_is_the_volume_and_not_the_page_count():
+    """ПОРОГ СВОЙ: сравнивать объём со СТРАНИЦАМИ значило бы равнять единицы.
+
+    Одна и та же постоянная часть объёма (100 символов) при пороге-объёме 10
+    есть ПРЕДМЕТ, а при пороге-объёме 1000 — мелочь. Возьми ось порог шести
+    соседей (страниц 8), и вердикт был бы один и тот же в обоих случаях.
+    """
+    big, _ = ticc.volume_verdict_for(100, 0, 0, 1, 100, 0, 10, 10,
+                                     8, 4, "ok")
+    small, _ = ticc.volume_verdict_for(100, 0, 0, 1, 100, 0, 1000, 1000,
+                                       8, 4, "ok")
+    assert (big, small) == ("tree_volume", "volume_small"), (big, small)
+
+
+def test_a_volume_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и СЕДЬМУЮ ось: иначе предмет вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn", "records_kind":
+                        "no_child_enum", "parses_kind": "parse_small",
+                        "volume_kind": "tree_volume"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_volume_alone_yields_two_not_zero():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn", "records_kind":
+                        "no_child_enum", "parses_kind": "no_parse",
+                        "volume_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_a_clean_seventh_axis_still_yields_zero():
+    """ОБРАТНАЯ половина кода возврата: чисто по СЕМИ осям — по-прежнему ноль."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "payload_only",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn", "records_kind":
+                        "no_child_enum", "parses_kind": "parse_scaled",
+                        "volume_kind": "volume_scaled"}]}
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+
+
+def test_the_child_measurement_carries_the_volume_axis_too(tmp_path):
+    """Объём ДОЕХАЛ из дочернего замера НЕПУСТЫМ и ОБЕИМИ единицами.
+
+    Не поедет — у седьмой оси останется ОДНА точка, и род КАЖДОЙ двери станет
+    `unmeasured` по вине самой меры.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    huge = counts["enforce_delivery_parses_one_huge_source"]
+    assert huge["parse_chars"] == len("HUGE = 1\n") * 6000, huge
+    assert huge["parse_bytes"] == 0, huge
+    byts = counts["enforce_delivery_parses_bytes_not_text"]
+    assert byts["parse_bytes"] == len(b"BYTES = 1\n") * 6000, byts
+
+
+def test_the_volume_threshold_is_not_paid_on_the_read_axis():
+    """ДВЕРЬ, СУДЯЩАЯ ОСЬ, НЕ ВПРАВЕ НА НЕЙ ПЛАТИТЬ — и это меряется AST.
+
+    ``payload_volume`` читает КАЖДУЮ страницу набора, чтобы сосчитать символы.
+    Позови её прибор внутри окна счёта (`measure`), и эти чтения легли бы на
+    ось ЧТЕНИЯ как чтение НАБОРА — прибор двигал бы собственное число. Вопрос
+    «зовётся ли она ВНУТРИ окна» разрешим по AST, а вопрос «встречается ли имя
+    в теле» — нет, поэтому меряется ИМЕННО зов.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    callers = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for inner in ast.walk(node):
+            if isinstance(inner, ast.Call) and \
+                    isinstance(inner.func, ast.Name) and \
+                    inner.func.id == "payload_volume":
+                callers.add(node.name)
+    #: Зовущий РОВНО один, и это НЕ `measure`: счётчики там уже сняты.
+    assert callers == {"apply_differential"}, callers
+
+
+def test_the_report_prints_both_units_and_the_whence_of_the_threshold(tmp_path):
+    """ВЫБОР ПЕЧАТАЕТСЯ, и ОБЕ единицы названы: одно число без единицы немо.
+
+    Читатель, увидевший «порог 6422149», не знал бы, символы это или байты, —
+    а они расходятся вдвое. И он не знал бы, назван порог ВХОДОМ или взят
+    умолчанием, то есть не смог бы перемерить вердикт.
+    """
+    root, _pages = _fake_tree(tmp_path)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md"])
+    assert "порог оси РАЗМЕРА" in got.stdout, got.stdout[:400]
+    line = [ln for ln in got.stdout.splitlines()
+            if ln.startswith("порог оси РАЗМЕРА")][0]
+    assert "символов" in line and "байтов" in line, line
+    assert "умолчание = ОБЪЁМ НАБОРА" in line, line
+    #: ⚠️ ДЫРА СЦЕНЫ, найденная мутацией M20 (#1548): строку «размер НЕ ВЗЯТ» не
+    #: проверял НИКТО, и подмена счёта литеральным нулём ВЫЖИЛА. Третий исход,
+    #: не доехавший до читателя, неотличим от нуля — ровно тот дефект, против
+    #: которого он заведён (инв. #17).
+    sizeless = [ln for ln in got.stdout.splitlines()
+                if "размер НЕ ВЗЯТ" in ln and "размер НЕ ВЗЯТ 0" not in ln]
+    assert sizeless, [ln for ln in got.stdout.splitlines()
+                      if "объём разбора" in ln]
+    assert "размер НЕ ВЗЯТ 1" in sizeless[0], sizeless[0]
+    #: ОБРАТНАЯ ПОЛОВИНА: назван входом ⇒ печатается ВХОД, а не умолчание.
+    given = _cli(["--repo-root", str(root), "--delivery-module",
+                  "fake_delivery.py", "--payload", "pages/*.md",
+                  "--volume-min", "77"])
+    gline = [ln for ln in given.stdout.splitlines()
+             if ln.startswith("порог оси РАЗМЕРА")][0]
+    assert "[ВХОД]" in gline and "символов 77" in gline, gline
+
+
+def test_the_volume_min_is_an_input_that_changes_the_verdict(tmp_path):
+    """Порог оси — ВХОД: с поднятым порогом дверь уходит из ПРЕДМЕТА РАЗМЕРА.
+
+    Без входа ни одна проба не могла бы СНЯТЬ предмет седьмой оси, чтобы
+    утверждать о соседней, — её вердикт стал бы ответом о чужой оси (дословно
+    довод ADR-1343, добавившего второй порог в сцену `--tree-min`).
+    """
+    root, _pages = _fake_tree(tmp_path)
+    low = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md", "--json"])
+    rows = {r["door"]: r for r in json.loads(low.stdout)["rows"]}
+    assert rows["enforce_delivery_parses_one_huge_source"]["volume_kind"] == \
+        "tree_volume", rows["enforce_delivery_parses_one_huge_source"]
+    high = _cli(["--repo-root", str(root), "--delivery-module",
+                 "fake_delivery.py", "--payload", "pages/*.md", "--json",
+                 "--volume-min", "99999999"])
+    rows2 = {r["door"]: r for r in json.loads(high.stdout)["rows"]}
+    assert rows2["enforce_delivery_parses_one_huge_source"]["volume_kind"] == \
+        "volume_small", rows2["enforce_delivery_parses_one_huge_source"]
+
+
+
+def test_a_subject_in_one_unit_outranks_unmeasured_in_the_other():
+    """РАЗЛИЧАЮЩАЯ СЦЕНА ПОРЯДКА РОДОВ: НАХОДКА строже НЕИЗМЕРЕННОГО.
+
+    ⚠️ **ДЫРА СЦЕНЫ, найденная мутацией M12 (#1548).** Ни одна сцена не подавала
+    двери, у которой ОДНА единица даёт предмет, а у ВТОРОЙ порога НЕТ: у двери
+    смешанных единиц обе были ИЗМЕРЕНЫ, поэтому перестановка порядка родов
+    («НЕ ИЗМЕРЕНО поверх находки») не меняла НИЧЕГО и мутация ВЫЖИЛА.
+
+    Порядок тот же, что у кода возврата прибора: «находки И неизмеренное вместе
+    дают 1 и СКАЗАННУЮ нижнюю границу». Выдай здесь `unmeasured` — и
+    единственная находка оси утонула бы в слове «не измерено», то есть
+    вернулась бы ровно та цена, которую замер 29.12 назвал у первой редакции.
+    """
+    kind, why = ticc.volume_verdict_for(100, 50, 0, 2, 100, 50, 10, None,
+                                        8, 4, "ok")
+    assert kind == "tree_volume", (kind, why)
+    #: Неизмеренная ВТОРАЯ единица при этом НАЗВАНА, а не проглочена.
+    assert "ОБЪЁМ НАБОРА в байтах НЕ ИЗМЕРЕН" in why, why
+    #: ОБРАТНАЯ ПОЛОВИНА: без находки верх берёт НЕ ИЗМЕРЕНО, а не «мелочь».
+    kind2, why2 = ticc.volume_verdict_for(6, 50, 0, 2, 6, 50, 10, None,
+                                          8, 4, "ok")
+    assert kind2 == "unmeasured", (kind2, why2)
