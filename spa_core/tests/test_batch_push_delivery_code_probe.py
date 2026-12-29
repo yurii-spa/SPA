@@ -32,7 +32,7 @@
   не «прошло».
 
 **Байты мутации «дверь проглотила код» берутся ЕДИНСТВЕННОЙ дверью прибора**
-(`delivery_door_mutation_probe.per_exception_mutation`), своей копии подписи
+(`delivery_door_mutation_probe.apply_per_site`, ADR-1266), своей копии подписи
 двери здесь НЕТ: разойдись копия с кодом — мутация «не применилась» молча, и
 третий исход читался бы как «различает».
 
@@ -116,24 +116,47 @@ class BatchPushTreeCodeProbe(unittest.TestCase):
         self.assertIn("`count` = 2", why)
 
     # ── обратная половина: дверь ПРОГЛОТИЛА свой код ──────────────────────
+    def _swallow_each_site(self, exc: str):
+        """Мутация «ЭТОТ сайт не отказывает» — по одному на КАЖДЫЙ сайт рождения ``exc``.
+
+        Единица меры двери доставки — САЙТ ОТКАЗА (ADR-1266): прежней двери
+        прибора «проглотить исключение целиком» (`per_exception_mutation`) больше
+        нет, её место заняли `raise_sites` + `apply_per_site`. Байты мутации
+        по-прежнему берутся ЕДИНСТВЕННОЙ дверью прибора, своей копии подписи нет.
+        Возвращает ``[(сайт, вердикт пробы, почему), ...]``.
+        """
+        import contextlib
+        sites = self.tool.raise_sites(PUSHER.read_text(encoding="utf-8"), exc)
+        self.assertTrue(sites, f"у {exc} в пушере нет ни одного сайта рождения — "
+                               f"мутировать нечего, и это НЕ «различает»")
+        out = []
+        for site in sites:
+            with contextlib.ExitStack() as stack:
+                tree = self._tree(stack)
+                applied, note = self.tool.apply_per_site(
+                    Path(tree) / "push_to_github.py", DOOR, exc, site)
+                # «НЕ ПРИМЕНЕНА» — третий исход, а не «не различает».
+                self.assertTrue(applied, note)
+                state, why = self._ask(tree)
+            out.append((site, state, why))
+        return out
+
+    def _assert_some_site_turns_red(self, exc: str, code_text: str):
+        rows = self._swallow_each_site(exc)
+        red = [(s, w) for s, st, w in rows if st == "not_satisfied"]
+        self.assertTrue(
+            red, f"ни один из {len(rows)} сайт(ов) {exc}, будучи проглочен, не "
+                 f"сделал пробу красной: {[(s['func'], s['ordinal'], st) for s, st, _ in rows]}")
+        for _site, why in red:
+            self.assertIn(code_text, why)
+        # Вердикт у каждого сайта ИЗМЕРЕН: «не измерено» прошло бы мимо обоих исходов.
+        for site, state, why in rows:
+            self.assertIn(state, ("satisfied", "not_satisfied"),
+                          f"{site['func']}#{site['ordinal']}: {why}")
+
     def test_swallowing_the_ambiguous_tree_code_turns_the_probe_red(self):
-        """Байты мутации — ЕДИНСТВЕННОЙ дверью прибора, своей копии нет."""
-        rel, anchor, new = self.tool.per_exception_mutation(
-            DOOR, "AmbiguousDeliveryTree")
-        self.assertEqual("push_to_github.py", rel)
-
-        def _mutate(text: str) -> str:
-            # «НЕ ПРИМЕНЕНА» — третий исход, а не «не различает»: якорь обязан
-            # быть уникален в ЦЕЛОМ файле, и это проверяется, а не верится.
-            self.assertEqual(1, text.count(anchor),
-                             f"якорь двери {DOOR} не уникален — мутация измерила "
-                             f"бы не то, что обещала")
-            return text.replace(anchor, new)
-
-        with contextlib.ExitStack() as stack:
-            state, why = self._ask(self._tree(stack, _mutate))
-        self.assertEqual("not_satisfied", state, why)
-        self.assertIn("код 12", why)
+        """Сайт кода 12, проглоченный мутацией прибора, делает пробу красной."""
+        self._assert_some_site_turns_red("AmbiguousDeliveryTree", "код 12")
 
     # ── обратная половина: дверь кричит на ВСЁ ─────────────────────────────
     def test_a_door_that_refuses_everything_turns_the_probe_red(self):
