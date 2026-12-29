@@ -24,7 +24,7 @@ fail-OPEN — и ни одна из 243 зарегистрированных п�
   не «прошло».
 
 **Байты мутации берутся ЕДИНСТВЕННОЙ дверью прибора**
-(`delivery_door_mutation_probe.per_exception_mutation`), своей копии подписи
+(`delivery_door_mutation_probe.apply_per_site`, ADR-1266), своей копии подписи
 двери здесь НЕТ: разойдись копия с кодом — мутация «не применилась» молча, и
 третий исход читался бы как «различает» (граница названа в карточке
 `inbox-shest-kodov-otkaza-dostavki-batch-push-p`).
@@ -107,36 +107,49 @@ class PushFileCodeProbe(unittest.TestCase):
         self.assertIn("DeliveryBytesDrifted", why)
 
     # ── обратная половина: дверь проглотила РОВНО один код ─────────────────
-    def _swallow(self, exc: str):
-        """Байты мутации — ЕДИНСТВЕННОЙ дверью прибора, своей копии нет."""
-        rel, anchor, new = self.tool.per_exception_mutation(DOOR, exc)
-        self.assertEqual("push_to_github.py", rel)
+    def _swallow_each_site(self, exc: str):
+        """Мутация «ЭТОТ сайт не отказывает» — по одному на КАЖДЫЙ сайт рождения ``exc``.
 
-        def _mutate(text: str) -> str:
-            # «НЕ ПРИМЕНЕНА» — третий исход, а не «не различает»: якорь обязан
-            # быть уникален в ЦЕЛОМ файле, и это проверяется, а не верится.
-            self.assertEqual(1, text.count(anchor),
-                             f"якорь двери {DOOR} не уникален — мутация измерила бы "
-                             f"не то, что обещала")
-            return text.replace(anchor, new)
+        Единица меры двери доставки — САЙТ ОТКАЗА (ADR-1266): прежней двери
+        прибора «проглотить исключение целиком» (`per_exception_mutation`) больше
+        нет, её место заняли `raise_sites` + `apply_per_site`. Байты мутации
+        по-прежнему берутся ЕДИНСТВЕННОЙ дверью прибора, своей копии подписи нет.
+        Возвращает ``[(сайт, вердикт пробы, почему), ...]``.
+        """
+        import contextlib
+        sites = self.tool.raise_sites(PUSHER.read_text(encoding="utf-8"), exc)
+        self.assertTrue(sites, f"у {exc} в пушере нет ни одного сайта рождения — "
+                               f"мутировать нечего, и это НЕ «различает»")
+        out = []
+        for site in sites:
+            with contextlib.ExitStack() as stack:
+                tree = self._tree(stack)
+                applied, note = self.tool.apply_per_site(
+                    Path(tree) / "push_to_github.py", DOOR, exc, site)
+                # «НЕ ПРИМЕНЕНА» — третий исход, а не «не различает».
+                self.assertTrue(applied, note)
+                state, why = self._ask(tree)
+            out.append((site, state, why))
+        return out
 
-        return _mutate
+    def _assert_some_site_turns_red(self, exc: str, code_text: str):
+        rows = self._swallow_each_site(exc)
+        red = [(s, w) for s, st, w in rows if st == "not_satisfied"]
+        self.assertTrue(
+            red, f"ни один из {len(rows)} сайт(ов) {exc}, будучи проглочен, не "
+                 f"сделал пробу красной: {[(s['func'], s['ordinal'], st) for s, st, _ in rows]}")
+        for _site, why in red:
+            self.assertIn(code_text, why)
+        # Вердикт у каждого сайта ИЗМЕРЕН: «не измерено» прошло бы мимо обоих исходов.
+        for site, state, why in rows:
+            self.assertIn(state, ("satisfied", "not_satisfied"),
+                          f"{site['func']}#{site['ordinal']}: {why}")
 
     def test_swallowing_the_ambiguous_tree_code_turns_the_probe_red(self):
-        import contextlib
-        with contextlib.ExitStack() as stack:
-            tree = self._tree(stack, self._swallow("AmbiguousDeliveryTree"))
-            state, why = self._ask(tree)
-        self.assertEqual("not_satisfied", state, why)
-        self.assertIn("код 12", why)
+        self._assert_some_site_turns_red("AmbiguousDeliveryTree", "код 12")
 
     def test_swallowing_the_bytes_drift_code_turns_the_probe_red(self):
-        import contextlib
-        with contextlib.ExitStack() as stack:
-            tree = self._tree(stack, self._swallow("DeliveryBytesDrifted"))
-            state, why = self._ask(tree)
-        self.assertEqual("not_satisfied", state, why)
-        self.assertIn("код 11", why)
+        self._assert_some_site_turns_red("DeliveryBytesDrifted", "код 11")
 
     def test_the_verdict_does_not_depend_on_the_host_trees_own_copy(self):
         """Дерево ПУШЕРА может нести тот же относительный путь — вердикт тот же.
