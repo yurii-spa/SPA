@@ -1,0 +1,188 @@
+{
+  "title": "ADR-1358 — пятая ось прибора цены дверей доставки: ЗАПИСИ ОТ РЕБЁНКА (цикл #1544)",
+  "tests": [
+    "spa_core/tests/test_tree_index_cost_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01 форма: `tar` БЕЗ ключа распаковки объявлена потоком tar (ключ не спрошен)",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if program in TAR_PROGRAMS and (UNPACKING_TAR_FLAGS & set(items[1:])):",
+      "new": "    if program in TAR_PROGRAMS:"
+    },
+    {
+      "name": "M02 форма: `git archive` объявлен «записью на строку» — байты tar считались бы строками",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            return FORM_TAR_OUT, \"git archive — поток `tar` на ВЫХОДЕ\"",
+      "new": "            return FORM_LINES, \"git archive — поток `tar` на ВЫХОДЕ\""
+    },
+    {
+      "name": "M03 форма: НЕОБЪЯВЛЕННАЯ подкоманда git читается как «запись на строку» (fail-OPEN)",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return FORM_UNKNOWN, (f\"формы потока `git {sub}` ни один перечень не \"",
+      "new": "        return FORM_LINES, (f\"формы потока `git {sub}` ни один перечень не \""
+    },
+    {
+      "name": "M04 наблюдение: поток `tar -x` взят с ВЫХОДА, а не со ВХОДА — замер нуля у перечислившего архив",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    blob = given if form == FORM_TAR_IN else out",
+      "new": "    blob = out"
+    },
+    {
+      "name": "M05 исход: НЕ ЗАХВАЧЕННЫЙ поток зачтён ЗАМЕРОМ НУЛЯ вместо третьего исхода",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        sink(label, **{REC_UNCAPTURED: 1})\n        return 0, REC_UNCAPTURED",
+      "new": "        sink(label, got=0, **{REC_COUNTED: 1})\n        return 0, REC_COUNTED"
+    },
+    {
+      "name": "M06 исход: НЕОБЪЯВЛЕННАЯ форма зачтена ЗАМЕРОМ НУЛЯ вместо третьего исхода",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        sink(label, **{REC_UNKNOWN_FORM: 1})\n        return 0, REC_UNKNOWN_FORM",
+      "new": "        sink(label, got=0, **{REC_COUNTED: 1})\n        return 0, REC_COUNTED"
+    },
+    {
+      "name": "M07 tar: неразобранный поток отдан НУЛЁМ вместо None — «не измерено» стало бы замером",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return None, (f\"поток не разобран как `tar` ({type(exc).__name__}: \"",
+      "new": "        return 0, (f\"поток не разобран как `tar` ({type(exc).__name__}: \""
+    },
+    {
+      "name": "M08 строки: форма «запись на строку» считает ПОТОК, а не записи",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        got = len([ln for ln in blob.splitlines() if ln.strip()])",
+      "new": "        got = 1"
+    },
+    {
+      "name": "M09 дверь вывода: пропажа объявленной двери НЕ НАЗЫВАЕТСЯ — счёт стал бы нижней границей под видом счёта",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return (lambda: None), [], [\n            f\"{name} (носителя `{dotted}` или атрибута нет)\"]",
+      "new": "        return (lambda: None), [name], []"
+    },
+    {
+      "name": "M10 ось спрашивает и ТОЧЕЧНОГО ребёнка — пропущенное наблюдение перечисления стало бы невидимым",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        if kind != \"enum\":\n            return",
+      "new": "        if kind == \"никогда\":\n            return"
+    },
+    {
+      "name": "M11 род: «порождение мимо посчитанной двери вывода» больше не ловится",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if observed < enum_full:",
+      "new": "    if observed < 0:"
+    },
+    {
+      "name": "M12 род: ЗАМЕР НУЛЯ записей схлопнут в «перечисляющего ребёнка нет»",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if records_full == 0:\n        return \"no_records\", \"\"",
+      "new": "    if records_full == 0:\n        return \"no_child_enum\", \"\""
+    },
+    {
+      "name": "M13 порог: ось записей взяла порог ОСИ ПОРОЖДЕНИЯ (1 зов) вместо порога ЧТЕНИЯ",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if fixed >= min_records:\n        return \"child_records\", \"\"",
+      "new": "    if fixed >= 1:\n        return \"child_records\", \"\""
+    },
+    {
+      "name": "M14 дифференциал: одна точка выдана за замер пропорциональности",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if records_half is None:\n        return \"unmeasured\", (\"дифференциал ЗАПИСЕЙ НЕ СНЯТ",
+      "new": "    if records_half is None and False:\n        return \"unmeasured\", (\"дифференциал ЗАПИСЕЙ НЕ СНЯТ"
+    },
+    {
+      "name": "M15 род: «ось НЕ СПРОШЕНА» выдано за ЗАМЕР НУЛЯ записей",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return \"unmeasured\", (\"ось ЗАПИСЕЙ НЕ СПРОШЕНА — сток не передан, и",
+      "new": "        return \"no_records\", (\"ось ЗАПИСЕЙ НЕ СПРОШЕНА — сток не передан, и"
+    },
+    {
+      "name": "M16 род: порождение БЕЗ РОДОСЛОВНОЙ больше не гасит ось",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if unseen:\n        return \"unmeasured\", (",
+      "new": "    if unseen and False:\n        return \"unmeasured\", ("
+    },
+    {
+      "name": "M17 род: неразобранный поток больше не гасит ось",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if unreadable:\n        return \"unmeasured\", (",
+      "new": "    if unreadable and False:\n        return \"unmeasured\", ("
+    },
+    {
+      "name": "M18 род: пропажа двери ВЫВОДА больше не гасит ось — счёт стал бы нижней границей",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if doors_missing:\n        return \"unmeasured\", (\n            f\"объявленной двери ВЫВОДА",
+      "new": "    if doors_missing and False:\n        return \"unmeasured\", (\n            f\"объявленной двери ВЫВОДА"
+    },
+    {
+      "name": "M19 код возврата: предмет ОСИ ЗАПИСЕЙ не входит в объединение — дверь вернула бы 0",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "           or r.get(\"records_kind\") == \"child_records\" for r in rows):",
+      "new": "           or False for r in rows):"
+    },
+    {
+      "name": "M20 код возврата: НЕ ИЗМЕРЕНО оси записей не спрашивается — вернулся бы 0",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "           or r.get(\"records_kind\") == \"unmeasured\" for r in rows):",
+      "new": "           or False for r in rows):"
+    },
+    {
+      "name": "M21 отчёт: дверь ВЫВОДА не печатается — «записей 0» стало бы неотличимо от немоты",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        out.append(\"дверь ВЫВОДА посчитана: \" +",
+      "new": "        out.append(\"\" + \"\" +"
+    },
+    {
+      "name": "M22 отчёт: СОСТАВ записей по зовам не печатается",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        if row.get(\"record_labels\"):",
+      "new": "        if row.get(\"record_labels\") and False:"
+    },
+    {
+      "name": "M23 дифференциал: ось записей НЕ ЕДЕТ из дочернего замера",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                        \"child_records\": r.get(\"child_records\", 0)}",
+      "new": "                        \"child_records\": 0}"
+    },
+    {
+      "name": "M24 дифференциал: половина оси записей не читается — род стал бы НЕ ИЗМЕРЕНО по вине меры",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        half_records = None if seen is None else seen.get(\"child_records\")",
+      "new": "        half_records = None if seen is None else None"
+    },
+    {
+      "name": "M25 счёт: обнуление держит СВОЮ копию набора ключей — исход перечисления пополз бы нарастающим итогом",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        tally.update(fresh_tally())",
+      "new": "        tally.update({\"tree\": 0, \"payload\": 0, \"descriptor\": 0, \"walks\": 0,\n                      \"examples\": [], \"walk_doors\": {}, \"spawns\": 0,\n                      \"spawn_enum\": 0, \"spawn_point\": 0, \"spawn_unparsed\": 0,\n                      \"spawn_labels\": {}, \"walk_names\": 0,\n                      \"names_unwrapped\": 0, \"name_doors\": {},\n                      \"child_records\": 0, \"records_counted\": 0,\n                      \"records_unknown_form\": 0, \"records_uncaptured\": 0,\n                      \"records_unreadable\": 0, \"records_unseen\": 0,\n                      \"record_labels\": {}})"
+    },
+    {
+      "name": "M26 родословная: порождение её не кладёт — ось стала бы НЕ ИЗМЕРЕНО у каждой двери",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            stash(self, seen)",
+      "new": "            pass  # родословная снята мутацией"
+    },
+    {
+      "name": "M27 родословная: сток порождения её не возвращает",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return argv, kind, label",
+      "new": "        return None"
+    },
+    {
+      "name": "M28 дверь вывода: наблюдение не зовётся вовсе",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        observe(self, input, out)",
+      "new": "        pass  # наблюдение снято мутацией"
+    },
+    {
+      "name": "M29 строки: недекодируемые байты зачтены ЗАМЕРОМ НУЛЯ вместо третьего исхода",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            except UnicodeDecodeError:\n                sink(label, **{REC_UNREADABLE: 1})\n                return 0, REC_UNREADABLE",
+      "new": "            except UnicodeDecodeError:\n                sink(label, got=0, **{REC_COUNTED: 1})\n                return 0, REC_COUNTED"
+    },
+    {
+      "name": "M30 род: НЕ РАЗОБРАННОЕ порождение больше не гасит ось записей — счёт стал бы нижней границей",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if unparsed:\n        #: НЕ РАЗОБРАННОЕ порождение гасит и ЭТУ ось",
+      "new": "    if unparsed and False:\n        #: НЕ РАЗОБРАННОЕ порождение гасит и ЭТУ ось"
+    }
+  ]
+}

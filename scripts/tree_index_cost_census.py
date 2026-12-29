@@ -185,6 +185,8 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
+import weakref
 from pathlib import Path
 
 #: Сосед по семейству. Перечень дверей и сбор нагрузки берутся У НЕГО, своей
@@ -231,6 +233,19 @@ WALK_DOORS = (
 #: урок #1517, где все числа вышли вдвое.
 #: Форма записи та же, что у двери обхода: (печатное имя · носитель · атрибут).
 SPAWN_DOOR = ("subprocess.Popen.__init__", "subprocess.Popen", "__init__")
+
+#: Дверь ВЫВОДА дочернего процесса. Она ОТДЕЛЬНАЯ от двери порождения, и это
+#: не две границы на одно утверждение, а два РАЗНЫХ вопроса: `Popen.__init__`
+#: отвечает «ребёнка ПОЗВАЛИ», `Popen.communicate` — «что он ОТДАЛ». Дверь и
+#: на второй вопрос ОДНА: `run`, `check_output`, `check_call`, `call` и
+#: `os.popen` приходят все в неё, и подмена двух концов посчитала бы ОДНО
+#: наблюдение ДВАЖДЫ (урок `run`/`Popen`, #1517).
+#: ⚠️ Дверь, читающая канал САМА (`proc.stdout.readline()`), мимо неё идёт —
+#: и это ТРЕТИЙ ИСХОД оси, а не ноль записей: перечисляющий ребёнок, чей поток
+#: не прошёл посчитанную дверь, есть РОВНО та цена, о которой ось молчала бы
+#: (дословно урок ADR-1357 п. 4 об исходе, не объявленном ни разу).
+RECORD_DOOR = ("subprocess.Popen.communicate", "subprocess.Popen",
+               "communicate")
 
 #: Двери порождения СВЕРХ посчитанной: они идут МИМО `Popen` (`os.system` —
 #: C-овый `system()`, `os.posix_spawn`/`os.exec*`/`os.spawn*`/`os.fork` —
@@ -280,6 +295,29 @@ POINT_GIT = frozenset({
     "symbolic-ref", "config", "var", "check-ignore", "update-ref",
 })
 
+#: Подкоманды `git`, чей поток есть ОДНА ЗАПИСЬ НА СТРОКУ — путь, ссылка либо
+#: коммит. Перечень намеренно У́ЖЕ `ENUMERATING_GIT`: `log`, `diff`, `grep`,
+#: `status` и `diff-tree` тоже перечисляют, но СТРОКА у них записью
+#: перечисления НЕ является (абзац diff-а, заголовок коммита), и считать их
+#: строки значило бы выдать длину ТЕКСТА за число путей. Необъявленная форма
+#: есть ТРЕТИЙ ИСХОД с названной причиной, а не ноль записей (инв. #17).
+LINE_RECORD_GIT = frozenset({
+    "ls-tree", "ls-files", "ls-remote", "for-each-ref", "rev-list", "show-ref",
+})
+
+#: Формы потока дочернего процесса. Перечень ОБЪЯВЛЕН.
+FORM_LINES = "lines"        #: одна запись на строку, поток в stdout ребёнка
+FORM_TAR_OUT = "tar_out"    #: поток `tar`, который ребёнок ОТДАЛ (`git archive`)
+FORM_TAR_IN = "tar_in"      #: поток `tar`, который ребёнку ПЕРЕДАЛИ (`tar -x`)
+FORM_UNKNOWN = "unknown"    #: формы мера не знает — НЕ ИЗМЕРЕНО, а не ноль
+
+#: Исходы ОДНОГО наблюдения потока. Перечень ОБЪЯВЛЕН, и каждый исход, кроме
+#: первого, есть НЕ ИЗМЕРЕНО с НАЗВАННОЙ причиной — не ноль записей.
+REC_COUNTED = "counted"             #: записи посчитаны
+REC_UNCAPTURED = "uncaptured"       #: поток НЕ ЗАХВАЧЕН дверью доставки
+REC_UNKNOWN_FORM = "unknown_form"   #: формы потока ни один перечень не объявил
+REC_UNREADABLE = "unreadable"       #: поток захвачен, а разбору не поддался
+
 #: ЧУЖАЯ ПРОГРАММА СУДИТСЯ ПО ТОМУ, ЧТО ЕЙ ПЕРЕДАНО, а не по тому, что она не
 #: `git` (ADR-1345). До этого решения `spawn_observe` знала РОВНО одну
 #: программу, и всякая другая шла в `unparsed` — честный третий исход, но
@@ -302,6 +340,13 @@ POINT_GIT = frozenset({
 #: Зов `tar` без единого такого ключа (создание, сверка) остаётся `unparsed`:
 #: объявить его точечным значило бы выдумать замер.
 UNPACKING_TAR_FLAGS = frozenset({"-x", "--extract", "--get", "-t", "--list"})
+
+#: Имена программы `tar`. ОБЪЯВЛЕНИЕ ОДНО на оба вопроса о ней — «перечисляет
+#: ли чужой процесс» (:func:`foreign_spawn_observe`) и «какой ФОРМЫ его поток»
+#: (:func:`child_record_form`). Вторая копия перечня означала бы, что две оси
+#: узнаю́т `tar` РАЗНЫМИ правилами под одним именем (урок ADR-1073 о двух
+#: копиях разбора).
+TAR_PROGRAMS = ("tar", "gtar", "bsdtar")
 
 #: Имена программ, чей аргумент `-c` ЕСТЬ программа на Python. Перечень нужен
 #: ровно затем, чтобы `-c` чужой программы (`sh -c "ls"`) НЕ читался как
@@ -492,7 +537,7 @@ def foreign_spawn_observe(items: list) -> tuple:
     доехал.
     """
     program = Path(items[0]).name
-    if program in ("tar", "gtar", "bsdtar"):
+    if program in TAR_PROGRAMS:
         flags = UNPACKING_TAR_FLAGS & set(items[1:])
         if flags:
             return "enum", (f"{program} {' '.join(sorted(flags))} — проходит "
@@ -716,11 +761,171 @@ def install_walk_counters(bump, names=None) -> tuple:
     return restore, named, missing
 
 
-def install_spawn_counter(bump) -> tuple:
+def child_record_form(args, git_subcommand) -> tuple:
+    """argv ребёнка → ``(форма потока, причина)``. ЕДИНСТВЕННАЯ дверь формы.
+
+    Ось ЗАПИСЕЙ отвечает на вопрос, которого у оси ПОРОЖДЕНИЯ нет ПО
+    ПОСТРОЕНИЮ: **сколько записей ребёнок ОТДАЛ**. Ось порождения считает
+    ЗОВЫ, и один `git ls-remote` там неотличим от одного `git ls-tree`, —
+    дословно тот дефект, который ADR-1357 закрыл у оси ОБХОДА, только на шаг
+    дальше, ЗА ГРАНИЦЕЙ ПРОЦЕССА. **Замер 29.12 на ЖИВЫХ дверях доставки:**
+    `git ls-remote origin refs/heads/main` отдаёт РОВНО ОДНУ запись (дверь
+    спрашивает ОДНУ ссылку ПО ИМЕНИ, а не список целиком), `git ls-tree` у
+    `enforce_delivery_archive_forward_reference` — **2318** путей, `git archive`
+    у `enforce_delivery_ref_provenance` — **6238** записей. Пять дверей, у
+    которых ось порождения считает «перечисляющих 1», платят ПО ОДНОЙ записи, а
+    дверь с «перечисляющих 2» — 2319: отношение 1 : 2319 у чисел, которые ось
+    порождения называет «1» и «2».
+
+    **Форма потока — свойство ПРОГРАММЫ И ТОГО, ЧТО ЕЙ ПЕРЕДАНО** (дословно
+    правило ADR-1345), а не одного лишь имени: `git archive` отдаёт НЕ строки,
+    а поток `tar`, и считать в нём переводы строки значило бы выдать байты за
+    пути. У `tar` поток лежит НА ВХОДЕ, а не на выходе, и это не подробность:
+    спроси мера его stdout — получила бы ЗАМЕР НУЛЯ у процесса, прошедшего
+    архив целиком.
+
+    Форм ЧЕТЫРЕ, и четвёртая в первые три НЕ схлопывается: программа или
+    подкоманда, чьей формы НЕ ОБЪЯВИЛ ни один перечень, есть
+    ``FORM_UNKNOWN`` — НЕ ИЗМЕРЕНО с названной причиной. Выдать её за ноль
+    записей значило бы объявить замером нуля цену, которой прибор не мерил.
+    """
+    try:
+        items = [str(x) for x in (list(args) if not isinstance(args, (str, bytes))
+                                  else [args])]
+    except TypeError:
+        return FORM_UNKNOWN, "argv не перечислим"
+    if not items:
+        return FORM_UNKNOWN, "пустой argv"
+    program = Path(items[0]).name
+    if program == "git":
+        sub = git_subcommand(items)
+        if sub in LINE_RECORD_GIT:
+            return FORM_LINES, f"git {sub} — ЗАПИСЬ на строку"
+        if sub == "archive":
+            return FORM_TAR_OUT, "git archive — поток `tar` на ВЫХОДЕ"
+        return FORM_UNKNOWN, (f"формы потока `git {sub}` ни один перечень не "
+                              f"объявил")
+    if program in TAR_PROGRAMS and (UNPACKING_TAR_FLAGS & set(items[1:])):
+        return FORM_TAR_IN, f"{program} — поток `tar` на ВХОДЕ"
+    return FORM_UNKNOWN, (f"формы потока программы `{program}` ни один перечень "
+                          f"не объявил")
+
+
+def count_tar_members(blob: bytes) -> tuple:
+    """Поток `tar` → ``(записей|None, причина)``. Разбор — ДВЕРЬЮ stdlib.
+
+    Своего разборщика здесь НЕТ НИ ОДНОЙ строки: формат `tar` уже разбирает
+    `tarfile`, и вторая копия правила означала бы, что число записей зависит
+    от того, чьими глазами на поток смотрят (урок ADR-1073 о двух копиях
+    разбора). Замер 29.12 на живом `git archive <sha> -- '*.py'` (144 МБ):
+    **6238** записей, расширенный `pax_global_header` в члены НЕ ВХОДИТ — то
+    есть на вопрос «сколько ПУТЕЙ» stdlib отвечает сам, без поправок.
+
+    **Разбор идёт ПО ПАМЯТИ, а не по файлу** (`io.BytesIO`): поток уже
+    прочитан дверью доставки, и открыть его заново значило бы прибавить
+    прибору чтение ВНЕ НАБОРА, то есть сдвинуть ЧУЖУЮ ось собственной мерой
+    (дословно урок ADR-1346).
+    """
+    try:
+        with tarfile.open(fileobj=io.BytesIO(blob)) as tf:
+            return len(tf.getmembers()), ""
+    except Exception as exc:                                        # noqa: BLE001
+        return None, (f"поток не разобран как `tar` ({type(exc).__name__}: "
+                      f"{str(exc)[:120]})")
+
+
+def observe_child_records(label: str, form: str, out, given, sink) -> tuple:
+    """Поток ребёнка → ``(записей, исход)``. ЕДИНСТВЕННАЯ дверь наблюдения.
+
+    **Мера не вправе платить на оси, которую мерит** (урок ADR-1346): поток
+    УЖЕ прочитан дверью доставки и лежит у неё в памяти, поэтому счёт идёт по
+    ОТДАННОМУ значению и не добавляет ни одного чтения, порождения или обхода.
+    Прочитай мера канал сама — ребёнок отдал бы двери ПУСТОТУ, то есть мера
+    сломала бы измеряемое (дословно `len(list(it))` у оси имён).
+
+    Исход и СЧЁТ идут РАЗНЫМИ ключами стока: сложи их — и «дверь получила
+    6238 записей» стало бы неотличимо от «дверь сделала 6238 наблюдений», то
+    есть ось записей повторила бы ровно тот дефект, который закрывает.
+    """
+    if form == FORM_UNKNOWN:
+        sink(label, **{REC_UNKNOWN_FORM: 1})
+        return 0, REC_UNKNOWN_FORM
+    #: У `tar` поток лежит НА ВХОДЕ: его stdout пуст по построению, и спросить
+    #: не ту сторону значило бы получить ЗАМЕР НУЛЯ у процесса, прошедшего
+    #: архив целиком.
+    blob = given if form == FORM_TAR_IN else out
+    if blob is None:
+        sink(label, **{REC_UNCAPTURED: 1})
+        return 0, REC_UNCAPTURED
+    if form == FORM_LINES:
+        if isinstance(blob, bytes):
+            try:
+                blob = blob.decode("utf-8")
+            except UnicodeDecodeError:
+                sink(label, **{REC_UNREADABLE: 1})
+                return 0, REC_UNREADABLE
+        got = len([ln for ln in blob.splitlines() if ln.strip()])
+        sink(label, got=got, **{REC_COUNTED: 1})
+        return got, REC_COUNTED
+    data = blob.encode("utf-8", "surrogateescape") if isinstance(blob, str) \
+        else blob
+    got, _why = count_tar_members(data)
+    if got is None:
+        sink(label, **{REC_UNREADABLE: 1})
+        return 0, REC_UNREADABLE
+    sink(label, got=got, **{REC_COUNTED: 1})
+    return got, REC_COUNTED
+
+
+def install_record_counter(observe) -> tuple:
+    """Подменить ОБЪЯВЛЕННУЮ дверь ВЫВОДА → ``(вернуть, имена, пропажи)``.
+
+    ``observe(proc, given, out)`` зовётся ПОСЛЕ подлинника и получает РОВНО
+    то, что подлинник вернул двери: наблюдение идёт по ОТДАННОМУ значению, а
+    не по каналу (см. :func:`observe_child_records`).
+
+    Установщик ОТДЕЛЬНЫЙ от установщика порождения НАРОЧНО: пропажа двери
+    вывода обязана гасить ось ЗАПИСЕЙ и НЕ ТРОГАТЬ ось порождения — счёт
+    зовов при отсутствующем `communicate` остаётся верным, и погасить его
+    значило бы покраснеть на ВЕРНОМ состоянии (урок ADR-1073).
+
+    **«Умеет ли прибор посчитать» — ОТДЕЛЬНЫЙ вопрос, и он задаётся ДО счёта**
+    (дословный урок `pyflakes`): пропажа есть ТРЕТИЙ исход (инв. #17), а не
+    ноль записей.
+    """
+    name, dotted, attr = RECORD_DOOR
+    holder = _door_holder(dotted)
+    if holder is None or not hasattr(holder, attr):
+        return (lambda: None), [], [
+            f"{name} (носителя `{dotted}` или атрибута нет)"]
+    real = getattr(holder, attr)
+    if not callable(real):
+        return (lambda: None), [], [
+            f"{name} (атрибут не вызываем: {type(real).__name__})"]
+
+    def counting(self, input=None, timeout=None):               # noqa: A002
+        out, err = real(self, input=input, timeout=timeout)
+        observe(self, input, out)
+        return out, err
+
+    setattr(holder, attr, counting)
+
+    def restore():
+        setattr(holder, attr, real)
+
+    return restore, [name], []
+
+
+def install_spawn_counter(bump, stash=None) -> tuple:
     """Подменить ОБЪЯВЛЕННУЮ дверь порождения → ``(вернуть, имена, пропажи)``.
 
     ``bump(argv)`` зовётся на КАЖДОМ порождении дочернего процесса; возвращаются
     восстановитель, перечень ПОСЧИТАННЫХ дверей и перечень НЕ НАЙДЕННЫХ.
+
+    ``stash(proc, что_вернул_bump)`` — сток РОДОСЛОВНОЙ порождения для оси
+    ЗАПИСЕЙ: род и ярлык считаются РОВНО ЗДЕСЬ, один раз, и дверь вывода берёт
+    их готовыми. Умолчание ``None`` означает, что ось записей НЕ СПРОШЕНА, и
+    отчёт обязан сказать именно это, а не «записей ноль».
 
     **Дверь ОДНА, и это ЗАМЕР.** `subprocess.run`, `check_output`, `check_call`,
     `call`, прямой `Popen` и даже `os.popen` проходят через
@@ -746,7 +951,15 @@ def install_spawn_counter(bump) -> tuple:
         #: `Popen(args=[...])` — законная форма, и мерка, смотрящая только на
         #: позицию, назвала бы такое порождение НЕ РАЗОБРАННЫМ. Половина
         #: наблюдения — та же бомба, что половина инъекции.
-        bump(a[0] if a else k.get("args"))
+        argv = a[0] if a else k.get("args")
+        seen = bump(argv)
+        #: Родословная порождения КЛАДЁТСЯ НА САМО ПОРОЖДЕНИЕ, а не считается
+        #: заново у двери вывода: род и ярлык уже посчитаны ЗДЕСЬ, и второй
+        #: разбор того же argv означал бы два места, производящих одно число
+        #: (урок ADR-1073). `stash` умолчанием `None` ⇒ ось записей НЕ
+        #: СПРОШЕНА, и ни одна прежняя сцена не меняет вердикта ни на букву.
+        if stash is not None:
+            stash(self, seen)
         return real(self, *a, **k)
 
     setattr(holder, attr, counting)
@@ -1141,6 +1354,15 @@ def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
     единицы — ровно то, против чего предупреждает итог отчёта. Порог ВХОД
     (`--spawn-min`), умолчание **1**, и ВЫБОР ПЕЧАТАЕТСЯ.
 
+    ⚠️ **Посылка «ОДИН перечисляющий зов несёт цену вершины» ИЗМЕРЕНА, и для
+    живых дверей она ЛОЖНА** (ADR-1358, ось ЗАПИСЕЙ): `git ls-remote origin
+    refs/heads/<ветка>` спрашивает ОДНУ ссылку ПО ИМЕНИ и отдаёт РОВНО ОДНУ
+    запись, а не список целиком, — и РОВНО такими зовами в предмет этой оси
+    попадают пять дверей доставки из семи. Ось порождения от этого не стала
+    неверной: она отвечает на СВОЙ вопрос («перечислял ли за дверь чужой
+    процесс») и отвечает верно. Неверным было ЧТЕНИЕ её числа как ЦЕНЫ, и
+    сказать об этом может ТОЛЬКО ось записей.
+
     Порядок осей тот же, что у двух соседних, и по той же причине: сперва
     отсеивается НЕ ИЗМЕРЕНО (пропавшая дверь счёта · чужая дверь порождения ·
     поднятое исключение · НЕ РАЗОБРАННОЕ порождение), затем ЗАМЕР НУЛЯ, и
@@ -1173,6 +1395,103 @@ def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
     if fixed >= min_enum:
         return "child_enum", ""
     return "enum_scaled", ""
+
+
+def records_verdict_for(records_full: int, records_half, enum_full: int,
+                        observed: int, unknown_form: int, uncaptured: int,
+                        unreadable: int, pages_full: int, pages_half,
+                        min_records: int, state: str,
+                        doors_missing: tuple | list = (),
+                        foreign: tuple | list = (),
+                        asked: bool = True, unseen: int = 0,
+                        unparsed: int = 0) -> tuple:
+    """Род оси ЗАПИСЕЙ по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого не было ни у одной из четырёх прежних:
+    **сколько ЗАПИСЕЙ отдал перечисляющий ребёнок.** Ось ПОРОЖДЕНИЯ считает
+    ЗОВЫ, и до этой оси дверь, спросившая у `git` сто семьдесят шесть ссылок,
+    была неотличима от двери, получившей одиннадцать тысяч путей: у обеих
+    «перечисляющих 1». Это дословно дефект, который ADR-1357 закрыл у оси
+    ОБХОДА, — и его вторая половина, названная тем же решением вслух
+    («порождение — по-прежнему зовами»).
+
+    **Порог ТОТ ЖЕ, что у оси чтения, и это не вторая граница на одно
+    утверждение, а ТА ЖЕ ЕДИНИЦА.** Запись есть ПЕРЕЧИСЛЕННЫЙ ОБЪЕКТ — путь,
+    ссылка или коммит, — то есть ровно то, чем меряется ось чтения и ось имён.
+    У оси ПОРОЖДЕНИЯ единица другая (зов, перечисляющий вершину ЦЕЛИКОМ), и
+    порог у неё свой (`--spawn-min`); здесь второй порог был бы второй
+    границей на одно утверждение.
+
+    Порядок тот же, что у трёх соседних осей, и по той же причине: сперва
+    отсеивается НЕ ИЗМЕРЕНО, затем ЗАМЕР НУЛЯ, и только потом ПОСТОЯННАЯ
+    ЧАСТЬ. **Родов ЗАМЕРА НУЛЯ ДВА, и второй не схлопывается в первый:**
+    ``no_child_enum`` (перечисляющего ребёнка не было вовсе) и ``no_records``
+    (ребёнок перечислял и НЕ ОТДАЛ ни записи). Слей их — и «чужой процесс не
+    перечисляет» стало бы неотличимо от находки «перечисляет, а цены у этого
+    нет», ради которой ось и написана (дословно ADR-1357 п. 8).
+    """
+    if not asked:
+        return "unmeasured", ("ось ЗАПИСЕЙ НЕ СПРОШЕНА — сток не передан, и "
+                              "возврат двери вывода отдан НЕТРОНУТЫМ: «не "
+                              "спрашивали» и «записей ноль» РАЗНЫЕ "
+                              "утверждения")
+    if doors_missing:
+        return "unmeasured", (
+            f"объявленной двери ВЫВОДА в этом интерпретаторе НЕТ "
+            f"({'; '.join(doors_missing)}) — счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под "
+            f"видом счёта: НЕ ИЗМЕРЕНО")
+    if foreign:
+        return "unmeasured", (
+            f"у модуля доставки есть вторая дверь порождения "
+            f"({', '.join(sorted(foreign))}) сверх посчитанной — её ребёнок "
+            f"идёт МИМО двери вывода тоже: НЕ ИЗМЕРЕНО")
+    if unseen:
+        return "unmeasured", (
+            f"{unseen} порождени(е/я) дверь ВЫВОДА увидела БЕЗ РОДОСЛОВНОЙ — "
+            f"родословную кладёт дверь порождения, и без неё «перечислял ли "
+            f"ребёнок» мера не знает: НЕ ИЗМЕРЕНО")
+    if state != "ok":
+        return "unmeasured", ""
+    if unparsed:
+        #: НЕ РАЗОБРАННОЕ порождение гасит и ЭТУ ось, а не только соседнюю:
+        #: перечислял ли тот ребёнок, мера не знает, поэтому счёт записей был
+        #: бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта — ровно тот дефект, против
+        #: которого написано всё семейство (инв. #17).
+        return "unmeasured", (
+            f"{unparsed} порождени(е/я) НЕ РАЗОБРАНО — перечислял ли тот "
+            f"ребёнок, мера не знает, и счёт записей был бы НИЖНЕЙ ГРАНИЦЕЙ "
+            f"под видом счёта: НЕ ИЗМЕРЕНО")
+    if enum_full == 0:
+        return "no_child_enum", ""
+    if observed < enum_full:
+        return "unmeasured", (
+            f"{enum_full - observed} перечисляющ(ее/их) порождени(е/я) НЕ "
+            f"ПРОШЛО посчитанную дверь вывода — канал дверь читала сама, и "
+            f"сколько записей она получила, мера не знает")
+    if unknown_form:
+        return "unmeasured", (
+            f"у {unknown_form} перечисляющ(его/их) порождени(я/й) форма потока "
+            f"НЕ ОБЪЯВЛЕНА — выдать её за ноль записей значило бы объявить "
+            f"замером нуля цену, которой прибор не мерил")
+    if uncaptured:
+        return "unmeasured", (
+            f"{uncaptured} перечисляющ(ее/их) порождени(е/я) поток НЕ "
+            f"ЗАХВАТИЛО — ребёнок писал мимо двери, и считать нечего")
+    if unreadable:
+        return "unmeasured", (
+            f"{unreadable} поток(а/ов) захвачен(ы), а разбору не поддал(ся/ись) "
+            f"— это НЕ ИЗМЕРЕНО с названной причиной, а не ноль записей")
+    if records_full == 0:
+        return "no_records", ""
+    if records_half is None:
+        return "unmeasured", ("дифференциал ЗАПИСЕЙ НЕ СНЯТ — «записи от "
+                              "набора НЕ зависят» и «растут вместе с ним» "
+                              "НЕРАЗЛИЧИМЫ")
+    fixed = fixed_component(records_full, records_half, pages_full,
+                            pages_half or 0)
+    if fixed >= min_records:
+        return "child_records", ""
+    return "records_scaled", ""
 
 
 @contextlib.contextmanager
@@ -1270,6 +1589,26 @@ def neighbour_takes_message(fn) -> bool:
     return len(positional) >= 5
 
 
+def fresh_tally() -> dict:
+    """Пустой счёт ВСЕХ ПЯТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
+
+    Первичный счёт и обнуление ПЕРЕД каждой дверью берут набор ОТСЮДА: два
+    объявления одного набора суть ДВА ПРАВИЛА, и ключ, выпавший из одной
+    копии, превращает счёт двери в НАРАСТАЮЩИЙ ИТОГ по всем предыдущим —
+    то есть ось начинает отвечать о СОСЕДЯХ. Контроль — проба
+    `the_tally_is_zeroed_by_the_same_door_that_declares_it`.
+    """
+    return {"tree": 0, "payload": 0, "descriptor": 0, "walks": 0,
+            "examples": [], "walk_doors": {}, "spawns": 0, "spawn_enum": 0,
+            "spawn_point": 0, "spawn_unparsed": 0, "spawn_labels": {},
+            "walk_names": 0, "names_exhausted": 0, "names_abandoned": 0,
+            "names_unwrapped": 0, "name_doors": {},
+            "child_records": 0, "records_counted": 0,
+            "records_unknown_form": 0, "records_uncaptured": 0,
+            "records_unreadable": 0, "records_unseen": 0,
+            "record_labels": {}}
+
+
 def measure(root: Path, module_rel: str, payload: list, neighbour,
             prefixes=None, message=None, context=None,
             context_depth=None, import_depth=None) -> dict:
@@ -1335,11 +1674,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                         f"{str(exc)[:160]}) — НЕ ИЗМЕРЕНО")}
 
     payload_set = {os.path.realpath(p) for p in payload}
-    tally = {"tree": 0, "payload": 0, "descriptor": 0, "walks": 0,
-             "examples": [], "walk_doors": {}, "spawns": 0, "spawn_enum": 0,
-             "spawn_point": 0, "spawn_unparsed": 0, "spawn_labels": {},
-             "walk_names": 0, "names_exhausted": 0, "names_abandoned": 0,
-             "names_unwrapped": 0, "name_doors": {}}
+    tally = fresh_tally()
     real_open = io.open
 
     def counting_open(file, *a, **k):
@@ -1371,20 +1706,76 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             tally["name_doors"][door_name] = \
                 tally["name_doors"].get(door_name, 0) + got
 
-    def bump_spawn(argv) -> None:
+    def bump_spawn(argv):
+        """Сток ПОРОЖДЕНИЯ. Возвращает РОДОСЛОВНУЮ — её берёт дверь вывода.
+
+        Род и ярлык считаются РОВНО ЗДЕСЬ и ОДИН раз: спроси их дверь вывода
+        заново, и одно число производили бы ДВА места (урок ADR-1073).
+        """
         tally["spawns"] += 1
         kind, label = spawn_observe(argv, subcommand_door)
         tally[f"spawn_{kind}"] = tally.get(f"spawn_{kind}", 0) + 1
         tally["spawn_labels"][label] = \
             tally["spawn_labels"].get(label, 0) + 1
+        return argv, kind, label
+
+    def bump_records(label: str, *, got: int = 0, counted: int = 0,
+                     unknown_form: int = 0, uncaptured: int = 0,
+                     unreadable: int = 0, unseen: int = 0) -> None:
+        """Сток ОСИ ЗАПИСЕЙ. Счёт и ИСХОД наблюдения идут РАЗНЫМИ ключами.
+
+        Сложи их — и «ребёнок отдал 6238 записей» стало бы неотличимо от
+        «наблюдений было 6238», то есть ось повторила бы ровно тот дефект,
+        который закрывает.
+        """
+        tally["child_records"] += got
+        tally["records_counted"] += counted
+        tally["records_unknown_form"] += unknown_form
+        tally["records_uncaptured"] += uncaptured
+        tally["records_unreadable"] += unreadable
+        tally["records_unseen"] += unseen
+        if got:
+            tally["record_labels"][label] = \
+                tally["record_labels"].get(label, 0) + got
+
+    #: Родословная порождения живёт в СЛАБОМ отображении: прибор не вправе
+    #: держать дверь доставки живой дольше, чем она сама себя держит, и не
+    #: вправе дописывать атрибуты в ЧУЖОЙ объект (`Popen` — объект двери, а не
+    #: прибора).
+    spawn_pedigree: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+    def stash_spawn(proc, seen) -> None:
+        spawn_pedigree[proc] = seen
+
+    def observe_out(proc, given, out) -> None:
+        """Дверь ВЫВОДА → ось ЗАПИСЕЙ. Спрашивается ТОЛЬКО перечисляющий ребёнок.
+
+        Точечный зов (`git rev-parse`) записью перечисления не отдаёт ни
+        одной, и считать его строку значило бы объявить предметом КАЖДУЮ
+        дверь, спросившую вершину о её существовании (дословная находка
+        `cat-file -e` у соседа-прибора, ADR-1339).
+        """
+        seen = spawn_pedigree.get(proc)
+        if seen is None:
+            #: Порождение, которого посчитанная дверь НЕ ВИДЕЛА: родословной
+            #: нет, и выдумать её нельзя — это третий исход, а не ноль.
+            bump_records("порождение мимо посчитанной двери", unseen=1)
+            return
+        argv, kind, label = seen
+        if kind != "enum":
+            return
+        form, _why = child_record_form(argv, subcommand_door)
+        observe_child_records(label, form, out, given, bump_records)
 
     def reset():
-        tally.update({"tree": 0, "payload": 0, "descriptor": 0, "walks": 0,
-                      "examples": [], "walk_doors": {}, "spawns": 0,
-                      "spawn_enum": 0, "spawn_point": 0, "spawn_unparsed": 0,
-                      "spawn_labels": {}, "walk_names": 0,
-                      "names_exhausted": 0, "names_abandoned": 0,
-                      "names_unwrapped": 0, "name_doors": {}})
+        #: Обнуление берёт ТУ ЖЕ дверь, что и первичный счёт: два объявления
+        #: одного набора ключей суть ДВА ПРАВИЛА, и разойдись они — счёт
+        #: ПЕРЕТЁК БЫ из двери в дверь. Это не рассуждение: ровно так
+        #: случилось при постановке пятой оси 29.12 — `names_exhausted` и
+        #: `names_abandoned` выпали из копии в `reset`, и исход перечисления
+        #: пополз НАРАСТАЮЩИМ итогом (42 исхода при 13 перечислениях), то есть
+        #: ось имён стала отвечать о СОСЕДЯХ двери. Поймала это батарея.
+        tally.update(fresh_tally())
 
     #: Дверь разбора подкоманды — ВВЕЗЁННАЯ У СОСЕДА, своей копии нет (ADR-1343).
     #: Её НАЛИЧИЕ спрошено ВЫШЕ, у ввоза соседа (`_neighbour`), вместе с прочими
@@ -1405,7 +1796,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     builtins.open = counting_open
     restore_walks, walk_named, walk_missing = install_walk_counters(
         bump_walk, bump_names)
-    restore_spawn, spawn_named, spawn_missing = install_spawn_counter(bump_spawn)
+    restore_spawn, spawn_named, spawn_missing = install_spawn_counter(
+        bump_spawn, stash_spawn)
+    #: Дверь ВЫВОДА ставится ОТДЕЛЬНЫМ установщиком: её пропажа обязана гасить
+    #: ось ЗАПИСЕЙ и НЕ ТРОГАТЬ ось порождения — счёт зовов при отсутствующем
+    #: `communicate` остаётся верным (урок ADR-1073 о красноте на ВЕРНОМ).
+    restore_records, record_named, record_missing = install_record_counter(
+        observe_out)
     try:
         #: Пин заглушкой дескриптора НЕ оборачивается НАМЕРЕННО: замер 28.12
         #: показал, что машинный канал портили РОВНО две строки, и обе — из
@@ -1425,6 +1822,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "walk_names": 0, "names_exhausted": 0,
                              "names_abandoned": 0, "names_unwrapped": 0,
                              "name_doors": {}, "names_asked": True,
+                             "child_records": 0, "records_counted": 0,
+                             "records_unknown_form": 0,
+                             "records_uncaptured": 0,
+                             "records_unreadable": 0, "records_unseen": 0,
+                             "record_labels": {}, "records_asked": True,
                              "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
@@ -1510,12 +1912,26 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "names_unwrapped": tally["names_unwrapped"],
                          "name_doors": dict(tally["name_doors"]),
                          "names_asked": True,
+                         #: Счёт записей и ИСХОДЫ наблюдения — РАЗНЫЕ ключи:
+                         #: исход отвечает «всё ли, что ребёнок отдал, мера
+                         #: увидела», и свести его со счётом значило бы выдать
+                         #: нижнюю границу за счёт (инв. #17).
+                         "child_records": tally["child_records"],
+                         "records_counted": tally["records_counted"],
+                         "records_unknown_form":
+                             tally["records_unknown_form"],
+                         "records_uncaptured": tally["records_uncaptured"],
+                         "records_unreadable": tally["records_unreadable"],
+                         "records_unseen": tally["records_unseen"],
+                         "record_labels": dict(tally["record_labels"]),
+                         "records_asked": True,
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
         builtins.open = real_open
         restore_walks()
         restore_spawn()
+        restore_records()
 
     #: Объединение имён нераскрытой формы считает ДВЕРЬ СОСЕДА и считает
     #: ЗДЕСЬ, где сосед ввезён: печать соседа не видит, а сумма по дверям
@@ -1530,6 +1946,8 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             "walk_doors_missing": walk_missing,
             "spawn_door_counted": spawn_named,
             "spawn_doors_missing": spawn_missing,
+            "record_door_counted": record_named,
+            "record_doors_missing": record_missing,
             "foreign_spawn": sorted(foreign_spawn_doors(src))}
 
 
@@ -1598,7 +2016,7 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                       f"{tail[-1][:160] if tail else 'без текста'})")
     if data.get("outcome") != "measured":
         return None, f"дочерний замер: {data.get('why', 'без причины')}"
-    #: ВСЕ ЧЕТЫРЕ оси едут из дочернего замера вместе. Везти одну значило бы
+    #: ВСЕ ПЯТЬ осей едут из дочернего замера вместе. Везти одну значило бы
     #: оставить прочие с ОДНОЙ точкой, а по одной точке «цена от набора НЕ
     #: зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая
     #: редакция оси чтения лечила дифференциалом.
@@ -1606,7 +2024,8 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         "walks": r.get("walks", 0),
                         "walk_doors": r.get("walk_doors") or {},
                         "walk_names": r.get("walk_names", 0),
-                        "spawn_enum": r.get("spawn_enum", 0)}
+                        "spawn_enum": r.get("spawn_enum", 0),
+                        "child_records": r.get("child_records", 0)}
             for r in data.get("rows") or []}, ""
 
 
@@ -1677,10 +2096,12 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         half_walks = None if seen is None else seen.get("walks")
         half_names = None if seen is None else seen.get("walk_names")
         half_enum = None if seen is None else seen.get("spawn_enum")
+        half_records = None if seen is None else seen.get("child_records")
         row["tree_half"] = half_tree
         row["walks_half"] = half_walks
         row["walk_names_half"] = half_names
         row["spawn_enum_half"] = half_enum
+        row["child_records_half"] = half_records
         kind, reason = verdict_for(
             row.get("tree", 0), half_tree, row.get("payload", 0), pages_full,
             len(half), threshold, row.get("state", "ok"),
@@ -1712,6 +2133,23 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["spawn_kind"] = spawn_kind
         row["spawn_why"] = spawn_why or (
             row.get("why", "") if spawn_kind == "unmeasured" else "")
+        records_kind, records_why = records_verdict_for(
+            row.get("child_records", 0), half_records,
+            row.get("spawn_enum", 0), row.get("records_counted", 0)
+            + row.get("records_unknown_form", 0)
+            + row.get("records_uncaptured", 0)
+            + row.get("records_unreadable", 0),
+            row.get("records_unknown_form", 0),
+            row.get("records_uncaptured", 0),
+            row.get("records_unreadable", 0),
+            pages_full, len(half), threshold, row.get("state", "ok"),
+            report.get("record_doors_missing") or (),
+            report.get("foreign_spawn") or (),
+            bool(row.get("records_asked")),
+            row.get("records_unseen", 0), row.get("spawn_unparsed", 0))
+        row["records_kind"] = records_kind
+        row["records_why"] = records_why or (
+            row.get("why", "") if records_kind == "unmeasured" else "")
     return report
 
 
@@ -1724,6 +2162,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
         row["walks_half"] = None
         row["walk_names_half"] = None
         row["spawn_enum_half"] = None
+        row["child_records_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
                                    threshold, row.get("state", "ok"),
@@ -1753,6 +2192,22 @@ def seal_rows_without_differential(report: dict, threshold: int,
             report.get("foreign_spawn") or ())
         row["spawn_kind"] = spawn_kind
         row["spawn_why"] = spawn_why
+        records_kind, records_why = records_verdict_for(
+            row.get("child_records", 0), None, row.get("spawn_enum", 0),
+            row.get("records_counted", 0)
+            + row.get("records_unknown_form", 0)
+            + row.get("records_uncaptured", 0)
+            + row.get("records_unreadable", 0),
+            row.get("records_unknown_form", 0),
+            row.get("records_uncaptured", 0),
+            row.get("records_unreadable", 0),
+            pages_full, None, threshold, row.get("state", "ok"),
+            report.get("record_doors_missing") or (),
+            report.get("foreign_spawn") or (),
+            bool(row.get("records_asked")),
+            row.get("records_unseen", 0), row.get("spawn_unparsed", 0))
+        row["records_kind"] = records_kind
+        row["records_why"] = records_why
     return report
 
 
@@ -1800,6 +2255,19 @@ _SPAWN_LABEL = {
 }
 
 
+#: Род оси ЗАПИСЕЙ печатается СВОИМ словом, хотя единица у неё ТА ЖЕ, что у
+#: осей чтения и имён (перечисленный объект): общий ярлык сказал бы, что их
+#: сложили, — а это РАЗНЫЕ цены (открыть файл · получить имя в перечислении ·
+#: получить запись от ЧУЖОГО ПРОЦЕССА).
+_RECORDS_LABEL = {
+    "child_records": "🚨 ПОЛУЧАЕТ ЗАПИСИ ОТ РЕБЁНКА",
+    "records_scaled": "✅ записи по набору",
+    "no_records": "⬜ ребёнок перечислял, записей НЕ ОТДАЛ",
+    "no_child_enum": "⬜ перечисляющего ребёнка нет",
+    "unmeasured": "❔ записи НЕ ИЗМЕРЕНЫ",
+}
+
+
 def exit_code_for(report: dict) -> int:
     """Вердикт прибора → код возврата. ЕДИНСТВЕННАЯ дверь кода.
 
@@ -1821,12 +2289,14 @@ def exit_code_for(report: dict) -> int:
     if any(r.get("kind") == "tree_index"
            or r.get("walk_kind") == "tree_walk"
            or r.get("names_kind") == "tree_names"
-           or r.get("spawn_kind") == "child_enum" for r in rows):
+           or r.get("spawn_kind") == "child_enum"
+           or r.get("records_kind") == "child_records" for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
            or r.get("walk_kind") == "unmeasured"
            or r.get("names_kind") == "unmeasured"
-           or r.get("spawn_kind") == "unmeasured" for r in rows):
+           or r.get("spawn_kind") == "unmeasured"
+           or r.get("records_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -1874,6 +2344,14 @@ def render(report: dict) -> str:
                    (" · ЧУЖАЯ ДВЕРЬ В МОДУЛЕ: " +
                     ", ".join(report["foreign_spawn"])
                     if report.get("foreign_spawn") else ""))
+        #: Дверь ВЫВОДА печатается по той же причине, что две соседние:
+        #: «записей 0» у двери, читающей канал САМА, читается как ЗАМЕР НУЛЯ,
+        #: и отличить его от немоты можно ТОЛЬКО по составу посчитанного.
+        out.append("дверь ВЫВОДА посчитана: " +
+                   (", ".join(report.get("record_door_counted") or []) or "—") +
+                   (" · НЕ НАЙДЕНА: " +
+                    "; ".join(report["record_doors_missing"])
+                    if report.get("record_doors_missing") else ""))
         out.append(f"порог ПЕРЕЧИСЛЕНИЯ ЧУЖИМ ПРОЦЕССОМ: "
                    f"{report.get('spawn_min')} "
                    f"({report.get('spawn_min_whence', '?')}) · "
@@ -1971,11 +2449,33 @@ def render(report: dict) -> str:
                 f"{k} {v}" for k, v in sorted(row["spawn_labels"].items())))
         if row.get("spawn_why"):
             out.append(f"      порождение: {row['spawn_why']}")
+        rec_half = row.get("child_records_half")
+        rh_txt = "—" if rec_half is None else str(rec_half)
+        rec_mark = _RECORDS_LABEL.get(row.get("records_kind", "unmeasured"),
+                                      row.get("records_kind", "?"))
+        #: ИСХОДЫ наблюдения печатаются ВСЕГДА и СВОИМИ числами: «записей
+        #: 12 652» при необъявленной форме хотя бы одного потока отвечает на
+        #: вопрос «сколько мера УВИДЕЛА» точно, а на вопрос «сколько ребёнок
+        #: ОТДАЛ» — нижней границей, и отличить одно от другого читатель может
+        #: ТОЛЬКО по исходам.
+        out.append(f"      записей от ребёнка {row.get('child_records', 0)} "
+                   f"(на половине {rh_txt}) · потоков посчитано "
+                   f"{row.get('records_counted', 0)} · форма НЕ ОБЪЯВЛЕНА "
+                   f"{row.get('records_unknown_form', 0)} · НЕ ЗАХВАЧЕН "
+                   f"{row.get('records_uncaptured', 0)} · не разобран "
+                   f"{row.get('records_unreadable', 0)} · без родословной "
+                   f"{row.get('records_unseen', 0)} [{rec_mark}]")
+        if row.get("record_labels"):
+            out.append("      записи по зовам: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["record_labels"].items())))
+        if row.get("records_why"):
+            out.append(f"      записи: {row['records_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
             out.append(f"      пример: …{ex}")
     kinds, walk_kinds, spawn_kinds, names_kinds = {}, {}, {}, {}
+    records_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -1984,6 +2484,8 @@ def render(report: dict) -> str:
         spawn_kinds[sk] = spawn_kinds.get(sk, 0) + 1
         nk = row.get("names_kind", "unmeasured")
         names_kinds[nk] = names_kinds.get(nk, 0) + 1
+        rk = row.get("records_kind", "unmeasured")
+        records_kinds[rk] = records_kinds.get(rk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -1992,26 +2494,33 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(names_kinds.items())))
     out.append("итог по родам ПОРОЖДЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(spawn_kinds.items())))
+    out.append("итог по родам ЗАПИСЕЙ: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(records_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
     spawn_subject = [r for r in rows if r.get("spawn_kind") == "child_enum"]
+    records_subject = [r for r in rows
+                       if r.get("records_kind") == "child_records"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
     subject = ({r["door"] for r in read_subject}
                | {r["door"] for r in walk_subject}
                | {r["door"] for r in names_subject}
-               | {r["door"] for r in spawn_subject})
+               | {r["door"] for r in spawn_subject}
+               | {r["door"] for r in records_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
               or r.get("names_kind") == "unmeasured"
-              or r.get("spawn_kind") == "unmeasured"}
+              or r.get("spawn_kind") == "unmeasured"
+              or r.get("records_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
                f"{len(walk_subject)}, по оси ИМЁН {len(names_subject)}, "
-               f"по оси ПОРОЖДЕНИЯ {len(spawn_subject)}")
+               f"по оси ПОРОЖДЕНИЯ {len(spawn_subject)}, по оси ЗАПИСЕЙ "
+               f"{len(records_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -2019,7 +2528,18 @@ def render(report: dict) -> str:
                "Вычитаются они не молча, а ЗАЧЁТОМ против независимого счёта "
                f"порождений ({PIPE_WRAPPERS_PER_SPAWN} на порождение); "
                "остаток сверх потолка — НЕ ИЗМЕРЕНО, а не ноль")
-    out.append("⚠️ оси ЧЕТЫРЕ, и три из них НЕ СКЛАДЫВАЮТСЯ: чтения, обходы "
+    out.append("⚠️ ось ЗАПИСЕЙ меряет ПОРОЖДЕНИЕ в той же единице, что оси "
+               "чтения и имён, — в ПЕРЕЧИСЛЕННЫХ ОБЪЕКТАХ, и только с ней "
+               "«перечисляющих 1» перестаёт быть числом без цены. Замер 29.12 "
+               "на ЖИВЫХ дверях: `git ls-remote origin refs/heads/main` — "
+               "РОВНО ОДНА запись (дверь спрашивает ОДНУ ссылку по имени), "
+               "`git ls-tree` — 2318 путей, `git archive` — 6238 записей; "
+               "отношение у дверей, которые ось порождения называет «1» и "
+               "«2», вышло 1 : 2319. Ось "
+               "отвечает «сколько записей мера УВИДЕЛА», а НЕ «сколько "
+               "ребёнок ОТДАЛ»: поток, прошедший мимо посчитанной двери "
+               "вывода, обращает её в НЕ ИЗМЕРЕНО, а не в ноль")
+    out.append("⚠️ осей ПЯТЬ, и три из них НЕ СКЛАДЫВАЮТСЯ: чтения, обходы "
                "каталогов и перечисления ЧУЖИМ ПРОЦЕССОМ меряются разными "
                "единицами. До ADR-1338 обход печатался, но в род НЕ входил; до "
                "ADR-1343 перечисление чужим процессом не ловила НИ ОДНА дверь "

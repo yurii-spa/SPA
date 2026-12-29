@@ -331,12 +331,45 @@ def test_a_neighbour_that_will_not_import_is_unmeasured(tmp_path):
 # ─────────────────────────────── сцена-дерево ────────────────────────────────
 
 _FAKE_DELIVERY = '''
+import io
 import os
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 TREE = "{tree}"
+
+
+def _fake_tar_program():
+    """Ссылка на работающий интерпретатор ПОД ИМЕНЕМ `tar`.
+
+    Сцена производит чужую программу САМА — так у неё нет НИ ОДНОЙ зависимости
+    от того, какие программы есть на хосте (дословный урок § «GIT-ОКРУЖЕНИЕ» о
+    необъявленном входе хоста, и тот же приём, что у
+    `enforce_delivery_asks_a_stranger`). Имя `tar` выбирает лишь, КАК читать
+    операнды; поток же мера считает у того, что программе ПЕРЕДАНО, поэтому
+    сцена не зависит и от того, что эта программа делает.
+    Лежит ВНЕ дерева намеренно: лишняя запись в каталоге дерева сдвинула бы
+    счёт ИМЁН у соседних дверей, то есть сцена одной оси испортила бы другую.
+    """
+    where = Path(TREE).parent / "bin"
+    where.mkdir(parents=True, exist_ok=True)
+    link = where / "tar"
+    if not link.exists():
+        os.symlink(sys.executable, link)
+    return str(link)
+
+
+def _fake_tar_stream(members: int) -> bytes:
+    """Поток `tar` РОВНО с ``members`` записями. Пишет `tarfile`, не руками."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for i in range(members):
+            info = tarfile.TarInfo("member-%d.txt" % i)
+            info.size = 0
+            tf.addfile(info)
+    return buf.getvalue()
 
 
 def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
@@ -535,6 +568,96 @@ def enforce_delivery_opens_a_bare_descriptor(file_args: list, allow=False,
     os.close(write_fd)
     with open(read_fd, "rb") as fh:
         fh.read()
+
+
+def enforce_delivery_asks_a_child_for_many_records(file_args: list, allow=False,
+                                                   runner_file=None,
+                                                   branch="main"):
+    #: ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ оси ЗАПИСЕЙ: перечисляющий ребёнок отдаёт ДВАДЦАТЬ
+    #: записей, и это число от набора НЕ зависит. До оси записей такая дверь
+    #: была неотличима от двери, спросившей у ребёнка ОДНУ запись: у обеих
+    #: «перечисляющих порождений 1».
+    subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                   input=_fake_tar_stream(20), capture_output=True)
+
+
+def enforce_delivery_asks_a_child_for_records_per_page(file_args: list,
+                                                       allow=False,
+                                                       runner_file=None,
+                                                       branch="main"):
+    #: ОБРАТНАЯ половина по ПРОПОРЦИОНАЛЬНОСТИ: записи РАСТУТ вместе с набором,
+    #: постоянной части нет — предметом это не является.
+    for _page in file_args:
+        subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                       input=_fake_tar_stream(20), capture_output=True)
+
+
+def enforce_delivery_hands_a_child_a_broken_tar(file_args: list, allow=False,
+                                                runner_file=None,
+                                                branch="main"):
+    #: ТРЕТИЙ ИСХОД оси ЗАПИСЕЙ: поток ЗАХВАЧЕН, форма ОБЪЯВЛЕНА, а разбору он
+    #: не поддался. Выдать это за ноль записей значило бы объявить замером нуля
+    #: цену, которой прибор не мерил (инв. #17).
+    subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                   input=b"this is not a tar stream at all",
+                   capture_output=True)
+
+
+def enforce_delivery_asks_a_child_of_an_undeclared_form(file_args: list,
+                                                        allow=False,
+                                                        runner_file=None,
+                                                        branch="main"):
+    #: ЧЕТВЁРТАЯ ФОРМА: ребёнок ПЕРЕЧИСЛЯЕТ (ось порождения это видит), а
+    #: формы его потока ни один перечень не объявил — строка `git grep` записью
+    #: перечисления не является, и считать её значило бы выдать длину ТЕКСТА за
+    #: число путей.
+    subprocess.run(["git", "grep", "-n", "NAME"], cwd=TREE,
+                   capture_output=True)
+
+
+def enforce_delivery_asks_a_child_without_capturing(file_args: list, allow=False,
+                                                    runner_file=None,
+                                                    branch="main"):
+    #: ТРЕТИЙ ИСХОД: поток НЕ ЗАХВАЧЕН — ребёнок писал мимо двери, и считать
+    #: нечего. Это НЕ ноль записей: сколько он отдал, мера не знает.
+    subprocess.run(["git", "ls-tree", "-r", "HEAD"], cwd=TREE,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def enforce_delivery_reads_the_channel_itself(file_args: list, allow=False,
+                                              runner_file=None, branch="main"):
+    #: ТРЕТИЙ ИСХОД: перечисляющее порождение ЕСТЬ, а посчитанной двери вывода
+    #: оно не проходит — канал дверь читает САМА. Сколько записей она получила,
+    #: мера не знает, и выдать это за ноль значило бы объявить нулём
+    #: неизмеренное (дословно урок ADR-1357 п. 4).
+    proc = subprocess.Popen(["git", "ls-tree", "-r", "HEAD"], cwd=TREE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        proc.stdout.read()
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
+def enforce_delivery_reads_one_channel_and_asks_one_point(file_args: list,
+                                                          allow=False,
+                                                          runner_file=None,
+                                                          branch="main"):
+    #: РАЗЛИЧАЮЩАЯ СЦЕНА для правила «ось спрашивает ТОЛЬКО перечисляющего
+    #: ребёнка»: перечисляющий ребёнок канал отдаёт ДВЕРИ (мимо посчитанной
+    #: двери вывода), а ТОЧЕЧНЫЙ через неё проходит. Считай мера наблюдения
+    #: точечных зовов — «наблюдений 1» сравнялось бы с «перечисляющих 1», и
+    #: пропущенное наблюдение перечисления стало бы НЕВИДИМЫМ, то есть
+    #: НЕ ИЗМЕРЕНО выдалось бы за замер.
+    proc = subprocess.Popen(["git", "ls-tree", "-r", "HEAD"], cwd=TREE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        proc.stdout.read()
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    subprocess.run(["git", "rev-parse", "--git-dir"], cwd=TREE,
+                   capture_output=True)
 
 
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
@@ -1571,6 +1694,17 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     ним» НЕРАЗЛИЧИМЫ, то есть род каждой двери стал бы `unmeasured` по вине
     самой меры. Равенство множеству стало строже ещё на один обязательный
     ключ; обоснование — в теле изменения и в журнале цикла.
+
+    ⚠️ **Третья намеренная правка (ADR-1358, инв. #16: проверка УСИЛЕНА в
+    третий раз).** Осей стало ПЯТЬ, и ключ `child_records` обязан ехать из
+    дочернего замера по той же причине, что `walk_names`: не поедет — у оси
+    ЗАПИСЕЙ останется одна точка, и род каждой двери станет `unmeasured` по
+    вине самой меры. Равенство множеству строже ещё на один ОБЯЗАТЕЛЬНЫЙ ключ,
+    а не слабее; что ключ доезжает НЕПУСТЫМ, утверждает отдельная проба
+    `the_child_measurement_carries_the_records_axis_too` — здесь дверь сцены
+    ребёнка не порождает вовсе, и требовать от неё записей значило бы
+    покраснеть на ВЕРНОМ состоянии. Обоснование — в теле изменения, в ADR и в
+    журнале цикла.
     """
     root, pages = _fake_tree(tmp_path)
     counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
@@ -1578,7 +1712,7 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
     assert set(seen) == {"tree", "walks", "walk_doors", "walk_names",
-                         "spawn_enum"}, seen
+                         "spawn_enum", "child_records"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -3120,3 +3254,466 @@ def test_the_two_kinds_stay_two_numbers_and_do_not_collapse(tmp_path):
     assert f"НЕ ИЗМЕРЕНО ввозов {unresolved}" in shown, shown
     #: И обратная половина: сумма в строке НЕ стои́т ни на одном из двух мест.
     assert f"(ЗАМЕР, не долг) {union + unresolved} ·" not in shown, shown
+
+
+# ──────────────────── ось ЗАПИСЕЙ: что ребёнок ОТДАЛ ─────────────────────────
+#
+# Ось ПОРОЖДЕНИЯ считает ЗОВЫ, и один `git ls-remote` в ней неотличим от одного
+# `git ls-tree -r`: у обеих дверей «перечисляющих 1». Это дословно тот дефект,
+# который ADR-1357 закрыл у оси ОБХОДА, и его вторая половина, названная тем же
+# решением вслух («порождение — по-прежнему зовами»). Каждая проба ниже —
+# ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: сцена воспроизводит состояние, ради которого ось
+# написана, И обратную половину, где ось обязана МОЛЧАТЬ.
+
+
+def _measured(tmp_path, **kw):
+    """Замер фальшивого дерева С ДИФФЕРЕНЦИАЛОМ → строки по дверям."""
+    root, pages = _fake_tree(tmp_path, **kw)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    return got, _rows(got), root, pages
+
+
+def test_one_enumerating_spawn_can_hand_over_many_records(tmp_path):
+    """ПРЕДМЕТ ОСИ: ось ПОРОЖДЕНИЯ двух таких дверей НЕ РАЗЛИЧАЕТ.
+
+    У обеих РОВНО одно перечисляющее порождение. Одна получила двадцать
+    записей, другая — ни одной, и до оси записей это были ОДИНАКОВЫЕ двери.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    many = rows["enforce_delivery_asks_a_child_for_many_records"]
+    none = rows["enforce_delivery_asks_a_child_to_enumerate"]
+    #: ОСЬ ПОРОЖДЕНИЯ их НЕ РАЗЛИЧАЕТ — это и есть предмет.
+    assert many["spawn_enum"] == none["spawn_enum"] == 1, (many, none)
+    #: ОСЬ ЗАПИСЕЙ различает.
+    assert many["child_records"] == 20, many
+    assert none["child_records"] == 0, none
+    assert many["records_kind"] == "child_records", many
+    assert none["records_kind"] == "no_records", none
+
+
+def test_records_growing_with_the_payload_are_not_the_subject(tmp_path):
+    """ОБРАТНАЯ половина: записи растут вместе с набором — это не предмет."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_asks_a_child_for_records_per_page"]
+    assert row["child_records"] > row["child_records_half"], row
+    assert row["records_kind"] == "records_scaled", row
+
+
+def test_a_child_that_handed_nothing_is_a_measured_zero_apart_from_no_child(
+        tmp_path):
+    """Родов ЗАМЕРА НУЛЯ ДВА, и второй в первый НЕ схлопывается."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    #: Ребёнок ПЕРЕЧИСЛЯЛ и записей НЕ ОТДАЛ.
+    assert rows["enforce_delivery_asks_a_child_to_enumerate"]["records_kind"] \
+        == "no_records"
+    #: Перечисляющего ребёнка не было ВОВСЕ — ДРУГОЙ род: слей их, и «чужой
+    #: процесс не перечисляет» стало бы неотличимо от находки «перечисляет, а
+    #: цены у этого нет», ради которой ось и написана.
+    assert rows["enforce_delivery_asks_a_child_one_point_question"][
+        "records_kind"] == "no_child_enum"
+    assert rows["enforce_delivery_silent"]["records_kind"] == "no_child_enum"
+
+
+def test_an_undeclared_stream_form_is_unmeasured_not_zero_records(tmp_path):
+    """Форма, которой перечень не объявил, — ТРЕТИЙ ИСХОД, а не ноль."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_asks_a_child_of_an_undeclared_form"]
+    assert row["spawn_enum"] == 1 and row["records_unknown_form"] == 1, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "форма потока НЕ ОБЪЯВЛЕНА" in row["records_why"], row
+
+
+def test_an_uncaptured_stream_is_unmeasured_not_zero_records(tmp_path):
+    """Поток, который дверь НЕ ЗАХВАТИЛА, — НЕ ИЗМЕРЕНО с причиной."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_asks_a_child_without_capturing"]
+    assert row["records_uncaptured"] == 1 and row["records_counted"] == 0, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "НЕ ЗАХВАТИЛО" in row["records_why"], row
+
+
+def test_a_stream_that_is_not_a_tar_is_unmeasured_not_zero_records(tmp_path):
+    """Форма ОБЪЯВЛЕНА, а поток разбору не поддался — тоже третий исход."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_hands_a_child_a_broken_tar"]
+    assert row["records_unreadable"] == 1, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "разбору не поддал" in row["records_why"], row
+
+
+def test_a_channel_the_door_reads_itself_is_unmeasured(tmp_path):
+    """Перечисляющее порождение МИМО посчитанной двери вывода — НЕ ИЗМЕРЕНО.
+
+    Дословно урок ADR-1357 п. 4: исход, не объявленный НИ РАЗУ при непустом
+    числе зовов, обращает ось в НЕ ИЗМЕРЕНО — разница «зовов − наблюдений» и
+    есть ровно та цена, о которой ось молчала бы.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_reads_the_channel_itself"]
+    assert row["spawn_enum"] == 1, row
+    assert row["records_counted"] == 0, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "НЕ ПРОШЛО посчитанную дверь вывода" in row["records_why"], row
+
+
+def test_the_records_axis_is_unmeasured_when_nobody_asked_it():
+    """«Ось НЕ СПРОШЕНА» отличимо от «записей ноль»."""
+    kind, why = ticc.records_verdict_for(0, 0, 1, 0, 0, 0, 0, 8, 4, 8, "ok",
+                                         asked=False)
+    assert kind == "unmeasured" and "НЕ СПРОШЕНА" in why, (kind, why)
+
+
+def test_a_spawn_without_a_pedigree_is_unmeasured_not_zero():
+    """Порождение без РОДОСЛОВНОЙ — третий исход, а не ноль записей."""
+    kind, why = ticc.records_verdict_for(0, 0, 1, 0, 0, 0, 0, 8, 4, 8, "ok",
+                                         unseen=1)
+    assert kind == "unmeasured" and "БЕЗ РОДОСЛОВНОЙ" in why, (kind, why)
+
+
+def test_the_records_axis_shares_the_read_threshold_and_not_the_spawn_one():
+    """Запись есть ПЕРЕЧИСЛЕННЫЙ ОБЪЕКТ — та же единица, что у оси чтения.
+
+    У оси ПОРОЖДЕНИЯ единица другая (зов, проходящий вершину ЦЕЛИКОМ), и порог
+    у неё свой (`--spawn-min`, умолчание 1). Возьми ось записей его — и
+    двадцать записей, объяснимых набором, стали бы находкой.
+    """
+    #: 20 записей при пороге ЧТЕНИЯ 40 — НЕ предмет…
+    assert ticc.records_verdict_for(20, 20, 1, 1, 0, 0, 0, 8, 4, 40,
+                                    "ok")[0] == "records_scaled"
+    #: …и предмет при пороге 8.
+    assert ticc.records_verdict_for(20, 20, 1, 1, 0, 0, 0, 8, 4, 8,
+                                    "ok")[0] == "child_records"
+
+
+def test_the_records_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «от набора не зависит» и «растёт с ним» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.records_verdict_for(20, None, 1, 1, 0, 0, 0, 8, None, 8,
+                                         "ok")
+    assert kind == "unmeasured" and "дифференциал ЗАПИСЕЙ НЕ СНЯТ" in why, why
+
+
+def test_a_missing_output_door_mutes_the_records_axis_and_not_the_spawn_one():
+    """Пропажа двери ВЫВОДА гасит СВОЮ ось и НЕ ТРОГАЕТ соседнюю.
+
+    Счёт ЗОВОВ при отсутствующем ``communicate`` остаётся верным, и погасить
+    его значило бы покраснеть на ВЕРНОМ состоянии (урок ADR-1073).
+    """
+    kind, why = ticc.records_verdict_for(0, 0, 1, 0, 0, 0, 0, 8, 4, 8, "ok",
+                                         doors_missing=("нет двери",))
+    assert kind == "unmeasured" and "двери ВЫВОДА" in why, (kind, why)
+    #: Ось ПОРОЖДЕНИЯ той же пропажей НЕ гасится.
+    assert ticc.spawn_verdict_for(1, 1, 0, 8, 4, 1, "ok")[0] == "child_enum"
+
+
+def test_a_raised_door_says_nothing_about_records():
+    """Состояние двери ВЫШЕ счёта: упавшая дверь о записях не говорит."""
+    assert ticc.records_verdict_for(20, 20, 1, 1, 0, 0, 0, 8, 4, 8,
+                                    "raised")[0] == "unmeasured"
+
+
+def test_the_output_door_is_put_back_after_the_measure(tmp_path):
+    """Подмена двери ВЫВОДА снимается ОДИН раз и в `finally`."""
+    before = subprocess.Popen.communicate
+    _measured(tmp_path)
+    assert subprocess.Popen.communicate is before
+
+
+def test_the_child_measurement_carries_the_records_axis_too(tmp_path):
+    """Вези четыре оси из пяти — и у пятой останется ОДНА точка.
+
+    Ключ обязан ДОЕХАТЬ НЕПУСТЫМ у двери, чей ребёнок отдал двадцать записей:
+    ключ, приехавший нулём, означал бы, что ось везут, а не меряют.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_asks_a_child_for_many_records"]
+    assert seen["child_records"] == 20, seen
+
+
+def test_a_records_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ПЯТУЮ ось: иначе предмет вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "child_records"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_records_axis_alone_yields_two_not_zero():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_a_clean_five_of_axes_still_yields_zero():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "payload_only",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum"}]}
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+
+
+def test_the_report_names_the_records_kind_of_every_door(tmp_path):
+    """Отчёт печатает счёт, ИСХОДЫ и состав — «записей 0» без них немо."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "threshold": len(pages), "spawn_min": 1,
+                "spawn_min_whence": "умолчание = 1 зов"})
+    got = ticc.apply_differential(got, root, "fake_delivery.py", pages,
+                                  len(pages), 1)
+    rows = _rows(got)
+    shown = ticc.render(got)
+    assert "дверь ВЫВОДА посчитана: " + ticc.RECORD_DOOR[0] in shown
+    assert "итог по родам ЗАПИСЕЙ:" in shown
+    assert "записей от ребёнка 20 (на половине 20)" in shown, shown
+    assert "по оси ЗАПИСЕЙ" in shown
+    #: Ярлык спрашивается В СВОЕЙ ПОЗИЦИИ (в скобках у строки двери), а не
+    #: «где-нибудь в тексте» — урок #1407 о голове сообщения.
+    assert f"[{ticc._RECORDS_LABEL['child_records']}]" in shown, shown
+    many = rows["enforce_delivery_asks_a_child_for_many_records"]
+    assert many["record_labels"], many
+    #: Состав печатается ПОИМЁННО: «записей 20» без состава не отличить от
+    #: «записей 20 ОДНИМ зовом», а это РАЗНЫЕ утверждения (урок ADR-1342).
+    assert "записи по зовам:" in shown, shown
+    #: Ярлык пятой оси не должен быть ПОДСТРОКОЙ ярлыка соседней — иначе проба
+    #: на его присутствие станет тавтологией.
+    for other in (ticc._LABEL["tree_index"], ticc._WALK_LABEL["tree_walk"],
+                  ticc._NAMES_LABEL["tree_names"],
+                  ticc._SPAWN_LABEL["child_enum"]):
+        assert ticc._RECORDS_LABEL["child_records"] not in other, other
+
+
+def test_the_axis_does_not_pay_on_the_axis_it_measures(tmp_path):
+    """Разбор потока не добавляет ни чтения, ни обхода, ни порождения.
+
+    Поток УЖЕ прочитан дверью и лежит у неё в памяти; открой мера его заново —
+    каждый спрошенный ребёнок прибавлял бы прибору чтение ВНЕ набора, то есть
+    мера ДВИГАЛА БЫ ЧУЖОЕ ЧИСЛО (дословно урок ADR-1346).
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    many = rows["enforce_delivery_asks_a_child_for_many_records"]
+    assert many["child_records"] == 20, many
+    assert many["tree"] == 0 and many["walks"] == 0, many
+    assert many["spawns"] == 1, many
+
+
+def test_the_measure_hands_the_whole_stream_back_to_the_door(tmp_path):
+    """Наблюдение идёт по ОТДАННОМУ значению — дверь получает поток ЦЕЛИКОМ.
+
+    Прочитай мера канал сама — ребёнок отдал бы двери ПУСТОТУ, то есть мера
+    сломала бы измеряемое (дословно `len(list(it))` у оси имён).
+    """
+    seen = {}
+
+    def observe(_proc, _given, _out):
+        seen["observed"] = True
+
+    restore, named, missing = ticc.install_record_counter(observe)
+    try:
+        assert named and not missing, (named, missing)
+        got = subprocess.run([sys.executable, "-c",
+                              "print('a'); print('b')"], capture_output=True,
+                             text=True)
+    finally:
+        restore()
+    assert seen.get("observed") is True
+    assert got.stdout.splitlines() == ["a", "b"], got.stdout
+
+
+def test_the_tar_form_is_counted_by_the_stdlib_door(tmp_path):
+    """Своего разборщика `tar` нет НИ ОДНОЙ строки — сверка с `tarfile`."""
+    import io as _io
+    import tarfile as _tarfile
+    buf = _io.BytesIO()
+    with _tarfile.open(fileobj=buf, mode="w") as tf:
+        for i in range(5):
+            info = _tarfile.TarInfo(f"m{i}")
+            info.size = 0
+            tf.addfile(info)
+    blob = buf.getvalue()
+    with _tarfile.open(fileobj=_io.BytesIO(blob)) as tf:
+        reference = len(tf.getmembers())
+    got, why = ticc.count_tar_members(blob)
+    assert got == reference == 5, (got, reference, why)
+    #: И обратная половина: не-`tar` есть ТРЕТИЙ исход, а не ноль записей.
+    broken, why = ticc.count_tar_members(b"definitely not a tar")
+    assert broken is None and "не разобран как `tar`" in why, why
+
+
+def test_the_form_door_reads_the_operand_and_not_the_program_name():
+    """Имя программы НИЧЕГО не решает само — род берётся у ПЕРЕДАННОГО."""
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    gs = mod._git_subcommand
+    #: `tar` С ключом распаковки — поток на ВХОДЕ…
+    assert ticc.child_record_form(["tar", "-x", "-C", "/tmp"], gs)[0] \
+        == ticc.FORM_TAR_IN
+    #: …а он же БЕЗ ключа — форма НЕ ОБЪЯВЛЕНА, и это не ноль.
+    assert ticc.child_record_form(["tar", "-c", "."], gs)[0] \
+        == ticc.FORM_UNKNOWN
+    #: Перечисляющая подкоманда `git`, чья СТРОКА записью не является.
+    assert ticc.child_record_form(["git", "log", "--oneline"], gs)[0] \
+        == ticc.FORM_UNKNOWN
+    assert ticc.child_record_form(["git", "ls-tree", "-r", "x"], gs)[0] \
+        == ticc.FORM_LINES
+    assert ticc.child_record_form(["git", "archive", "x"], gs)[0] \
+        == ticc.FORM_TAR_OUT
+
+
+def test_the_tar_stream_is_taken_from_the_input_and_not_the_output():
+    """У `tar -x` поток лежит НА ВХОДЕ, и спросить не ту сторону — ноль.
+
+    `tar` пишет в stdout НИЧЕГО и при этом проходит архив целиком: возьми мера
+    выход — получила бы ЗАМЕР НУЛЯ у процесса, перечислившего весь архив.
+    """
+    import io as _io
+    import tarfile as _tarfile
+    buf = _io.BytesIO()
+    with _tarfile.open(fileobj=buf, mode="w") as tf:
+        info = _tarfile.TarInfo("one")
+        info.size = 0
+        tf.addfile(info)
+    blob = buf.getvalue()
+    bag = []
+    got, outcome = ticc.observe_child_records(
+        "tar -x", ticc.FORM_TAR_IN, b"", blob,
+        lambda label, **kw: bag.append((label, kw)))
+    assert got == 1 and outcome == ticc.REC_COUNTED, (got, outcome)
+    #: Обратная половина: та же пара, прочитанная как поток на ВЫХОДЕ, даёт
+    #: третий исход, а не единицу.
+    got2, outcome2 = ticc.observe_child_records(
+        "tar -x", ticc.FORM_TAR_OUT, b"", blob,
+        lambda label, **kw: bag.append((label, kw)))
+    assert got2 == 0 and outcome2 == ticc.REC_UNREADABLE, (got2, outcome2)
+
+
+def test_the_tally_is_zeroed_by_the_same_door_that_declares_it(tmp_path):
+    """ИСХОДОВ перечисления не бывает БОЛЬШЕ, чем зовов — у КАЖДОЙ двери.
+
+    Положительный контроль настоящей поломки 29.12: при постановке пятой оси
+    два ключа исхода выпали из КОПИИ набора в `reset`, и счёт пополз
+    НАРАСТАЮЩИМ итогом — 42 исхода при 13 перечислениях, то есть ось имён стала
+    отвечать о СОСЕДЯХ двери. Набор ключей объявляет ОДНА дверь
+    (`fresh_tally`), и обнуление берёт его ОТТУДА же.
+    """
+    got, rows, _root, _pages = _measured(tmp_path)
+    for name, row in rows.items():
+        outcomes = (row.get("names_exhausted", 0)
+                    + row.get("names_abandoned", 0)
+                    + row.get("names_unwrapped", 0))
+        assert outcomes <= row.get("walks", 0), (name, row)
+        if not row.get("spawns", 0):
+            assert row.get("records_counted", 0) == 0, (name, row)
+    #: И прямое утверждение о ЕДИНСТВЕННОЙ двери набора: в `measure` она
+    #: зовётся ДВАЖДЫ — на первичный счёт и на обнуление, — а своей копии
+    #: словаря ключей там нет НИ ОДНОЙ.
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    body = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef) and n.name == "measure")
+    calls = [n for n in ast.walk(body) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "fresh_tally"]
+    assert len(calls) == 2, len(calls)
+
+
+def test_the_axis_asks_only_the_enumerating_child(tmp_path):
+    """Наблюдения ТОЧЕЧНЫХ зовов в счёт не идут, и это НЕСУЩЕЕ правило.
+
+    Сцена различающая: перечисляющий ребёнок канал отдаёт ДВЕРИ (мимо
+    посчитанной двери вывода), а точечный через неё проходит. Считай мера и
+    точечные — «наблюдений 1» сравнялось бы с «перечисляющих 1», разница
+    «зовов − наблюдений» обнулилась бы, и пропущенное наблюдение
+    ПЕРЕЧИСЛЕНИЯ стало бы НЕВИДИМЫМ (инв. #17 наизнанку).
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_reads_one_channel_and_asks_one_point"]
+    assert row["spawn_enum"] == 1 and row["spawn_point"] == 1, row
+    #: Наблюдений РОВНО НОЛЬ: точечный зов прошёл дверь вывода, но осью не
+    #: спрашивается вовсе.
+    assert row["records_counted"] == 0, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "НЕ ПРОШЛО посчитанную дверь вывода" in row["records_why"], row
+
+
+def test_the_lines_form_counts_records_and_not_one_per_stream():
+    """Форма «запись на строку» считает ЗАПИСИ, а не потоки и не байты."""
+    bag = []
+    got, outcome = ticc.observe_child_records(
+        "git ls-tree", ticc.FORM_LINES,
+        b"a/b.py\nc/d.py\ne/f.py\n", None,
+        lambda label, **kw: bag.append((label, kw)))
+    assert got == 3 and outcome == ticc.REC_COUNTED, (got, outcome, bag)
+    #: Счёт и ИСХОД идут РАЗНЫМИ ключами: сложи их — и «три записи» стало бы
+    #: неотличимо от «три наблюдения».
+    assert bag[-1][1] == {"got": 3, ticc.REC_COUNTED: 1}, bag
+    #: ЗАМЕР НУЛЯ отличим от третьего исхода: поток пуст, форма известна.
+    empty, outcome2 = ticc.observe_child_records(
+        "git ls-tree", ticc.FORM_LINES, b"", None,
+        lambda label, **kw: bag.append((label, kw)))
+    assert empty == 0 and outcome2 == ticc.REC_COUNTED, (empty, outcome2)
+
+
+def test_an_undecodable_line_stream_is_unmeasured_not_zero_records():
+    """Байты, которые не декодируются, — третий исход, а не ноль записей."""
+    bag = []
+    got, outcome = ticc.observe_child_records(
+        "git ls-tree", ticc.FORM_LINES, b"\xff\xfe not utf-8", None,
+        lambda label, **kw: bag.append((label, kw)))
+    assert got == 0 and outcome == ticc.REC_UNREADABLE, (got, outcome, bag)
+    assert bag[-1][1] == {ticc.REC_UNREADABLE: 1}, bag
+
+
+def test_a_missing_output_door_is_a_third_outcome_not_a_zero():
+    """«Умеет ли прибор посчитать ЗАПИСИ» — отдельный вопрос, и «нет» не ноль.
+
+    Пропажу обязан НАЗВАТЬ сам установщик: доложи он «дверь на месте», и счёт
+    записей стал бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта, а ошибка пошла бы в
+    сторону «чисто» (дословный урок `pyflakes`).
+    """
+    holders = dict(ticc._DOOR_HOLDERS)
+    saved = ticc.RECORD_DOOR
+
+    class Bare:
+        pass
+
+    try:
+        ticc._DOOR_HOLDERS["probe"] = Bare
+        ticc.RECORD_DOOR = ("probe.Nothing", "probe.Nothing", "communicate")
+        restore, named, missing = ticc.install_record_counter(
+            lambda _p, _g, _o: None)
+        restore()
+        assert named == [] and len(missing) == 1, (named, missing)
+        assert "носителя" in missing[0], missing
+    finally:
+        ticc.RECORD_DOOR = saved
+        ticc._DOOR_HOLDERS.clear()
+        ticc._DOOR_HOLDERS.update(holders)
+
+
+def test_an_unparsed_spawn_mutes_the_records_axis_too(tmp_path):
+    """НЕ РАЗОБРАННОЕ порождение гасит и ось ЗАПИСЕЙ, а не только соседнюю.
+
+    Перечислял ли тот ребёнок, мера не знает; оставь ось измеренной — и счёт
+    записей стал бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта, то есть пятая ось
+    повторила бы ровно тот дефект, против которого написана (инв. #17).
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_asks_a_stranger"]
+    assert row["spawn_unparsed"] == 1 and row["spawn_enum"] == 0, row
+    assert row["records_kind"] == "unmeasured", row
+    assert "НЕ РАЗОБРАНО" in row["records_why"], row
+    #: И обратная половина у двери, где НЕ РАЗОБРАННЫХ порождений нет: род
+    #: остаётся ЗАМЕРОМ НУЛЯ, а не гаснет заодно.
+    assert rows["enforce_delivery_silent"]["records_kind"] == "no_child_enum"
