@@ -137,6 +137,49 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 брошенный сборщику мусора), обращает ось в НЕ ИЗМЕРЕНО: разница «зовов −
 исходов» есть ровно та цена, о которой ось молчала бы.
 
+ОСЬ РАЗБОРА — ШЕСТАЯ, И ДО НЕЁ 55 % СЕКУНД ДВЕРИ НЕ ВИДЕЛА НИ ОДНА (ADR-1360).
+Пять осей выше считают ОТКРЫТИЯ, ОБХОДЫ, ИМЕНА, ПОРОЖДЕНИЯ и ЗАПИСИ. Ни одна не
+считает **РАЗБОР ИСХОДНИКА**, а замер стадий ADR-1359 назвал его доминантой
+дословно: у двери ``enforce_delivery_ref_provenance`` 16,26 с раскладываются на
+``ast.parse`` **9,02 с (55 %)** + ``inherited_params`` 4,84 + ``collect`` 2,33 +
+**чтение 0,40 с (2,5 %)**. То есть ось, которая у прибора была, видела
+двадцатую часть цены, а девятнадцать двадцатых не видел никто.
+
+**ДВЕРЬ СЧЁТА ОДНА, И ЭТО ЗАМЕР, А НЕ ОБЪЯВЛЕНИЕ** (29.12, python 3.13.11):
+``ast.parse`` не разбирает НИЧЕГО сама — она зовёт
+``compile(source, filename, mode, PyCF_ONLY_AST)``, то есть ``builtins.compile``;
+подмена ОБЕИХ дала ``{'compile': 1, 'astparse': 1}`` на ОДНОМ разборе. Считать
+обе значило бы посчитать один разбор ДВАЖДЫ — дословный урок ``run``/``Popen``
+(#1517), где от двойного счёта все числа вышли вдвое. Вопрос «нет ли у модуля
+ВТОРОЙ двери разбора» задаётся ОТДЕЛЬНО и ДО счёта, по AST, и находка там
+обращает ось в **НЕ ИЗМЕРЕНО**. Перечень чужих дверей — тоже ЗАМЕР:
+``exec("x=1")`` → **0**, ``eval("1+1")`` → **0**, ``symtable.symtable`` → **0**
+(все трое разбирают в C, мимо посчитанной двери), а ``py_compile.compile`` → **1**
+и ввоз модуля БЕЗ ``__pycache__`` → **1**, то есть оба идут ЧЕРЕЗ неё и чужими
+НЕ являются.
+
+**ЕДИНИЦА У ОСИ СВОЯ, А ПОРОГ ОБЩИЙ С ОСЬЮ ЧТЕНИЯ, и одно другому не
+противоречит.** Порог общий потому, что утверждение класса одно — «цена,
+которой набор НЕ ОБЪЯСНЯЕТ». Единица своя потому, что **разбор не есть путь**:
+один и тот же путь, разобранный ДВАЖДЫ, даёт ДВА разбора и ОДИН путь. Ровно
+этим ось расходится с осью чтения, и расхождение ИЗМЕРЕНО: починка ADR-1359
+сняла ВТОРОЙ разбор и стои́т в секундах **−23,5 %**, а в путях **−7,5 %** —
+две единицы разошлись В ОЦЕНКЕ ОДНОЙ ДВЕРИ.
+
+РОДЫ ОСИ РАЗБОРА (ПОВТОР в род НЕ ВХОДИТ):
+
+=====================  ======================================================
+род                    когда
+=====================  ======================================================
+``tree_parse``         ПОСТОЯННАЯ часть разборов ≥ порога — **ПРЕДМЕТ**
+``parse_small``        постоянная часть ЕСТЬ, но порога не достигла
+``parse_scaled``       постоянной части нет — цену объясняет доставка
+``no_parse``           не разобрано НИ ОДНОГО исходника — **ЗАМЕР НУЛЯ**
+``unmeasured``         ось не спрошена · двери счёта нет · ЧУЖАЯ дверь
+                       разбора в модуле · дверь подняла исключение ·
+                       дифференциал не снят
+=====================  ======================================================
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -166,7 +209,16 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 чтения (``os.open``/``os.fdopen`` обращают весь замер в НЕ ИЗМЕРЕНО), и
 население формы «дескриптор файла дерева В ПРЕДЕЛАХ потолка» НЕ ИЗМЕРЕНО, нулём
 это не считается. Дочерний замер везёт счёт ПУТЕЙ, а не обёрток: половина
-нагрузки судится теми же тремя родами в СВОЁМ процессе. Охват (модуль доставки) и нагрузка — ВХОДЫ, и ВЫБОР
+нагрузки судится теми же тремя родами в СВОЁМ процессе. Разбор, выполненный
+ДОЧЕРНИМ процессом либо ЧУЖОЙ дверью (``exec``/``eval``/``symtable`` — замер
+29.12), оси РАЗБОРА не виден, и нулём это не считается: находка чужой двери в
+модуле доставки обращает ось в НЕ ИЗМЕРЕНО, но ЗА ХОПОМ у помощника она
+по-прежнему невидима (та же граница одного хопа). Личность разобранного
+берётся по СОДЕРЖИМОМУ, поэтому два РАЗНЫХ файла с одинаковыми байтами ось
+сочтёт ОДНИМ исходником, и ПОВТОР у неё есть НИЖНЯЯ граница повторов, а не их
+счёт. Число разборов у ввоза зависит от того, ПРОГРЕТ ли ``__pycache__``: это
+свойство ДЕРЕВА, а не двери, и мерить обе стороны надо в деревьях ОДНОГО
+состояния. Охват (модуль доставки) и нагрузка — ВХОДЫ, и ВЫБОР
 ПЕЧАТАЕТСЯ. Прибор только ЧИТАЕТ: карточек не двигает (инв. #14), ни
 risk-логики, ни ``data/``, ни одного пуша.
 """
@@ -223,6 +275,38 @@ WALK_DOORS = (
     ("glob._StringGlobber.scandir", "glob._StringGlobber", "scandir"),
 )
 
+
+#: Единственная дверь РАЗБОРА, которую прибор СЧИТАЕТ (ADR-1360, ШЕСТАЯ ось).
+#: Имён у неё ДВА, объект ОДИН — и это ЗАМЕР, а не рассуждение (29.12,
+#: python 3.13.11): `ast.parse` сама не разбирает НИЧЕГО, она зовёт
+#: `compile(source, filename, mode, PyCF_ONLY_AST)`, то есть ровно эту дверь
+#: (подмена обеих дала `{'compile': 1, 'astparse': 1}` на ОДНОМ разборе).
+#: Считать `ast.parse` И `compile` значило бы посчитать ОДИН разбор ДВАЖДЫ —
+#: дословный урок `run`/`Popen` (#1517), где от двойного счёта все числа
+#: вышли вдвое. Форма записи та же: (печатное имя · носитель · атрибут).
+PARSE_DOOR = ("builtins.compile", "builtins", "compile")
+
+#: Печатное имя двери счёта РАЗБОРА. `ast.parse` названа РЯДОМ именно потому,
+#: что её подменять НЕЛЬЗЯ: читатель, не знающий замера выше, иначе прочёл бы
+#: «`ast.parse` не посчитана» там, где она посчитана ЧЕРЕЗ эту дверь.
+COUNTED_PARSE_DOOR = "builtins.compile (через неё же идёт `ast.parse`)"
+
+#: Двери РАЗБОРА сверх посчитанной, наличие которых обращает ось в НЕ
+#: ИЗМЕРЕНО. Перечень — ЗАМЕР 29.12 против посчитанной двери, а не догадка:
+#: `exec("x=1")` → **0** · `eval("1+1")` → **0** · `symtable.symtable` → **0**
+#: (все трое разбирают в C, мимо `builtins.compile`), тогда как
+#: `py_compile.compile` → **1** и ввоз модуля БЕЗ `__pycache__` → **1**, то
+#: есть ОБА идут через посчитанную дверь и чужими не являются.
+FOREIGN_PARSE_DOORS = frozenset({"exec", "eval", "symtable",
+                                 "compile_command"})
+
+#: Флаг `compile`, означающий «разобрать и ОСТАНОВИТЬСЯ» (`ast.PyCF_ONLY_AST`).
+#: Им род разбора делится надвое: РАЗБОР РАДИ ДЕРЕВА (анализ чужих исходников)
+#: и НАСТОЯЩАЯ СБОРКА байткода (гейт ADR-886 `enforce_delivery_compiles`,
+#: ввоз помощника). Числа печатаются РАЗДЕЛЬНО: у одной двери это цена
+#: ПЕРЕПИСИ, у другой — цена ПРОВЕРКИ уезжающего, и сложить их значило бы
+#: сказать, что они про одно.
+PARSE_ONLY_AST_FLAG = ast.PyCF_ONLY_AST
 
 #: Единственная дверь ПОРОЖДЕНИЯ, которую прибор СЧИТАЕТ. Имён у неё много
 #: (`subprocess.run`, `check_output`, `check_call`, `call`, `Popen`, да и
@@ -571,7 +655,13 @@ def foreign_spawn_observe(items: list) -> tuple:
 #: Отдельным словарём — чтобы батарея могла подать СВОЙ носитель и проверить
 #: возврат унаследованного атрибута, не трогая ни `os`, ни `glob`, ни
 #: `subprocess`.
-_DOOR_HOLDERS = {"os": os, "glob": _glob, "subprocess": subprocess}
+#: Носители ОБЪЯВЛЕННЫХ дверей. `builtins` добавлен ШЕСТОЙ осью (ADR-1360):
+#: без него `_door_holder("builtins")` отвечает `None`, то есть установщик
+#: разбора честно докладывает «носителя нет» — и ось РАЗБОРА гаснет в НЕ
+#: ИЗМЕРЕНО у КАЖДОЙ двери. Ошибка шла бы не в сторону «чисто», но прибор
+#: отвечал бы о классе, которого не мерил; поймала это собственная батарея.
+_DOOR_HOLDERS = {"os": os, "glob": _glob, "subprocess": subprocess,
+                 "builtins": builtins}
 
 
 def _door_holder(dotted: str):
@@ -1092,6 +1182,93 @@ def foreign_read_doors(src: str) -> set:
     return found
 
 
+def foreign_parse_doors(src: str) -> set:
+    """Двери РАЗБОРА модуля СВЕРХ посчитанной → множество имён (ADR-1360).
+
+    Вопрос задаётся ОТДЕЛЬНО от счёта и ДО него — дословный урок ``pyflakes``
+    (`.claude/rules/deployment.md` § про pid): рабочий счёт по одной двери
+    ничего не говорит о том, не разбирает ли модуль исходники ДРУГОЙ. Находка
+    обращает ось в **НЕ ИЗМЕРЕНО**: счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под видом
+    счёта, и ошибка шла бы в сторону «чисто» (инв. #17).
+
+    Чужие двери названы ЗАМЕРОМ (29.12, 3.13.11), а не формой имени:
+    ``exec``/``eval`` со СТРОКОЙ и ``symtable.symtable`` разбирают в C, мимо
+    посчитанной ``builtins.compile`` (счёт **0** у всех трёх), поэтому
+    посчитать их нечем. ``py_compile.compile`` и ввоз модуля БЕЗ
+    ``__pycache__`` чужими НЕ являются — они идут ЧЕРЕЗ посчитанную дверь
+    (счёт **1**), и объявить их чужими значило бы погасить ось на верном
+    состоянии.
+    """
+    found = set()
+    for node in ast.walk(ast.parse(src)):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        #: Голое имя (`exec(...)`, `eval(...)`) и имя через носителя
+        #: (`symtable.symtable(...)`, `codeop.compile_command(...)`) — ОДИН
+        #: вопрос, заданный ДВУМЯ формами записи. Спроси только первую — и
+        #: модуль, зовущий разбор через модульное имя, вышел бы «чужих
+        #: дверей нет», то есть ЗАМЕРОМ НУЛЯ неспрошенного.
+        if isinstance(fn, ast.Name) and fn.id in FOREIGN_PARSE_DOORS:
+            found.add(fn.id)
+        elif isinstance(fn, ast.Attribute) and fn.attr in FOREIGN_PARSE_DOORS:
+            base = fn.value
+            whence = base.id if isinstance(base, ast.Name) else "?"
+            found.add(f"{whence}.{fn.attr}")
+    return found
+
+
+def install_parse_counter(bump) -> tuple:
+    """Подменить ОБЪЯВЛЕННУЮ дверь разбора → ``(вернуть, имена, пропажи)``.
+
+    ``bump(mode, only_ast, source)`` зовётся на КАЖДОМ разборе; возвращаются
+    восстановитель, перечень ПОСЧИТАННЫХ дверей и перечень НЕ НАЙДЕННЫХ.
+
+    **Дверь ОДНА, и это ЗАМЕР** (см. ``PARSE_DOOR``): ``ast.parse`` зовёт
+    ``compile`` из ``builtins``, поэтому подмена ОДНОГО имени считает разбор
+    РОВНО ОДИН раз, а подмена обоих посчитала бы его ДВАЖДЫ.
+
+    **«Умеет ли прибор посчитать» — ОТДЕЛЬНЫЙ вопрос, и он задаётся ДО
+    счёта**: пропажа двери есть ТРЕТИЙ исход (инв. #17), а не ноль.
+    """
+    name, dotted, attr = PARSE_DOOR
+    holder = _door_holder(dotted)
+    if holder is None or not hasattr(holder, attr):
+        return (lambda: None), [], [
+            f"{name} (носителя `{dotted}` или атрибута нет)"]
+    real = getattr(holder, attr)
+    if not callable(real):
+        return (lambda: None), [], [
+            f"{name} (атрибут не вызываем: {type(real).__name__})"]
+
+    def counting(*a, **k):
+        #: Лад и флаги берутся И из позиционного, И из именованного
+        #: аргумента: `compile(src, filename=…, mode="eval")` — законная
+        #: форма, и мерка, смотрящая только на позицию, назвала бы лад
+        #: неизвестным. Половина наблюдения — та же бомба, что половина
+        #: инъекции. Подлиннику аргументы отдаются НЕТРОНУТЫМИ: подставь
+        #: прибор свои умолчания — и он звал бы дверь НЕ ТЕМ зовом, который
+        #: мерит.
+        mode = k.get("mode", a[2] if len(a) > 2 else "exec")
+        flags = k.get("flags", a[3] if len(a) > 3 else 0)
+        source = k.get("source", a[0] if a else None)
+        #: Нецелые флаги подлинник отвергнет сам (`TypeError`) строкой ниже,
+        #: поэтому третьего исхода у лада здесь НЕТ: такой зов не разбирает
+        #: ничего, а ветка «лад НЕ ИЗМЕРЕН» была бы НЕДОСТИЖИМА ни для одной
+        #: мутации — такие ветки СНИМАЮТ, а не оставляют «на всякий случай».
+        only_ast = (bool(flags & PARSE_ONLY_AST_FLAG)
+                    if isinstance(flags, int) else False)
+        bump(mode if isinstance(mode, str) else "?", only_ast, source)
+        return real(*a, **k)
+
+    setattr(holder, attr, counting)
+
+    def restore():
+        setattr(holder, attr, real)
+
+    return restore, [name], []
+
+
 def classify_open(path, payload_set) -> str:
     """Открытое имя → ``payload`` · ``tree`` · ``descriptor``. ЕДИНСТВЕННАЯ дверь.
 
@@ -1329,6 +1506,74 @@ def names_verdict_for(names_full: int, names_half, walks_full: int,
     if fixed >= 1:
         return "names_small", ""
     return "names_scaled", ""
+
+
+def parses_verdict_for(parses_full: int, parses_half, pages_full: int,
+                       pages_half, threshold: int, state: str,
+                       doors_missing: tuple | list = (),
+                       foreign: tuple | list = (),
+                       asked: bool = True) -> tuple:
+    """Род ОСИ РАЗБОРА по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого у прибора не было до ADR-1360: **сколько
+    исходников дверь РАЗОБРАЛА, чтобы судить набор**. Долг назван заказом
+    владельца (G1311 п. 7, ВТОРОЙ) и замером ADR-1359 дословно: у прибора было
+    ПЯТЬ осей, и ни одна не считала разбор, — а разбор есть **55 % секунд**
+    двери ``enforce_delivery_ref_provenance`` (16,26 с: ``ast.parse`` 9,02 +
+    ``inherited_params`` 4,84 + ``collect`` 2,33 + чтение 0,40).
+
+    **ПОРОГ ТОТ ЖЕ, что у оси чтения, а ЕДИНИЦА СВОЯ, и одно другому не
+    противоречит.** Порог общий потому, что утверждение класса одно — «цена,
+    которой набор НЕ ОБЪЯСНЯЕТ», — и второй порог был бы второй границей на
+    одно утверждение (дословный довод осей обхода и имён). Единица своя
+    потому, что **разбор не есть путь**: один и тот же путь, разобранный
+    ДВАЖДЫ, даёт ДВА разбора и ОДИН путь. Ровно этим ось и расходится с осью
+    чтения — починка ADR-1359 сняла ВТОРОЙ разбор и стои́т в секундах
+    **−23,5 %**, а в путях **−7,5 %**: две единицы разошлись В ОЦЕНКЕ ОДНОЙ
+    ДВЕРИ, и сложить их значило бы потерять ту из них, которая отвечает о
+    времени.
+
+    **«Сколько РАЗБОРОВ» и «сколько РАЗНЫХ исходников» — РАЗНЫЕ вопросы.** Род
+    считается по ПЕРВОМУ; повторы печатаются РЯДОМ и вердиктом НЕ движут —
+    иначе дверь, разобравшая тысячу РАЗНЫХ файлов, стала бы неотличима от
+    двери, разобравшей один файл тысячу раз, а это разные дефекты с разной
+    починкой.
+
+    Порядок осей тот же, что у четырёх соседних, и по той же причине: сперва
+    НЕ ИЗМЕРЕНО (ось не спрошена · пропавшая дверь счёта · ЧУЖАЯ дверь разбора
+    в модуле · поднятое исключение), затем ЗАМЕР НУЛЯ, и только потом
+    ПОСТОЯННАЯ ЧАСТЬ.
+    """
+    if not asked:
+        return "unmeasured", (
+            "ось РАЗБОРА НЕ СПРОШЕНА — сток счёта разборов не подан, и "
+            "«разборов ноль» было бы молчанием под видом замера")
+    if doors_missing:
+        return "unmeasured", (
+            f"объявленной двери разбора в этом интерпретаторе НЕТ "
+            f"({'; '.join(doors_missing)}) — счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под "
+            f"видом счёта: НЕ ИЗМЕРЕНО")
+    if foreign:
+        return "unmeasured", (
+            f"у модуля доставки есть ЧУЖАЯ дверь разбора "
+            f"({', '.join(sorted(foreign))}) сверх посчитанной "
+            f"`{COUNTED_PARSE_DOOR}` — она разбирает мимо счёта (замер 29.12), "
+            f"и счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта: НЕ ИЗМЕРЕНО")
+    if state != "ok":
+        return "unmeasured", ""
+    if parses_full == 0:
+        return "no_parse", ""
+    if parses_half is None:
+        return "unmeasured", ("дифференциал РАЗБОРА НЕ СНЯТ — «разбор от "
+                              "набора НЕ зависит» и «растёт вместе с ним» "
+                              "НЕРАЗЛИЧИМЫ")
+    fixed = fixed_component(parses_full, parses_half, pages_full,
+                            pages_half or 0)
+    if fixed >= threshold:
+        return "tree_parse", ""
+    if fixed >= 1:
+        return "parse_small", ""
+    return "parse_scaled", ""
 
 
 def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
@@ -1590,7 +1835,7 @@ def neighbour_takes_message(fn) -> bool:
 
 
 def fresh_tally() -> dict:
-    """Пустой счёт ВСЕХ ПЯТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
+    """Пустой счёт ВСЕХ ШЕСТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
 
     Первичный счёт и обнуление ПЕРЕД каждой дверью берут набор ОТСЮДА: два
     объявления одного набора суть ДВА ПРАВИЛА, и ключ, выпавший из одной
@@ -1606,7 +1851,15 @@ def fresh_tally() -> dict:
             "child_records": 0, "records_counted": 0,
             "records_unknown_form": 0, "records_uncaptured": 0,
             "records_unreadable": 0, "records_unseen": 0,
-            "record_labels": {}}
+            "record_labels": {},
+            #: ШЕСТАЯ ось (ADR-1360). `parse_seen` — ЛИЧНОСТИ разобранного, по
+            #: ним считается ПОВТОР; множество живёт в счёте, а не снаружи,
+            #: потому что обнуляется ТОЙ ЖЕ дверью, что и всё прочее, — иначе
+            #: повтор пополз бы НАРАСТАЮЩИМ итогом по соседним дверям (ровно
+            #: так 29.12 поползли `names_exhausted`/`names_abandoned`).
+            "parses": 0, "parse_ast": 0, "parse_code": 0,
+            "parse_repeats": 0, "parse_unkeyed": 0,
+            "parse_modes": {}, "parse_seen": set()}
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
@@ -1738,6 +1991,41 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             tally["record_labels"][label] = \
                 tally["record_labels"].get(label, 0) + got
 
+    def bump_parse(mode: str, only_ast: bool, source) -> None:
+        """Сток ОСИ РАЗБОРА. Счёт, ЛАД и ПОВТОР идут РАЗНЫМИ ключами.
+
+        Сведи счёт с повтором — и «дверь разобрала тысячу РАЗНЫХ файлов»
+        стало бы неотличимо от «разобрала один файл тысячу раз», а это
+        разные дефекты с разной починкой.
+
+        **Личность разобранного берётся по СОДЕРЖИМОМУ, а не по имени
+        файла**, и это названный выбор: ``ast.parse(src)`` ставит
+        ``filename='<unknown>'`` у КАЖДОГО зова, поэтому личность по имени
+        схлопнула бы все безымянные разборы в один и объявила бы повтором
+        разбор тысячи РАЗНЫХ файлов. Цена выбора названа в отчёте: два
+        РАЗНЫХ файла с одинаковыми байтами ось сочтёт одним исходником.
+        Исходник, личность которого НЕ ВЗЯТЬ, считается ОТДЕЛЬНЫМ ключом
+        ``parse_unkeyed`` — на вопрос о повторе он отвечает «не измерено», а
+        не «не повтор» (инв. #17). **Эта ветка ДОСТИЖИМА, и это ЗАМЕР, а не
+        предположение** (29.12): ``compile(bytearray(b"x=1"), …)`` работает, а
+        ``bytearray`` НЕХЭШИРУЕМ. Первая редакция называла здесь «дерево
+        ``ast``» — и ошибалась: деревья ``ast`` хэшируются (замер дал
+        ``hash(tree)`` числом), то есть ветка под той причиной была бы
+        НЕДОСТИЖИМА, а такие ветки СНИМАЮТ, а не оставляют «на всякий случай».
+        """
+        tally["parses"] += 1
+        tally["parse_ast" if only_ast else "parse_code"] += 1
+        tally["parse_modes"][mode] = tally["parse_modes"].get(mode, 0) + 1
+        try:
+            key = hash(source)
+        except TypeError:
+            tally["parse_unkeyed"] += 1
+            return
+        if key in tally["parse_seen"]:
+            tally["parse_repeats"] += 1
+        else:
+            tally["parse_seen"].add(key)
+
     #: Родословная порождения живёт в СЛАБОМ отображении: прибор не вправе
     #: держать дверь доставки живой дольше, чем она сама себя держит, и не
     #: вправе дописывать атрибуты в ЧУЖОЙ объект (`Popen` — объект двери, а не
@@ -1803,6 +2091,12 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     #: `communicate` остаётся верным (урок ADR-1073 о красноте на ВЕРНОМ).
     restore_records, record_named, record_missing = install_record_counter(
         observe_out)
+    #: Дверь РАЗБОРА ставится ОТДЕЛЬНЫМ установщиком по той же причине, что и
+    #: дверь вывода: её пропажа обязана гасить ось РАЗБОРА и НЕ ТРОГАТЬ
+    #: соседние — счёт чтений при отсутствующем `compile` остаётся верным
+    #: (урок ADR-1073 о красноте на ВЕРНОМ состоянии).
+    restore_parses, parse_named, parse_missing = install_parse_counter(
+        bump_parse)
     try:
         #: Пин заглушкой дескриптора НЕ оборачивается НАМЕРЕННО: замер 28.12
         #: показал, что машинный канал портили РОВНО две строки, и обе — из
@@ -1827,6 +2121,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "records_uncaptured": 0,
                              "records_unreadable": 0, "records_unseen": 0,
                              "record_labels": {}, "records_asked": True,
+                             "parses": 0, "parse_ast": 0, "parse_code": 0,
+                             "parse_repeats": 0, "parse_unkeyed": 0,
+                             "parse_modes": {}, "parses_asked": True,
                              "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
@@ -1925,6 +2222,17 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "records_unseen": tally["records_unseen"],
                          "record_labels": dict(tally["record_labels"]),
                          "records_asked": True,
+                         #: Счёт разборов, ЛАД и ПОВТОР — РАЗНЫЕ ключи:
+                         #: повтор отвечает «не разобрала ли дверь одно и то
+                         #: же дважды», и свести его со счётом значило бы
+                         #: сделать два разных дефекта одним числом.
+                         "parses": tally["parses"],
+                         "parse_ast": tally["parse_ast"],
+                         "parse_code": tally["parse_code"],
+                         "parse_repeats": tally["parse_repeats"],
+                         "parse_unkeyed": tally["parse_unkeyed"],
+                         "parse_modes": dict(tally["parse_modes"]),
+                         "parses_asked": True,
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
@@ -1932,6 +2240,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         restore_walks()
         restore_spawn()
         restore_records()
+        restore_parses()
 
     #: Объединение имён нераскрытой формы считает ДВЕРЬ СОСЕДА и считает
     #: ЗДЕСЬ, где сосед ввезён: печать соседа не видит, а сумма по дверям
@@ -1948,6 +2257,10 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             "spawn_doors_missing": spawn_missing,
             "record_door_counted": record_named,
             "record_doors_missing": record_missing,
+            "parse_door_counted": parse_named,
+            "parse_doors_missing": parse_missing,
+            "counted_parse_door": COUNTED_PARSE_DOOR,
+            "foreign_parse": sorted(foreign_parse_doors(src)),
             "foreign_spawn": sorted(foreign_spawn_doors(src))}
 
 
@@ -2016,7 +2329,7 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                       f"{tail[-1][:160] if tail else 'без текста'})")
     if data.get("outcome") != "measured":
         return None, f"дочерний замер: {data.get('why', 'без причины')}"
-    #: ВСЕ ПЯТЬ осей едут из дочернего замера вместе. Везти одну значило бы
+    #: ВСЕ ШЕСТЬ осей едут из дочернего замера вместе. Везти одну значило бы
     #: оставить прочие с ОДНОЙ точкой, а по одной точке «цена от набора НЕ
     #: зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая
     #: редакция оси чтения лечила дифференциалом.
@@ -2025,7 +2338,8 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         "walk_doors": r.get("walk_doors") or {},
                         "walk_names": r.get("walk_names", 0),
                         "spawn_enum": r.get("spawn_enum", 0),
-                        "child_records": r.get("child_records", 0)}
+                        "child_records": r.get("child_records", 0),
+                        "parses": r.get("parses", 0)}
             for r in data.get("rows") or []}, ""
 
 
@@ -2097,11 +2411,13 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         half_names = None if seen is None else seen.get("walk_names")
         half_enum = None if seen is None else seen.get("spawn_enum")
         half_records = None if seen is None else seen.get("child_records")
+        half_parses = None if seen is None else seen.get("parses")
         row["tree_half"] = half_tree
         row["walks_half"] = half_walks
         row["walk_names_half"] = half_names
         row["spawn_enum_half"] = half_enum
         row["child_records_half"] = half_records
+        row["parses_half"] = half_parses
         kind, reason = verdict_for(
             row.get("tree", 0), half_tree, row.get("payload", 0), pages_full,
             len(half), threshold, row.get("state", "ok"),
@@ -2150,6 +2466,15 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["records_kind"] = records_kind
         row["records_why"] = records_why or (
             row.get("why", "") if records_kind == "unmeasured" else "")
+        parses_kind, parses_why = parses_verdict_for(
+            row.get("parses", 0), half_parses, pages_full, len(half),
+            threshold, row.get("state", "ok"),
+            report.get("parse_doors_missing") or (),
+            report.get("foreign_parse") or (),
+            bool(row.get("parses_asked")))
+        row["parses_kind"] = parses_kind
+        row["parses_why"] = parses_why or (
+            row.get("why", "") if parses_kind == "unmeasured" else "")
     return report
 
 
@@ -2163,6 +2488,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
         row["walk_names_half"] = None
         row["spawn_enum_half"] = None
         row["child_records_half"] = None
+        row["parses_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
                                    threshold, row.get("state", "ok"),
@@ -2208,6 +2534,14 @@ def seal_rows_without_differential(report: dict, threshold: int,
             row.get("records_unseen", 0), row.get("spawn_unparsed", 0))
         row["records_kind"] = records_kind
         row["records_why"] = records_why
+        parses_kind, parses_why = parses_verdict_for(
+            row.get("parses", 0), None, pages_full, None, threshold,
+            row.get("state", "ok"),
+            report.get("parse_doors_missing") or (),
+            report.get("foreign_parse") or (),
+            bool(row.get("parses_asked")))
+        row["parses_kind"] = parses_kind
+        row["parses_why"] = parses_why
     return report
 
 
@@ -2268,6 +2602,20 @@ _RECORDS_LABEL = {
 }
 
 
+#: Род оси РАЗБОРА печатается СВОИМ словом (ADR-1360). Порог у неё ОБЩИЙ с
+#: осью чтения, а ЕДИНИЦА своя: разбор не есть путь — один путь, разобранный
+#: дважды, даёт ДВА разбора и ОДИН путь. Общий ярлык сказал бы, что их
+#: сложили, а они РАСХОДЯТСЯ в оценке одной двери (ADR-1359: −23,5 % секунд
+#: против −7,5 % путей).
+_PARSES_LABEL = {
+    "tree_parse": "🚨 РАЗБИРАЕТ ИСХОДНИКИ ДЕРЕВА",
+    "parse_small": "◻️ разбора мелочь",
+    "parse_scaled": "✅ разбор по набору",
+    "no_parse": "⬜ ничего не разбирает",
+    "unmeasured": "❔ разбор НЕ ИЗМЕРЕН",
+}
+
+
 def exit_code_for(report: dict) -> int:
     """Вердикт прибора → код возврата. ЕДИНСТВЕННАЯ дверь кода.
 
@@ -2290,13 +2638,15 @@ def exit_code_for(report: dict) -> int:
            or r.get("walk_kind") == "tree_walk"
            or r.get("names_kind") == "tree_names"
            or r.get("spawn_kind") == "child_enum"
-           or r.get("records_kind") == "child_records" for r in rows):
+           or r.get("records_kind") == "child_records"
+           or r.get("parses_kind") == "tree_parse" for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
            or r.get("walk_kind") == "unmeasured"
            or r.get("names_kind") == "unmeasured"
            or r.get("spawn_kind") == "unmeasured"
-           or r.get("records_kind") == "unmeasured" for r in rows):
+           or r.get("records_kind") == "unmeasured"
+           or r.get("parses_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -2352,6 +2702,20 @@ def render(report: dict) -> str:
                    (" · НЕ НАЙДЕНА: " +
                     "; ".join(report["record_doors_missing"])
                     if report.get("record_doors_missing") else ""))
+        #: Дверь РАЗБОРА печатается по той же причине, что три соседние:
+        #: «разборов 0» у двери, разбирающей исходники ЧУЖОЙ дверью, читается
+        #: как ЗАМЕР НУЛЯ, и отличить его от немоты можно ТОЛЬКО по составу
+        #: посчитанного. `ast.parse` названа ВНУТРИ имени двери намеренно:
+        #: она посчитана ЧЕРЕЗ неё, а не пропущена.
+        out.append("дверь РАЗБОРА посчитана: " +
+                   (", ".join(report.get("parse_door_counted") or []) or "—") +
+                   (" · НЕ НАЙДЕНА: " +
+                    "; ".join(report["parse_doors_missing"])
+                    if report.get("parse_doors_missing") else "") +
+                   (" · ЧУЖАЯ ДВЕРЬ В МОДУЛЕ: " +
+                    ", ".join(report["foreign_parse"])
+                    if report.get("foreign_parse") else "") +
+                   f" · {report.get('counted_parse_door', COUNTED_PARSE_DOOR)}")
         out.append(f"порог ПЕРЕЧИСЛЕНИЯ ЧУЖИМ ПРОЦЕССОМ: "
                    f"{report.get('spawn_min')} "
                    f"({report.get('spawn_min_whence', '?')}) · "
@@ -2470,12 +2834,32 @@ def render(report: dict) -> str:
                 f"{k} {v}" for k, v in sorted(row["record_labels"].items())))
         if row.get("records_why"):
             out.append(f"      записи: {row['records_why']}")
+        parses_half = row.get("parses_half")
+        ph_txt = "—" if parses_half is None else str(parses_half)
+        parse_mark = _PARSES_LABEL.get(row.get("parses_kind", "unmeasured"),
+                                       row.get("parses_kind", "?"))
+        #: ЛАД и ПОВТОР печатаются ВСЕГДА и СВОИМИ числами: «разборов 5535»
+        #: при повторах отвечает на вопрос «сколько РАЗБОРОВ» точно, а на
+        #: вопрос «сколько РАЗНЫХ исходников» — верхней границей, и отличить
+        #: одно от другого читатель может ТОЛЬКО по повтору.
+        out.append(f"      разборов {row.get('parses', 0)} "
+                   f"(на половине {ph_txt}) · только дерево "
+                   f"{row.get('parse_ast', 0)} · сборка байткода "
+                   f"{row.get('parse_code', 0)} · ПОВТОРОВ "
+                   f"{row.get('parse_repeats', 0)} · личность НЕ ВЗЯТА "
+                   f"{row.get('parse_unkeyed', 0)} [{parse_mark}]")
+        if row.get("parse_modes"):
+            out.append("      разбор по ладам: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["parse_modes"].items())))
+        if row.get("parses_why"):
+            out.append(f"      разбор: {row['parses_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
             out.append(f"      пример: …{ex}")
     kinds, walk_kinds, spawn_kinds, names_kinds = {}, {}, {}, {}
     records_kinds: dict = {}
+    parses_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -2486,6 +2870,8 @@ def render(report: dict) -> str:
         names_kinds[nk] = names_kinds.get(nk, 0) + 1
         rk = row.get("records_kind", "unmeasured")
         records_kinds[rk] = records_kinds.get(rk, 0) + 1
+        pk = row.get("parses_kind", "unmeasured")
+        parses_kinds[pk] = parses_kinds.get(pk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -2496,12 +2882,16 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(spawn_kinds.items())))
     out.append("итог по родам ЗАПИСЕЙ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(records_kinds.items())))
+    out.append("итог по родам РАЗБОРА: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(parses_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
     spawn_subject = [r for r in rows if r.get("spawn_kind") == "child_enum"]
     records_subject = [r for r in rows
                        if r.get("records_kind") == "child_records"]
+    parses_subject = [r for r in rows
+                      if r.get("parses_kind") == "tree_parse"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
@@ -2509,18 +2899,21 @@ def render(report: dict) -> str:
                | {r["door"] for r in walk_subject}
                | {r["door"] for r in names_subject}
                | {r["door"] for r in spawn_subject}
-               | {r["door"] for r in records_subject})
+               | {r["door"] for r in records_subject}
+               | {r["door"] for r in parses_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
               or r.get("names_kind") == "unmeasured"
               or r.get("spawn_kind") == "unmeasured"
-              or r.get("records_kind") == "unmeasured"}
+              or r.get("records_kind") == "unmeasured"
+              or r.get("parses_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
                f"{len(walk_subject)}, по оси ИМЁН {len(names_subject)}, "
                f"по оси ПОРОЖДЕНИЯ {len(spawn_subject)}, по оси ЗАПИСЕЙ "
-               f"{len(records_subject)}")
+               f"{len(records_subject)}, по оси РАЗБОРА "
+               f"{len(parses_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -2539,8 +2932,32 @@ def render(report: dict) -> str:
                "отвечает «сколько записей мера УВИДЕЛА», а НЕ «сколько "
                "ребёнок ОТДАЛ»: поток, прошедший мимо посчитанной двери "
                "вывода, обращает её в НЕ ИЗМЕРЕНО, а не в ноль")
-    out.append("⚠️ осей ПЯТЬ, и три из них НЕ СКЛАДЫВАЮТСЯ: чтения, обходы "
-               "каталогов и перечисления ЧУЖИМ ПРОЦЕССОМ меряются разными "
+    out.append("⚠️ ось РАЗБОРА (ADR-1360) меряет цену, которой НЕ ВИДЕЛА НИ "
+               "ОДНА из пяти соседних, и до неё дверь, разобравшая пять с "
+               "лишним тысяч чужих исходников, выходила по всем осям чистой. "
+               "Замер ADR-1359: разбор есть 55 % секунд двери "
+               "`enforce_delivery_ref_provenance` (9,02 с из 16,26), а чтение "
+               "— 2,5 % (0,40 с). ЕДИНИЦА у оси СВОЯ, порог ОБЩИЙ с осью "
+               "чтения: разбор не есть путь — один путь, разобранный ДВАЖДЫ, "
+               "даёт ДВА разбора и ОДИН путь, и ровно поэтому починка ADR-1359 "
+               "стои́т в секундах −23,5 %, а в путях −7,5 %. Ось отвечает "
+               "«сколько РАЗБОРОВ», а НЕ «сколько РАЗНЫХ исходников»: на "
+               "второй вопрос отвечает ПОВТОР, он печатается РЯДОМ и "
+               "вердиктом НЕ движет")
+    out.append("⚠️ личность разобранного ось берёт по СОДЕРЖИМОМУ, а не по "
+               "имени файла, и это НАЗВАННЫЙ выбор: `ast.parse(src)` ставит "
+               "`filename='<unknown>'` у КАЖДОГО зова, поэтому личность по "
+               "имени схлопнула бы все безымянные разборы в один и объявила "
+               "бы ПОВТОРОМ разбор тысячи РАЗНЫХ файлов. Цена выбора: два "
+               "РАЗНЫХ файла с одинаковыми байтами ось сочтёт одним "
+               "исходником. И ещё одна цена названа вслух: ввоз модуля "
+               "разбирает исходник ТОЛЬКО когда `__pycache__` холоден — в "
+               "прогретом дереве та же дверь покажет разборов МЕНЬШЕ, и это "
+               "свойство ДЕРЕВА, а не двери (дословно предупреждение заказа "
+               "G1311 п. 4 о «нетронутом дереве»)")
+    out.append("⚠️ осей ШЕСТЬ, и четыре из них НЕ СКЛАДЫВАЮТСЯ: чтения, обходы "
+               "каталогов, перечисления ЧУЖИМ ПРОЦЕССОМ и РАЗБОРЫ меряются "
+               "разными "
                "единицами. До ADR-1338 обход печатался, но в род НЕ входил; до "
                "ADR-1343 перечисление чужим процессом не ловила НИ ОДНА дверь "
                "интерпретатора — дверь, у которой вершину обходит `git "

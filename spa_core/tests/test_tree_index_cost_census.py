@@ -32,7 +32,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "scripts" / "tree_index_cost_census.py"
@@ -331,6 +334,7 @@ def test_a_neighbour_that_will_not_import_is_unmeasured(tmp_path):
 # ─────────────────────────────── сцена-дерево ────────────────────────────────
 
 _FAKE_DELIVERY = '''
+import ast
 import io
 import os
 import subprocess
@@ -660,9 +664,76 @@ def enforce_delivery_reads_one_channel_and_asks_one_point(file_args: list,
                    capture_output=True)
 
 
+def enforce_delivery_parses_the_tree_sources(file_args: list, allow=False,
+                                             runner_file=None, branch="main"):
+    #: РАЗБОР БЕЗ ЧТЕНИЯ. Источник — константа, поэтому ось РАЗБОРА отличима
+    #: от оси ЧТЕНИЯ ПО ПОСТРОЕНИЮ: ни одного открытия у двери нет, а разборов
+    #: двадцать четыре. Это тот же приём, которым пустой каталог отличает
+    #: обход от чтения, — сцена одной оси не вправе зависеть от другой.
+    for i in range(24):
+        ast.parse("NAME_%d = %d" % (i, i))
+
+
+def enforce_delivery_parses_once_per_page(file_args: list, allow=False,
+                                          runner_file=None, branch="main"):
+    #: РАЗБОР ПО НАБОРУ: постоянной части нет — цену объясняет доставка.
+    for i, _page in enumerate(file_args):
+        ast.parse("PAGE_%d = %d" % (i, i))
+
+
+def enforce_delivery_parses_the_same_source_twice(file_args: list, allow=False,
+                                                  runner_file=None,
+                                                  branch="main"):
+    #: ФОРМА ADR-1359 ДОСЛОВНО: дверь зовёт перепись ДВАЖДЫ, и между зовами
+    #: исходники ТЕ ЖЕ. Число РАЗБОРОВ удваивается, число РАЗНЫХ исходников —
+    #: нет, и только ПОВТОР отвечает, что именно чинить.
+    for _ in range(2):
+        for i in range(6):
+            ast.parse("SAME_%d = %d" % (i, i))
+
+
+def enforce_delivery_compiles_bytecode(file_args: list, allow=False,
+                                       runner_file=None, branch="main"):
+    #: НАСТОЯЩАЯ СБОРКА байткода (форма гейта ADR-886), а не разбор ради
+    #: дерева: флага `PyCF_ONLY_AST` в зове нет, и ось обязана печатать эти
+    #: два рода РАЗНЫМИ числами — у одной двери это цена ПЕРЕПИСИ, у другой
+    #: цена ПРОВЕРКИ уезжающего.
+    for i, _page in enumerate(file_args):
+        compile("BYTE_%d = %d" % (i, i), "<page>", "exec")
+
+
+def enforce_delivery_parses_an_unkeyable_source(file_args: list, allow=False,
+                                                runner_file=None,
+                                                branch="main"):
+    #: ТРЕТИЙ ИСХОД ПОВТОРА: `compile` принимает `bytearray`, а `bytearray`
+    #: НЕХЭШИРУЕМ — личности по содержимому у такого исходника НЕТ. Разбор
+    #: посчитан, а на вопрос о повторе ось отвечает «не измерено», а не
+    #: «не повтор» (инв. #17). Дерево `ast` на эту роль НЕ ГОДИТСЯ: деревья
+    #: хэшируются (замер 29.12), и ветка под той причиной была бы
+    #: НЕДОСТИЖИМА.
+    compile(bytearray(b"UNKEYED = 1"), "<scene>", "exec")
+
+
 def enforce_delivery_raises(file_args: list, allow=False, runner_file=None,
                             branch="main"):
     raise RuntimeError("сцена отказа")
+'''
+
+
+#: Сцена ЧУЖОЙ двери разбора живёт ОТДЕЛЬНЫМ модулем намеренно: вопрос о
+#: второй двери задаётся МОДУЛЮ ЦЕЛИКОМ, поэтому один `exec` в общей сцене
+#: обратил бы в НЕ ИЗМЕРЕНО ось РАЗБОРА у ВСЕХ её дверей — и ни одна проба
+#: соседних родов больше ничего бы не утверждала.
+_FAKE_FOREIGN_PARSE = '''
+def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
+    return {"taken": True}
+
+
+def enforce_delivery_parses_by_a_foreign_door(file_args, allow=False,
+                                              runner_file=None, branch="main"):
+    #: `exec` со СТРОКОЙ разбирает в C, МИМО посчитанной `builtins.compile`
+    #: (замер 29.12: счёт 0). Счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под видом счёта.
+    exec("FOREIGN = 1")
 '''
 
 
@@ -1705,6 +1776,18 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     ребёнка не порождает вовсе, и требовать от неё записей значило бы
     покраснеть на ВЕРНОМ состоянии. Обоснование — в теле изменения, в ADR и в
     журнале цикла.
+
+    ⚠️ **Четвёртая намеренная правка (ADR-1360, инв. #16: проверка УСИЛЕНА в
+    четвёртый раз).** Осей стало ШЕСТЬ, и ключ `parses` обязан ехать из
+    дочернего замера по той же причине, что `walk_names` и `child_records`:
+    не поедет — у оси РАЗБОРА останется ОДНА точка, а по одной точке «разбор
+    от набора НЕ зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ, то есть род
+    каждой двери станет `unmeasured` по вине самой меры. Равенство множеству
+    строже ещё на один ОБЯЗАТЕЛЬНЫЙ ключ, а не слабее; что ключ доезжает
+    НЕПУСТЫМ, утверждает отдельная проба
+    `the_child_measurement_carries_the_parse_axis_too` — здесь дверь сцены
+    ничего не разбирает, и требовать от неё разборов значило бы покраснеть на
+    ВЕРНОМ состоянии. Обоснование — в теле изменения, в ADR и в журнале цикла.
     """
     root, pages = _fake_tree(tmp_path)
     counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
@@ -1712,7 +1795,7 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
     assert set(seen) == {"tree", "walks", "walk_doors", "walk_names",
-                         "spawn_enum", "child_records"}, seen
+                         "spawn_enum", "child_records", "parses"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -3717,3 +3800,355 @@ def test_an_unparsed_spawn_mutes_the_records_axis_too(tmp_path):
     #: И обратная половина у двери, где НЕ РАЗОБРАННЫХ порождений нет: род
     #: остаётся ЗАМЕРОМ НУЛЯ, а не гаснет заодно.
     assert rows["enforce_delivery_silent"]["records_kind"] == "no_child_enum"
+
+
+# ───────────────────── ШЕСТАЯ ОСЬ: РАЗБОР (ADR-1360) ─────────────────────
+
+
+def test_the_counted_parse_door_catches_ast_parse_exactly_once():
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ на ОДНУ дверь: `ast.parse` идёт ЧЕРЕЗ неё.
+
+    Это замер, а не рассуждение: ``ast.parse`` сама не разбирает ничего — она
+    зовёт ``compile(source, filename, mode, PyCF_ONLY_AST)``. Подмени прибор
+    ОБЕ, и ОДИН разбор считался бы ДВАЖДЫ (дословный урок ``run``/``Popen``,
+    #1517). Проба требует РОВНО одного счёта, поэтому мутация «считать ещё и
+    `ast.parse`» её краснит.
+    """
+    seen = []
+    restore, named, missing = ticc.install_parse_counter(
+        lambda mode, only_ast, src: seen.append((mode, only_ast)))
+    try:
+        assert named == [ticc.PARSE_DOOR[0]] and missing == [], (named, missing)
+        ast.parse("x = 1")
+    finally:
+        restore()
+    assert len(seen) == 1, seen
+    #: И ЛАД прочитан у того зова, который `ast.parse` сделала: флаг
+    #: `PyCF_ONLY_AST` стои́т, то есть это разбор РАДИ ДЕРЕВА, а не сборка.
+    assert seen[0] == ("exec", True), seen
+    #: Возврат двери ПОЛНЫЙ: после восстановления счёт больше не идёт.
+    ast.parse("y = 2")
+    assert len(seen) == 1, seen
+
+
+def test_a_real_bytecode_compile_is_counted_apart_from_an_ast_parse():
+    """ОБРАТНАЯ ПОЛОВИНА лада: сборка байткода — ДРУГОЕ число, а не то же."""
+    seen = []
+    restore, _named, _missing = ticc.install_parse_counter(
+        lambda mode, only_ast, src: seen.append((mode, only_ast)))
+    try:
+        compile("z = 3", "<probe>", "exec")
+        compile("1 + 1", "<probe>", "eval")
+    finally:
+        restore()
+    assert seen == [("exec", False), ("eval", False)], seen
+
+
+def test_the_parse_door_is_read_from_keywords_too():
+    """Половина наблюдения — та же бомба: `mode=`/`flags=` именованными.
+
+    Мерка, смотрящая только на позицию, назвала бы лад такого зова `exec`
+    и «сборкой», то есть соврала бы в ОБЕ стороны на законной форме записи.
+    """
+    seen = []
+    restore, _named, _missing = ticc.install_parse_counter(
+        lambda mode, only_ast, src: seen.append((mode, only_ast)))
+    try:
+        compile("1 + 1", "<probe>", mode="eval",
+                flags=ticc.PARSE_ONLY_AST_FLAG)
+    finally:
+        restore()
+    assert seen == [("eval", True)], seen
+
+
+def test_the_foreign_parse_doors_really_bypass_the_counted_one():
+    """ПОЧЕМУ перечень чужих дверей именно такой — это ЗАМЕР, не вкус.
+
+    ``exec``/``eval`` со строкой и ``symtable`` разбирают в C, мимо
+    посчитанной двери: счёт у них НОЛЬ. Объяви их своими — и ось молча стала
+    бы НИЖНЕЙ ГРАНИЦЕЙ. Обратная половина тут же: ``py_compile.compile``
+    и ввоз модуля БЕЗ ``__pycache__`` через дверь ИДУТ, и объявить их чужими
+    значило бы погасить ось на ВЕРНОМ состоянии.
+    """
+    import py_compile
+    import symtable
+
+    seen = []
+    restore, _named, _missing = ticc.install_parse_counter(
+        lambda mode, only_ast, src: seen.append(mode))
+    try:
+        exec("FOREIGN_PROBE = 1")                       # noqa: S102
+        eval("1 + 1")                                   # noqa: S307
+        symtable.symtable("w = 4", "<probe>", "exec")
+        bypassed = len(seen)
+        with tempfile.TemporaryDirectory() as box:
+            src = Path(box) / "m.py"
+            src.write_text("a = 1\n", encoding="utf-8")
+            py_compile.compile(str(src), cfile=str(src) + "c", doraise=True)
+        through = len(seen) - bypassed
+    finally:
+        restore()
+    assert bypassed == 0, seen
+    assert through == 1, seen
+    #: И каждое обойдённое имя ОБЪЯВЛЕНО чужим, а `py_compile` — нет.
+    assert {"exec", "eval", "symtable"} <= ticc.FOREIGN_PARSE_DOORS
+    assert "compile" not in ticc.FOREIGN_PARSE_DOORS
+
+
+def test_a_foreign_parse_door_in_the_module_is_unmeasured_not_zero(tmp_path):
+    """ЧУЖАЯ дверь разбора в модуле ⇒ ось НЕ ИЗМЕРЕНА с названной причиной."""
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "fake_delivery.py").write_text(_FAKE_FOREIGN_PARSE,
+                                           encoding="utf-8")
+    page = root / "page.md"
+    page.write_text("x", encoding="utf-8")
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", [str(page)], mod)
+    assert got["outcome"] == "measured", got.get("why")
+    assert got["foreign_parse"] == ["exec"], got["foreign_parse"]
+    ticc.seal_rows_without_differential(got, threshold=1, pages_full=1)
+    row = _rows(got)["enforce_delivery_parses_by_a_foreign_door"]
+    assert row["parses_kind"] == "unmeasured", row
+    assert "ЧУЖАЯ дверь разбора" in row["parses_why"], row
+    #: И причина НЕ ПЕРЕТЕКАЕТ в соседние оси: ось чтения в этой сцене немая
+    #: по СВОЕЙ причине (дифференциал не снимался), а не по чужой. Смешай
+    #: причины — и читатель чинил бы не ту дверь (урок ADR-1073).
+    assert "ЧУЖАЯ дверь разбора" not in (row.get("why") or ""), row
+    assert "ЧУЖАЯ дверь разбора" not in (row.get("walk_why") or ""), row
+
+
+def test_parsing_the_tree_is_counted_apart_from_reading_it(tmp_path):
+    """ПРЕДМЕТ ОСИ: дверь, читающая НОЛЬ файлов, разбирает двадцать четыре.
+
+    До ADR-1360 такая дверь выходила по всем пяти осям ЧИСТОЙ: ни одного
+    открытия, ни одного обхода, ни одного имени, ни одного порождения, ни
+    одной записи — и 55 % её секунд не видел никто.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_the_tree_sources"]
+    assert row["parses"] == 24, row
+    #: Ось ЧТЕНИЯ про эту дверь молчит — и молчит ВЕРНО.
+    assert row["tree"] == 0 and row["payload"] == 0, row
+    assert row["walks"] == 0 and row["spawns"] == 0, row
+    assert row["kind"] == "no_file_read", row
+    #: А ось РАЗБОРА называет её предметом: постоянная часть 24 при пороге 8.
+    assert row["parses_kind"] == "tree_parse", row
+
+
+def test_a_parse_that_scales_with_the_payload_is_not_the_subject(tmp_path):
+    """ОБРАТНАЯ ПОЛОВИНА: разбор ПО НАБОРУ предметом НЕ является.
+
+    Без неё порог «разборов больше нуля» объявил бы предметом гейт ADR-886,
+    который обязан разобрать КАЖДУЮ уезжающую страницу, — то есть краснота
+    пришла бы на ВЕРНОМ состоянии.
+    """
+    _got, rows, _root, pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_once_per_page"]
+    assert row["parses"] == len(pages), row
+    assert row["parses_half"] == len(ticc.half_payload(pages)), row
+    assert row["parses_kind"] == "parse_scaled", row
+
+
+def test_a_door_that_parses_nothing_is_a_measured_zero(tmp_path):
+    """ЗАМЕР НУЛЯ разбора отличим от «не измерено» своим словом."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    silent = rows["enforce_delivery_silent"]
+    assert silent["parses"] == 0, silent
+    assert silent["parses_kind"] == "no_parse", silent
+    assert silent["parses_why"] == "", silent
+
+
+def test_a_raised_door_says_nothing_about_parses(tmp_path):
+    """Дверь, поднявшая исключение, о разборе не сказала НИЧЕГО."""
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_raises"]
+    assert row["state"] == "raised", row
+    assert row["parses_kind"] == "unmeasured", row
+
+
+def test_the_repeat_is_counted_apart_from_the_parse_count(tmp_path):
+    """ПРЕДМЕТ ПОВТОРА — форма ADR-1359, и счётом разборов он НЕ ВЫРАЖАЕТСЯ.
+
+    Две двери сцены разбирают по двенадцать исходников каждая… нет: одна
+    разбирает двадцать четыре РАЗНЫХ, другая двенадцать раз, из них ШЕСТЬ —
+    повторно. Сложи повтор со счётом — и «разобрала тысячу РАЗНЫХ файлов»
+    стало бы неотличимо от «разобрала один файл тысячу раз», а это разные
+    дефекты с разной починкой.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    twice = rows["enforce_delivery_parses_the_same_source_twice"]
+    assert twice["parses"] == 12, twice
+    assert twice["parse_repeats"] == 6, twice
+    #: ОБРАТНАЯ ПОЛОВИНА: у двери, разбирающей РАЗНОЕ, повторов НОЛЬ, и это
+    #: замер, а не умолчание, — счёт разборов у неё БОЛЬШЕ.
+    distinct = rows["enforce_delivery_parses_the_tree_sources"]
+    assert distinct["parses"] == 24 and distinct["parse_repeats"] == 0, distinct
+
+
+def test_the_two_parse_kinds_are_printed_as_different_numbers(tmp_path):
+    """ЛАД разбора: «ради дерева» и «сборка байткода» — РАЗНЫЕ числа."""
+    _got, rows, _root, pages = _measured(tmp_path)
+    ast_only = rows["enforce_delivery_parses_the_tree_sources"]
+    assert ast_only["parse_ast"] == 24 and ast_only["parse_code"] == 0, ast_only
+    built = rows["enforce_delivery_compiles_bytecode"]
+    assert built["parse_code"] == len(pages), built
+    assert built["parse_ast"] == 0, built
+    #: Сумма родов равна итогу — иначе один из них считался бы мимо счёта.
+    for row in (ast_only, built):
+        assert row["parse_ast"] + row["parse_code"] == row["parses"], row
+
+
+def test_the_parse_modes_are_named(tmp_path):
+    """СОСТАВ по ладам — отдельное утверждение, как состав имён по дверям."""
+    _got, rows, _root, pages = _measured(tmp_path)
+    built = rows["enforce_delivery_compiles_bytecode"]
+    assert built["parse_modes"] == {"exec": len(pages)}, built
+    assert sum(built["parse_modes"].values()) == built["parses"], built
+
+
+def test_an_unkeyable_source_is_counted_but_not_called_a_repeat(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ третьего исхода ПОВТОРА на настоящей двери.
+
+    Разбор посчитан (`parses` 1), а повтором НЕ назван: личности у источника
+    нет, и выдать «повторов 0» за ответ значило бы объявить нулём
+    неизмеренное. Ключ `parse_unkeyed` несёт это СВОИМ числом.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    row = rows["enforce_delivery_parses_an_unkeyable_source"]
+    assert row["parses"] == 1, row
+    assert row["parse_unkeyed"] == 1, row
+    assert row["parse_repeats"] == 0, row
+    #: ОБРАТНАЯ ПОЛОВИНА: у двери с хэшируемым источником личность БЕРЁТСЯ,
+    #: и `parse_unkeyed` там ЗАМЕР НУЛЯ, а не то же самое число.
+    assert rows["enforce_delivery_parses_the_tree_sources"]["parse_unkeyed"] \
+        == 0
+
+
+def test_the_parse_axis_is_unmeasured_when_nobody_asked_it():
+    """Ось НЕ СПРОШЕНА — это третий исход, а не «разборов ноль»."""
+    kind, why = ticc.parses_verdict_for(0, 0, 8, 4, 8, "ok", (), (),
+                                        asked=False)
+    assert kind == "unmeasured"
+    assert "НЕ СПРОШЕНА" in why
+
+
+def test_a_missing_parse_door_mutes_the_axis_and_only_it():
+    """Пропажа двери счёта — НЕ ИЗМЕРЕНО, и названо САМИМ установщиком."""
+    holders = dict(ticc._DOOR_HOLDERS)
+    saved = ticc.PARSE_DOOR
+
+    class Bare:
+        pass
+
+    try:
+        ticc._DOOR_HOLDERS["probe"] = Bare
+        ticc.PARSE_DOOR = ("probe.Nothing", "probe.Nothing", "compile")
+        restore, named, missing = ticc.install_parse_counter(
+            lambda _m, _o, _s: None)
+        restore()
+        assert named == [] and len(missing) == 1, (named, missing)
+        assert "носителя" in missing[0], missing
+    finally:
+        ticc.PARSE_DOOR = saved
+        ticc._DOOR_HOLDERS.clear()
+        ticc._DOOR_HOLDERS.update(holders)
+    kind, why = ticc.parses_verdict_for(0, 0, 8, 4, 8, "ok",
+                                        ("builtins.compile (носителя нет)",))
+    assert kind == "unmeasured" and "НИЖНЕЙ ГРАНИЦЕЙ" in why
+
+
+def test_the_parse_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «от набора НЕ зависит» и «растёт с ним» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.parses_verdict_for(24, None, 8, None, 8, "ok")
+    assert kind == "unmeasured" and "дифференциал РАЗБОРА НЕ СНЯТ" in why
+
+
+def test_the_parse_axis_shares_the_read_threshold_and_not_a_second_one():
+    """Порог ОБЩИЙ с осью чтения: утверждение класса одно, граница одна.
+
+    Второй порог на то же утверждение означал бы, что мутация любого одного
+    выживает; поэтому вход у порога ОДИН (`--tree-min`), и это проверяется
+    тем, что род МЕНЯЕТСЯ ровно на его границе.
+    """
+    assert ticc.parses_verdict_for(24, 24, 8, 4, 8, "ok")[0] == "tree_parse"
+    assert ticc.parses_verdict_for(24, 24, 8, 4, 25, "ok")[0] == "parse_small"
+    #: Постоянной части нет ВОВСЕ ⇒ третий род, а не «мелочь».
+    assert ticc.parses_verdict_for(8, 4, 8, 4, 8, "ok")[0] == "parse_scaled"
+
+
+def test_a_parse_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ШЕСТУЮ ось: иначе предмет вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "tree_parse"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+    #: ОБРАТНАЯ ПОЛОВИНА: та же строка без предмета разбора — ЧИСТО.
+    report["rows"][0]["parses_kind"] = "no_parse"
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+    #: И НЕ ИЗМЕРЕНО шестой оси доезжает до кода 2, а не тонет в чистом.
+    report["rows"][0]["parses_kind"] = "unmeasured"
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_the_child_measurement_carries_the_parse_axis_too(tmp_path):
+    """Ключ `parses` доезжает из дочернего замера НЕПУСТЫМ.
+
+    Не доедет — у оси РАЗБОРА останется одна точка, и род КАЖДОЙ двери станет
+    `unmeasured` по вине самой меры. Проба требует непустого числа у той
+    двери, которая разбирает по странице: равенство множеству ключей
+    утверждает соседняя проба, а НЕПУСТОТУ — эта.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_parses_once_per_page"]
+    assert seen["parses"] == len(ticc.half_payload(pages)), seen
+
+
+def test_the_parse_tally_is_zeroed_by_the_door_that_declares_it(tmp_path):
+    """Счёт разбора НЕ ПЕРЕТЕКАЕТ из двери в дверь.
+
+    Ключ, выпавший из копии в `reset`, превращает счёт двери в НАРАСТАЮЩИЙ
+    ИТОГ по всем предыдущим — то есть ось начинает отвечать о СОСЕДЯХ. Ровно
+    так 29.12 поползли `names_exhausted`/`names_abandoned`.
+    """
+    tally = ticc.fresh_tally()
+    for key in ("parses", "parse_ast", "parse_code", "parse_repeats",
+                "parse_unkeyed", "parse_modes", "parse_seen"):
+        assert key in tally, key
+    _got, rows, _root, _pages = _measured(tmp_path)
+    #: Дверь, идущая ПОСЛЕ разбирающей, числа соседки не наследует.
+    assert rows["enforce_delivery_silent"]["parses"] == 0
+    assert rows["enforce_delivery_silent"]["parse_repeats"] == 0
+
+
+def test_a_source_whose_identity_cannot_be_taken_is_its_own_outcome():
+    """Личность НЕ ВЗЯТА — третий исход ПОВТОРА, а не «не повтор» (инв. #17).
+
+    Ветка ДОСТИЖИМА, и это ЗАМЕР: ``compile`` принимает ``bytearray``, а
+    ``bytearray`` НЕХЭШИРУЕМ. Дерево ``ast`` на эту роль НЕ ГОДИТСЯ — деревья
+    хэшируются (замер 29.12), и под той причиной ветка была бы НЕДОСТИЖИМА.
+    """
+    seen = []
+    restore, _named, _missing = ticc.install_parse_counter(
+        lambda mode, only_ast, src: seen.append(src))
+    try:
+        compile(bytearray(b"q = 1"), "<probe>", "exec")
+        tree = ast.parse("r = 2")
+        compile(tree, "<probe>", "exec")
+    finally:
+        restore()
+    #: Три зова: сборка из `bytearray`, сам `ast.parse` (строка) и сборка из
+    #: дерева. Личность НЕ ВЗЯТЬ ровно у ПЕРВОГО.
+    assert len(seen) == 3, seen
+    with pytest.raises(TypeError):
+        hash(seen[0])
+    #: ОБРАТНАЯ ПОЛОВИНА: у дерева `ast` личность БЕРЁТСЯ, поэтому объявить
+    #: причиной «дерево ast» значило бы описать НЕДОСТИЖИМУЮ ветку.
+    assert isinstance(hash(seen[2]), int)
