@@ -2,9 +2,9 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-29T14:35:53Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-29T14:41:44Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (cc9790550).
+> Сверено с `origin/main` (ae5553d0e) · у **1** своя правка, кто новее — не измерено.
 >
 > Всего карточек: **1832** · ждёт владельца: **24** · занято сессиями: **13**.
 
@@ -1471,7 +1471,7 @@
 - Шаг 0-офис: три артефакта несут не те поля, что объявлены — «СХЕМА РАЗОШЛАСЬ» без карточки  ·  `inbox-shag-0-ofis-tri-artefakta-nesut-ne-te-po.md` · 2026-10-11
 - Шаг 0a мерит дерево ЗАПУСКАТЕЛЯ, а не работника: недоставленную работу он назвал вердиктом «поднимать нечего»  ·  `inbox-shag-0a-merit-derevo-zapuskatelya-a-ne-r.md` · 2026-10-16
 - Шаг 0a МОЛЧИТ о дереве по живому якорю-хосту — так 28.08 была скрыта недоставленная работа  ·  `inbox-shag-0a-molchit-o-dereve-po-zhivomu-yako.md` · 2026-08-28
-- Шаг 0a молчит о пути, объявленном под именем, которого в дереве нет  ·  `inbox-shag-0a-molchit-o-puti-obyavlennom-pod-i.md` · 2026-12-29
+- Корзина `nowhere` шага 0a значит «поднимать нечего» — 29.12 она значила «результат вышел под другим именем»  ·  `inbox-shag-0a-molchit-o-puti-obyavlennom-pod-i.md` · 2026-12-29
 - Шаг 0a предлагает поднять МУТАНТА как недоставленную работу — читателя окна он не зовёт  ·  `inbox-shag-0a-predlagaet-podnyat-mutanta-kak-n.md` · 2026-10-17
 - Шесть дорогих файлов не объявили своих дверей — прибор множителя о них молчит по построению  ·  `inbox-shest-dorogih-failov-ne-obyavili-svoih-d.md` · 2026-11-18
 - Шесть карточек заперты пустым claimed_at — «измерено и пусто» неотличимо от «не измерено»  ·  `inbox-shest-kartochek-zaperty-pustym-claimed-a.md` · 2026-10-08
