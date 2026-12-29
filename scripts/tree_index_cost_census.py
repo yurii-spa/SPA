@@ -110,6 +110,33 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 ``unmeasured``               дифференциал обходов НЕ СНЯТ либо дверь не измерена
 ===========================  ====================================================
 
+ОСЬ ИМЁН — ЧЕТВЁРТАЯ, И ОНА МЕРИТ ОБХОД В ЕДИНИЦЕ ОСИ ЧТЕНИЯ (ADR-1357). Счёт
+обходов есть счёт ЗОВОВ: один зов отдаёт итератор ЛЮБОЙ длины, поэтому до этой
+оси дверь, получившая три имени, была НЕОТЛИЧИМА от двери, получившей тридцать
+тысяч, — и «обходов 270» читалось как цена, ничего о цене не говоря. Ось
+спрашивает, сколько ИМЁН дверь за свои обходы ПОЛУЧИЛА (ключ ``names_kind``), и
+имя есть ПУТЬ, то есть ровно та единица, которой меряется ось чтения:
+
+===========================  ====================================================
+род оси имён                 когда
+===========================  ====================================================
+``tree_names``               ПОСТОЯННАЯ часть ИМЁН ≥ порога — **ПРЕДМЕТ**
+``names_small``              постоянная часть имён есть, но порога не достигла
+``names_scaled``             постоянной части нет — имена объясняет доставка
+``no_names``                 перечисляло, но НЕ ПОЛУЧИЛО ни имени — **ЗАМЕР НУЛЯ**
+``no_walk``                  не перечисляло вовсе — **ЗАМЕР НУЛЯ**
+``unmeasured``               ось не спрошена · форма возврата не раскрыта · исход
+                             известен не у каждого перечисления · нет дифференциала
+===========================  ====================================================
+
+«СКОЛЬКО ИМЁН ПОЛУЧИЛА» И «СКОЛЬКО ИМЁН В КАТАЛОГЕ» — РАЗНЫЕ ВОПРОСЫ, и ось
+задаёт ПЕРВЫЙ. Брошенное перечисление (закрытое до исчерпания) отвечает на него
+ТОЧНО, а на второй — НИЖНЕЙ ГРАНИЦЕЙ; поэтому исход каждого перечисления
+(исчерпано · брошено · форма НЕ РАСКРЫТА) печатается РЯДОМ со счётом и в счёт НЕ
+ВХОДИТ. Исход, не объявленный НИ ОДИН раз при непустом числе зовов (итератор,
+брошенный сборщику мусора), обращает ось в НЕ ИЗМЕРЕНО: разница «зовов −
+исходов» есть ровно та цена, о которой ось молчала бы.
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -128,7 +155,9 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 обход в расширении), прибору не виден, и нулём это не считается. Счёт обходов
 есть счёт ЗОВОВ, а не каталогов: один зов отдаёт итератор любой длины, поэтому
 ось обхода отвечает «сколько раз дверь спросила каталог», а не «сколько имён
-прочла». Чтение, выполненное ДОЧЕРНИМ процессом (`git`), этой дверью не видно
+прочла» — на второй вопрос отвечает ось ИМЁН (ADR-1357), и она видит ТОЛЬКО
+имена, пришедшие через ПОСЧИТАННУЮ дверь: перечисление чужим именем не даёт ни
+зова, ни имени, и нулём это по-прежнему не считается. Чтение, выполненное ДОЧЕРНИМ процессом (`git`), этой дверью не видно
 вовсе — это предмет соседа ADR-1336. Вопрос о второй двери чтения задаётся
 МОДУЛЮ ДОСТАВКИ, и дверь, спрятанная у помощника ЗА ХОПОМ, прибору не видна:
 та же граница одного хопа. Зачёт обёрток канала отвечает «объяснимы ли они
@@ -516,11 +545,117 @@ def _door_holder(dotted: str):
     return holder
 
 
-def install_walk_counters(bump) -> tuple:
+#: Исходы ОДНОГО перечисления. Перечень ОБЪЯВЛЕН, и необъявленный исход есть
+#: третий исход (`unwrapped` с названной причиной), а не «ноль имён».
+ENUM_EXHAUSTED = "exhausted"   #: перечисление дошло до КОНЦА
+ENUM_ABANDONED = "abandoned"   #: закрыто ДО конца — отдало НЕ ВСЁ, что могло
+ENUM_UNWRAPPED = "unwrapped"   #: формы возврата мера не знает — НЕ ИЗМЕРЕНО
+
+
+class _CountedEnumeration:
+    """Обёртка ЛЕНИВОГО перечисления: считает ИМЕНА, которые оно ОТДАЛО.
+
+    `os.scandir` отдаёт не список, а ИТЕРАТОР, и это не подробность: до счёта
+    имён «дверь спросила каталог» было ВСЕМ, что прибор знал о цене обхода.
+    Один зов отдаёт итератор любой длины, поэтому «обходов 270» и «имён 270»
+    суть РАЗНЫЕ утверждения, и первое выдавалось за меру второго.
+
+    **Имена считаются ПО ОДНОМУ, в момент выдачи, а не по длине результата.**
+    Длины у ленивого итератора нет вовсе, а `len(list(it))` ИСЧЕРПАЛ бы его за
+    дверь — то есть мера заплатила бы на той самой оси, которую мерит (дословно
+    урок ADR-1346: дверь, судящая порождение, не вправе платить порождением).
+
+    **Исход перечисления — ОТДЕЛЬНОЕ наблюдение, и он НЕ ВХОДИТ в счёт.**
+    Брошенный итератор отдал РОВНО столько, сколько отдал: на вопрос «сколько
+    имён дверь ПОЛУЧИЛА» это ТОЧНЫЙ ответ, а на вопрос «сколько имён В
+    КАТАЛОГЕ» — НИЖНЯЯ ГРАНИЦА. Это два разных вопроса, и свести их значило бы
+    выдать границу за счёт (инв. #17).
+    """
+
+    __slots__ = ("_door", "_inner", "_sink", "_it", "_done")
+
+    def __init__(self, door: str, inner, sink):
+        self._door = door
+        self._inner = inner
+        self._sink = sink
+        self._it = iter(inner)
+        self._done = False
+
+    #: Исход объявляется РОВНО ОДИН раз. Исчерпанный И закрытый итератор —
+    #: штатная форма (`with scandir(...)` с полным обходом внутри), и посчитать
+    #: её ОБОИМИ исходами значило бы сказать, что перечислений было два.
+    def _finish(self, outcome: str) -> None:
+        if self._done:
+            return
+        self._done = True
+        self._sink(self._door, **{outcome: 1})
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            item = next(self._it)
+        except StopIteration:
+            self._finish(ENUM_EXHAUSTED)
+            raise
+        self._sink(self._door, got=1)
+        return item
+
+    def __enter__(self):
+        enter = getattr(self._inner, "__enter__", None)
+        if enter is not None:
+            enter()
+        return self
+
+    def __exit__(self, *exc):
+        #: Выход ПОСЛЕ исчерпания исхода не меняет: `_finish` идемпотентен.
+        self._finish(ENUM_ABANDONED)
+        ex = getattr(self._inner, "__exit__", None)
+        return None if ex is None else ex(*exc)
+
+    def close(self):
+        self._finish(ENUM_ABANDONED)
+        closer = getattr(self._inner, "close", None)
+        if closer is not None:
+            closer()
+
+
+def observe_enumeration(door: str, got, sink):
+    """Возврат двери обхода → он же, со СЧЁТОМ имён. ЕДИНСТВЕННАЯ дверь формы.
+
+    Форм возврата у объявленных дверей ДВЕ, и они дают РАЗНЫЕ наблюдения:
+
+    * `os.listdir` отдаёт СПИСОК — все имена уже у двери, и исход
+      ``exhausted`` верен ПО ПОСТРОЕНИЮ: добавить к нему нечего;
+    * `os.scandir` и глоббер отдают ИТЕРАТОР — имена приходят по одному, и
+      исход известен только в конце.
+
+    **Форма, которой мера не знает, есть ТРЕТИЙ ИСХОД, а не ноль имён**
+    (инв. #17): вернуть её нетронутой и промолчать значило бы объявить замером
+    нуля цену, которой прибор не мерил, — дословно дефект, который ADR-1338
+    закрыл у самой оси обхода.
+    """
+    if isinstance(got, (list, tuple)):
+        sink(door, got=len(got), **{ENUM_EXHAUSTED: 1})
+        return got
+    if hasattr(got, "__next__") or hasattr(got, "__iter__"):
+        return _CountedEnumeration(door, got, sink)
+    sink(door, **{ENUM_UNWRAPPED: 1})
+    return got
+
+
+def install_walk_counters(bump, names=None) -> tuple:
     """Подменить КАЖДУЮ объявленную дверь обхода → ``(вернуть, имена, пропажи)``.
 
     ``bump(имя)`` зовётся на КАЖДОМ перечислении каталога; возвращаются
     восстановитель, перечень ПОСЧИТАННЫХ дверей и перечень НЕ НАЙДЕННЫХ.
+
+    ``names`` — сток ОСИ ИМЁН (ADR-1357): ``names(имя, got=…, exhausted=…,
+    abandoned=…, unwrapped=…)``. Умолчание ``None`` означает, что ось имён НЕ
+    СПРОШЕНА, и отчёт обязан сказать именно это, а не «имён ноль»: зов без
+    стока отвечал бы о цене, которой не мерил (инв. #17). Параметр добавлен СО
+    ЗНАЧЕНИЕМ — ни одна прежняя сцена от этого не меняет вердикта ни на букву.
 
     **«Умеет ли прибор посчитать» — ОТДЕЛЬНЫЙ вопрос, и он задаётся ДО счёта**
     (дословный урок `pyflakes`, `.claude/rules/deployment.md` § про pid):
@@ -552,7 +687,14 @@ def install_walk_counters(bump) -> tuple:
         def _counting(_name=name, _real=real):
             def f(path=".", *a, **k):
                 bump(_name)
-                return _real(path, *a, **k)
+                got = _real(path, *a, **k)
+                #: Ось имён не спрошена ⇒ возврат отдаётся НЕТРОНУТЫМ. Обернуть
+                #: его «на всякий случай» значило бы платить обёрткой там, где
+                #: никто не задавал вопроса, — и спрятать разницу между
+                #: «не спрашивали» и «ноль имён».
+                if names is None:
+                    return got
+                return observe_enumeration(_name, got, names)
             return f
 
         setattr(holder, attr, staticmethod(_counting()) if is_static
@@ -904,6 +1046,78 @@ def walk_verdict_for(walks_full: int, walks_half, pages_full: int,
     return "walk_scaled", ""
 
 
+def names_verdict_for(names_full: int, names_half, walks_full: int,
+                      exhausted: int, abandoned: int, unwrapped: int,
+                      pages_full: int, pages_half, threshold: int, state: str,
+                      doors_missing: tuple | list = (),
+                      asked: bool = True) -> tuple:
+    """Род ОСИ ИМЁН по наблюдению → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого у прибора не было до ADR-1357: **сколько
+    ИМЁН дверь получила за свои обходы**. Долг назван заказом владельца (G1308
+    п. 10, ВТОРОЙ) и собственным текстом прибора: «счёт обходов есть счёт
+    ЗОВОВ, а не каталогов… ось обхода отвечает „сколько раз дверь спросила
+    каталог", а не „сколько имён прочла"». Один зов отдаёт итератор ЛЮБОЙ
+    длины, поэтому «обходов 270» о цене не говорит ничего: столько же зовов
+    бывает и у двери, получившей три имени, и у двери, получившей тридцать
+    тысяч.
+
+    **Порог ТОТ ЖЕ, что у оси чтения, и это не вторая граница на одно
+    утверждение, а ТА ЖЕ ЕДИНИЦА.** Имя есть ПУТЬ — ровно то, чем меряется ось
+    чтения; поэтому «цена, которой набор НЕ ОБЪЯСНЯЕТ» считается здесь теми же
+    страницами. У оси ОБХОДА единица другая (каталог), у оси ПОРОЖДЕНИЯ — тоже
+    (зов, перечисляющий вершину целиком), и у них свои пороги; у этой оси
+    второй порог был бы второй границей на одно утверждение.
+
+    **«Сколько имён ПОЛУЧИЛА» и «сколько имён В КАТАЛОГЕ» — РАЗНЫЕ вопросы.**
+    Ось задаёт ПЕРВЫЙ, и на него брошенное перечисление отвечает ТОЧНО. Второй
+    вопрос ось не задаёт вовсе, и брошенность печатается РЯДОМ именно затем,
+    чтобы читатель не прочёл ответ на первый как ответ на второй.
+
+    Порядок осей тот же, что у трёх соседних, и по той же причине: сперва НЕ
+    ИЗМЕРЕНО (ось не спрошена · пропавшая дверь счёта · поднятое исключение ·
+    форма возврата не раскрыта · исход известен не у каждого перечисления),
+    затем ЗАМЕР НУЛЯ, и только потом ПОСТОЯННАЯ ЧАСТЬ.
+    """
+    if not asked:
+        return "unmeasured", (
+            "ось ИМЁН НЕ СПРОШЕНА — сток счёта имён не подан, и «имён ноль» "
+            "было бы молчанием под видом замера")
+    if doors_missing:
+        return "unmeasured", (
+            f"объявленной двери обхода в этом интерпретаторе НЕТ "
+            f"({'; '.join(doors_missing)}) — счёт имён был бы НИЖНЕЙ ГРАНИЦЕЙ "
+            f"под видом счёта: НЕ ИЗМЕРЕНО")
+    if state != "ok":
+        return "unmeasured", ""
+    if unwrapped:
+        return "unmeasured", (
+            f"{unwrapped} возврат(ов) двери обхода НЕ РАСКРЫТЫ — форму мера не "
+            f"знает, и сколько имён через них пришло, не сказано ничем")
+    #: Исход обязан быть известен у КАЖДОГО перечисления. Итератор, брошенный
+    #: сборщику мусора, исхода не объявляет вовсе, и разница `зовов −
+    #: исходов` есть РОВНО та цена, о которой ось молчит. Выдать её за ноль
+    #: значило бы вернуть дефект, который ось закрывает.
+    if exhausted + abandoned != walks_full:
+        return "unmeasured", (
+            f"перечислений {walks_full}, а исход известен у "
+            f"{exhausted + abandoned} (исчерпано {exhausted}, брошено "
+            f"{abandoned}) — у остальных счёт имён есть НИЖНЯЯ ГРАНИЦА")
+    if walks_full == 0:
+        return "no_walk", ""
+    if names_full == 0:
+        return "no_names", ""
+    if names_half is None:
+        return "unmeasured", ("дифференциал ИМЁН НЕ СНЯТ — «имена от набора НЕ "
+                              "зависят» и «растут вместе с ним» НЕРАЗЛИЧИМЫ")
+    fixed = fixed_component(names_full, names_half, pages_full, pages_half or 0)
+    if fixed >= threshold:
+        return "tree_names", ""
+    if fixed >= 1:
+        return "names_small", ""
+    return "names_scaled", ""
+
+
 def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
                       pages_full: int, pages_half, min_enum: int, state: str,
                       doors_missing: tuple | list = (),
@@ -1123,7 +1337,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     payload_set = {os.path.realpath(p) for p in payload}
     tally = {"tree": 0, "payload": 0, "descriptor": 0, "walks": 0,
              "examples": [], "walk_doors": {}, "spawns": 0, "spawn_enum": 0,
-             "spawn_point": 0, "spawn_unparsed": 0, "spawn_labels": {}}
+             "spawn_point": 0, "spawn_unparsed": 0, "spawn_labels": {},
+             "walk_names": 0, "names_exhausted": 0, "names_abandoned": 0,
+             "names_unwrapped": 0, "name_doors": {}}
     real_open = io.open
 
     def counting_open(file, *a, **k):
@@ -1139,6 +1355,22 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         tally["walk_doors"][door_name] = \
             tally["walk_doors"].get(door_name, 0) + 1
 
+    def bump_names(door_name: str, *, got: int = 0, exhausted: int = 0,
+                   abandoned: int = 0, unwrapped: int = 0) -> None:
+        """Сток ОСИ ИМЁН. Счёт и ИСХОД перечисления идут РАЗНЫМИ ключами.
+
+        Сложи их — и «дверь получила 30 000 имён» стало бы неотличимо от
+        «дверь сделала 30 000 перечислений», то есть ось имён повторила бы
+        ровно тот дефект, который закрывает.
+        """
+        tally["walk_names"] += got
+        tally["names_exhausted"] += exhausted
+        tally["names_abandoned"] += abandoned
+        tally["names_unwrapped"] += unwrapped
+        if got:
+            tally["name_doors"][door_name] = \
+                tally["name_doors"].get(door_name, 0) + got
+
     def bump_spawn(argv) -> None:
         tally["spawns"] += 1
         kind, label = spawn_observe(argv, subcommand_door)
@@ -1150,7 +1382,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         tally.update({"tree": 0, "payload": 0, "descriptor": 0, "walks": 0,
                       "examples": [], "walk_doors": {}, "spawns": 0,
                       "spawn_enum": 0, "spawn_point": 0, "spawn_unparsed": 0,
-                      "spawn_labels": {}})
+                      "spawn_labels": {}, "walk_names": 0,
+                      "names_exhausted": 0, "names_abandoned": 0,
+                      "names_unwrapped": 0, "name_doors": {}})
 
     #: Дверь разбора подкоманды — ВВЕЗЁННАЯ У СОСЕДА, своей копии нет (ADR-1343).
     #: Её НАЛИЧИЕ спрошено ВЫШЕ, у ввоза соседа (`_neighbour`), вместе с прочими
@@ -1169,7 +1403,8 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     #: оставляют «на всякий случай»; здесь он оставлен ОДИН и стал несущим.
     io.open = counting_open
     builtins.open = counting_open
-    restore_walks, walk_named, walk_missing = install_walk_counters(bump_walk)
+    restore_walks, walk_named, walk_missing = install_walk_counters(
+        bump_walk, bump_names)
     restore_spawn, spawn_named, spawn_missing = install_spawn_counter(bump_spawn)
     try:
         #: Пин заглушкой дескриптора НЕ оборачивается НАМЕРЕННО: замер 28.12
@@ -1187,6 +1422,9 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "walks": 0, "walk_doors": {},
                              "spawns": 0, "spawn_enum": 0, "spawn_point": 0,
                              "spawn_unparsed": 0, "spawn_labels": {},
+                             "walk_names": 0, "names_exhausted": 0,
+                             "names_abandoned": 0, "names_unwrapped": 0,
+                             "name_doors": {}, "names_asked": True,
                              "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
@@ -1262,6 +1500,16 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "spawn_point": tally["spawn_point"],
                          "spawn_unparsed": tally["spawn_unparsed"],
                          "spawn_labels": dict(tally["spawn_labels"]),
+                         #: Счёт имён и ИСХОД перечисления печатаются РАЗНЫМИ
+                         #: ключами: исход отвечает «всё ли, что могло, дверь
+                         #: получила», и свести его со счётом значило бы
+                         #: выдать нижнюю границу за счёт (инв. #17).
+                         "walk_names": tally["walk_names"],
+                         "names_exhausted": tally["names_exhausted"],
+                         "names_abandoned": tally["names_abandoned"],
+                         "names_unwrapped": tally["names_unwrapped"],
+                         "name_doors": dict(tally["name_doors"]),
+                         "names_asked": True,
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
@@ -1350,13 +1598,14 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                       f"{tail[-1][:160] if tail else 'без текста'})")
     if data.get("outcome") != "measured":
         return None, f"дочерний замер: {data.get('why', 'без причины')}"
-    #: ВСЕ ТРИ оси едут из дочернего замера вместе. Везти одну значило бы
+    #: ВСЕ ЧЕТЫРЕ оси едут из дочернего замера вместе. Везти одну значило бы
     #: оставить прочие с ОДНОЙ точкой, а по одной точке «цена от набора НЕ
     #: зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая
     #: редакция оси чтения лечила дифференциалом.
     return {r["door"]: {"tree": r.get("tree", 0),
                         "walks": r.get("walks", 0),
                         "walk_doors": r.get("walk_doors") or {},
+                        "walk_names": r.get("walk_names", 0),
                         "spawn_enum": r.get("spawn_enum", 0)}
             for r in data.get("rows") or []}, ""
 
@@ -1426,9 +1675,11 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         seen = None if counts is None else counts.get(row["door"])
         half_tree = None if seen is None else seen.get("tree")
         half_walks = None if seen is None else seen.get("walks")
+        half_names = None if seen is None else seen.get("walk_names")
         half_enum = None if seen is None else seen.get("spawn_enum")
         row["tree_half"] = half_tree
         row["walks_half"] = half_walks
+        row["walk_names_half"] = half_names
         row["spawn_enum_half"] = half_enum
         kind, reason = verdict_for(
             row.get("tree", 0), half_tree, row.get("payload", 0), pages_full,
@@ -1444,6 +1695,15 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["walk_kind"] = walk_kind
         row["walk_why"] = walk_why or (
             row.get("why", "") if walk_kind == "unmeasured" else "")
+        names_kind, names_why = names_verdict_for(
+            row.get("walk_names", 0), half_names, row.get("walks", 0),
+            row.get("names_exhausted", 0), row.get("names_abandoned", 0),
+            row.get("names_unwrapped", 0), pages_full, len(half), threshold,
+            row.get("state", "ok"), report.get("walk_doors_missing") or (),
+            bool(row.get("names_asked")))
+        row["names_kind"] = names_kind
+        row["names_why"] = names_why or (
+            row.get("why", "") if names_kind == "unmeasured" else "")
         spawn_kind, spawn_why = spawn_verdict_for(
             row.get("spawn_enum", 0), half_enum, row.get("spawn_unparsed", 0),
             pages_full, len(half), spawn_min, row.get("state", "ok"),
@@ -1462,6 +1722,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
     for row in report.get("rows") or []:
         row["tree_half"] = None
         row["walks_half"] = None
+        row["walk_names_half"] = None
         row["spawn_enum_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
@@ -1477,6 +1738,14 @@ def seal_rows_without_differential(report: dict, threshold: int,
             row.get("state", "ok"), report.get("walk_doors_missing") or ())
         row["walk_kind"] = walk_kind
         row["walk_why"] = walk_why
+        names_kind, names_why = names_verdict_for(
+            row.get("walk_names", 0), None, row.get("walks", 0),
+            row.get("names_exhausted", 0), row.get("names_abandoned", 0),
+            row.get("names_unwrapped", 0), pages_full, None, threshold,
+            row.get("state", "ok"), report.get("walk_doors_missing") or (),
+            bool(row.get("names_asked")))
+        row["names_kind"] = names_kind
+        row["names_why"] = names_why
         spawn_kind, spawn_why = spawn_verdict_for(
             row.get("spawn_enum", 0), None, row.get("spawn_unparsed", 0),
             pages_full, None, spawn_min, row.get("state", "ok"),
@@ -1507,6 +1776,19 @@ _WALK_LABEL = {
 }
 
 
+#: Род оси ИМЁН печатается СВОИМ словом, хотя единица у неё ТА ЖЕ, что у оси
+#: чтения (путь): общий ярлык сказал бы, что их сложили, — а это РАЗНЫЕ цены
+#: (открыть файл и получить его имя в перечислении).
+_NAMES_LABEL = {
+    "tree_names": "🚨 ПОЛУЧАЕТ ИМЕНА ДЕРЕВА",
+    "names_small": "◻️ имён мелочь",
+    "names_scaled": "✅ имена по набору",
+    "no_names": "⬜ перечисляло, имён НЕ ПОЛУЧИЛО",
+    "no_walk": "⬜ не перечисляло",
+    "unmeasured": "❔ имена НЕ ИЗМЕРЕНЫ",
+}
+
+
 #: Род оси ПОРОЖДЕНИЯ печатается СВОИМ словом по той же причине, что и род
 #: обхода: единицы разные (зов, перечисляющий ВСЮ вершину, и зов, читающий один
 #: каталог), и общий ярлык сказал бы, что их сложили.
@@ -1530,15 +1812,20 @@ def exit_code_for(report: dict) -> int:
     if report.get("outcome") != "measured":
         return UNMEASURED_EXIT
     rows = list(report.get("rows") or [])
-    #: Предмет — ОБЪЕДИНЕНИЕ осей (ADR-1338). Спроси только ось чтения — и
-    #: дверь, перечисляющая дерево без единого открытия, вернула бы код 0,
-    #: то есть прибор объявил бы ЗАМЕРОМ НУЛЯ цену, которой не мерил.
+    #: Предмет — ОБЪЕДИНЕНИЕ осей (ADR-1338, ADR-1343, ADR-1357). Спроси
+    #: только ось чтения — и дверь, перечисляющая дерево без единого открытия,
+    #: вернула бы код 0, то есть прибор объявил бы ЗАМЕРОМ НУЛЯ цену, которой
+    #: не мерил. Ось ИМЁН входит сюда по тому же доводу и ещё по одному: она
+    #: ЕДИНСТВЕННАЯ меряет обход в той же единице, что ось чтения, то есть
+    #: отвечает, СТОИТ ли обход дороже всех открытий двери.
     if any(r.get("kind") == "tree_index"
            or r.get("walk_kind") == "tree_walk"
+           or r.get("names_kind") == "tree_names"
            or r.get("spawn_kind") == "child_enum" for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
            or r.get("walk_kind") == "unmeasured"
+           or r.get("names_kind") == "unmeasured"
            or r.get("spawn_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
@@ -1653,6 +1940,24 @@ def render(report: dict) -> str:
                 f"{k} {v}" for k, v in sorted(row["walk_doors"].items())))
         if row.get("walk_why"):
             out.append(f"      обход: {row['walk_why']}")
+        names_half = row.get("walk_names_half")
+        nh_txt = "—" if names_half is None else str(names_half)
+        names_mark = _NAMES_LABEL.get(row.get("names_kind", "unmeasured"),
+                                      row.get("names_kind", "?"))
+        #: ИСХОД перечисления печатается ВСЕГДА и СВОИМИ числами: «имён 30 000»
+        #: при брошенных перечислениях отвечает на вопрос «сколько ПОЛУЧИЛА»
+        #: точно, а на вопрос «сколько их В КАТАЛОГЕ» — нижней границей, и
+        #: отличить одно от другого читатель может ТОЛЬКО по исходу.
+        out.append(f"      имён получено {row.get('walk_names', 0)} "
+                   f"(на половине {nh_txt}) · перечислений исчерпано "
+                   f"{row.get('names_exhausted', 0)} · брошено "
+                   f"{row.get('names_abandoned', 0)} · форма НЕ РАСКРЫТА "
+                   f"{row.get('names_unwrapped', 0)} [{names_mark}]")
+        if row.get("name_doors"):
+            out.append("      имена по дверям: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["name_doors"].items())))
+        if row.get("names_why"):
+            out.append(f"      имена: {row['names_why']}")
         enum_half = row.get("spawn_enum_half")
         eh_txt = "—" if enum_half is None else str(enum_half)
         spawn_mark = _SPAWN_LABEL.get(row.get("spawn_kind", "unmeasured"),
@@ -1670,35 +1975,43 @@ def render(report: dict) -> str:
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
             out.append(f"      пример: …{ex}")
-    kinds, walk_kinds, spawn_kinds = {}, {}, {}
+    kinds, walk_kinds, spawn_kinds, names_kinds = {}, {}, {}, {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
         walk_kinds[wk] = walk_kinds.get(wk, 0) + 1
         sk = row.get("spawn_kind", "unmeasured")
         spawn_kinds[sk] = spawn_kinds.get(sk, 0) + 1
+        nk = row.get("names_kind", "unmeasured")
+        names_kinds[nk] = names_kinds.get(nk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
         f"{k} {v}" for k, v in sorted(walk_kinds.items())))
+    out.append("итог по родам ИМЁН: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(names_kinds.items())))
     out.append("итог по родам ПОРОЖДЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(spawn_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
+    names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
     spawn_subject = [r for r in rows if r.get("spawn_kind") == "child_enum"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
     subject = ({r["door"] for r in read_subject}
                | {r["door"] for r in walk_subject}
+               | {r["door"] for r in names_subject}
                | {r["door"] for r in spawn_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
+              or r.get("names_kind") == "unmeasured"
               or r.get("spawn_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
-               f"{len(walk_subject)}, по оси ПОРОЖДЕНИЯ {len(spawn_subject)}")
+               f"{len(walk_subject)}, по оси ИМЁН {len(names_subject)}, "
+               f"по оси ПОРОЖДЕНИЯ {len(spawn_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -1706,13 +2019,21 @@ def render(report: dict) -> str:
                "Вычитаются они не молча, а ЗАЧЁТОМ против независимого счёта "
                f"порождений ({PIPE_WRAPPERS_PER_SPAWN} на порождение); "
                "остаток сверх потолка — НЕ ИЗМЕРЕНО, а не ноль")
-    out.append("⚠️ оси ТРИ, и они НЕ СКЛАДЫВАЮТСЯ: чтения, обходы каталогов и "
-               "перечисления ЧУЖИМ ПРОЦЕССОМ меряются разными единицами. До "
-               "ADR-1338 обход печатался, но в род НЕ входил; до ADR-1343 "
-               "перечисление чужим процессом не ловила НИ ОДНА дверь "
+    out.append("⚠️ оси ЧЕТЫРЕ, и три из них НЕ СКЛАДЫВАЮТСЯ: чтения, обходы "
+               "каталогов и перечисления ЧУЖИМ ПРОЦЕССОМ меряются разными "
+               "единицами. До ADR-1338 обход печатался, но в род НЕ входил; до "
+               "ADR-1343 перечисление чужим процессом не ловила НИ ОДНА дверь "
                "интерпретатора — дверь, у которой вершину обходит `git "
                "ls-tree`, выходила «не обходит», то есть ЗАМЕРОМ НУЛЯ той "
                "цены, которой прибор не мерил")
+    out.append("⚠️ ось ИМЁН (ADR-1357) меряет обход В ТОЙ ЖЕ ЕДИНИЦЕ, что ось "
+               "чтения, — в ПУТЯХ, и только с ней «обходов 270» перестаёт быть "
+               "числом без цены: один зов отдаёт итератор ЛЮБОЙ длины, и до неё "
+               "дверь, получившая три имени, была неотличима от двери, "
+               "получившей тридцать тысяч. Ось отвечает «сколько имён дверь "
+               "ПОЛУЧИЛА», а НЕ «сколько их В КАТАЛОГЕ»: брошенное "
+               "перечисление отвечает на первый вопрос ТОЧНО, на второй — "
+               "нижней границей, и исход печатается РЯДОМ именно поэтому")
     out.append("— прибор только ЧИТАЕТ: карточек не двигает (инв. #14), ни "
                "risk-логики, ни data/ —")
     return "\n".join(out)

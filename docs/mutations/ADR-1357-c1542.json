@@ -1,0 +1,225 @@
+{
+  "title": "ADR-1357 — дельта цикла #1542: ось ИМЁН у прибора цены дверей доставки",
+  "tests": [
+    "spa_core/tests/test_tree_index_cost_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M01 имена не считаются вовсе",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        tally[\"walk_names\"] += got\n",
+      "new": "        tally[\"walk_names\"] += 0\n",
+      "killer": "test_an_enumeration_that_ran_to_the_end_is_counted_exactly"
+    },
+    {
+      "name": "M02 счёт имён смешан с исходом",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        tally[\"names_exhausted\"] += exhausted\n",
+      "new": "        tally[\"walk_names\"] += exhausted\n        tally[\"names_exhausted\"] += exhausted\n",
+      "killer": "test_an_enumeration_that_ran_to_the_end_is_counted_exactly"
+    },
+    {
+      "name": "M03 состав по дверям не ведётся",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            tally[\"name_doors\"][door_name] = \\\n",
+      "new": "            tally[\"name_doors\"][door_name] = 0 * \\\n",
+      "killer": "test_the_names_are_counted_under_the_door_that_handed_them"
+    },
+    {
+      "name": "M04 возврат двери обхода не оборачивается",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                return observe_enumeration(_name, got, names)\n",
+      "new": "                return got\n",
+      "killer": "test_an_enumeration_that_ran_to_the_end_is_counted_exactly"
+    },
+    {
+      "name": "M05 сток имён не подан install_walk_counters",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        bump_walk, bump_names)\n",
+      "new": "        bump_walk)\n",
+      "killer": "test_an_empty_directory_is_a_measured_zero_of_names"
+    },
+    {
+      "name": "M06 короткое замыкание «ось не спрошена» снято",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                if names is None:\n                    return got\n",
+      "new": "                if names is None and False:\n                    return got\n",
+      "killer": "test_an_unasked_names_axis_hands_the_return_back_untouched"
+    },
+    {
+      "name": "M07 исчерпание не объявляется",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            self._finish(ENUM_EXHAUSTED)\n            raise\n",
+      "new": "            raise\n",
+      "killer": "test_an_enumeration_that_ran_to_the_end_is_counted_exactly"
+    },
+    {
+      "name": "M08 брошенность не объявляется на выходе",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        #: Выход ПОСЛЕ исчерпания исхода не меняет: `_finish` идемпотентен.\n        self._finish(ENUM_ABANDONED)\n",
+      "new": "        #: Выход ПОСЛЕ исчерпания исхода не меняет: `_finish` идемпотентен.\n",
+      "killer": "test_an_abandoned_enumeration_is_named_and_does_not_mute_the_axis"
+    },
+    {
+      "name": "M09 исход объявляется дважды (идемпотентность снята)",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        if self._done:\n            return\n        self._done = True\n",
+      "new": "        self._done = True\n",
+      "killer": "test_the_outcome_of_one_enumeration_is_declared_exactly_once"
+    },
+    {
+      "name": "M10 список не признан исчерпанным по построению",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if isinstance(got, (list, tuple)):\n",
+      "new": "    if isinstance(got, (bytes, bytearray)):\n",
+      "killer": "test_a_list_return_is_exhausted_by_construction"
+    },
+    {
+      "name": "M11 нераскрытая форма молчит вместо третьего исхода",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    sink(door, **{ENUM_UNWRAPPED: 1})\n    return got\n",
+      "new": "    return got\n",
+      "killer": "test_an_unwrapped_return_shape_is_unmeasured_not_zero_names"
+    },
+    {
+      "name": "M12 мера исчерпывает перечисление ЗА дверь",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        self._it = iter(inner)\n",
+      "new": "        self._it = iter(list(inner))\n",
+      "killer": "test_the_measure_does_not_exhaust_the_enumeration_for_the_door"
+    },
+    {
+      "name": "M13 ось, которой не задавали вопроса, отвечает нулём",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if not asked:\n        return \"unmeasured\", (\n",
+      "new": "    if False:\n        return \"unmeasured\", (\n",
+      "killer": "test_the_names_axis_is_unmeasured_when_nobody_asked_it"
+    },
+    {
+      "name": "M14 пропажа двери счёта не глушит ось имён",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if doors_missing:\n        return \"unmeasured\", (\n            f\"объявленной двери обхода в этом интерпретаторе НЕТ \"\n            f\"({'; '.join(doors_missing)}) — счёт имён был бы НИЖНЕЙ ГРАНИЦЕЙ \"\n",
+      "new": "    if doors_missing and False:\n        return \"unmeasured\", (\n            f\"объявленной двери обхода в этом интерпретаторе НЕТ \"\n            f\"({'; '.join(doors_missing)}) — счёт имён был бы НИЖНЕЙ ГРАНИЦЕЙ \"\n",
+      "killer": "test_a_missing_walk_door_mutes_the_names_axis_too"
+    },
+    {
+      "name": "M15 поднятая дверь судится как измеренная",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if state != \"ok\":\n        return \"unmeasured\", \"\"\n    if unwrapped:\n",
+      "new": "    if unwrapped:\n",
+      "killer": "test_a_raised_door_says_nothing_about_names"
+    },
+    {
+      "name": "M16 нераскрытая форма не глушит род",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return \"unmeasured\", (\n            f\"{unwrapped} возврат(ов) двери обхода НЕ РАСКРЫТЫ",
+      "new": "        return \"no_names\", (\n            f\"{unwrapped} возврат(ов) двери обхода НЕ РАСКРЫТЫ",
+      "killer": "test_an_unwrapped_return_shape_is_unmeasured_not_zero_names"
+    },
+    {
+      "name": "M17 исход, известный не у каждого перечисления, выдан за счёт",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if exhausted + abandoned != walks_full:\n",
+      "new": "    if False:\n",
+      "killer": "test_an_enumeration_without_a_declared_outcome_turns_the_axis_unmeasured"
+    },
+    {
+      "name": "M18 «не перечисляло» слито с «имён нет»",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if walks_full == 0:\n        return \"no_walk\", \"\"\n    if names_full == 0:\n        return \"no_names\", \"\"\n",
+      "new": "    if names_full == 0:\n        return \"no_names\", \"\"\n",
+      "killer": "test_an_empty_directory_is_a_measured_zero_of_names"
+    },
+    {
+      "name": "M19 отсутствие дифференциала выдано за замер",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        return \"unmeasured\", (\"дифференциал ИМЁН НЕ СНЯТ",
+      "new": "        return \"names_scaled\", (\"дифференциал ИМЁН НЕ СНЯТ",
+      "killer": "test_the_names_axis_is_unmeasured_without_the_differential"
+    },
+    {
+      "name": "M20 порог имён строгий вместо порога оси чтения",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if fixed >= threshold:\n        return \"tree_names\", \"\"\n",
+      "new": "    if fixed > threshold:\n        return \"tree_names\", \"\"\n",
+      "killer": "test_the_names_axis_shares_the_read_threshold_and_not_the_walk_one"
+    },
+    {
+      "name": "M21 постоянная мелочь имён не отличима от пропорционального роста",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if fixed >= 1:\n        return \"names_small\", \"\"\n    return \"names_scaled\", \"\"\n",
+      "new": "    return \"names_scaled\", \"\"\n",
+      "killer": "test_the_names_axis_shares_the_read_threshold_and_not_the_walk_one"
+    },
+    {
+      "name": "M22 дочерний замер не везёт ось имён",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                        \"walk_names\": r.get(\"walk_names\", 0),\n",
+      "new": "                        \"walk_names_NOT_CARRIED\": r.get(\"walk_names\", 0),\n",
+      "killer": "test_the_child_measurement_carries_the_walk_axis_too"
+    },
+    {
+      "name": "M23 дифференциал имён не доезжает до двери рода",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        half_names = None if seen is None else seen.get(\"walk_names\")\n",
+      "new": "        half_names = None\n",
+      "killer": "test_an_abandoned_enumeration_is_named_and_does_not_mute_the_axis"
+    },
+    {
+      "name": "M24 режим без дифференциала рода имён не проставляет",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        row[\"names_kind\"] = names_kind\n        row[\"names_why\"] = names_why\n        spawn_kind, spawn_why = spawn_verdict_for(",
+      "new": "        spawn_kind, spawn_why = spawn_verdict_for(",
+      "killer": "test_without_a_differential_the_names_axis_is_sealed_as_unmeasured"
+    },
+    {
+      "name": "M25 строка «ось не спрошена» не доезжает из строки замера",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                         \"names_asked\": True,\n                         \"examples\": list(tally[\"examples\"]), \"why\": why})",
+      "new": "                         \"names_asked\": False,\n                         \"examples\": list(tally[\"examples\"]), \"why\": why})",
+      "killer": "test_an_empty_directory_is_a_measured_zero_of_names"
+    },
+    {
+      "name": "M26 код возврата не спрашивает ось имён о предмете",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "           or r.get(\"names_kind\") == \"tree_names\"\n",
+      "new": "           or r.get(\"names_kind\") == \"tree_names_NEVER\"\n",
+      "killer": "test_a_names_subject_alone_yields_one_not_zero"
+    },
+    {
+      "name": "M27 код возврата не спрашивает ось имён о неизмеренном",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "           or r.get(\"walk_kind\") == \"unmeasured\"\n           or r.get(\"names_kind\") == \"unmeasured\"\n",
+      "new": "           or r.get(\"walk_kind\") == \"unmeasured\"\n",
+      "killer": "test_a_names_subject_alone_yields_one_not_zero"
+    },
+    {
+      "name": "M28 отчёт не печатает ось имён",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        out.append(f\"      имён получено {row.get('walk_names', 0)} \"\n",
+      "new": "        out.append(f\"      _ {row.get('walk_names', 0)} \"\n",
+      "killer": "test_the_report_prints_the_names_axis_with_its_outcome"
+    },
+    {
+      "name": "M29 вилка предмета не называет ось имён",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "               f\"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА \"\n               f\"{len(walk_subject)}, по оси ИМЁН {len(names_subject)}, \"\n",
+      "new": "               f\"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА \"\n               f\"{len(walk_subject)}, \"\n",
+      "killer": "test_the_report_prints_the_names_axis_with_its_outcome"
+    },
+    {
+      "name": "M30 итог по родам имён не печатается",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    out.append(\"итог по родам ИМЁН: \" + \" · \".join(\n",
+      "new": "    out.append(\"итог по родам _: \" + \" · \".join(\n",
+      "killer": "test_the_report_prints_the_names_axis_with_its_outcome"
+    },
+    {
+      "name": "M31 предмет оси имён не входит в объединение",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "               | {r[\"door\"] for r in names_subject}\n",
+      "new": "               | set()\n",
+      "killer": "test_a_door_that_is_a_subject_only_by_names_counts_in_the_fork"
+    }
+  ]
+}

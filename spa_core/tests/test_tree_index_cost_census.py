@@ -404,6 +404,35 @@ def enforce_delivery_only_walks_the_whole_tree(file_args: list, allow=False,
         pass
 
 
+def enforce_delivery_walks_an_empty_directory(file_args: list, allow=False,
+                                             runner_file=None, branch="main"):
+    #: ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ оси ИМЁН (ADR-1357): перечисление ЕСТЬ, а имён
+    #: НОЛЬ. До оси имён такая дверь была неотличима от двери, получившей
+    #: тридцать тысяч имён: у обеих «обходов 1».
+    list(os.scandir(Path(TREE) / "walk" / "d0"))
+
+
+def enforce_delivery_abandons_the_enumeration(file_args: list, allow=False,
+                                              runner_file=None, branch="main"):
+    #: ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ ИСХОДА: перечисление закрыто ДО исчерпания.
+    #: Счёт имён при этом ТОЧЕН («сколько ПОЛУЧИЛА»), а вот «сколько их В
+    #: КАТАЛОГЕ» он не отвечает — ось обязана различать эти два утверждения и
+    #: НЕ обращаться в НЕ ИЗМЕРЕНО: исход-то как раз ОБЪЯВЛЕН.
+    with os.scandir(Path(TREE) / "walk") as it:
+        next(it)
+
+
+def enforce_delivery_drops_the_enumeration_on_the_floor(file_args: list,
+                                                        allow=False,
+                                                        runner_file=None,
+                                                        branch="main"):
+    #: ТРЕТИЙ ИСХОД оси ИМЁН: итератор брошен сборщику мусора, и исхода он не
+    #: объявляет ВОВСЕ. Разница «зовов − исходов» есть ровно та цена, о которой
+    #: ось молчала бы, поэтому род обязан стать НЕ ИЗМЕРЕНО, а не счётом.
+    for _entry in os.scandir(Path(TREE) / "walk"):
+        break
+
+
 def enforce_delivery_walks_once_per_page(file_args: list, allow=False,
                                          runner_file=None, branch="main"):
     #: ОБРАТНАЯ половина: обход РАСТЁТ вместе с набором, постоянной части нет.
@@ -717,6 +746,318 @@ def test_a_door_that_only_globs_the_tree_is_the_subject(tmp_path):
     ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
     assert _rows(got)["enforce_delivery_only_globs_the_whole_tree"]["walk_kind"] \
         == "tree_walk"
+
+
+# --------------------------------------------------------------------------
+# ОСЬ ИМЁН — ЧЕТВЁРТАЯ (ADR-1357): сколько ИМЁН дверь получила за свои обходы
+# --------------------------------------------------------------------------
+def test_one_call_can_hand_over_many_names_and_the_walk_axis_cannot_say_it(tmp_path):
+    """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ долга: «обходов N» о цене не говорит НИЧЕГО.
+
+    Две двери сцены делают по ОДНОМУ перечислению каждая, и ось ОБХОДА у них
+    СОВПАДАЕТ до числа. Имён при этом одна получает НОЛЬ, другая — все имена
+    каталога: до оси имён эта разница не печаталась ни одним числом, и
+    «обходов 270» живого замера читалось как цена, ничего о цене не говоря.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    rows = _rows(got)
+    empty = rows["enforce_delivery_walks_an_empty_directory"]
+    full = rows["enforce_delivery_only_walks"]
+    #: ОСЬ ОБХОДА их НЕ РАЗЛИЧАЕТ — это и есть предмет.
+    assert empty["walks"] == full["walks"] == 1, (empty["walks"], full["walks"])
+    #: ОСЬ ИМЁН различает.
+    assert empty["walk_names"] == 0, empty
+    assert full["walk_names"] > 0, full
+
+
+def test_an_enumeration_that_ran_to_the_end_is_counted_exactly(tmp_path):
+    """Имена считаются ПО ОДНОМУ, и их число — ЗАМЕР, а не оценка."""
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    row = _rows(got)["enforce_delivery_iterdirs_one_directory"]
+    #: Каталог `walk` несёт РОВНО `walkdirs` имён.
+    assert row["walk_names"] == 12, row
+    assert row["names_exhausted"] == 1 and row["names_abandoned"] == 0, row
+
+
+def test_the_names_are_counted_under_the_door_that_handed_them(tmp_path):
+    """СОСТАВ имён по дверям — отдельное утверждение, и до #1542 его не было.
+
+    Выжившая мутация M03 (состав обнулён) прошла ВСЕ сцены первого прогона: итог
+    по именам они утверждали, а состав — НИ ОДНА. «Имён 31 204» без состава не
+    отличить от «имён 31 204 ОДНОЙ дверью», а это РАЗНЫЕ утверждения — дословно
+    урок ADR-1342, по которому у оси обхода состав печатается поимённо.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    rows = _rows(got)
+    #: Глоббер `pathlib` — СВОЯ дверь, и имена обязаны лечь под её именем.
+    globbed = rows["enforce_delivery_only_globs_the_whole_tree"]
+    assert globbed["name_doors"] == {"glob._StringGlobber.scandir":
+                                     globbed["walk_names"]}, globbed
+    assert globbed["walk_names"] > 0, globbed
+    #: `os.listdir` — ВТОРАЯ системная дверь: её имена НЕ смешиваются с чужими.
+    listed = rows["enforce_delivery_only_lists_one_directory"]
+    assert listed["name_doors"] == {"os.listdir": 12}, listed
+    #: Модульный `os.scandir` — ТРЕТЬЯ, и сумма состава равна итогу.
+    walked = rows["enforce_delivery_iterdirs_one_directory"]
+    assert walked["name_doors"] == {"os.scandir": 12}, walked
+    assert sum(walked["name_doors"].values()) == walked["walk_names"], walked
+
+
+def test_an_empty_directory_is_a_measured_zero_of_names(tmp_path):
+    """ЗАМЕР НУЛЯ имён отличим от «не перечисляло» и от «не измерено»."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = _rows(got)
+    assert rows["enforce_delivery_walks_an_empty_directory"]["names_kind"] \
+        == "no_names"
+    #: Дверь, не перечислявшая ВОВСЕ, получает ДРУГОЙ род — иначе «обходов нет»
+    #: и «обходы есть, имён нет» слились бы в одно слово.
+    assert rows["enforce_delivery_silent"]["names_kind"] == "no_walk"
+
+
+def test_an_abandoned_enumeration_is_named_and_does_not_mute_the_axis(tmp_path):
+    """Брошенное перечисление — ИСХОД, а не немота.
+
+    «Сколько имён ПОЛУЧИЛА» и «сколько имён В КАТАЛОГЕ» — разные вопросы. Ось
+    задаёт первый, и на него брошенный итератор отвечает ТОЧНО; обратить род в
+    `unmeasured` значило бы потерять измеренное.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    row = _rows(got)["enforce_delivery_abandons_the_enumeration"]
+    assert row["walks"] == 1, row
+    assert row["walk_names"] == 1, row
+    assert row["names_abandoned"] == 1 and row["names_exhausted"] == 0, row
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    assert _rows(got)["enforce_delivery_abandons_the_enumeration"]["names_kind"] \
+        != "unmeasured"
+
+
+def test_an_enumeration_without_a_declared_outcome_turns_the_axis_unmeasured(tmp_path):
+    """ТРЕТИЙ ИСХОД: итератор брошен сборщику — исхода нет НИ ОДНОГО.
+
+    Разница «зовов − исходов» есть РОВНО та цена, о которой ось молчала бы;
+    выдать её за счёт значило бы вернуть дефект, который ось закрывает.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    row = _rows(got)["enforce_delivery_drops_the_enumeration_on_the_floor"]
+    assert row["walks"] == 1, row
+    assert row["names_exhausted"] + row["names_abandoned"] == 0, row
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    sealed = _rows(got)["enforce_delivery_drops_the_enumeration_on_the_floor"]
+    assert sealed["names_kind"] == "unmeasured", sealed
+    assert "исход известен у 0" in sealed["names_why"], sealed["names_why"]
+
+
+def test_the_names_axis_is_unmeasured_when_nobody_asked_it():
+    """Сток не подан ⇒ «имён ноль» было бы молчанием под видом замера."""
+    kind, why = ticc.names_verdict_for(0, 0, 5, 5, 0, 0, 65, 32, 65, "ok", (),
+                                       False)
+    assert kind == "unmeasured" and "НЕ СПРОШЕНА" in why, why
+    #: Обратная половина: ось СПРОШЕНА — род отвечает своим словом.
+    assert ticc.names_verdict_for(0, 0, 5, 5, 0, 0, 65, 32, 65, "ok", (),
+                                  True)[0] == "no_names"
+
+
+def test_an_unwrapped_return_shape_is_unmeasured_not_zero_names():
+    """Форма возврата, которой мера не знает, есть ТРЕТИЙ ИСХОД (инв. #17)."""
+    seen = []
+    got = ticc.observe_enumeration("os.scandir", 42,
+                                   lambda d, **kw: seen.append((d, kw)))
+    assert got == 42
+    assert seen == [("os.scandir", {ticc.ENUM_UNWRAPPED: 1})], seen
+    kind, why = ticc.names_verdict_for(0, 0, 1, 0, 0, 1, 65, 32, 65, "ok")
+    assert kind == "unmeasured" and "НЕ РАСКРЫТЫ" in why, why
+
+
+def test_a_list_return_is_exhausted_by_construction():
+    """`os.listdir` отдаёт СПИСОК: все имена уже у двери, исход верен ПО
+    ПОСТРОЕНИЮ, и считать их по одному нечем."""
+    seen = []
+    got = ticc.observe_enumeration("os.listdir", ["a", "b", "c"],
+                                   lambda d, **kw: seen.append((d, kw)))
+    assert got == ["a", "b", "c"]
+    assert seen == [("os.listdir",
+                     {"got": 3, ticc.ENUM_EXHAUSTED: 1})], seen
+
+
+def test_the_measure_does_not_exhaust_the_enumeration_for_the_door():
+    """Мера НЕ ВПРАВЕ платить на оси, которую мерит (урок ADR-1346).
+
+    `len(list(it))` исчерпал бы итератор ЗА дверь: дверь получила бы пустое
+    перечисление, а прибор доложил бы о цене, которой не было.
+    """
+    seen, consumed = [], []
+
+    def source():
+        for name in ("a", "b"):
+            consumed.append(name)
+            yield name
+
+    wrapped = ticc.observe_enumeration("os.scandir", source(),
+                                       lambda d, **kw: seen.append((d, kw)))
+    #: ⚠️ Утверждать нужно МОМЕНТ ПОТРЕБЛЕНИЯ, а не пустой счёт: выжившая
+    #: мутация M12 (`iter(list(inner))`) исчерпывала перечисление в `__init__`,
+    #: а счёт всё равно оставался пустым — имена считаются в `__next__`. Пустой
+    #: `seen` эту мутацию НЕ ВИДИТ по построению.
+    assert consumed == [], consumed
+    assert seen == [], seen
+    assert next(wrapped) == "a"
+    assert consumed == ["a"], consumed
+    assert seen == [("os.scandir", {"got": 1})], seen
+
+
+def test_the_outcome_of_one_enumeration_is_declared_exactly_once():
+    """Исчерпанный И закрытый итератор — ОДНО перечисление, не два.
+
+    Посчитай оба исхода — и число перечислений с исходом превысило бы число
+    зовов, то есть ось объявила бы НЕ ИЗМЕРЕНО на ВЕРНОМ наблюдении.
+    """
+    seen = []
+    wrapped = ticc.observe_enumeration("os.scandir", iter(["a"]),
+                                       lambda d, **kw: seen.append(kw))
+    assert list(wrapped) == ["a"]
+    wrapped.close()
+    outcomes = [kw for kw in seen if "got" not in kw]
+    assert outcomes == [{ticc.ENUM_EXHAUSTED: 1}], seen
+
+
+def test_the_names_axis_shares_the_read_threshold_and_not_the_walk_one():
+    """Имя есть ПУТЬ — ТА ЖЕ единица, что у оси чтения, значит и порог ТОТ ЖЕ."""
+    assert ticc.names_verdict_for(65, 65, 3, 3, 0, 0, 65, 32, 65,
+                                  "ok")[0] == "tree_names"
+    assert ticc.names_verdict_for(64, 64, 3, 3, 0, 0, 65, 32, 65,
+                                  "ok")[0] == "names_small"
+    #: Пропорциональный рост предметом НЕ является.
+    assert ticc.names_verdict_for(65, 32, 3, 3, 0, 0, 65, 32, 65,
+                                  "ok")[0] == "names_scaled"
+
+
+def test_the_names_axis_is_unmeasured_without_the_differential():
+    """По одной точке «имена от набора не зависят» НЕРАЗЛИЧИМО с «растут»."""
+    kind, why = ticc.names_verdict_for(5631, None, 270, 270, 0, 0, 65, None,
+                                       65, "ok")
+    assert kind == "unmeasured" and "дифференциал ИМЁН НЕ СНЯТ" in why, why
+
+
+def test_a_missing_walk_door_mutes_the_names_axis_too():
+    """Пропажа двери СЧЁТА — третий исход и у этой оси: счёт был бы НИЖНЕЙ
+    ГРАНИЦЕЙ под видом счёта (дословный урок `pyflakes`)."""
+    kind, why = ticc.names_verdict_for(5631, 5631, 270, 270, 0, 0, 65, 32, 65,
+                                       "ok", ["glob.X (нет)"])
+    assert kind == "unmeasured" and "glob.X" in why, why
+    #: Обратная половина: при полном перечне ось отвечает СВОИМ родом.
+    assert ticc.names_verdict_for(5631, 5631, 270, 270, 0, 0, 65, 32, 65,
+                                  "ok", [])[0] == "tree_names"
+
+
+def test_a_raised_door_says_nothing_about_names():
+    """Дверь, поднявшая исключение, об именах не сказала ничего."""
+    assert ticc.names_verdict_for(5631, 5631, 270, 270, 0, 0, 65, 32, 65,
+                                  "raised")[0] == "unmeasured"
+
+
+def test_a_names_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ЭТУ ось: иначе предмет имён вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "walk_small", "spawn_kind": "no_child_enum",
+                        "names_kind": "tree_names"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+    report["rows"][0]["names_kind"] = "names_small"
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+    report["rows"][0]["names_kind"] = "unmeasured"
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_an_unasked_names_axis_hands_the_return_back_untouched():
+    """Ось НЕ СПРОШЕНА ⇒ возврат двери обхода НЕ ОБЁРНУТ ни разу.
+
+    Обёртка «на всякий случай» платила бы там, где вопроса никто не задавал, и
+    прятала бы разницу между «не спрашивали» и «ноль имён». Обратная половина
+    — сцены выше: со стоком возврат ОБЁРНУТ и имена считаются.
+    """
+    restore, named, missing = ticc.install_walk_counters(lambda _n: None)
+    try:
+        assert missing == [], missing
+        got = os.scandir(os.path.dirname(__file__))
+    finally:
+        restore()
+    with got:
+        assert not isinstance(got, ticc._CountedEnumeration), type(got)
+
+
+def test_without_a_differential_the_names_axis_is_sealed_as_unmeasured(tmp_path):
+    """Дочерний режим запечатывает род БЕЗ второй нагрузки — и это НЕ ИЗМЕРЕНО.
+
+    Запечатай его счётом — и ответ по ОДНОЙ точке выдавался бы за ответ о
+    пропорциональности, которой никто не мерил.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.seal_rows_without_differential(got, threshold=8, pages_full=len(pages))
+    row = _rows(got)["enforce_delivery_only_walks_the_whole_tree"]
+    assert row["names_kind"] == "unmeasured", row
+    assert "дифференциал ИМЁН НЕ СНЯТ" in row["names_why"], row["names_why"]
+    assert row["walk_names_half"] is None, row
+
+
+def test_a_door_that_is_a_subject_only_by_names_counts_in_the_fork(tmp_path):
+    """ВИЛКА населения считает и ось ИМЁН — отдельное утверждение от кода возврата.
+
+    Выжившая мутация M31 (`| {r["door"] for r in names_subject}` → `| set()`)
+    прошла ВСЕ сцены первого прогона: код возврата ось спрашивал (своя проба), и
+    слово «по оси ИМЁН» в тексте было (своя проба), а вот ВХОДИТ ли такая дверь
+    в НИЖНИЙ конец вилки — не утверждала НИ ОДНА. Нижний конец и есть ответ
+    «сколько дверей ТОЧНО являются предметом», и дверь, пропавшая из него,
+    читается как «предмета нет» — ровно тот класс, против которого ось написана.
+    """
+    report = {"outcome": "measured", "repo_root": str(tmp_path),
+              "delivery_module": "fake.py", "threshold": 8, "payload_files": 8,
+              "differential": {"taken": True, "pages_half": 4, "kinds_half": 1,
+                               "kinds_full": 1},
+              "rows": [{"door": "enforce_delivery_only_names", "kind": "no_file_read",
+                        "walk_kind": "walk_small", "spawn_kind": "no_child_enum",
+                        "names_kind": "tree_names", "walk_names": 31204,
+                        "walks": 697, "names_exhausted": 697,
+                        "names_abandoned": 0, "names_unwrapped": 0}]}
+    text = ticc.render(report)
+    assert "ВИЛКА населения предмета: 1 … 1" in text, text
+    assert "по оси ИМЁН 1" in text, text
+    #: Обратная половина: та же дверь БЕЗ предмета оси имён в вилку не входит.
+    report["rows"][0]["names_kind"] = "names_small"
+    text = ticc.render(report)
+    assert "ВИЛКА населения предмета: 0 … 0" in text, text
+    assert "по оси ИМЁН 0" in text, text
+
+
+def test_the_report_prints_the_names_axis_with_its_outcome(tmp_path):
+    """Исход печатается РЯДОМ со счётом: без него читатель прочтёт ответ на
+    вопрос «сколько ПОЛУЧИЛА» как ответ на вопрос «сколько их В КАТАЛОГЕ»."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "threshold": 8, "payload_files": len(pages)})
+    text = ticc.render(got)
+    assert "имён получено" in text
+    assert "перечислений исчерпано" in text and "брошено" in text
+    assert "итог по родам ИМЁН:" in text
+    assert "по оси ИМЁН" in text
 
 
 def test_a_door_that_lists_one_directory_is_counted_under_its_own_name(tmp_path):
@@ -1222,15 +1563,28 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     «обходов 270 модульным именем» — это РАЗНЫЕ утверждения. Поэтому ключей
     теперь ТРИ, и проба требует, чтобы состав ДОЕХАЛ непустым: равенство
     множеству стало СТРОЖЕ на один обязательный ключ, а не слабее.
+
+    ⚠️ **Вторая намеренная правка (ADR-1357, инв. #16: проверка снова
+    УСИЛЕНА).** Осей стало ЧЕТЫРЕ, и ключ `walk_names` обязан ехать из
+    дочернего замера ВМЕСТЕ с прочими: не поедет — у оси имён останется ОДНА
+    точка, а по одной точке «имена от набора НЕ зависят» и «растут вместе с
+    ним» НЕРАЗЛИЧИМЫ, то есть род каждой двери стал бы `unmeasured` по вине
+    самой меры. Равенство множеству стало строже ещё на один обязательный
+    ключ; обоснование — в теле изменения и в журнале цикла.
     """
     root, pages = _fake_tree(tmp_path)
     counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
                                           ticc.half_payload(pages))
     assert counts is not None, why
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
-    assert set(seen) == {"tree", "walks", "walk_doors", "spawn_enum"}, seen
+    assert set(seen) == {"tree", "walks", "walk_doors", "walk_names",
+                         "spawn_enum"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
+    #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
+    #: перечисляет двенадцать каталогов, означал бы, что ось везут, а не
+    #: меряют.
+    assert seen["walk_names"] > 0, seen
 
 
 def test_a_walk_subject_alone_yields_one_not_zero():
