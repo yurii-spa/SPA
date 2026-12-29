@@ -231,6 +231,75 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 названное число применяется к ТОЙ единице, которой дверь разбирала, тогда как
 умолчание даёт КАЖДОЙ единице свой объём набора. ВЫБОР ПЕЧАТАЕТСЯ.
 
+ОСЬ РАЗМЕРА ЧТЕНИЯ — ВОСЬМАЯ, И ОНА ЗАКРЫВАЕТ ВТОРУЮ ИЗ ШЕСТИ ДВЕРЕЙ, ЧЕЙ
+РАЗМЕР НИКТО НЕ СЧИТАЛ (ADR-1362). Седьмая ось сняла РАЗМЕР у РАЗБОРА и сама
+назвала свой предел дословно: «население класса „цена живёт в РАЗМЕРЕ события,
+а ось считает события“ за пределами разбора НЕ ИЗМЕРЕНО — у ЧТЕНИЯ размер
+живёт в ПРОЧИТАННЫХ байтах, и дверь ``open`` его в момент открытия НЕ ЗНАЕТ».
+Это и есть долг, названный заказом владельца (G1313 п. 3, ВТОРОЙ). До этой оси
+открытие файла в сто байт было НЕОТЛИЧИМО от открытия файла в десять
+мегабайт — то есть «чтений 5537» читалось как цена, ничего о цене не говоря.
+
+**ДВЕРЬ СЧЁТА ЗДЕСЬ НЕ ОДНА, И ЭТО СВОЙСТВО ПРЕДМЕТА, А НЕ НЕДОСМОТР.** У семи
+осей выше дверь подменяется ОДНИМ именем (`io.open`, `os.scandir`,
+`Popen.__init__`, `communicate`, `compile`). Объём чтения в момент открытия не
+существует ВОВСЕ: он рождается ПОЗЖЕ, когда у возвращённого объекта что-то
+прочтут, а прочесть можно СЕМЬЮ методами (``read``, ``read1``, ``readline``,
+``readlines``, ``readinto``, ``readinto1``, ``__next__``). Поэтому считает
+**ОБЁРТКА НАД ВОЗВРАЩЁННЫМ ОБЪЕКТОМ** — ВТОРАЯ дверь, и вопрос о её
+ЕДИНСТВЕННОСТИ приходится задавать отдельно.
+
+**ЕДИНСТВЕННОСТЬ СПРАШИВАЕТСЯ ВО ВРЕМЯ ЗОВА, А НЕ ПО AST.** Лазейки
+``.buffer``/``.raw``/``.detach()``/``.fileno()`` отдают ПОДЛИННЫЙ объект, и
+чтение через него не задевает ни одного посчитанного метода. Спроси о них
+разбор модуля доставки — и лазейка ЗА ХОПОМ у помощника осталась бы невидимой
+(та же граница, о которую спотыкались сторож претензии ``injected-clock`` и
+перепись ADR-1073). Поэтому обращение к такому атрибуту наблюдается у
+НАСТОЯЩЕГО объекта и обращает ось в **НЕ ИЗМЕРЕНО** с названным именем — и
+стои́т этот вопрос ВЫШЕ замера нуля: дверь, достававшая подлинник, могла не
+позвать ни одного посчитанного метода, и «не прочла ни байта» было бы замером
+нуля НЕИЗМЕРЕННОГО.
+
+**ФОРМ ВОЗВРАТА ТРИ, И ТРЕТЬЯ НЕ СХЛОПЫВАЕТСЯ ВО ВТОРУЮ** (замер 29.12 на
+живых ``TextIOWrapper``/``BufferedReader``): текст либо байты → ``len``;
+СПИСОК кусков у ``readlines`` → СУММА их размеров, а ``len`` у него есть ЧИСЛО
+СТРОК, то есть снова счёт событий; ЧИСЛО у ``readinto`` → сам возврат (байты,
+записанные в чужой буфер), и ``len`` у ``int`` не определён вовсе. Размер,
+которого НЕ ВЗЯТЬ, есть ТРЕТИЙ ИСХОД: ``RawIOBase.read`` на неблокирующем
+потоке возвращает ``None`` — «ничего не прочитано СЕЙЧАС», а не «ноль байт».
+
+**ПОДСМОТРЕННОЕ (``peek``) В ОБЪЁМ НЕ ВХОДИТ И НАЗЫВАЕТСЯ РЯДОМ.** Замер
+29.12: ``peek(3)`` отдал 10 байт, НЕ сдвинув поток, и следующий ``read(3)``
+вернул ТЕ ЖЕ байты. Сложи их с прочитанным — объём стал бы ВЕРХНЕЙ ГРАНИЦЕЙ
+под видом объёма; промолчи о них — дверь, читающая только ``peek``, вышла бы
+«не прочла ни байта», то есть замером нуля неизмеренного.
+
+**ДЕСКРИПТОР ОБЁРТКОЙ НЕ НАКРЫВАЕТСЯ** (ADR-1344): файла дерева за ним нет ни
+одного, а ``subprocess`` зовёт ``io.open`` именно так — обернув канал, прибор
+полез бы в поток чужого процесса и менял бы поведение измеряемого.
+
+РОДЫ ОСИ РАЗМЕРА ЧТЕНИЯ:
+
+=====================  ======================================================
+род                    когда
+=====================  ======================================================
+``tree_read_volume``   ПОСТОЯННАЯ часть ПРОЧИТАННОГО ≥ объёма набора —
+                       **ПРЕДМЕТ**
+``read_volume_small``  постоянная часть ЕСТЬ, но порога не достигла
+``read_volume_scaled`` постоянной части нет — прочитанное объясняет доставка
+``no_read_volume``     не открыто ни одного файла либо прочитано РОВНО ноль —
+                       **ЗАМЕР НУЛЯ** (слепок ADR-774 отдаёт байты из памяти)
+``unmeasured``         ось не спрошена · ЛАЗЕЙКА мимо обёртки · форма
+                       возврата не раскрыта · РАЗМЕР НЕ ВЗЯТ хотя бы у
+                       одного чтения · объём набора не измерен · нет
+                       дифференциала · дверь подняла исключение
+=====================  ======================================================
+
+Порог — **СВОЙ ВХОД** (``--read-volume-min``), а не общий с седьмой осью:
+дверь объёма набора у них ОДНА (второй копии нет), но утверждения РАЗНЫЕ —
+объём РАЗБОРА и объём ЧТЕНИЯ, — и общий рычаг не дал бы ни одной пробе снять
+предмет одной оси, чтобы утверждать о другой. ВЫБОР ПЕЧАТАЕТСЯ.
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -270,10 +339,17 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 счёт. Ось РАЗМЕРА видит РОВНО тот объём, что прошёл ПОСЧИТАННУЮ дверь разбора,
 и размер, которого не взять (готовое дерево ``ast``), гасит её целиком, а не
 прибавляет ноль; **население класса «цена живёт в РАЗМЕРЕ события, а ось
-считает события» за пределами разбора НЕ ИЗМЕРЕНО** — закрыта ОДНА ось из
-шести, и нулём остальные пять не считаются: у чтения размер живёт в прочитанных
-байтах (дверь ``open`` его в момент открытия НЕ ЗНАЕТ), у записей — в длине
-потока, у порождения — в работе ребёнка. Число разборов у ввоза зависит от того, ПРОГРЕТ ли ``__pycache__``: это
+считает события» за пределами РАЗБОРА и ЧТЕНИЯ НЕ ИЗМЕРЕНО** — закрыты ДВЕ оси
+из шести, и нулём остальные четыре не считаются: у ЗАПИСЕЙ размер живёт в длине
+потока, у ПОРОЖДЕНИЯ — в работе ребёнка, у ОБХОДА и ИМЁН — в длине самих имён.
+Ось РАЗМЕРА ЧТЕНИЯ видит РОВНО то, что прошло через посчитанные методы
+ВОЗВРАЩЁННОГО объекта: чтение через лазейку (``.buffer``/``.raw``/``.detach``/
+``.fileno``) она не считает, а НАЗЫВАЕТ и гасит себя целиком; чтение ДОЧЕРНИМ
+процессом ей не видно вовсе (предмет соседа ADR-1336); ``peek`` в объём не
+входит НАМЕРЕННО и едет отдельным числом; дескриптор обёрткой не
+накрывается (ADR-1344), и **население формы «дверь прочла файл дерева через
+дескриптор В ПРЕДЕЛАХ потолка обёрток канала» НЕ ИЗМЕРЕНО** — нулём это не
+считается. Число разборов у ввоза зависит от того, ПРОГРЕТ ли ``__pycache__``: это
 свойство ДЕРЕВА, а не двери, и мерить обе стороны надо в деревьях ОДНОГО
 состояния. Охват (модуль доставки) и нагрузка — ВХОДЫ, и ВЫБОР
 ПЕЧАТАЕТСЯ. Прибор только ЧИТАЕТ: карточек не двигает (инв. #14), ни
@@ -372,6 +448,34 @@ PARSE_ONLY_AST_FLAG = ast.PyCF_ONLY_AST
 #: разобравшая И строки, И байты, обращает ось в **НЕ ИЗМЕРЕНО**: общая сумма
 #: была бы числом, не имеющим единицы вовсе.
 PARSE_SIZE_UNITS = ("chars", "bytes")
+
+#: ВОСЬМАЯ ось (ADR-1362) — РАЗМЕР ЧТЕНИЯ. Двери счёта здесь НЕ ОДНА, и это
+#: свойство предмета, а не недосмотр: `io.open` в момент открытия объёма НЕ
+#: ЗНАЕТ вовсе — он рождается ПОЗЖЕ, у ВОЗВРАЩЁННОГО объекта, и у того
+#: объекта потребляющих методов несколько. Перечень — ЗАМЕР 29.12 на
+#: python 3.13.11 против живых `TextIOWrapper`/`BufferedReader`, а не догадка.
+#: Форма записи: имя метода.
+READ_SIZE_DOORS = ("read", "read1", "readline", "readlines",
+                   "readinto", "readinto1", "__next__")
+
+#: Печатное имя дверей счёта ВОСЬМОЙ оси.
+COUNTED_READ_SIZE_DOOR = ("методы чтения возвращённого объекта: "
+                          + ", ".join(READ_SIZE_DOORS))
+
+#: Метод, который ОТДАЁТ байты, НЕ ПОТРЕБЛЯЯ их. `peek` считается СВОИМ
+#: ключом и в объём НЕ ВХОДИТ: следующий `read` вернёт ТЕ ЖЕ байты, и сложи
+#: их — объём стал бы ВЕРХНЕЙ ГРАНИЦЕЙ под видом объёма. Молчать о нём тоже
+#: нельзя: дверь, читающая только `peek`, вышла бы «не прочла ни байта».
+READ_NONCONSUMING_DOOR = "peek"
+
+#: Лазейки МИМО обёртки: через них дверь достаёт ПОДЛИННЫЙ объект и читает
+#: его, не проходя ни одного посчитанного метода. Вопрос «единственна ли
+#: дверь счёта» задаётся ИМЕННО ИМИ, и задаётся он ВО ВРЕМЯ ЗОВА — обращение
+#: к такому атрибуту наблюдается обёрткой и обращает ось в **НЕ ИЗМЕРЕНО**
+#: (инв. #17). Спрашивать его по AST модуля доставки было бы той же границей
+#: ОДНОГО ХОПА, о которую спотыкались сторож претензии `injected-clock`
+#: (ADR-897) и перепись (ADR-1073): лазейка за помощником невидима.
+READ_ESCAPE_ATTRS = frozenset({"buffer", "raw", "detach", "fileno"})
 
 #: Единственная дверь ПОРОЖДЕНИЯ, которую прибор СЧИТАЕТ. Имён у неё много
 #: (`subprocess.run`, `check_output`, `check_call`, `call`, `Popen`, да и
@@ -843,6 +947,118 @@ def observe_enumeration(door: str, got, sink):
         return _CountedEnumeration(door, got, sink)
     sink(door, **{ENUM_UNWRAPPED: 1})
     return got
+
+
+class _CountedReader:
+    """ВТОРАЯ дверь счёта (ADR-1362): обёртка над ВОЗВРАЩЁННЫМ объектом.
+
+    **Почему вторая дверь вообще понадобилась.** Семь осей выше считают
+    СОБЫТИЯ у двери, которую можно подменить ОДНИМ именем. У восьмой так не
+    выходит по построению: ``io.open`` в момент открытия объёма НЕ ЗНАЕТ —
+    объём рождается ПОЗЖЕ, когда кто-то у возвращённого объекта что-то
+    прочтёт, и прочесть можно СЕМЬЮ разными методами. Поэтому дверь счёта
+    здесь — не функция, а ОБЪЕКТ, и вопрос о её ЕДИНСТВЕННОСТИ приходится
+    задавать ОТДЕЛЬНО.
+
+    **Единственность спрашивается ВО ВРЕМЯ ЗОВА, а не по AST.** Лазейки
+    ``.buffer``/``.raw``/``.detach()``/``.fileno()`` отдают ПОДЛИННЫЙ объект, и
+    чтение через него не проходит ни одного посчитанного метода. Спроси о них
+    разбор модуля доставки — и лазейка, спрятанная ЗА ХОПОМ у помощника,
+    осталась бы невидимой (та же граница, о которую спотыкались сторож
+    претензии ``injected-clock`` и перепись ADR-1073). Поэтому обращение к
+    такому атрибуту НАБЛЮДАЕТСЯ здесь, у настоящего объекта, и обращает ось в
+    **НЕ ИЗМЕРЕНО** с названным именем: счёт был бы НИЖНЕЙ ГРАНИЦЕЙ под видом
+    объёма (инв. #17).
+
+    **Обёртка НИЧЕГО не потребляет сама.** Она зовёт подлинник и отдаёт его
+    возврат НЕТРОНУТЫМ — ровно как ``_CountedEnumeration`` у оси имён.
+    Прочти она хоть байт ради замера, дверь получила бы усечённый поток, то
+    есть прибор менял бы поведение измеряемого.
+    """
+
+    __slots__ = ("_inner", "_sink")
+
+    def __init__(self, inner, sink):
+        object.__setattr__(self, "_inner", inner)
+        object.__setattr__(self, "_sink", sink)
+
+    def _count(self, door: str, value):
+        size, unit = read_chunk_size(door, value)
+        object.__getattribute__(self, "_sink")(door, size=size, unit=unit)
+        return value
+
+    def __getattr__(self, name: str):
+        inner = object.__getattribute__(self, "_inner")
+        #: Лазейка НАЗЫВАЕТСЯ и отдаётся — запрещать её прибор не вправе,
+        #: дверь делает свою работу. Сказано об этом ДО возврата, чтобы ось
+        #: стала НЕ ИЗМЕРЕННОЙ даже если прочитают через лазейку ноль раз:
+        #: «мера этого пути не видит» — утверждение о МЕРЕ, а не о двери.
+        if name in READ_ESCAPE_ATTRS:
+            object.__getattribute__(self, "_sink")(name, escape=1)
+            return getattr(inner, name)
+        attr = getattr(inner, name)
+        if name == READ_NONCONSUMING_DOOR:
+            def peeking(*a, **k):
+                value = attr(*a, **k)
+                size, unit = read_chunk_size("read", value)
+                object.__getattribute__(self, "_sink")(
+                    name, peeked=(size or 0), unit=unit)
+                return value
+            return peeking
+        if name in READ_SIZE_DOORS:
+            def counting(*a, **k):
+                return _CountedReader._count(self, name, attr(*a, **k))
+            return counting
+        return attr
+
+    #: Протокольные методы нельзя отдать через `__getattr__`: интерпретатор
+    #: ищет их у ТИПА, а не у экземпляра. `__next__` есть ПОЛНОЦЕННАЯ дверь
+    #: чтения, и замер 29.12 показал, что через обёртку она НЕ задевает
+    #: `readline` — то есть двойного счёта у пары нет.
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        inner = object.__getattribute__(self, "_inner")
+        return _CountedReader._count(self, "__next__", inner.__next__())
+
+    def __enter__(self):
+        object.__getattribute__(self, "_inner").__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return object.__getattribute__(self, "_inner").__exit__(*exc)
+
+
+def observe_read_stream(inner, sink):
+    """Возврат ``io.open`` → он же, со счётом ОБЪЁМА. ЕДИНСТВЕННАЯ дверь формы.
+
+    **Оборачивается то, у чего есть ХОТЬ ОДИН объявленный метод чтения**, и
+    ``any`` здесь несущее: ``TextIOWrapper`` не имеет ни ``read1``, ни
+    ``readinto``, ни ``readinto1``, поэтому ``all`` не обернул бы ни одного
+    текстового потока.
+
+    ⚠️ **ВЕТКИ «ЭТО ПИСАТЕЛЬ» ЗДЕСЬ НЕТ, и её отсутствие — ЗАМЕР, а не
+    недосмотр.** Первая редакция отделяла открытое НА ЗАПИСЬ, чтобы назвать
+    его замером нуля, а не неизвестной формой. Замер 29.12 эту ветку
+    ОПРОВЕРГ: ``open(path, "w")`` отдаёт ``TextIOWrapper``, у которого
+    ``read`` ЕСТЬ (он поднимает ``UnsupportedOperation`` при ЗОВЕ, а не
+    отсутствует), и то же у ``open(path, "wb")``. Значит писатель всегда
+    уходит в ПЕРВУЮ ветку, а отдельная вторая есть гейт, которого не убьёт
+    ни одна мутация, — такие СНИМАЮТ, а не оставляют «на всякий случай»
+    (урок M15, #1521). Нуль у писателя получается САМ: обёртка стои́т, а
+    посчитанных методов никто не зовёт.
+
+    Форма, у которой посчитанных методов НЕТ ни одного, — **третий исход**
+    (``unwrapped``), а не ноль объёма: вернуть её нетронутой и промолчать
+    значило бы объявить замером нуля цену, которой прибор не мерил (дословно
+    дефект, закрытый ADR-1338 у самой оси обхода). Для объектов stdlib
+    ``io`` эта ветка недостижима по замеру выше — она про форму ИЗВНЕ.
+    """
+    if any(hasattr(inner, name) for name in READ_SIZE_DOORS):
+        return _CountedReader(inner, sink)
+    sink("", unwrapped=1)
+    return inner
 
 
 def install_walk_counters(bump, names=None) -> tuple:
@@ -1364,6 +1580,62 @@ def parse_source_size(source) -> tuple:
     return None, None
 
 
+def read_chunk_size(door: str, value) -> tuple:
+    """Что вернул метод чтения → ``(размер, ЕДИНИЦА)``. ЕДИНСТВЕННАЯ дверь.
+
+    ВОСЬМАЯ ось (ADR-1362) отвечает на вопрос, которого не было ни у оси
+    ЧТЕНИЯ, ни у шести прочих: **какой ОБЪЁМ дверь прочла**, а не сколько
+    файлов открыла. До неё открытие файла в сто байт было НЕОТЛИЧИМО от
+    открытия файла в десять мегабайт — то есть «чтений 5537» читалось как
+    цена, ничего о цене не говоря (дословно тот же довод, которым ось ИМЁН
+    победила ось ОБХОДА, а ось РАЗМЕРА РАЗБОРА — ось РАЗБОРА).
+
+    **ФОРМ ВОЗВРАТА ТРИ, И ТРЕТЬЯ НЕ СХЛОПЫВАЕТСЯ ВО ВТОРУЮ** — это ЗАМЕР
+    29.12 на живых `TextIOWrapper`/`BufferedReader`, а не перечень из головы:
+
+    * ``read``/``read1``/``readline``/``__next__`` отдают ТЕКСТ или БАЙТЫ, и
+      размер есть ``len`` возвращённого;
+    * ``readlines`` отдаёт СПИСОК кусков, и ``len`` у него есть ЧИСЛО СТРОК, а
+      не объём — складывать их значило бы назвать объёмом счёт событий, то
+      есть вернуть ровно тот дефект, который ось закрывает;
+    * ``readinto``/``readinto1`` отдают ЧИСЛО — байты, УЖЕ ЗАПИСАННЫЕ в чужой
+      буфер (замер: ``readinto(bytearray(4))`` → ``4``). Здесь размер и есть
+      сам возврат, а ``len`` у ``int`` не определён вовсе.
+
+    Размер, которого НЕ ВЗЯТЬ, есть ТРЕТИЙ ИСХОД, а не ноль (инв. #17), и
+    ветка ДОСТИЖИМА: ``RawIOBase.read`` на неблокирующем потоке возвращает
+    ``None`` — «ничего не прочитано СЕЙЧАС», а не «прочитано ноль байт».
+    """
+    if value is None:
+        return None, None
+    #: Возврат ``readinto`` — ЧИСЛО записанных байт, и спрашивается он ПО
+    #: ИМЕНИ МЕТОДА, а не по ТИПУ возврата. Тип тут не различает ничего: у
+    #: одних дверей размер есть ``len`` возврата, у этой — САМ возврат, и
+    #: правило «целое число ⇒ это размер» объявило бы размером любое целое,
+    #: которое вернёт какая угодно дверь. Имя — единственный честный
+    #: различитель (дословный урок § «ЛИЧНОСТЬ ПРОЦЕССА»: спрашивать надо у
+    #: той двери, о которой утверждаешь).
+    if door in ("readinto", "readinto1"):
+        return (value, "bytes") if isinstance(value, int) else (None, None)
+    if isinstance(value, str):
+        return len(value), "chars"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return len(value), "bytes"
+    #: Список кусков (``readlines``): объём есть СУММА размеров, а не длина
+    #: списка. Единица берётся у КУСКОВ, и смешанный список (его можно
+    #: подать только вручную) честнее объявить неизмеренным, чем сложить
+    #: символы с байтами.
+    if isinstance(value, (list, tuple)):
+        total, unit = 0, None
+        for chunk in value:
+            size, chunk_unit = read_chunk_size("read", chunk)
+            if size is None or (unit is not None and chunk_unit != unit):
+                return None, None
+            total, unit = total + size, chunk_unit
+        return (total, unit) if unit else (0, None)
+    return None, None
+
+
 def payload_volume(paths) -> tuple:
     """Набор → ``(символов, байтов, причина)``. ЕДИНСТВЕННАЯ дверь ОБЪЁМА набора.
 
@@ -1829,6 +2101,125 @@ def volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
     return "no_volume", ""
 
 
+def read_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
+                            opens_full: int, unwrapped: int, escapes,
+                            chars_half, bytes_half,
+                            volume_chars, volume_bytes,
+                            pages_full: int, pages_half, state: str,
+                            asked: bool = True,
+                            peeked: int = 0) -> tuple:
+    """Род ВОСЬМОЙ оси — РАЗМЕРА ЧТЕНИЯ → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого не было ни у одной из СЕМИ. Седьмая
+    (ADR-1361) сняла РАЗМЕР у РАЗБОРА и сама назвала свой предел дословно:
+    «население класса „цена живёт в РАЗМЕРЕ события, а ось считает события“ за
+    пределами разбора НЕ ИЗМЕРЕНО — у ЧТЕНИЯ размер живёт в ПРОЧИТАННЫХ
+    байтах, и дверь ``open`` его в момент открытия НЕ ЗНАЕТ». Это и есть долг,
+    названный заказом владельца (G1313 п. 3, ВТОРОЙ).
+
+    **ЕДИНИЦ ДВЕ, СУДЯТСЯ ПОРОЗНЬ, НЕ СКЛАДЫВАЮТСЯ** — ровно как у седьмой, и
+    по той же причине: текстовый режим отдаёт СИМВОЛЫ, двоичный — БАЙТЫ, и на
+    кириллице это числа, расходящиеся вдвое. Порог у каждой свой — ОБЪЁМ
+    НАБОРА в той же единице (``payload_volume``, дверь ОДНА на обе оси: второй
+    её копии нет, иначе две оси сравнивали бы с РАЗНЫМИ порогами под одним
+    словом «объём набора»).
+
+    **Порядок исходов тот же, что у семи соседних, и по той же причине:** сперва
+    НЕ ИЗМЕРЕНО (ось не спрошена · ЛАЗЕЙКА мимо обёртки · форма возврата не
+    раскрыта · размер не взят · поднятое исключение), затем ЗАМЕР НУЛЯ, и
+    только потом ПОСТОЯННАЯ ЧАСТЬ.
+
+    **ВОПРОСОВ «ПРОПАЛА ЛИ ДВЕРЬ СЧЁТА» И «ЕСТЬ ЛИ ЧУЖАЯ» ЗДЕСЬ НЕТ, и это
+    НАЗВАННЫЙ выбор, а не забытая ветка.** У семи соседних осей они есть
+    потому, что их двери могут пропасть (``compile``, ``Popen``,
+    ``communicate``) или иметь живого соперника в модуле. У этой оси оба уже
+    отвечены ВЫШЕ и ЖЁСТЧЕ: ``io.open`` есть всегда, а вторая дверь чтения
+    (``os.open``/``mmap``/``fdopen``) обращает в НЕ ИЗМЕРЕНО **весь замер**, а
+    не одну строку (``foreign_read_doors`` в ``measure``). Повторить вопрос
+    здесь значило бы завести ветку, недостижимую ни для одной мутации, —
+    а такие СНИМАЮТ, а не оставляют «на всякий случай» (урок M15, #1521).
+
+    **ЗАМЕР НУЛЯ здесь ШТАТЕН и не есть немота:** слепок байтов (ADR-774)
+    отдаёт уезжающее из ПАМЯТИ, поэтому дверь, не открывшая ни одного файла,
+    честно читает ноль — тот же довод, которым род ``no_file_read`` объявлен
+    чистым у оси чтения.
+    """
+    if not asked:
+        return "unmeasured", (
+            "ось РАЗМЕРА ЧТЕНИЯ НЕ СПРОШЕНА — сток объёма не подан, и «объём "
+            "ноль» было бы молчанием под видом замера")
+    #: ЛАЗЕЙКА стои́т ВЫШЕ замера нуля намеренно: дверь, достававшая подлинник
+    #: через `.buffer`, могла не позвать НИ ОДНОГО посчитанного метода, и
+    #: ответ «не прочла ни байта» был бы замером нуля НЕИЗМЕРЕННОГО — ровно
+    #: тот обмен, против которого написан весь класс.
+    if escapes:
+        return "unmeasured", (
+            f"дверь достала ПОДЛИННЫЙ объект мимо обёртки "
+            f"({', '.join(sorted(escapes))}) — читать через него можно, не "
+            f"задев ни одного посчитанного метода: НЕ ИЗМЕРЕНО")
+    if state != "ok":
+        return "unmeasured", ""
+    if unwrapped:
+        return "unmeasured", (
+            f"у {unwrapped} открыт(ого/ых) объект(а/ов) форма возврата НЕ "
+            f"РАСКРЫТА — ни одного объявленного метода чтения и ни одного "
+            f"метода записи: объём был бы НИЖНЕЙ ГРАНИЦЕЙ под видом объёма")
+    if sizeless:
+        return "unmeasured", (
+            f"у {sizeless} чтени(я/й) РАЗМЕР НЕ ВЗЯТ (метод вернул не текст, "
+            f"не байты и не число) — объём был бы НИЖНЕЙ ГРАНИЦЕЙ под видом "
+            f"объёма")
+    if opens_full == 0:
+        return "no_read_volume", ""
+    #: Единица за единицей, БЕЗ СЛОЖЕНИЯ — дословно правило седьмой оси.
+    verdicts: list = []
+    for unit, full, half, limit in (
+            ("символах", chars_full, chars_half, volume_chars),
+            ("байтах", bytes_full, bytes_half, volume_bytes)):
+        if not full:
+            continue
+        if half is None:
+            verdicts.append(("unmeasured",
+                             f"дифференциал РАЗМЕРА ЧТЕНИЯ в {unit} НЕ СНЯТ — "
+                             f"«объём от набора НЕ зависит» и «растёт вместе "
+                             f"с ним» НЕРАЗЛИЧИМЫ"))
+            continue
+        if limit is None:
+            verdicts.append(("unmeasured",
+                             f"ОБЪЁМ НАБОРА в {unit} НЕ ИЗМЕРЕН — порога нет, "
+                             f"и сравнивать постоянную часть не с чем"))
+            continue
+        fixed = fixed_component(full, half, pages_full, pages_half or 0)
+        if fixed >= limit:
+            verdicts.append(("tree_read_volume",
+                             f"постоянная часть ПРОЧИТАННОГО в {unit}: "
+                             f"{fixed} при пороге {limit}"))
+        elif fixed >= 1:
+            verdicts.append(("read_volume_small", ""))
+        else:
+            verdicts.append(("read_volume_scaled", ""))
+    #: Подсмотренное (`peek`) НАЗЫВАЕТСЯ РЯДОМ и в род НЕ ВХОДИТ: оно не
+    #: потреблено, следующий `read` вернёт ТЕ ЖЕ байты (замер 29.12), и
+    #: сложить их значило бы выдать ВЕРХНЮЮ границу за объём. Молчать о нём
+    #: тоже нельзя — дверь, читающая ТОЛЬКО `peek`, вышла бы «не прочла ни
+    #: байта», то есть замером нуля неизмеренного.
+    aside = ([f"подсмотрено (`{READ_NONCONSUMING_DOOR}`, НЕ потреблено, в "
+              f"объём не входит): {peeked}"] if peeked else [])
+    unmeas = [w[1] for w in verdicts if w[0] == "unmeasured" and w[1]]
+    for want in ("tree_read_volume", "unmeasured", "read_volume_small",
+                 "read_volume_scaled"):
+        named = [w for w in verdicts if w[0] == want]
+        if named:
+            why = [w[1] for w in named if w[1]]
+            if want != "unmeasured":
+                why += unmeas
+            return want, "; ".join(why + aside)
+    #: ДОСТИЖИМО и это ЗАМЕР: открыть ПУСТОЙ файл и прочесть его целиком —
+    #: законная работа двери, у которой объём РОВНО ноль при непустом счёте
+    #: открытий. Ответ «прочитанного объёма нет» тут ВЕРЕН.
+    return "no_read_volume", "; ".join(aside)
+
+
 def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
                       pages_full: int, pages_half, min_enum: int, state: str,
                       doors_missing: tuple | list = (),
@@ -2088,7 +2479,7 @@ def neighbour_takes_message(fn) -> bool:
 
 
 def fresh_tally() -> dict:
-    """Пустой счёт ВСЕХ ШЕСТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
+    """Пустой счёт ВСЕХ ВОСЬМИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
 
     Первичный счёт и обнуление ПЕРЕД каждой дверью берут набор ОТСЮДА: два
     объявления одного набора суть ДВА ПРАВИЛА, и ключ, выпавший из одной
@@ -2116,7 +2507,16 @@ def fresh_tally() -> dict:
             #: СЕДЬМАЯ ось (ADR-1361). Единицы объявлены РАЗНЫМИ ключами, а не
             #: одной суммой: символ и байт — не одно и то же число, и свести
             #: их значило бы назвать объёмом величину без единицы.
-            "parse_chars": 0, "parse_bytes": 0, "parse_sizeless": 0}
+            "parse_chars": 0, "parse_bytes": 0, "parse_sizeless": 0,
+            #: ВОСЬМАЯ ось (ADR-1362) — РАЗМЕР ЧТЕНИЯ. Единицы те же ДВЕ и по
+            #: той же причине. `read_peeked` — ПОДСМОТРЕННОЕ, и оно СВОЙ ключ:
+            #: `peek` байты не потребляет, следующий `read` вернёт ТЕ ЖЕ, и
+            #: сложить их значило бы выдать ВЕРХНЮЮ границу за объём.
+            #: `read_escapes` — ИМЕНА лазеек мимо обёртки; множество, а не
+            #: счёт, потому что читателю нужно имя, а не «сколько раз».
+            "read_chars": 0, "read_bytes": 0, "read_sizeless": 0,
+            "read_peeked": 0, "read_unwrapped": 0, "read_escapes": set(),
+            "read_doors": {}}
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
@@ -2187,13 +2587,56 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     tally = fresh_tally()
     real_open = io.open
 
+    def bump_read(door: str, *, size=None, unit=None,
+                  peeked: int = 0, escape: int = 0,
+                  unwrapped: int = 0) -> None:
+        """Сток ВОСЬМОЙ оси. Объём, ПОДСМОТРЕННОЕ и ЛАЗЕЙКА — РАЗНЫЕ ключи.
+
+        Сведи объём с подсмотренным — и дверь, только заглянувшая в поток,
+        стала бы неотличима от двери, прочитавшей его целиком; сведи лазейку
+        с объёмом — и «мера этого пути НЕ ВИДИТ» стало бы неотличимо от
+        «прочитано ноль», то есть замером нуля неизмеренного (инв. #17).
+        """
+        if escape:
+            tally["read_escapes"].add(door)
+            return
+        if unwrapped:
+            tally["read_unwrapped"] += unwrapped
+            return
+        if peeked:
+            tally["read_peeked"] += peeked
+            return
+        if size is None:
+            #: Метод вернул не текст, не байты и не число: размер НЕ ВЗЯТ —
+            #: третий исход, а не ноль.
+            tally["read_sizeless"] += 1
+            return
+        if unit is None:
+            #: ИЗМЕРЕНО И РАВНО НУЛЮ без единицы (пустой список у
+            #: `readlines`): прибавлять нечего НИ К ОДНОЙ единице, и
+            #: объявлять это «размер не взят» значило бы гасить ось на
+            #: чтении пустого файла.
+            return
+        tally["read_" + unit] += size
+        if door:
+            tally["read_doors"][door] = tally["read_doors"].get(door, 0) + 1
+
     def counting_open(file, *a, **k):
         kind = classify_open(file, payload_set)
         tally[kind] += 1
         if kind == "tree" and len(tally["examples"]) < 3:
             with contextlib.suppress(TypeError):
                 tally["examples"].append(str(os.fspath(file))[-70:])
-        return real_open(file, *a, **k)
+        got = real_open(file, *a, **k)
+        #: ВОСЬМАЯ ось (ADR-1362): объём рождается НЕ ЗДЕСЬ, а у
+        #: ВОЗВРАЩЁННОГО объекта, поэтому считать его может только обёртка
+        #: над ним — ВТОРАЯ дверь. Дескриптор ею НЕ оборачивается: за ним
+        #: файла дерева нет ни одного (ADR-1344), а `subprocess` зовёт
+        #: `io.open` именно так — обернув канал, прибор полез бы в поток
+        #: чужого процесса.
+        if kind == "descriptor":
+            return got
+        return observe_read_stream(got, bump_read)
 
     def bump_walk(door_name: str) -> None:
         tally["walks"] += 1
@@ -2393,6 +2836,10 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "parse_modes": {}, "parses_asked": True,
                              "parse_chars": 0, "parse_bytes": 0,
                              "parse_sizeless": 0, "volume_asked": True,
+                             "read_chars": 0, "read_bytes": 0,
+                             "read_sizeless": 0, "read_peeked": 0,
+                             "read_unwrapped": 0, "read_escapes": [],
+                             "read_doors": {}, "read_volume_asked": True,
                              "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
@@ -2509,6 +2956,20 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "parse_bytes": tally["parse_bytes"],
                          "parse_sizeless": tally["parse_sizeless"],
                          "volume_asked": True,
+                         #: ВОСЬМАЯ ось: ПРОЧИТАННЫЙ объём — свои ключи по
+                         #: ЕДИНИЦАМ, а ПОДСМОТРЕННОЕ, ЛАЗЕЙКА и
+                         #: НЕРАСКРЫТАЯ ФОРМА — ОТДЕЛЬНЫЕ: каждый из трёх
+                         #: отвечает «всё ли, что дверь прочла, мера
+                         #: увидела», и свести их с объёмом значило бы
+                         #: выдать границу за объём (инв. #17).
+                         "read_chars": tally["read_chars"],
+                         "read_bytes": tally["read_bytes"],
+                         "read_sizeless": tally["read_sizeless"],
+                         "read_peeked": tally["read_peeked"],
+                         "read_unwrapped": tally["read_unwrapped"],
+                         "read_escapes": sorted(tally["read_escapes"]),
+                         "read_doors": dict(tally["read_doors"]),
+                         "read_volume_asked": True,
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
@@ -2536,6 +2997,7 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             "parse_door_counted": parse_named,
             "parse_doors_missing": parse_missing,
             "counted_parse_door": COUNTED_PARSE_DOOR,
+            "counted_read_size_door": COUNTED_READ_SIZE_DOOR,
             "foreign_parse": sorted(foreign_parse_doors(src)),
             "foreign_spawn": sorted(foreign_spawn_doors(src))}
 
@@ -2605,7 +3067,7 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                       f"{tail[-1][:160] if tail else 'без текста'})")
     if data.get("outcome") != "measured":
         return None, f"дочерний замер: {data.get('why', 'без причины')}"
-    #: ВСЕ СЕМЬ осей едут из дочернего замера вместе. Везти одну значило бы
+    #: ВСЕ ВОСЕМЬ осей едут из дочернего замера вместе. Везти одну значило бы
     #: оставить прочие с ОДНОЙ точкой, а по одной точке «цена от набора НЕ
     #: зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ — тот же дефект, что первая
     #: редакция оси чтения лечила дифференциалом. Объём едет ДВУМЯ ключами по
@@ -2618,7 +3080,9 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         "child_records": r.get("child_records", 0),
                         "parses": r.get("parses", 0),
                         "parse_chars": r.get("parse_chars", 0),
-                        "parse_bytes": r.get("parse_bytes", 0)}
+                        "parse_bytes": r.get("parse_bytes", 0),
+                        "read_chars": r.get("read_chars", 0),
+                        "read_bytes": r.get("read_bytes", 0)}
             for r in data.get("rows") or []}, ""
 
 
@@ -2692,6 +3156,16 @@ def apply_differential(report: dict, root: Path, module_rel: str,
     report["volume_measured_chars"] = volume_chars
     report["volume_measured_bytes"] = volume_bytes
     report["volume_why"] = volume_why if given is None else ""
+    #: Порог ВОСЬМОЙ оси — СВОЙ ВХОД, хотя ДВЕРЬ объёма набора та же самая.
+    #: Это не вторая копия числа, а второй ВОПРОС к нему: оси судят РАЗНЫЕ
+    #: утверждения (объём РАЗБОРА и объём ЧТЕНИЯ), и общий вход не дал бы ни
+    #: одной пробе снять предмет ОДНОЙ оси, чтобы утверждать о другой, —
+    #: дословно довод, которым входы заведены у трёх соседних осей.
+    given_read = report.get("read_volume_min")
+    report["read_volume_chars"] = (volume_chars if given_read is None
+                                   else given_read)
+    report["read_volume_bytes"] = (volume_bytes if given_read is None
+                                   else given_read)
     counts, why = (None, "")
     if len(half) >= pages_full:
         why = ("вторая нагрузка не ВЫШЛА МЕНЬШЕ первой — прирост нулевой у "
@@ -2714,8 +3188,12 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         half_parses = None if seen is None else seen.get("parses")
         half_chars = None if seen is None else seen.get("parse_chars")
         half_bytes = None if seen is None else seen.get("parse_bytes")
+        half_read_chars = None if seen is None else seen.get("read_chars")
+        half_read_bytes = None if seen is None else seen.get("read_bytes")
         row["parse_chars_half"] = half_chars
         row["parse_bytes_half"] = half_bytes
+        row["read_chars_half"] = half_read_chars
+        row["read_bytes_half"] = half_read_bytes
         row["tree_half"] = half_tree
         row["walks_half"] = half_walks
         row["walk_names_half"] = half_names
@@ -2791,6 +3269,23 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["volume_kind"] = volume_kind
         row["volume_why"] = volume_why or (
             row.get("why", "") if volume_kind == "unmeasured" else "")
+        #: ВОСЬМАЯ ось (ADR-1362) делит ПОРОГ с седьмой и НЕ ДЕЛИТ единицу
+        #: события: у седьмой событие — РАЗБОР, у восьмой — ЧТЕНИЕ, и
+        #: расхождение между ними есть сам предмет (дверь может прочесть
+        #: мегабайты и не разобрать ни строки).
+        read_volume_kind, read_volume_why = read_volume_verdict_for(
+            row.get("read_chars", 0), row.get("read_bytes", 0),
+            row.get("read_sizeless", 0),
+            row.get("tree", 0) + row.get("payload", 0),
+            row.get("read_unwrapped", 0), row.get("read_escapes") or (),
+            half_read_chars, half_read_bytes,
+            report.get("read_volume_chars"), report.get("read_volume_bytes"),
+            pages_full, len(half), row.get("state", "ok"),
+            bool(row.get("read_volume_asked")),
+            row.get("read_peeked", 0))
+        row["read_volume_kind"] = read_volume_kind
+        row["read_volume_why"] = read_volume_why or (
+            row.get("why", "") if read_volume_kind == "unmeasured" else "")
     return report
 
 
@@ -2807,6 +3302,8 @@ def seal_rows_without_differential(report: dict, threshold: int,
         row["parses_half"] = None
         row["parse_chars_half"] = None
         row["parse_bytes_half"] = None
+        row["read_chars_half"] = None
+        row["read_bytes_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
                                    threshold, row.get("state", "ok"),
@@ -2870,6 +3367,19 @@ def seal_rows_without_differential(report: dict, threshold: int,
             bool(row.get("volume_asked")))
         row["volume_kind"] = volume_kind
         row["volume_why"] = volume_why
+        read_volume_kind, read_volume_why = read_volume_verdict_for(
+            row.get("read_chars", 0), row.get("read_bytes", 0),
+            row.get("read_sizeless", 0),
+            row.get("tree", 0) + row.get("payload", 0),
+            row.get("read_unwrapped", 0), row.get("read_escapes") or (),
+            None, None,
+            report.get("read_volume_chars"),
+            report.get("read_volume_bytes"),
+            pages_full, None, row.get("state", "ok"),
+            bool(row.get("read_volume_asked")),
+            row.get("read_peeked", 0))
+        row["read_volume_kind"] = read_volume_kind
+        row["read_volume_why"] = read_volume_why
     return report
 
 
@@ -2956,6 +3466,19 @@ _VOLUME_LABEL = {
     "unmeasured": "❔ объём НЕ ИЗМЕРЕН",
 }
 
+#: Род ВОСЬМОЙ оси печатается СВОИМ словом, хотя единица у неё ТА ЖЕ, что у
+#: седьмой (символ и байт): общий ярлык сказал бы, что их сложили, — а это
+#: РАЗНЫЕ цены. Дверь может прочесть мегабайты и не разобрать ни строки, и
+#: наоборот — разобрать одну строку тысячу раз, прочитав её однажды.
+_READ_VOLUME_LABEL = {
+    "tree_read_volume": "🚨 ЧИТАЕТ ОБЪЁМ ДЕРЕВА",
+    "read_volume_small": "◻️ прочтённого мелочь",
+    "read_volume_scaled": "✅ прочтённое по набору",
+    "no_read_volume": "⬜ прочтённого нет",
+    "unmeasured": "❔ объём ЧТЕНИЯ НЕ ИЗМЕРЕН",
+}
+
+
 
 def exit_code_for(report: dict) -> int:
     """Вердикт прибора → код возврата. ЕДИНСТВЕННАЯ дверь кода.
@@ -2981,7 +3504,8 @@ def exit_code_for(report: dict) -> int:
            or r.get("spawn_kind") == "child_enum"
            or r.get("records_kind") == "child_records"
            or r.get("parses_kind") == "tree_parse"
-           or r.get("volume_kind") == "tree_volume" for r in rows):
+           or r.get("volume_kind") == "tree_volume"
+           or r.get("read_volume_kind") == "tree_read_volume" for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
            or r.get("walk_kind") == "unmeasured"
@@ -2989,7 +3513,8 @@ def exit_code_for(report: dict) -> int:
            or r.get("spawn_kind") == "unmeasured"
            or r.get("records_kind") == "unmeasured"
            or r.get("parses_kind") == "unmeasured"
-           or r.get("volume_kind") == "unmeasured" for r in rows):
+           or r.get("volume_kind") == "unmeasured"
+           or r.get("read_volume_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -3034,6 +3559,17 @@ def render(report: dict) -> str:
                    f"{'НЕ ИЗМЕРЕН' if vb is None else vb}"
                    + (f" · {report['volume_why']}" if report.get("volume_why")
                       else ""))
+        #: Порог ВОСЬМОЙ оси печатается СВОЕЙ строкой: он берётся у той же
+        #: двери объёма набора, но отвечает на ДРУГОЙ вопрос и может быть
+        #: НАЗВАН входом отдельно — читатель, увидевший одно число, не знал
+        #: бы, с чем сравнили прочитанное.
+        rc = report.get("read_volume_chars")
+        rb = report.get("read_volume_bytes")
+        out.append("порог оси РАЗМЕРА ЧТЕНИЯ (своя единица, НЕ страницы) "
+                   f"[{report.get('read_volume_min_whence', 'умолчание')}]: "
+                   f"символов {'НЕ ИЗМЕРЕН' if rc is None else rc} · байтов "
+                   f"{'НЕ ИЗМЕРЕН' if rb is None else rb} · двери счёта: "
+                   f"{report.get('counted_read_size_door', COUNTED_READ_SIZE_DOOR)}")
     if report.get("outcome") == "measured":
         #: Двери ОБХОДА печатаются ПОИМЁННО: «обходов 0» у двери, которая
         #: перечисляет каталоги чужой дверью, читается как ЗАМЕР НУЛЯ, и
@@ -3227,6 +3763,28 @@ def render(report: dict) -> str:
                    f"ВЗЯТ {row.get('parse_sizeless', 0)} [{vol_mark}]")
         if row.get("volume_why"):
             out.append(f"      объём: {row['volume_why']}")
+        rv_mark = _READ_VOLUME_LABEL.get(
+            row.get("read_volume_kind", "unmeasured"),
+            row.get("read_volume_kind", "?"))
+        #: ВОСЬМАЯ ось печатает ОБЕ единицы, ПОДСМОТРЕННОЕ, НЕВЗЯТЫЙ размер и
+        #: ЛАЗЕЙКИ — пятью разными числами. Сведи их — и «дверь прочла поток
+        #: целиком» стало бы неотличимо от «дверь в него заглянула», а
+        #: «мера этого пути НЕ ВИДИТ» — от «прочитано ноль» (инв. #17).
+        rch = row.get("read_chars_half")
+        rby = row.get("read_bytes_half")
+        out.append(f"      объём ЧТЕНИЯ: символов {row.get('read_chars', 0)}"
+                   f" (на половине {'—' if rch is None else rch}) · байтов "
+                   f"{row.get('read_bytes', 0)} "
+                   f"(на половине {'—' if rby is None else rby}) · "
+                   f"подсмотрено {row.get('read_peeked', 0)} · размер НЕ ВЗЯТ "
+                   f"{row.get('read_sizeless', 0)} · форма НЕ РАСКРЫТА "
+                   f"{row.get('read_unwrapped', 0)} · ЛАЗЕЕК "
+                   f"{len(row.get('read_escapes') or [])} [{rv_mark}]")
+        if row.get("read_doors"):
+            out.append("      чтение по методам: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["read_doors"].items())))
+        if row.get("read_volume_why"):
+            out.append(f"      объём ЧТЕНИЯ: {row['read_volume_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
@@ -3235,6 +3793,7 @@ def render(report: dict) -> str:
     records_kinds: dict = {}
     parses_kinds: dict = {}
     volume_kinds: dict = {}
+    read_volume_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -3249,6 +3808,8 @@ def render(report: dict) -> str:
         parses_kinds[pk] = parses_kinds.get(pk, 0) + 1
         vk = row.get("volume_kind", "unmeasured")
         volume_kinds[vk] = volume_kinds.get(vk, 0) + 1
+        rvk = row.get("read_volume_kind", "unmeasured")
+        read_volume_kinds[rvk] = read_volume_kinds.get(rvk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -3263,6 +3824,8 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(parses_kinds.items())))
     out.append("итог по родам РАЗМЕРА: " + " · ".join(
         f"{k} {v}" for k, v in sorted(volume_kinds.items())))
+    out.append("итог по родам РАЗМЕРА ЧТЕНИЯ: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(read_volume_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
@@ -3273,6 +3836,8 @@ def render(report: dict) -> str:
                       if r.get("parses_kind") == "tree_parse"]
     volume_subject = [r for r in rows
                       if r.get("volume_kind") == "tree_volume"]
+    read_volume_subject = [r for r in rows
+                           if r.get("read_volume_kind") == "tree_read_volume"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
@@ -3282,14 +3847,16 @@ def render(report: dict) -> str:
                | {r["door"] for r in spawn_subject}
                | {r["door"] for r in records_subject}
                | {r["door"] for r in parses_subject}
-               | {r["door"] for r in volume_subject})
+               | {r["door"] for r in volume_subject}
+               | {r["door"] for r in read_volume_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
               or r.get("names_kind") == "unmeasured"
               or r.get("spawn_kind") == "unmeasured"
               or r.get("records_kind") == "unmeasured"
               or r.get("parses_kind") == "unmeasured"
-              or r.get("volume_kind") == "unmeasured"}
+              or r.get("volume_kind") == "unmeasured"
+              or r.get("read_volume_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
@@ -3297,7 +3864,8 @@ def render(report: dict) -> str:
                f"по оси ПОРОЖДЕНИЯ {len(spawn_subject)}, по оси ЗАПИСЕЙ "
                f"{len(records_subject)}, по оси РАЗБОРА "
                f"{len(parses_subject)}, по оси РАЗМЕРА "
-               f"{len(volume_subject)}")
+               f"{len(volume_subject)}, по оси РАЗМЕРА ЧТЕНИЯ "
+               f"{len(read_volume_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -3414,6 +3982,14 @@ def main(argv=None) -> int:
                          "СВОЙ (символы отдельно, байты отдельно); названное "
                          "входом число применяется к ТОЙ единице, которой "
                          "дверь разбирала. ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--read-volume-min", type=int, default=None,
+                    help="порог оси РАЗМЕРА ЧТЕНИЯ (ADR-1362): какой ОБЪЁМ "
+                         "ПРОЧИТАННОГО, не объяснённый набором, делает дверь "
+                         "предметом. Умолчание — ОБЪЁМ НАБОРА, у каждой "
+                         "единицы свой. Вход СВОЙ, а не общий с `--volume-min`: "
+                         "объём РАЗБОРА и объём ЧТЕНИЯ — РАЗНЫЕ утверждения, и "
+                         "общий рычаг не дал бы снять предмет одной оси, чтобы "
+                         "утверждать о другой. ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--door-prefix", action="append", default=None,
                     help="ОХВАТ: приставка имени двери (повторяемый). "
                          "Умолчание — объявленный охват соседа-прибора, и "
@@ -3512,7 +4088,11 @@ def main(argv=None) -> int:
                    else "умолчание = 1 зов",
                    "volume_min": args.volume_min,
                    "volume_min_whence": "ВХОД" if args.volume_min is not None
-                   else "умолчание = ОБЪЁМ НАБОРА (своя единица у каждой)"})
+                   else "умолчание = ОБЪЁМ НАБОРА (своя единица у каждой)",
+                   "read_volume_min": args.read_volume_min,
+                   "read_volume_min_whence":
+                       "ВХОД" if args.read_volume_min is not None
+                       else "умолчание = ОБЪЁМ НАБОРА (своя единица у каждой)"})
 
     if not payload:
         report.update({"outcome": "unmeasured",

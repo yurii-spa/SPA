@@ -412,6 +412,86 @@ def enforce_delivery_silent(file_args: list, allow=False, runner_file=None,
     return []
 
 
+#: ─── ВОСЬМАЯ ось (ADR-1362): РАЗМЕР ЧТЕНИЯ ───────────────────────────────
+#: Фикстуры лежат ВНЕ дерева намеренно (как и `bin/` у сцены `tar`): лишняя
+#: запись в каталоге дерева сдвинула бы счёт ИМЁН у соседних дверей, то есть
+#: сцена одной оси испортила бы другую. Для `classify_open` они всё равно
+#: «вне набора», а это и есть то, что ось судит.
+def _vol(name: str) -> str:
+    return str(Path(TREE).parent / "vol" / name)
+
+
+def enforce_delivery_reads_a_fat_file_outside_the_payload(file_args: list,
+                                                          allow=False,
+                                                          runner_file=None,
+                                                          branch="main"):
+    #: ОДНО открытие, а объём — тысячи СИМВОЛОВ. До восьмой оси эта дверь была
+    #: НЕОТЛИЧИМА от двери, прочитавшей один байт: у обеих «чтений 1».
+    Path(_vol("fat.txt")).read_text(encoding="utf-8")
+
+
+def enforce_delivery_reads_bytes_outside_the_payload(file_args: list,
+                                                     allow=False,
+                                                     runner_file=None,
+                                                     branch="main"):
+    #: ДВОИЧНЫЙ режим — единица БАЙТЫ, и с символами она не складывается.
+    Path(_vol("fat.bin")).read_bytes()
+
+
+def enforce_delivery_reads_the_lines_at_once(file_args: list, allow=False,
+                                             runner_file=None, branch="main"):
+    #: `readlines` отдаёт СПИСОК: `len` у него есть ЧИСЛО СТРОК, то есть снова
+    #: счёт событий. Объём — СУММА размеров кусков.
+    with open(_vol("lines.txt"), "r", encoding="utf-8") as fh:
+        fh.readlines()
+
+
+def enforce_delivery_iterates_the_lines(file_args: list, allow=False,
+                                        runner_file=None, branch="main"):
+    #: `__next__` — ПОЛНОЦЕННАЯ дверь чтения, и отдать её через `__getattr__`
+    #: нельзя: интерпретатор ищет протокольные методы у ТИПА.
+    with open(_vol("lines.txt"), "r", encoding="utf-8") as fh:
+        for _line in fh:
+            pass
+
+
+def enforce_delivery_reads_into_a_buffer(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: `readinto` возвращает ЧИСЛО записанных байт, а не байты: `len` у `int`
+    #: не определён вовсе, и размер здесь есть САМ ВОЗВРАТ.
+    with open(_vol("fat.bin"), "rb") as fh:
+        fh.readinto(bytearray(64))
+
+
+def enforce_delivery_only_peeks(file_args: list, allow=False, runner_file=None,
+                                branch="main"):
+    #: ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ подсмотренного: `peek` байты НЕ ПОТРЕБЛЯЕТ, и в
+    #: объём они не входят. Промолчи о них — дверь вышла бы «не прочла ни
+    #: байта», то есть замером нуля неизмеренного.
+    with open(_vol("fat.bin"), "rb") as fh:
+        fh.peek(4)
+
+
+def enforce_delivery_reads_through_the_escape_hatch(file_args: list,
+                                                    allow=False,
+                                                    runner_file=None,
+                                                    branch="main"):
+    #: ЛАЗЕЙКА: `.buffer` отдаёт ПОДЛИННЫЙ объект, и чтение через него не
+    #: задевает ни одного посчитанного метода. Ось обязана назвать это
+    #: НЕ ИЗМЕРЕНО, а не ответить «прочитано столько-то».
+    with open(_vol("fat.txt"), "r", encoding="utf-8") as fh:
+        fh.buffer.read()
+
+
+def enforce_delivery_writes_outside_the_payload(file_args: list, allow=False,
+                                                runner_file=None,
+                                                branch="main"):
+    #: Открытие НА ЗАПИСЬ: читать нечего, и это ЗАМЕР НУЛЯ, а не НЕРАСКРЫТАЯ
+    #: ФОРМА. Объяви его немотой — и ось гасла бы на каждой пишущей двери.
+    with open(_vol("out.txt"), "w", encoding="utf-8") as fh:
+        fh.write("x")
+
+
 def enforce_delivery_only_walks(file_args: list, allow=False, runner_file=None,
                                 branch="main"):
     for _entry in os.scandir(TREE):
@@ -780,6 +860,15 @@ def _fake_tree(tmp_path, pages=8, vocab=16, tail_py=False, walkdirs=12):
     (root / "vocab").mkdir(parents=True)
     for i in range(vocab):
         (root / "vocab" / f"{i}.txt").write_text("NAME", encoding="utf-8")
+    #: Фикстуры ВОСЬМОЙ оси — ВНЕ дерева (см. `_vol` в поддельном модуле):
+    #: запись внутри дерева сдвинула бы счёт ИМЁН у соседних дверей.
+    vol = tmp_path / "vol"
+    vol.mkdir(parents=True, exist_ok=True)
+    #: Кириллица намеренно: на ней символы и байты расходятся ВДВОЕ, и
+    #: сцена, набранная латиницей, не отличила бы одну единицу от другой.
+    (vol / "fat.txt").write_text("щ" * 4000, encoding="utf-8")
+    (vol / "fat.bin").write_bytes(b"B" * 4000)
+    (vol / "lines.txt").write_text("щщщ\n" * 100, encoding="utf-8")
     #: Каталоги БЕЗ файлов: сцена оси ОБХОДА обязана быть отличима от сцены оси
     #: чтения, иначе «обошёл» и «прочёл» в ней неразличимы по построению.
     for i in range(walkdirs):
@@ -1653,10 +1742,20 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     #: предмете. Проверка при этом СТРОЖЕ: утверждение «код 2» теперь требует,
     #: чтобы предмет был снят с ТРЁХ осей, а не с двух. Обоснование — в теле
     #: изменения, в ADR-1361 и в журнале цикла #1548.
+    #: ⚠️ **Намеренная правка ADR-1362 (инв. #16): порогов стало ЧЕТЫРЕ.**
+    #: ВОСЬМАЯ ось (РАЗМЕР ЧТЕНИЯ) несёт СВОЙ вход по той же причине, что и
+    #: седьмая: объём прочитанного меряется в символах и байтах, а
+    #: `--tree-min` — в страницах. Сцена читает исходники объёмом в тысячи
+    #: символов при наборе в восемь страниц, то есть предмет восьмой оси у
+    #: неё ЕСТЬ и он ВЕРЕН (живой прогон: `tree_read_volume 2`). Не подними
+    #: порог — и код стал бы 1 по ЧУЖОЙ оси. Проверка СТРОЖЕ прежней:
+    #: утверждение «код 2» требует теперь снятия предмета с ЧЕТЫРЁХ осей.
+    #: Обоснование — в теле изменения, в ADR-1362 и в журнале цикла #1549.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
                 "--tree-min", "9999", "--spawn-min", "9999",
-                "--volume-min", "99999999"])
+                "--volume-min", "99999999",
+                "--read-volume-min", "99999999"])
     assert got.returncode == 2, got.stdout
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
@@ -1855,7 +1954,11 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
     seen = counts["enforce_delivery_only_walks_the_whole_tree"]
     assert set(seen) == {"tree", "walks", "walk_doors", "walk_names",
                          "spawn_enum", "child_records", "parses",
-                         "parse_chars", "parse_bytes"}, seen
+                         "parse_chars", "parse_bytes",
+                         #: ВОСЬМАЯ ось (ADR-1362) едет ТЕМ ЖЕ дочерним
+                         #: замером и ДВУМЯ ключами по единицам: доедь одна
+                         #: сумма — она приехала бы без единицы вовсе.
+                         "read_chars", "read_bytes"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -4605,3 +4708,456 @@ def test_a_subject_in_one_unit_outranks_unmeasured_in_the_other():
     kind2, why2 = ticc.volume_verdict_for(6, 50, 0, 2, 6, 50, 10, None,
                                           8, 4, "ok")
     assert kind2 == "unmeasured", (kind2, why2)
+
+
+# ─────────── ВОСЬМАЯ ось (ADR-1362): РАЗМЕР ЧТЕНИЯ ───────────
+# Долг назван заказом владельца (G1313 п. 3, ВТОРОЙ) и — ещё раньше — САМОЙ
+# седьмой осью: «у ЧТЕНИЯ размер живёт в ПРОЧИТАННЫХ байтах, и дверь `open`
+# его в момент открытия НЕ ЗНАЕТ». Поэтому у этой оси дверь счёта ВТОРАЯ —
+# обёртка над ВОЗВРАЩЁННЫМ объектом, — и вопрос о её единственности задаётся
+# отдельно, ВО ВРЕМЯ ЗОВА, а не по AST модуля доставки.
+
+
+def test_the_read_size_door_answers_each_form_of_a_return():
+    """ЗАМЕР форм возврата: на нём стои́т вся единица оси.
+
+    Форм ТРИ, и третья не схлопывается во вторую. Сведи их — и `readlines`
+    докладывал бы ЧИСЛО СТРОК под видом объёма (то есть ось повторила бы
+    ровно тот дефект, который закрывает), а `readinto` падал бы на `len(int)`.
+    """
+    assert ticc.read_chunk_size("read", "щщщ") == (3, "chars")
+    assert ticc.read_chunk_size("read", b"BBBB") == (4, "bytes")
+    assert ticc.read_chunk_size("read", bytearray(b"BB")) == (2, "bytes")
+    assert ticc.read_chunk_size("read", memoryview(b"BBB")) == (3, "bytes")
+    #: СПИСОК кусков: СУММА размеров, а НЕ длина списка (её было бы 2).
+    assert ticc.read_chunk_size("readlines", ["щщ", "щщщ"]) == (5, "chars")
+    #: ЧИСЛО у `readinto` есть САМ размер, и спрашивается оно по ИМЕНИ: по
+    #: типу «целое ⇒ размер» размером стало бы любое целое любой двери.
+    assert ticc.read_chunk_size("readinto", 64) == (64, "bytes")
+    assert ticc.read_chunk_size("readinto1", 7) == (7, "bytes")
+    #: ТРЕТИЙ ИСХОД: `RawIOBase.read` на неблокирующем потоке отдаёт `None` —
+    #: «ничего не прочитано СЕЙЧАС», а не «прочитано ноль байт».
+    assert ticc.read_chunk_size("read", None) == (None, None)
+    #: То же число, пришедшее от ЧИТАЮЩЕЙ двери, размером НЕ является.
+    assert ticc.read_chunk_size("read", 64) == (None, None)
+
+
+def test_a_mixed_list_of_chunks_is_unmeasured_not_summed():
+    """Символы с байтами не складываются и в СПИСКЕ тоже."""
+    assert ticc.read_chunk_size("readlines", ["щщ", b"BB"]) == (None, None)
+
+
+def test_an_empty_readlines_is_a_measured_zero_not_a_sizeless_read():
+    """Пустой список — ИЗМЕРЕНО И РАВНО НУЛЮ, единицы у нуля нет.
+
+    Объяви его «размер НЕ ВЗЯТ» — и ось гасла бы на чтении пустого файла,
+    то есть НЕ ИЗМЕРЕНО выдавалось бы за находку о двери (инв. #17).
+    """
+    size, unit = ticc.read_chunk_size("readlines", [])
+    assert (size, unit) == (0, None)
+
+
+def test_the_read_volume_tally_is_zeroed_by_the_door_that_declares_it():
+    """Ключи ВОСЬМОЙ оси объявлены ТАМ ЖЕ, где обнуляются.
+
+    Выпади ключ из одной копии — счёт двери стал бы НАРАСТАЮЩИМ ИТОГОМ по
+    соседям, и ось начала бы отвечать о ЧУЖОЙ двери (так 29.12 поползли
+    `names_exhausted`/`names_abandoned`).
+    """
+    keys = ticc.fresh_tally()
+    for want in ("read_chars", "read_bytes", "read_sizeless", "read_peeked",
+                 "read_unwrapped", "read_escapes", "read_doors"):
+        assert want in keys, want
+
+
+def test_a_fat_file_read_once_is_told_apart_from_a_byte_read_once(tmp_path):
+    """ПРЕДМЕТ ОСИ: у обеих дверей «чтений 1», а цена разная В СОТНИ РАЗ.
+
+    До восьмой оси прибор этих двух дверей не различал НИЧЕМ — ровно тот
+    дефект, который ось ИМЁН сняла у оси ОБХОДА, а ось РАЗМЕРА — у РАЗБОРА.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    rows = _rows(got)
+    fat = rows["enforce_delivery_reads_a_fat_file_outside_the_payload"]
+    thin = rows["enforce_delivery_two_fixed_files"]
+    #: ОСЬ ЧТЕНИЯ их почти не различает…
+    assert fat["tree"] == 1 and thin["tree"] == 2, (fat["tree"], thin["tree"])
+    #: …а ОСЬ РАЗМЕРА ЧТЕНИЯ различает.
+    assert fat["read_chars"] == 4000, fat
+    assert thin["read_chars"] == len("NAME") * 2, thin
+
+
+def test_the_two_read_units_are_carried_by_different_keys(tmp_path):
+    """Кириллица: 4000 СИМВОЛОВ и 8000 байт — одна сумма была бы без единицы."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    chars = rows["enforce_delivery_reads_a_fat_file_outside_the_payload"]
+    byts = rows["enforce_delivery_reads_bytes_outside_the_payload"]
+    assert (chars["read_chars"], chars["read_bytes"]) == (4000, 0), chars
+    assert (byts["read_chars"], byts["read_bytes"]) == (0, 4000), byts
+
+
+def test_readlines_counts_the_volume_and_not_the_number_of_lines(tmp_path):
+    """`len` у списка есть ЧИСЛО СТРОК — то есть снова СЧЁТ СОБЫТИЙ."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_reads_the_lines_at_once"]
+    #: 100 строк по «щщщ\n» — объём 400 СИМВОЛОВ, а не 100.
+    assert got["read_chars"] == 400, got
+    assert got["read_doors"] == {"readlines": 1}, got
+
+
+def test_iterating_the_lines_is_counted_by_the_protocol_door(tmp_path):
+    """`__next__` отдать через `__getattr__` НЕЛЬЗЯ: его ищут у ТИПА.
+
+    Сними метод с класса обёртки — и `for line in fh` перестал бы считаться
+    вовсе, то есть дверь вышла бы «не прочла ни байта» при полном проходе
+    файла. Замер 29.12 отдельно показал, что через обёртку `__next__` НЕ
+    задевает `readline`, то есть двойного счёта у пары нет.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_iterates_the_lines"]
+    assert got["read_chars"] == 400, got
+    assert got["read_doors"] == {"__next__": 100}, got
+
+
+def test_readinto_reports_its_return_and_not_its_length(tmp_path):
+    """У `readinto` размер есть САМ ВОЗВРАТ: `len(int)` не определён вовсе."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_reads_into_a_buffer"]
+    assert got["read_bytes"] == 64, got
+    assert got["read_sizeless"] == 0, got
+
+
+def test_peeking_is_named_apart_and_never_folded_into_the_volume(tmp_path):
+    """ЗАМЕР 29.12: `peek` НЕ ПОТРЕБЛЯЕТ — следующий `read` отдаёт ТЕ ЖЕ байты.
+
+    Сложи подсмотренное с прочитанным — объём стал бы ВЕРХНЕЙ ГРАНИЦЕЙ под
+    видом объёма. Промолчи о нём — дверь, читающая ТОЛЬКО `peek`, вышла бы
+    «не прочла ни байта», то есть замером нуля неизмеренного (инв. #17).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_only_peeks"]
+    assert got["read_peeked"] > 0, got
+    assert (got["read_chars"], got["read_bytes"]) == (0, 0), got
+    #: Род при этом ЗАМЕР НУЛЯ, а подсмотренное НАЗВАНО рядом.
+    kind, why = ticc.read_volume_verdict_for(0, 0, 0, 1, 0, (), 0, 0,
+                                             10, 10, 8, 4, "ok",
+                                             peeked=4000)
+    assert kind == "no_read_volume" and "подсмотрено" in why, (kind, why)
+
+
+def test_an_escape_hatch_mutes_the_axis_and_names_itself(tmp_path):
+    """ЕДИНСТВЕННОСТЬ ВТОРОЙ ДВЕРИ — вопрос ВО ВРЕМЯ ЗОВА, а не по AST.
+
+    `.buffer` отдаёт ПОДЛИННЫЙ объект, и чтение через него не задевает ни
+    одного посчитанного метода. Спроси о лазейке разбор модуля доставки — и
+    лазейка ЗА ХОПОМ у помощника осталась бы невидимой (та же граница, о
+    которую спотыкались сторож претензии `injected-clock` и перепись
+    ADR-1073).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_reads_through_the_escape_hatch"]
+    assert got["read_escapes"] == ["buffer"], got
+    kind, why = ticc.read_volume_verdict_for(0, 0, 0, 1, 0, ("buffer",),
+                                             0, 0, 10, 10, 8, 4, "ok")
+    assert kind == "unmeasured" and "buffer" in why, (kind, why)
+    #: ОБРАТНАЯ ПОЛОВИНА: лазейки нет ⇒ ось МОЛЧИТ и считает.
+    kind2, _why2 = ticc.read_volume_verdict_for(99, 0, 0, 1, 0, (), 99, 0,
+                                                10, 10, 8, 4, "ok")
+    assert kind2 == "tree_read_volume", kind2
+
+
+def test_an_escape_is_asked_before_the_measured_zero():
+    """ПОРЯДОК: лазейка ВЫШЕ замера нуля, и это не косметика.
+
+    Дверь, достававшая подлинник через `.buffer`, могла не позвать НИ ОДНОГО
+    посчитанного метода — тогда «не открыла ни файла» было бы ЗАМЕРОМ НУЛЯ
+    НЕИЗМЕРЕННОГО, то есть ровно тем обменом, против которого написан класс.
+    """
+    kind, _why = ticc.read_volume_verdict_for(0, 0, 0, 0, 0, ("raw",),
+                                              None, None, 10, 10, 8, 4, "ok")
+    assert kind == "unmeasured", kind
+
+
+def test_a_write_handle_is_wrapped_and_reads_a_measured_zero(tmp_path):
+    """У открытого НА ЗАПИСЬ ноль получается САМ, а не отдельной веткой.
+
+    ⚠️ Это ПОПРАВКА, снятая замером, а не вкусом. Первая редакция двери
+    отделяла писателя особой веткой, чтобы назвать его замером нуля. Замер
+    29.12 её опроверг: `open(path, "w")` отдаёт `TextIOWrapper`, у которого
+    `read` ЕСТЬ — он поднимает `UnsupportedOperation` при ЗОВЕ, а не
+    отсутствует. Значит писатель и так уходит в ветку обёртки, а особая
+    вторая была гейтом, которого не убила бы ни одна мутация.
+
+    Утверждается РОВНО измеренное: атрибут есть, обёртка стои́т, посчитанных
+    методов никто не звал, и объём поэтому ноль — при `unwrapped` = 0.
+    """
+    probe = tmp_path / "w.txt"
+    with open(probe, "w", encoding="utf-8") as fh:
+        assert hasattr(fh, "read"), "писатель БЕЗ `read` — тогда ветка нужна"
+    with open(probe, "wb") as fb:
+        assert hasattr(fb, "read"), "двоичный писатель БЕЗ `read`"
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    got = rows["enforce_delivery_writes_outside_the_payload"]
+    assert got["read_unwrapped"] == 0, got
+    assert (got["read_chars"], got["read_bytes"]) == (0, 0), got
+
+
+def test_a_form_with_no_declared_door_at_all_is_its_own_outcome():
+    """Форма, у которой нет НИ чтения, НИ записи, — ТРЕТИЙ ИСХОД.
+
+    Вернуть её нетронутой и промолчать значило бы объявить замером нуля цену,
+    которой прибор не мерил (дословно дефект, закрытый ADR-1338 у оси обхода).
+    """
+    seen = []
+
+    class _Opaque:
+        pass
+
+    got = ticc.observe_read_stream(_Opaque(), lambda d, **k: seen.append(k))
+    assert isinstance(got, _Opaque), got
+    assert seen == [{"unwrapped": 1}], seen
+    kind, why = ticc.read_volume_verdict_for(0, 0, 0, 1, 1, (), 0, 0,
+                                             10, 10, 8, 4, "ok")
+    assert kind == "unmeasured" and "НЕ РАСКРЫТА" in why, (kind, why)
+
+
+def test_the_wrapper_hands_the_whole_stream_back_to_the_door(tmp_path):
+    """Обёртка НИЧЕГО не потребляет сама — иначе дверь получила бы огрызок.
+
+    Это то же свойство, что у `_CountedEnumeration` оси имён: мера считает
+    ПРОХОДЯЩЕЕ, а не забирает его себе.
+    """
+    page = tmp_path / "p.txt"
+    page.write_text("щщщ\nщщ\n", encoding="utf-8")
+    seen = []
+    with ticc.observe_read_stream(open(page, encoding="utf-8"),
+                                  lambda d, **k: seen.append((d, k))) as fh:
+        assert fh.read() == "щщщ\nщщ\n"
+    assert seen and seen[0][0] == "read", seen
+
+
+def test_a_descriptor_is_not_wrapped_by_the_reader(tmp_path):
+    """Канал порождённого процесса обёрткой НЕ накрывается (ADR-1344).
+
+    За дескриптором файла дерева нет ни одного, а `subprocess` зовёт
+    `io.open` именно так: обернув канал, прибор полез бы в поток ЧУЖОГО
+    процесса, то есть менял бы поведение измеряемого.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    guarded = False
+    for node in ast.walk(tree):
+        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "counting_open"):
+            body = ast.dump(node)
+            guarded = ('descriptor' in body
+                       and 'observe_read_stream' in body)
+    assert guarded, "обёртка чтения обязана стоять ЗА вопросом о дескрипторе"
+
+
+def test_the_read_volume_axis_is_unmeasured_when_nobody_asked_it():
+    """«Прочитано ноль» без стока есть молчание под видом замера."""
+    kind, why = ticc.read_volume_verdict_for(0, 0, 0, 0, 0, (), None, None,
+                                             10, 10, 8, 4, "ok", asked=False)
+    assert kind == "unmeasured" and "НЕ СПРОШЕНА" in why, (kind, why)
+
+
+def test_the_read_volume_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «объём от набора не зависит» и «растёт» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.read_volume_verdict_for(99, 0, 0, 1, 0, (), None, None,
+                                             10, 10, 8, None, "ok")
+    assert kind == "unmeasured" and "дифференциал" in why, (kind, why)
+
+
+def test_a_size_that_cannot_be_taken_mutes_the_read_volume_axis():
+    """РАЗМЕР НЕ ВЗЯТ — третий исход, а не ноль (инв. #17)."""
+    kind, why = ticc.read_volume_verdict_for(99, 0, 1, 1, 0, (), 99, 0,
+                                             10, 10, 8, 4, "ok")
+    assert kind == "unmeasured" and "РАЗМЕР НЕ ВЗЯТ" in why, (kind, why)
+
+
+def test_a_door_that_reads_nothing_has_a_measured_zero_read_volume():
+    """ЗАМЕР НУЛЯ здесь ШТАТЕН: слепок ADR-774 отдаёт байты из ПАМЯТИ."""
+    kind, why = ticc.read_volume_verdict_for(0, 0, 0, 0, 0, (), 0, 0,
+                                             10, 10, 8, 4, "ok")
+    assert (kind, why) == ("no_read_volume", ""), (kind, why)
+
+
+def test_an_unmeasured_payload_volume_is_not_a_zero_read_threshold():
+    """Порога НЕТ ⇒ НЕ ИЗМЕРЕНО. Нулевой порог объявил бы предметом ВСЁ."""
+    kind, why = ticc.read_volume_verdict_for(99, 0, 0, 1, 0, (), 99, 0,
+                                             None, None, 8, 4, "ok")
+    assert kind == "unmeasured" and "ОБЪЁМ НАБОРА" in why, (kind, why)
+    kind2, _why2 = ticc.read_volume_verdict_for(99, 0, 0, 1, 0, (), 99, 0,
+                                                10, 10, 8, 4, "ok")
+    assert kind2 == "tree_read_volume", kind2
+
+
+def test_a_read_that_scales_with_the_payload_is_not_the_subject():
+    """ОБРАТНАЯ ПОЛОВИНА: цену объясняет доставка ⇒ предмета НЕТ."""
+    #: 8 страниц → 800 символов, 4 страницы → 400: постоянная часть НОЛЬ.
+    kind, _why = ticc.read_volume_verdict_for(800, 0, 0, 8, 0, (), 400, 0,
+                                              10, 10, 8, 4, "ok")
+    assert kind == "read_volume_scaled", kind
+
+
+def test_the_read_units_are_never_added_to_clear_the_threshold():
+    """Сложения НЕТ НИ ОДНОГО: 6 + 6 при пороге 10 предметом не становятся.
+
+    Постоянная часть у ОБЕИХ единиц равна 6 (на половине набора прочитано
+    столько же), то есть каждая порога не достигла. Сложи их — вышло бы 12
+    при пороге 10, и дверь стала бы предметом по числу, не имеющему единицы.
+    """
+    kind, _why = ticc.read_volume_verdict_for(6, 6, 0, 2, 0, (), 6, 6,
+                                              10, 10, 8, 4, "ok")
+    assert kind == "read_volume_small", kind
+
+
+def test_a_subject_in_one_read_unit_outranks_unmeasured_in_the_other():
+    """НАХОДКА строже неизмеренного — И НЕ ПРОГЛАТЫВАЕТ ЕГО (инв. #17).
+
+    Это дословно находка мутационного прогона #1548 у седьмой оси: причины
+    неизмеренных единиц обязаны ехать РЯДОМ с причиной вердикта, иначе
+    нижняя граница выдаётся за полный ответ.
+    """
+    kind, why = ticc.read_volume_verdict_for(99, 5, 0, 2, 0, (), 99, None,
+                                             10, 10, 8, 4, "ok")
+    assert kind == "tree_read_volume", (kind, why)
+    assert "постоянная часть" in why and "дифференциал" in why, why
+
+
+def test_the_read_volume_threshold_is_its_own_input_not_the_volume_one():
+    """ВХОД СВОЙ: объём РАЗБОРА и объём ЧТЕНИЯ — РАЗНЫЕ утверждения.
+
+    Общий рычаг не дал бы ни одной пробе снять предмет ОДНОЙ оси, чтобы
+    утверждать о другой, — дословно довод, которым входы заведены у трёх
+    соседних осей.
+    """
+    src = _SCRIPT.read_text(encoding="utf-8")
+    assert "--read-volume-min" in src
+    tree = ast.parse(src)
+    names = {n.value for n in ast.walk(tree)
+             if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    assert "read_volume_chars" in names and "read_volume_bytes" in names
+
+
+def test_a_read_volume_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ВОСЬМУЮ ось: иначе предмет вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "tree_read_volume"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_read_volume_alone_yields_two_not_zero():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_a_clean_eighth_axis_still_yields_zero():
+    """ОБРАТНАЯ половина кода возврата: чисто по ВОСЬМИ осям — по-прежнему 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "payload_only",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_spawn",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "parse_scaled",
+                        "volume_kind": "volume_scaled",
+                        "read_volume_kind": "read_volume_scaled"}]}
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+
+
+def test_the_child_measurement_carries_the_read_volume_axis_too(tmp_path):
+    """Прочитанный объём ДОЕХАЛ из дочернего замера ОБЕИМИ единицами.
+
+    Не поедет — у восьмой оси останется ОДНА точка, и род КАЖДОЙ двери станет
+    `unmeasured` по вине самой меры.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    fat = counts["enforce_delivery_reads_a_fat_file_outside_the_payload"]
+    assert fat["read_chars"] == 4000, fat
+    assert fat["read_bytes"] == 0, fat
+    byts = counts["enforce_delivery_reads_bytes_outside_the_payload"]
+    assert byts["read_bytes"] == 4000, byts
+
+
+def test_the_report_prints_both_read_units_and_the_whence(tmp_path):
+    """ОБЕ единицы, подсмотренное, невзятый размер и ЛАЗЕЙКИ — пятью числами.
+
+    Сведи их — и «прочла поток целиком» стало бы неотличимо от «заглянула в
+    него», а «мера этого пути НЕ ВИДИТ» — от «прочитано ноль».
+    """
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md"])
+    assert "порог оси РАЗМЕРА ЧТЕНИЯ" in got.stdout
+    assert "умолчание" in got.stdout
+    assert "объём ЧТЕНИЯ: символов" in got.stdout
+    assert "подсмотрено" in got.stdout
+    assert "ЛАЗЕЕК" in got.stdout
+    assert "итог по родам РАЗМЕРА ЧТЕНИЯ" in got.stdout
+    assert "по оси РАЗМЕРА ЧТЕНИЯ" in got.stdout
+
+
+def test_the_read_volume_min_is_an_input_that_changes_the_verdict(tmp_path):
+    """Порог НАЗВАН входом ⇒ та же дверь уходит из предмета ВОСЬМОЙ оси."""
+    root, _pages = _fake_tree(tmp_path, pages=8, vocab=16)
+    got = _cli(["--repo-root", str(root), "--delivery-module",
+                "fake_delivery.py", "--payload", "pages/*.md",
+                "--read-volume-min", "99999999"])
+    assert "порог оси РАЗМЕРА ЧТЕНИЯ (своя единица, НЕ страницы) [ВХОД]" \
+        in got.stdout
+    assert "ЧИТАЕТ ОБЪЁМ ДЕРЕВА" not in got.stdout
+    #: ОБРАТНАЯ ПОЛОВИНА: без входа предмет восьмой оси НАЗВАН.
+    bare = _cli(["--repo-root", str(root), "--delivery-module",
+                 "fake_delivery.py", "--payload", "pages/*.md"])
+    assert "ЧИТАЕТ ОБЪЁМ ДЕРЕВА" in bare.stdout
+
+
+def test_the_read_volume_threshold_is_not_paid_on_the_axis_it_measures():
+    """ДВЕРЬ, СУДЯЩАЯ ОСЬ, НЕ ВПРАВЕ НА НЕЙ ПЛАТИТЬ — меряется AST.
+
+    Порог восьмой оси берётся у ТОЙ ЖЕ `payload_volume`, что и порог седьмой,
+    и читает она КАЖДУЮ страницу набора. Позови её прибор внутри окна счёта —
+    эти чтения легли бы на ось ЧТЕНИЯ И на её собственный объём, то есть
+    прибор двигал бы два своих числа разом.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    callers = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for inner in ast.walk(node):
+            if (isinstance(inner, ast.Call)
+                    and isinstance(inner.func, ast.Name)
+                    and inner.func.id == "payload_volume"):
+                callers.add(node.name)
+    assert callers == {"apply_differential"}, callers
