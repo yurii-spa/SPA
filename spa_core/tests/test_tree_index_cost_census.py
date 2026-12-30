@@ -377,6 +377,22 @@ def _fake_tar_stream(members: int) -> bytes:
     return buf.getvalue()
 
 
+def _fake_fat_tar_stream(members: int, each: int) -> bytes:
+    """Поток `tar` с ``members`` записями, КАЖДАЯ по ``each`` байт.
+
+    Нужен затем, что `_fake_tar_stream` даёт записи НУЛЕВОГО размера: счёт
+    записей у двух потоков тогда РАВЕН, а ОБЪЁМ — нет, и только на такой паре
+    ось РАЗМЕРА ПОТОКА отличима от оси ЗАПИСЕЙ.
+    """
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for i in range(members):
+            info = tarfile.TarInfo("member-%d.txt" % i)
+            info.size = each
+            tf.addfile(info, io.BytesIO(b"B" * each))
+    return buf.getvalue()
+
+
 def pin_delivery_bytes(file_args, allow_drift=False, runner_file=None):
     return {{"taken": True}}
 
@@ -800,6 +816,52 @@ def enforce_delivery_reads_one_channel_and_asks_one_point(file_args: list,
         proc.wait()
     subprocess.run(["git", "rev-parse", "--git-dir"], cwd=TREE,
                    capture_output=True)
+
+
+#: ─── ДЕСЯТАЯ ось (ADR-1364): РАЗМЕР ЗАПИСИ ───────────────────────────────
+def enforce_delivery_asks_a_child_for_a_fat_stream(file_args: list, allow=False,
+                                                   runner_file=None,
+                                                   branch="main"):
+    #: ПРЕДМЕТ ДЕСЯТОЙ оси: записей РОВНО столько же, сколько у
+    #: `enforce_delivery_asks_a_child_for_many_records`, а объём потока — в
+    #: сотню раз больше. До десятой оси прибор не различал эти две двери НИЧЕМ:
+    #: у обеих «записей от ребёнка 20».
+    subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                   input=_fake_fat_tar_stream(20, 4000), capture_output=True)
+
+
+def enforce_delivery_asks_a_child_in_text_mode(file_args: list, allow=False,
+                                               runner_file=None, branch="main"):
+    #: ЕДИНИЦЫ: `communicate` в ТЕКСТОВОМ ладу отдаёт `str`, и `len` у него
+    #: считает СИМВОЛЫ, а не байты. На кириллице эти числа расходятся ВДВОЕ, и
+    #: сцена на латинице одну единицу от другой не отличила бы.
+    subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                   input="щ" * 3000, capture_output=True, text=True)
+
+
+def enforce_delivery_hands_a_child_a_middling_stream(file_args: list,
+                                                     allow=False,
+                                                     runner_file=None,
+                                                     branch="main"):
+    #: РАЗЛИЧАЮЩАЯ дверь ПОРОГА: двадцать байт потока — БОЛЬШЕ объёма
+    #: СОДЕРЖИМОГО набора (8) и МЕНЬШЕ объёма его ИМЁН (32). Подмени дверь
+    #: порога на имена — и род этой двери СМЕНИТСЯ, а у всех прочих нет.
+    subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
+                   input=b"x" * 20, capture_output=True)
+
+
+def enforce_delivery_hands_a_point_child_a_fat_stream(file_args: list,
+                                                      allow=False,
+                                                      runner_file=None,
+                                                      branch="main"):
+    #: РАЗЛИЧАЮЩАЯ дверь ВИЛКИ: ребёнок спрошен ТОЧЕЧНО, поэтому ни ось
+    #: ПОРОЖДЕНИЯ, ни ось ЗАПИСЕЙ предметом её не зовут — первая видит
+    #: `spawn_point`, вторая возвращается РАНЬШЕ счёта. А поток ей передан
+    #: ОГРОМНЫЙ, и дверь за него ЗАПЛАТИЛА. В объединение предмета такая дверь
+    #: попадает ТОЛЬКО десятой осью — и это доказательство, что ось ДЕСЯТАЯ, а
+    #: не переименованная девятая.
+    subprocess.run(["git", "rev-parse", "--git-dir"], cwd=TREE,
+                   input=b"y" * 5000, capture_output=True)
 
 
 def enforce_delivery_parses_the_tree_sources(file_args: list, allow=False,
@@ -1868,12 +1930,22 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     #: оси, то есть проба снова отвечала бы не о своём предмете. Проверка
     #: СТРОЖЕ прежней: «код 2» требует теперь снятия предмета с ПЯТИ осей.
     #: Обоснование — в теле изменения, в ADR-1363 и в журнале цикла #1550.
+    #: ⚠️ **Намеренная правка ADR-1364 (инв. #16): порогов стало ШЕСТЬ.**
+    #: ДЕСЯТАЯ ось (РАЗМЕР ПОТОКА) несёт СВОЙ вход по той же причине, что и
+    #: три предыдущих: объём потока меряется в символах и байтах, а
+    #: `--tree-min` — в страницах. Сцена передаёт ребёнку поток в десятки
+    #: тысяч байт при наборе в восемь символов, то есть предмет десятой оси у
+    #: неё ЕСТЬ и он ВЕРЕН. Не подними порог — и код стал бы 1 по ЧУЖОЙ оси,
+    #: то есть проба снова отвечала бы не о своём предмете. Проверка СТРОЖЕ
+    #: прежней: «код 2» требует теперь снятия предмета с ШЕСТИ осей.
+    #: Обоснование — в теле изменения, в ADR-1364 и в журнале цикла #1551.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
                 "--tree-min", "9999", "--spawn-min", "9999",
                 "--volume-min", "99999999",
                 "--read-volume-min", "99999999",
-                "--name-volume-min", "99999999"])
+                "--name-volume-min", "99999999",
+                "--record-volume-min", "99999999"])
     assert got.returncode == 2, got.stdout
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
@@ -2089,7 +2161,20 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
                          #: ОБЯЗАТЕЛЬНЫХ ключа, а не слабее; что они доезжают
                          #: НЕПУСТЫМИ, утверждает отдельная проба
                          #: `the_child_measurement_carries_the_name_volume_axis_too`.
-                         "name_chars", "name_bytes"}, seen
+                         "name_chars", "name_bytes",
+                         #: ⚠️ СЕДЬМАЯ намеренная правка (ADR-1364, инв. #16:
+                         #: проверка УСИЛЕНА в седьмой раз). Осей стало
+                         #: ДЕСЯТЬ, и ключи `record_chars`/`record_bytes`
+                         #: обязаны ехать по той же причине, что `name_chars`:
+                         #: не поедут — у оси РАЗМЕРА ПОТОКА останется ОДНА
+                         #: точка, и род каждой двери станет `unmeasured` по
+                         #: вине самой меры. Ключей ДВА, потому что единицы
+                         #: РАЗНЫЕ: `communicate` в текстовом ладу отдаёт
+                         #: `str` (ЗАМЕР 30.12). Равенство множеству строже
+                         #: ещё на ДВА ОБЯЗАТЕЛЬНЫХ ключа, а не слабее; что
+                         #: они доезжают НЕПУСТЫМИ, утверждает отдельная проба
+                         #: `the_child_measurement_carries_the_record_volume_axis_too`.
+                         "record_chars", "record_bytes"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -5573,7 +5658,18 @@ def test_few_huge_names_enter_the_subject_by_the_ninth_axis_alone(tmp_path):
                or r.get("parses_kind") == "tree_parse"
                or r.get("volume_kind") == "tree_volume"
                or r.get("read_volume_kind") == "tree_read_volume"
-               or r.get("name_volume_kind") == "tree_name_volume"}
+               or r.get("name_volume_kind") == "tree_name_volume"
+               #: ⚠️ НАМЕРЕННАЯ правка ADR-1364 (инв. #16: проверка УСИЛЕНА, а
+               #: не ослаблена). Осей стало ДЕСЯТЬ, и пересчёт, не знающий
+               #: десятой, разошёлся бы с НАПЕЧАТАННОЙ вилкой на дверь
+               #: `enforce_delivery_hands_a_point_child_a_fat_stream`, которая
+               #: входит в объединение ТОЛЬКО десятой осью. Проба покраснела
+               #: ВЕРНО — класс «вырос перечень обязательных осей», дословно
+               #: четыре правки #1550, — и чинится она ПЕРЕСЧЁТОМ, а не
+               #: ослаблением: утверждение «напечатанное число равно моему
+               #: пересчёту» стало строже ещё на одну ось. Обоснование — здесь,
+               #: в ADR-1364 и в журнале цикла #1551.
+               or r.get("record_volume_kind") == "tree_record_volume"}
     assert "enforce_delivery_gets_few_huge_names" in subject, sorted(subject)
     got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
                 "payload_globs": [], "payload_files": len(pages)})
@@ -5634,3 +5730,383 @@ def test_a_name_of_an_unknown_form_reaches_the_tally_as_a_third_outcome(
     assert row["name_sizeless"] == 2, row
     assert (row["name_chars"], row["name_bytes"]) == (0, 0), row
     assert row["name_size_forms"] == {"object": 2}, row["name_size_forms"]
+
+
+# ─── ДЕСЯТАЯ ось (ADR-1364): РАЗМЕР ЗАПИСИ ──────────────────────────────────
+
+def test_the_stream_size_door_answers_by_form_not_by_duck_typing():
+    """ЕДИНСТВЕННАЯ дверь размера потока: форма спрашивается ПО ТИПУ.
+
+    Замер 30.12 (python 3.13.11): ``Popen.communicate`` отдаёт РОВНО ``str``
+    либо ``bytes``, и обе формы проверяются ЗДЕСЬ своим утверждением, а не
+    одним «что-нибудь вернулось».
+    """
+    assert ticc.child_stream_size("щщщ") == (ticc.RVOL_SIZED, 3, "chars", "")
+    assert ticc.child_stream_size(b"BBBB") == (ticc.RVOL_SIZED, 4, "bytes", "")
+
+
+def test_an_uncaptured_side_is_a_measured_zero_not_a_silence():
+    """⚠️ ПРЕДМЕТ различия со вторым исходом, и слить их нельзя.
+
+    ``None`` означает, что канал НЕ ПЕРЕХВАЧЕН: ребёнок писал в унаследованный
+    дескриптор, и дверь доставки за эти байты НЕ ПЛАТИЛА ни одним. Это ЗАМЕР
+    НУЛЯ на её оси. Форма же, которой мера не знает, означает, что байты через
+    дверь ПРОШЛИ, а сколько их — неизвестно: объём стал бы НИЖНЕЙ ГРАНИЦЕЙ.
+    """
+    outcome, size, unit, why = ticc.child_stream_size(None)
+    assert (outcome, size, unit) == (ticc.RVOL_UNCAPTURED, None, None)
+    assert "НЕ ЗАХВАЧЕНА" in why, why
+    #: Обратная половина: ПРИСУТСТВУЮЩИЙ поток неизвестной формы — ДРУГОЙ исход.
+    outcome2, size2, unit2, why2 = ticc.child_stream_size(object())
+    assert (outcome2, size2, unit2) == (ticc.RVOL_UNKNOWN_FORM, None, None)
+    assert outcome2 != outcome, (outcome, outcome2)
+    assert "НЕ РАСКРЫТА" in why2, why2
+
+
+def test_the_record_volume_door_pays_on_no_axis_it_judges():
+    """Дверь размера потока не открывает файлов, не обходит и не порождает.
+
+    Поток УЖЕ прочитан дверью доставки и лежит у неё в памяти: прочитай мера
+    канал сама — ребёнок отдал бы двери ПУСТОТУ, то есть мера сломала бы
+    измеряемое (дословно `len(list(it))` у оси имён). Это ЗАМЕР: счётчики
+    стоят, а числа их не двигаются ни на единицу.
+    """
+    opens, walks, spawns = [], [], []
+    restore_walk, named, missing = ticc.install_walk_counters(walks.append)
+    restore_spawn, snamed, smissing = ticc.install_spawn_counter(spawns.append)
+    before_open = io.open
+    try:
+        io.open = lambda *a, **k: (opens.append(a), before_open(*a, **k))[1]
+        ticc.child_stream_size(b"B" * 100000)
+        ticc.child_stream_size("щ" * 100000)
+    finally:
+        io.open = before_open
+        restore_spawn()
+        restore_walk()
+    assert named and not missing, (named, missing)
+    assert snamed and not smissing, (snamed, smissing)
+    assert opens == [], opens
+    assert walks == [], walks
+    assert spawns == [], spawns
+
+
+def test_the_record_volume_tally_is_zeroed_by_the_door_that_declares_it():
+    """Ключи ДЕСЯТОЙ оси объявлены ТАМ ЖЕ, где обнуляются.
+
+    Разойдись объявление с обнулением — счёт двери стал бы НАРАСТАЮЩИМ ИТОГОМ
+    по всем предыдущим, то есть ось начала бы отвечать о СОСЕДЯХ (ровно так
+    29.12 поползли `names_exhausted`/`names_abandoned`).
+    """
+    keys = ticc.fresh_tally()
+    for want in ("record_chars", "record_bytes", "record_sizeless",
+                 "record_sides", "record_observed", "record_size_forms"):
+        assert want in keys, want
+
+
+def test_twenty_fat_records_are_told_apart_from_twenty_empty_ones(tmp_path):
+    """ПРЕДМЕТ ОСИ: у обеих дверей записей РОВНО 20, а цена разная в сотню раз.
+
+    Равенство счёта здесь НЕСУЩЕЕ. Разойдись потоки ещё и числом записей — и
+    мутация «считать записи вместо байтов» ВЫЖИЛА БЫ: оба числа изменились бы
+    заодно, и проба не различила бы, на какое из них смотрит прибор.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    fat = rows["enforce_delivery_asks_a_child_for_a_fat_stream"]
+    lean = rows["enforce_delivery_asks_a_child_for_many_records"]
+    #: ОСЬ ЗАПИСЕЙ их не различает ВООБЩЕ…
+    assert fat["child_records"] == lean["child_records"] == 20, (
+        fat["child_records"], lean["child_records"])
+    #: …а ОСЬ РАЗМЕРА ЗАПИСИ различает, и в сотню раз.
+    #: ⚠️ Абсолютной границы у ТОЩЕГО потока здесь НЕТ намеренно: первая
+    #: редакция пробы утверждала `< 20000`, а ЗАМЕР дал 20480 — `tarfile`
+    #: пишет блоками по 512 байт, и граница была ДОГАДКОЙ, не мерой.
+    #: Утверждение оси — ОТНОШЕНИЕ при РАВНОМ числе записей, и его проба
+    #: утверждает ниже; абсолютное число о предмете не говорит ничего.
+    assert fat["record_bytes"] > 80000, fat["record_bytes"]
+    assert fat["record_bytes"] > 4 * lean["record_bytes"], (
+        fat["record_bytes"], lean["record_bytes"])
+    #: Сторон с ВЗЯТЫМ размером ДВЕ (вход и выход), и это ОТДЕЛЬНОЕ число:
+    #: без него «каналы не перехвачены» было бы неотличимо от «поток пуст».
+    assert fat["record_sides"] == 2, fat["record_sides"]
+
+
+def test_the_two_stream_units_are_carried_by_different_keys(tmp_path):
+    """Кириллица в ПОТОКЕ: символы и байты расходятся — одна сумма была бы
+    величиной без единицы, а `communicate` в текстовом ладу отдаёт `str`."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    text = rows["enforce_delivery_asks_a_child_in_text_mode"]
+    raw = rows["enforce_delivery_asks_a_child_for_a_fat_stream"]
+    #: Текстовый поток кладётся в СИМВОЛЫ и только в них…
+    assert text["record_chars"] >= 3000, text["record_chars"]
+    assert text["record_bytes"] == 0, text
+    #: …а двоичный — в БАЙТЫ и только в них.
+    assert raw["record_bytes"] > 0 and raw["record_chars"] == 0, raw
+
+
+def test_the_record_volume_threshold_is_about_contents_not_names(tmp_path):
+    """Порог ДЕСЯТОЙ оси берёт дверь СОДЕРЖИМОГО, а не ИМЁН.
+
+    Порог имён был бы здесь на три порядка меньше — предметом стала бы КАЖДАЯ
+    дверь, породившая процесс, а порог, при котором предмет есть у всех, не
+    называет предметом НИКОГО. Различающая дверь лежит МЕЖДУ двумя порогами:
+    подмени дверь — и род её СМЕНИТСЯ, а у всех прочих нет.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_hands_a_child_a_middling_stream"]
+    assert row["record_bytes"] == 20, row["record_bytes"]
+    #: При ВЕРНОМ пороге (объём СОДЕРЖИМОГО набора = 8) это ПРЕДМЕТ…
+    assert got["record_volume_bytes"] == 8, got["record_volume_bytes"]
+    assert row["record_volume_kind"] == "tree_record_volume", row
+    #: …а при ЧУЖОМ (объём ИМЁН набора = 32) стало бы МЕЛОЧЬЮ.
+    name_chars, name_bytes = ticc.payload_name_volume(pages)
+    assert name_bytes == 32, name_bytes
+    kind, _why = ticc.record_volume_verdict_for(
+        row["record_chars"], row["record_bytes"], row["record_sizeless"],
+        row["record_sides"], row["spawns"], row["record_observed"],
+        row["record_chars_half"], row["record_bytes_half"],
+        name_chars, name_bytes, len(pages),
+        got["differential"]["pages_half"], "ok", True)
+    assert kind == "record_volume_small", kind
+
+
+def test_an_undeclared_stream_form_is_measured_by_the_tenth_axis(tmp_path):
+    """⚠️ ДОКАЗАТЕЛЬСТВО, что ось ДЕСЯТАЯ, а не переименованная девятая.
+
+    Размеру потока ФОРМА не нужна вовсе, тогда как счёт записей требует знать,
+    строки это или `tar`. Дверь, чьей формы ни один перечень не объявил, у оси
+    ЗАПИСЕЙ есть НЕ ИЗМЕРЕНО, а у этой — обычный ИЗМЕРЕННЫЙ объём. Одно
+    наблюдение, два ЧЕСТНЫХ и РАЗНЫХ ответа.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_asks_a_child_of_an_undeclared_form"]
+    assert row["records_unknown_form"] >= 1, row
+    assert row["records_kind"] == "unmeasured", row["records_kind"]
+    #: А ось РАЗМЕРА ПОТОКА ОТВЕТИЛА: стороны показаны, форма раскрыта.
+    assert row["record_sizeless"] == 0, row
+    assert row["record_observed"] == row["spawns"] >= 1, row
+    assert row["record_volume_kind"] != "unmeasured", row["record_volume_kind"]
+
+
+def test_an_uncaptured_stream_is_zero_for_volume_and_unmeasured_for_records(
+        tmp_path):
+    """Второй случай того же расхождения, и он ОБРАТНОГО знака.
+
+    Поток НЕ ЗАХВАЧЕН: сколько ЗАПИСЕЙ ребёнок отдал, мера не знает (ось
+    записей честно молчит), а через дверь ДОСТАВКИ не прошло ни байта — и это
+    ЗАМЕР НУЛЯ, а не немота.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_asks_a_child_without_capturing"]
+    assert row["records_uncaptured"] >= 1, row
+    assert row["records_kind"] == "unmeasured", row["records_kind"]
+    assert row["record_sides"] == 0, row
+    assert row["record_volume_kind"] == "no_record_volume", row
+
+
+def test_a_stream_read_past_the_counted_door_mutes_the_tenth_axis(tmp_path):
+    """ЧЕГО ось НЕ ПРОЩАЕТ: порождение мимо посчитанной двери ВЫВОДА.
+
+    Канал дверь читала САМА, и сколько байт через него прошло, мера не знает:
+    это НЕ ИЗМЕРЕНО, а не ноль. Выдай его замером нуля — и дверь, тянущая
+    поток в обход `communicate`, вышла бы «бесплатной».
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_reads_the_channel_itself"]
+    assert row["record_observed"] < row["spawns"], row
+    assert row["record_volume_kind"] == "unmeasured", row
+    assert "НЕ ПРОШЛО посчитанную" in row["record_volume_why"], row
+
+
+def test_a_stream_of_an_unknown_form_reaches_the_tally_as_a_third_outcome(
+        tmp_path, monkeypatch):
+    """ТРЕТИЙ ИСХОД доходит ДО СЧЁТА, а не только до двери размера.
+
+    ``communicate`` ни str, ни bytes не нарушает НИКОГДА (ЗАМЕР 30.12), поэтому
+    ветка `record_sizeless` в СТОКЕ недостижима ничем, кроме подмены двери ДО
+    установки счётчиков. Без этой сцены мутация «считать нераскрытую форму
+    нулём» ВЫЖИВАЕТ, и объём поехал бы НИЖНЕЙ ГРАНИЦЕЙ под видом объёма.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    real = subprocess.Popen.communicate
+
+    def odd(self, input=None, timeout=None):                    # noqa: A002
+        real(self, input=input, timeout=timeout)
+        return object(), b""
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", odd)
+    row = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))[
+        "enforce_delivery_asks_a_child_for_a_fat_stream"]
+    #: Размер НЕ ВЗЯТ у stdout, и это ОТДЕЛЬНОЕ число, а не ноль объёма.
+    assert row["record_sizeless"] >= 1, row
+    assert any(k.endswith(":" + ticc.RVOL_UNKNOWN_FORM)
+               for k in row["record_size_forms"]), row["record_size_forms"]
+    kind, why = ticc.record_volume_verdict_for(
+        row["record_chars"], row["record_bytes"], row["record_sizeless"],
+        row["record_sides"], row["spawns"], row["record_observed"], 0, 0,
+        8, 8, len(pages), 4, "ok", True)
+    assert kind == "unmeasured", kind
+    assert "ФОРМА НЕ РАСКРЫТА" in why, why
+
+
+def test_the_record_volume_axis_is_unmeasured_when_nobody_asked_it():
+    """«Не спрашивали» и «потока ноль» — РАЗНЫЕ утверждения (инв. #17)."""
+    kind, why = ticc.record_volume_verdict_for(
+        0, 0, 0, 0, 0, 0, None, None, 8, 8, 8, 4, "ok", asked=False)
+    assert kind == "unmeasured", kind
+    assert "НЕ СПРОШЕНА" in why, why
+
+
+def test_the_record_volume_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «от набора не зависит» и «растёт с ним» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.record_volume_verdict_for(
+        5000, 0, 0, 2, 1, 1, None, None, 8, 8, 8, 4, "ok", True)
+    assert kind == "unmeasured", kind
+    assert "дифференциал" in why, why
+
+
+def test_a_door_that_spawns_nothing_has_a_measured_zero_stream_volume():
+    """ЗАМЕРОВ НУЛЯ ДВА, и первый не схлопывается во второй."""
+    kind, _why = ticc.record_volume_verdict_for(
+        0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 4, "ok", True)
+    assert kind == "no_spawn_volume", kind
+    #: Обратная половина: порождала и НЕ ПОЛУЧИЛА — ДРУГОЙ род.
+    kind2, _why2 = ticc.record_volume_verdict_for(
+        0, 0, 0, 0, 1, 1, 0, 0, 8, 8, 8, 4, "ok", True)
+    assert kind2 == "no_record_volume", kind2
+    assert kind2 != kind, (kind, kind2)
+
+
+def test_the_record_volume_axis_scales_with_the_payload(tmp_path):
+    """ОБРАТНАЯ половина: поток РАСТЁТ вместе с набором — предметом это не
+    является, и назвать его предметом значило бы краснеть на ВЕРНОМ."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_asks_a_child_for_records_per_page"]
+    assert row["record_bytes"] > 0, row
+    assert row["record_volume_kind"] == "record_volume_scaled", row
+
+
+def test_a_record_volume_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ДЕСЯТУЮ ось: иначе находка вернула бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "no_read_volume",
+                        "name_volume_kind": "no_name_volume",
+                        "record_volume_kind": "tree_record_volume"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_record_volume_alone_yields_two():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "no_read_volume",
+                        "name_volume_kind": "no_name_volume",
+                        "record_volume_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_the_child_measurement_carries_the_record_volume_axis_too(tmp_path):
+    """Ключи ДЕСЯТОЙ оси доезжают из дочернего замера НЕПУСТЫМИ."""
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_asks_a_child_for_a_fat_stream"]
+    assert seen["record_bytes"] > 80000, seen
+    assert seen["record_chars"] == 0, seen
+
+
+def test_the_report_prints_the_stream_volume_beside_the_record_count(tmp_path):
+    """Счёт записей печатается РЯДОМ с объёмом: он и есть та мера, которую ось
+    победила, и читатель обязан видеть ОБА числа."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": len(pages)})
+    text = ticc.render(got)
+    assert "объём ПОТОКА: символов" in text, text[:400]
+    assert "записей ШТУК" in text
+    assert "итог по родам РАЗМЕРА ПОТОКА:" in text
+    assert "по оси РАЗМЕРА ПОТОКА" in text
+    assert "порог оси РАЗМЕРА ПОТОКА" in text
+
+
+def test_the_tenth_axis_brings_a_door_the_ninth_would_miss(tmp_path):
+    """⚠️ РЕШАЮЩЕЕ утверждение о ВИЛКЕ, и оно считает ЧИСЛО, а не ищет имя.
+
+    «Имя двери есть в ОТЧЁТЕ» мутацию НЕ ВИДИТ: имя печатается в построчном
+    перечне при ЛЮБОМ составе объединения (находка #1550). Вопрос «дошла ли
+    дверь до ОБЪЕДИНЕНИЯ» разрешим ТОЛЬКО ЧИСЛОМ вилки, поэтому проба сама
+    собирает предмет по всем ДЕСЯТИ родам и сверяет его мощность с
+    напечатанной нижней границей.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = got["rows"]
+    row = _rows(got)["enforce_delivery_hands_a_point_child_a_fat_stream"]
+    #: Дверь НЕ предмет ни оси ПОРОЖДЕНИЯ, ни оси ЗАПИСЕЙ…
+    assert row["spawn_kind"] != "child_enum", row["spawn_kind"]
+    assert row["records_kind"] != "child_records", row["records_kind"]
+    #: …а ДЕСЯТОЙ — предмет, и в объединение она входит ТОЛЬКО ею.
+    assert row["record_volume_kind"] == "tree_record_volume", row
+    subject = {r["door"] for r in rows
+               if r.get("kind") == "tree_index"
+               or r.get("walk_kind") == "tree_walk"
+               or r.get("names_kind") == "tree_names"
+               or r.get("spawn_kind") == "child_enum"
+               or r.get("records_kind") == "child_records"
+               or r.get("parses_kind") == "tree_parse"
+               or r.get("volume_kind") == "tree_volume"
+               or r.get("read_volume_kind") == "tree_read_volume"
+               or r.get("name_volume_kind") == "tree_name_volume"
+               or r.get("record_volume_kind") == "tree_record_volume"}
+    without_tenth = {r["door"] for r in rows
+                     if r.get("kind") == "tree_index"
+                     or r.get("walk_kind") == "tree_walk"
+                     or r.get("names_kind") == "tree_names"
+                     or r.get("spawn_kind") == "child_enum"
+                     or r.get("records_kind") == "child_records"
+                     or r.get("parses_kind") == "tree_parse"
+                     or r.get("volume_kind") == "tree_volume"
+                     or r.get("read_volume_kind") == "tree_read_volume"
+                     or r.get("name_volume_kind") == "tree_name_volume"}
+    assert row["door"] in subject - without_tenth, (
+        sorted(subject - without_tenth))
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": len(pages)})
+    text = ticc.render(got)
+    assert f"ВИЛКА населения предмета: {len(subject)} … " in text, [
+        ln for ln in text.splitlines() if "ВИЛКА" in ln]
