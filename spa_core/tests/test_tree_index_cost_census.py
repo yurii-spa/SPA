@@ -3054,6 +3054,57 @@ def test_the_door_does_not_pay_on_the_axis_it_measures(tmp_path):
     assert not any("walker.py" in s for s in seen), seen
 
 
+def test_the_door_does_not_pay_on_the_parse_axis_it_measures(tmp_path):
+    """СОБСТВЕННЫЙ разбор прибора не ложится на ось РАЗБОРА судимой двери.
+
+    Положительный контроль ADR-1367 и дословный двойник соседа
+    `the_door_does_not_pay_on_the_axis_it_measures`, который ту же мысль
+    закрывает на оси ЧТЕНИЯ. До починки `parse_chars` выходил РОВНО длиной
+    переданной программы: замер 30.12 дал **34** символа у
+    `sum(i * i for i in range(3000000))` и **29** у `import time;
+    time.sleep(0.35)` — совпадение до символа, то есть мера ДВИГАЛА
+    СОБСТВЕННОЕ ЧИСЛО у двери, которую в этот миг судит.
+
+    Оба рода ПЕРЕДАЧИ спрашиваются отдельно (ADR-1346): `-c` несёт ТЕКСТ,
+    путь несёт ИМЯ, и разбор у них идёт одной дверью вердикта — значит
+    мимо счётчика обязаны пройти ОБА.
+    """
+    script = tmp_path / "walker.py"
+    script.write_text(_ENUMERATING_PROGRAM, encoding="utf-8")
+    handed = "sum(i * i for i in range(3000000))"
+    seen = []
+
+    def bump(mode, only_ast, source):
+        seen.append(ticc.parse_source_size(source))
+
+    restore, named, missing = ticc.install_parse_counter(bump)
+    #: Предпосылка сцены: дверь счёта СТОИТ. Не стои́т ⇒ пустой список
+    #: значил бы «счётчика не было», а не «дверь мимо него прошла», и
+    #: проба молчала бы ровно от того дефекта, против которого написана.
+    try:
+        assert named and not missing, (named, missing)
+        by_text, _ = ticc.foreign_spawn_observe([sys.executable, "-c", handed])
+        by_path, _ = ticc.foreign_spawn_observe([sys.executable, str(script)])
+    finally:
+        restore()
+    assert by_text == "point", by_text
+    assert by_path == "enum", by_path
+    #: НИ ОДНОГО зова посчитанной двери: ни длиной текста, ни длиной файла.
+    assert seen == [], seen
+
+    #: ОБРАТНАЯ половина: подмена РАБОТАЕТ. Без неё утверждение выше
+    #: держалось бы на том, что счётчик вообще ничего не ловит.
+    caught = []
+    restore, named, missing = ticc.install_parse_counter(
+        lambda mode, only_ast, source: caught.append(
+            ticc.parse_source_size(source)))
+    try:
+        ast.parse(handed)
+    finally:
+        restore()
+    assert caught == [(len(handed), "chars")], caught
+
+
 def test_one_verdict_door_serves_both_ways_of_handing_a_program(tmp_path):
     """Правило вердикта ОДНО на оба рода передачи, и это меряется AST.
 
