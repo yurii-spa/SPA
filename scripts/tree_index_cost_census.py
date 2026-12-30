@@ -366,6 +366,68 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 предметом стала бы КАЖДАЯ дверь, породившая процесс, а порог, при котором
 предмет есть у всех, не называет предметом НИКОГО. ВЫБОР ПЕЧАТАЕТСЯ.
 
+РОДЫ ОСИ РАЗМЕРА ПОРОЖДЕНИЯ (ДВЕНАДЦАТАЯ ось, ADR-1366) ПОСЛЕ ADR-1369:
+
+=========================  ==================================================
+род                        когда
+=========================  ==================================================
+``child_work_dominates``   постоянная часть РАБОТЫ ДЕТЕЙ ≥ порога И разница
+                           ПРЕВЫШАЕТ измеренный шум — **ПРЕДМЕТ**
+``spawn_work_small``       постоянная часть ЕСТЬ, порога не достигла, разница
+                           ПРЕВЫШАЕТ шум
+``spawn_work_scaled``      постоянной части нет — работу детей объясняет набор
+``no_spawn_work``          дверь не породила ни одного процесса — **ЗАМЕР НУЛЯ**
+``spawn_work_noise_bound`` разница сторон НЕ ПРЕВЫШАЕТ ИЗМЕРЕННОГО шума — род
+                           был бы ответом о ХОСТЕ (ADR-1369)
+``unmeasured``             ось не спрошена · двери учёта нет · НЕПОЖАТЫЙ
+                           ребёнок · ОТРАВЛЕННОЕ окно · секунды без
+                           посчитанных порождений · нет дифференциала ·
+                           **ШУМ НЕ ИЗМЕРЕН** · дверь подняла исключение
+=========================  ==================================================
+
+ПЯТНАДЦАТАЯ ОСЬ (ADR-1369) — ВОСПРОИЗВОДИМОСТЬ ВЕРДИКТА, И ОНА НЕ РОД, А
+ЗНАНИЕ О РОДЕ. Четырнадцать осей выше спрашивают, СКОЛЬКО дверь заплатила.
+Эта спрашивает, **ОТВЕТИТ ЛИ МЕРА ТО ЖЕ САМОЕ ЗАВТРА**, и до ADR-1369 ответом
+было «нет»: род ДВЕНАДЦАТОЙ оси стои́т на паре секунд ЦПУ, а они съезжают между
+прогонами БЕЗ единого изменённого байта. Замер #1556 (контрольная пара — два
+свежих дерева ОДНОЙ вершины ``9461edf37``, 66 страниц, ``__pycache__`` = 0 у
+обоих): из 143 вердиктов (13 дверей × 11 осей) сдвинулся **РОВНО ОДИН**, и он
+на ДВЕНАДЦАТОЙ оси — ``parses_under_declared_python`` переехал
+``child_work_dominates`` → ``spawn_work_small``, то есть **НАХОДКА обратилась в
+чистую дверь от смены хоста**. Ни один вердикт НЕ на этой оси не сдвинулся: ось
+ЕДИНСТВЕННАЯ, чья единица не дискретна.
+
+Шум СНИМАЕТСЯ, а не предполагается: ``spawn_work_noise_for`` считает обе
+стороны сравнения ВТОРОЙ раз по повторному замеру ТЕХ ЖЕ нагрузок (ОБЕИХ —
+повтор одной полной ловит не тот шум: половина входит в постоянную часть с
+коэффициентом около двойки, и на настоящих числах пары #1556 дала 0,0553 из
+0,0652 общего съезда) и складывает их съезды. Повтор — УМОЛЧАНИЕ, снимается входом
+``--no-spawn-work-repeat``, и ВЫБОР ПЕЧАТАЕТСЯ; шум НЕ ИЗМЕРЕН ⇒ род
+ДВЕНАДЦАТОЙ оси есть НЕ ИЗМЕРЕНО с названной причиной, а не «шума ноль» —
+подстановка нуля и была сегодняшним fail-OPEN.
+
+⚠️ **КЛАСС НЕ ЗАКРЫТ, и это ИЗМЕРЕНО положительным контролем ПОСЛЕ починки.**
+Та же пара с новым прибором сдвинула **1 вердикт из 156** — ту же дверь
+``parses_under_declared_python``, теперь `spawn_work_noise_bound` →
+`child_work_dominates`. Изменилась ПРИРОДА расхождения, а не его наличие:
+прежде прибор печатал «НАХОДКА» и «ЧИСТО» с равной уверенностью, теперь одна
+сторона говорит «разница в шуме» и называет число, а две двери из тринадцати
+названы невоспроизводимыми УСТОЙЧИВО. Причина остатка ИЗМЕРЕНА: четыре замера
+одной величины у той двери дали 0,0800 · 0,1041 · 0,0969 · 0,0973 (разброс
+30 % при НУЛЕВОЙ зависимости от набора), двухточечная подгонка вносит шум в
+постоянную часть с коэффициентом ≈ 2, и сам шум, оценённый ОДНИМ повтором,
+ошибается на величину себя. Следующий шаг НАЗВАН в ADR-1369: число повторов —
+ВХОД, шум — РАЗМАХ по N+1 замерам.
+
+⚠️ **НАЗВАННЫЙ ШУМ ЕСТЬ НИЖНЯЯ ГРАНИЦА.** Он снят ОДНИМ повтором, то есть
+ДВУМЯ точками на величину, а две точки говорят о размахе, а не о его пределе:
+третий прогон вправе съехать дальше. Выводить предел из двух точек значило бы
+выдумать число, поэтому верхней границы у меры НЕТ, и сказано это вслух.
+**Население формы «род стои́т на
+величине, чей шум не измерен» за пределами ДВЕНАДЦАТОЙ оси НЕ ИЗМЕРЕНО** —
+тринадцать соседних осей считают дискретные события, но «дискретное не шумит»
+есть ЧТЕНИЕ, а не замер, и нулём это не считается.
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -660,6 +722,37 @@ SPAWN_WORK_FIELDS = ("ru_utime", "ru_stime")
 #: платформозависима (Darwin — байты, Linux — килобайты). Величина, которая
 #: не складывается и не знает своей единицы, объёмом не является.
 SPAWN_WORK_EXCLUDED = "ru_maxrss (МАКСИМУМ по детям, не сумма; единица платформозависима)"
+
+#: ПЯТНАДЦАТАЯ ось (ADR-1369) — ВОСПРОИЗВОДИМОСТЬ вердикта ДВЕНАДЦАТОЙ.
+#: Единица ДВЕНАДЦАТОЙ оси — секунда ЦПУ, и она ЕДИНСТВЕННАЯ в приборе, чьё
+#: значение шумит между прогонами БЕЗ единого изменённого байта: замер #1555
+#: (контрольная пара «чистое против чистого» — два дерева ОДНОЙ вершины,
+#: `__pycache__` = 0 у обоих) сдвинул **2 рода из 13**, и ВСЕ сдвиги легли на
+#: `spawn_work_kind`. Ни один вердикт НЕ на этой оси не сдвинулся.
+#:
+#: **Порог обязан знать ИЗМЕРЕННЫЙ шум величины, а не предполагать его нулём.**
+#: Сравнение `постоянная часть ≥ собственная работа` берёт ДВА зашумлённых
+#: числа и отвечает о них так, будто оба точны; разница в тысячную секунды
+#: получает род `child_work_dominates` на одном хосте и `spawn_work_small` на
+#: другом, то есть ось отвечает о ХОСТЕ, а не о двери — дословно класс
+#: § «GIT-ОКРУЖЕНИЕ» правила доставки, только на секундах.
+#:
+#: Шум НЕ ВЫДУМЫВАЕТСЯ и не берётся константой: он СНИМАЕТСЯ повторным замером
+#: ТЕХ ЖЕ нагрузок (ОБЕИХ, второй раз) и равен тому, насколько съезжает САМО
+#: сравниваемое число — ОБЕ его стороны порознь. Повтор ОДНОЙ полной нагрузки
+#: ловит не тот шум: половина входит в постоянную часть с коэффициентом ≈ 2.
+SPAWN_WORK_REPEAT_LOAD = "ОБЕ нагрузки (полная И половинная), второй раз"
+
+#: Исходы ПЯТНАДЦАТОЙ оси. «Шум равен нулю» есть ЗАМЕР НУЛЯ, а не немота
+#: (инв. #17): повторный замер, давший то же число, ответил, а не промолчал.
+SPAWN_WORK_NOISE_MEASURED = "measured"
+SPAWN_WORK_NOISE_UNMEASURED = "unmeasured"
+
+#: Род ДВЕНАДЦАТОЙ оси, которого до ADR-1369 не было: разница сторон НЕ
+#: ПРЕВЫШАЕТ измеренного шума, то есть род НЕ ВОСПРОИЗВОДИМ. Это ОТДЕЛЬНОЕ
+#: значение, а не `unmeasured`: шум ИЗМЕРЕН и назван числом, и схлопнуть его в
+#: немоту значило бы потерять то единственное, что мера сказала.
+SPAWN_WORK_NOISE_BOUND = "spawn_work_noise_bound"
 
 #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) — СОБСТВЕННАЯ ПЛАТА ПРИБОРА. Перечень СТОКОВ
 #: счёта, у которых событие может родиться НЕ У ДВЕРИ, а у самого прибора:
@@ -3105,12 +3198,90 @@ def record_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
     return "no_record_volume", ""
 
 
+def spawn_work_noise_for(cpu_full, cpu_half, cpu_repeat, half_repeat,
+                         self_full, self_repeat, pages_full: int, pages_half,
+                         limit=None, asked: bool = True,
+                         why: str = "") -> tuple:
+    """ИЗМЕРЕННЫЙ шум сравниваемой пары ДВЕНАДЦАТОЙ оси → ``(шум, род, причина)``.
+    ЕДИНСТВЕННАЯ дверь шума.
+
+    **Предмет — не «шум секунды ЦПУ вообще», а шум ТОГО САМОГО сравнения**,
+    которым ДВЕНАДЦАТАЯ ось выносит род: постоянная часть работы детей против
+    собственной работы двери. Поэтому шум снимается не формулой над одной
+    величиной, а ПОВТОРНЫМ ВЫЧИСЛЕНИЕМ обеих сторон по второму замеру ТОЙ ЖЕ
+    (полной) нагрузки: сколько съехало сравниваемое число, столько и шума.
+
+    **Складываются обе стороны, а не берётся максимум.** Стороны шумят
+    НЕЗАВИСИМО и способны разъехаться в РАЗНЫЕ стороны: постоянная часть вверх,
+    порог вниз. Максимум назвал бы воспроизводимой разницу, которую один
+    повторный прогон переворачивает, то есть ошибся бы в сторону «находка»
+    ровно там, где находки нет.
+
+    **Порог-ВХОД не шумит, и это ЗАМЕР, а не оговорка.** Названное входом число
+    (``--spawn-work-min``) замером не является вовсе — оно не меняется между
+    прогонами ни на единицу, и приписывать ему шум значило бы выдумать его.
+    Шум порога тогда РОВНО ноль, а шум постоянной части остаётся измеренным.
+
+    **Три исхода различимы** (инв. #17): шум ИЗМЕРЕН (включая измеренный НОЛЬ —
+    повторный замер дал то же число) · повтор НЕ СПРОШЕН (вход снят) · повтор
+    спрошен и НЕ СНЯТ (дочерний замер не ответил) — у последних двух причина
+    РАЗНАЯ и обе названы, потому что «я не спрашивал» и «спросил, не ответили»
+    суть разные утверждения о мере.
+
+    ⚠️ **ПОВТОР СНИМАЕТСЯ У ОБЕИХ НАГРУЗОК, и это ИЗМЕРЕНО, а не выведено.**
+    Первая редакция повторяла ТОЛЬКО полную нагрузку — и на настоящих числах
+    контрольной пары #1556 дала шум 0,0147 с при разнице сторон 0,0389, то есть
+    НЕ ПОЙМАЛА БЫ ровно тот переезд, ради которого написана. Причина в
+    арифметике постоянной части: половина входит в неё с коэффициентом
+    ``pages_full / (pages_full - pages_half)`` ≈ 2, поэтому ГОСПОДСТВУЮЩИЙ
+    источник шума — именно ПОЛОВИННЫЙ замер (у той двери 0,0815 → 0,0547 даёт в
+    постоянной части 0,0553 из 0,0652 общего съезда). Повтор обеих нагрузок
+    даёт шум 0,0701 > 0,0389, и род честно становится «разница в шуме».
+    """
+    if not asked:
+        return None, SPAWN_WORK_NOISE_UNMEASURED, (
+            "повторный замер ТОЙ ЖЕ нагрузки НЕ СПРОШЕН (вход снят) — шум "
+            "величины неизвестен, а нулём он не считается: род ДВЕНАДЦАТОЙ оси "
+            "съезжает между прогонами БЕЗ единого изменённого байта")
+    if cpu_repeat is None or half_repeat is None:
+        return None, SPAWN_WORK_NOISE_UNMEASURED, (
+            "повторный замер НЕ СНЯТ "
+            + ("целиком" if cpu_repeat is None and half_repeat is None
+               else "у ПОЛНОЙ нагрузки" if cpu_repeat is None
+               else "у ПОЛОВИННОЙ нагрузки")
+            + (f" ({why})" if why else "")
+            + " — сравнить число не с чем, и «шума ноль» было бы "
+              "подстановкой вместо замера")
+    if cpu_full is None or cpu_half is None:
+        return None, SPAWN_WORK_NOISE_UNMEASURED, (
+            "одна из сторон сравнения НЕ ИЗМЕРЕНА в этом окне — шум считать "
+            "не от чего")
+    fixed_main = fixed_component(cpu_full, cpu_half, pages_full,
+                                 pages_half or 0)
+    fixed_again = fixed_component(cpu_repeat, half_repeat, pages_full,
+                                  pages_half or 0)
+    drift_fixed = abs(fixed_again - fixed_main)
+    if limit is not None:
+        #: Порог НАЗВАН входом ⇒ его шум есть измеренный НОЛЬ, а не немота.
+        drift_bar = 0.0
+    elif self_full is None or self_repeat is None:
+        return None, SPAWN_WORK_NOISE_UNMEASURED, (
+            "собственная работа двери во втором замере НЕ ОТВЕТИЛА — шум "
+            "ПОРОГА неизвестен, и сложить его с шумом постоянной части нечем")
+    else:
+        drift_bar = abs(self_repeat - self_full)
+    return (round(drift_fixed + drift_bar, 6), SPAWN_WORK_NOISE_MEASURED, "")
+
+
 def spawn_work_verdict_for(cpu_full, self_full, unreaped: int,
                            spawns_full: int, cpu_half,
                            pages_full: int, pages_half, state: str,
                            asked: bool = True,
                            doors_missing: tuple | list = (),
-                           poisoned: bool = False, limit=None) -> tuple:
+                           poisoned: bool = False, limit=None,
+                           noise=None,
+                           noise_kind: str = SPAWN_WORK_NOISE_UNMEASURED,
+                           noise_why: str = "") -> tuple:
     """Род ДВЕНАДЦАТОЙ оси — РАЗМЕРА ПОРОЖДЕНИЯ → ``(род, причина)``.
     ЕДИНСТВЕННАЯ дверь.
 
@@ -3152,6 +3323,21 @@ def spawn_work_verdict_for(cpu_full, self_full, unreaped: int,
     **ЗАМЕР НУЛЯ ОДИН** (``no_spawn_work`` — дверь не породила ни одного
     процесса), и в него НЕ СХЛОПЫВАЕТСЯ «секунды есть, порождений ноль»: первое
     есть измеренный ноль, второе — ребёнок мимо посчитанной двери.
+
+    ⚠️ **ADR-1369: РОД СТОИТ НА ЗАШУМЛЁННОЙ ПАРЕ, и без знания шума он отвечает
+    о ХОСТЕ.** Обе сравниваемые стороны суть секунды ЦПУ, и они съезжают между
+    прогонами БЕЗ единого изменённого байта. Замер #1556 (контрольная пара —
+    два свежих дерева ОДНОЙ вершины ``9461edf37``, ``__pycache__`` = 0 у обоих,
+    66 страниц у обоих): из 143 вердиктов (13 дверей × 11 осей) сдвинулся
+    **РОВНО ОДИН**, и он на ЭТОЙ оси — ``parses_under_declared_python``
+    переехал ``child_work_dominates`` → ``spawn_work_small``, то есть НАХОДКА
+    превратилась в чистую дверь от смены хоста. Разница сторон у неё 0,0389 с
+    против 0,0652 с съезда самой постоянной части: шум БОЛЬШЕ предмета.
+
+    Поэтому род теперь требует ИЗМЕРЕННОГО шума (:func:`spawn_work_noise_for`):
+    шум НЕ ИЗМЕРЕН ⇒ НЕ ИЗМЕРЕНО с названной причиной (не «шума ноль» — это и
+    был fail-OPEN), а разница внутри шума ⇒ :data:`SPAWN_WORK_NOISE_BOUND`,
+    СВОЙ род, а не немота: шум назван числом.
     """
     if not asked:
         return "unmeasured", (
@@ -3198,10 +3384,26 @@ def spawn_work_verdict_for(cpu_full, self_full, unreaped: int,
     #: ВЫДУМАННЫМ числом не является: это СОБСТВЕННАЯ работа двери того же окна,
     #: измеренная той же дверью учёта. ВЫБОР ПЕЧАТАЕТСЯ.
     bar = self_full if limit is None else limit
+    #: ПЯТНАДЦАТАЯ ось (ADR-1369) стои́т ПЕРЕД родом, а не рядом с ним, и
+    #: порядок этот несущий: род, вынесенный БЕЗ знания шума, и есть предмет
+    #: ADR-1369 — он назвал бы находкой разницу, которую один повторный прогон
+    #: переворачивает. Шум НЕ ИЗМЕРЕН ⇒ НЕ ИЗМЕРЕНО с названной причиной, а не
+    #: «шума ноль»: подстановка нуля вернула бы ровно сегодняшний fail-OPEN.
+    if noise_kind != SPAWN_WORK_NOISE_MEASURED:
+        return "unmeasured", (noise_why or (
+            "шум величины НЕ ИЗМЕРЕН — род этой оси стои́т на секундах ЦПУ, а "
+            "они съезжают между прогонами без единого изменённого байта"))
+    if abs(fixed - bar) <= noise:
+        return SPAWN_WORK_NOISE_BOUND, (
+            f"разница сторон {abs(fixed - bar):.4f} с ЦПУ НЕ ПРЕВЫШАЕТ "
+            f"ИЗМЕРЕННОГО шума {noise:.4f} (постоянная часть {fixed:.4f}, порог "
+            f"{bar:.4f}) — род был бы ответом о ХОСТЕ, а не о двери; шум снят "
+            f"повторным замером ТЕХ ЖЕ нагрузок и есть НИЖНЯЯ ГРАНИЦА")
     if fixed >= bar and bar > 0:
         return "child_work_dominates", (
             f"постоянная часть РАБОТЫ ДЕТЕЙ в {SPAWN_WORK_UNIT}: {fixed:.4f} при "
-            f"пороге {bar:.4f} (собственная работа двери {self_full:.4f})")
+            f"пороге {bar:.4f} (собственная работа двери {self_full:.4f}); "
+            f"разница ПРЕВЫШАЕТ измеренный шум {noise:.4f}")
     if fixed > 0:
         return "spawn_work_small", ""
     return "spawn_work_scaled", ""
@@ -4199,7 +4401,14 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         #: (двери учёта у ребёнка может не быть) и подставлять
                         #: вместо него ноль ЗАПРЕЩЕНО: «работы не было» и
                         #: «спросить было нечем» — разные утверждения (инв. #17).
-                        "spawn_work_cpu": r.get("spawn_work_cpu")}
+                        "spawn_work_cpu": r.get("spawn_work_cpu"),
+                        #: ПЯТНАДЦАТАЯ ось (ADR-1369). СОБСТВЕННАЯ работа двери
+                        #: едет тем же ответом, потому что она и есть ПОРОГ
+                        #: ДВЕНАДЦАТОЙ оси: шум порога нельзя снять, не
+                        #: получив его второго замера. Везти одну сторону
+                        #: значило бы сложить измеренный шум одной стороны с
+                        #: ВЫДУМАННЫМ нулём второй.
+                        "spawn_work_self": r.get("spawn_work_self")}
             for r in data.get("rows") or []}, ""
 
 
@@ -4243,7 +4452,8 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                        payload: list, threshold: int,
                        spawn_min: int = 1, prefixes=None,
                        message=None, context=None,
-                       context_depth=None, import_depth=None) -> dict:
+                       context_depth=None, import_depth=None,
+                       work_repeat: bool = True) -> dict:
     """Снять вторую нагрузку и проставить род КАЖДОЙ двери → тот же отчёт.
 
     Половина набора — не «поменьше», а СТРОГО МЕНЬШЕ при ≥ 1 странице: на
@@ -4318,6 +4528,39 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                               "taken": counts is not None,
                               "kinds_full": len({kind_key(p) for p in payload}),
                               "kinds_half": len({kind_key(p) for p in half})}
+    #: ПЯТНАДЦАТАЯ ось (ADR-1369) — ПОВТОРНЫЙ замер ТОЙ ЖЕ (ПОЛНОЙ) нагрузки.
+    #: Это НЕ третья точка дифференциала и не «половина побольше»: нагрузка
+    #: РОВНО та же, поэтому разница ответов есть ЧИСТЫЙ шум величины, а не
+    #: сигнал набора. Снять его половинным замером нельзя по построению —
+    #: там нагрузка ДРУГАЯ, и съехавшее число неотличимо от наклона.
+    #:
+    #: Повтор идёт ПОСЛЕ половины, а не вместо неё: шум нужен ТОМУ ЖЕ
+    #: сравнению, которое половина и образует.
+    repeat, repeat_why = (None, "")
+    again_half, again_half_why = (None, "")
+    if work_repeat:
+        repeat, repeat_why = _child_tree_counts(root, module_rel, payload,
+                                                prefixes, message, context,
+                                                context_depth, import_depth)
+        #: ⚠️ ПОВТОР СНИМАЕТСЯ У ОБЕИХ НАГРУЗОК, и это ИЗМЕРЕНО. Повтор одной
+        #: ПОЛНОЙ ловит не тот шум: половина входит в постоянную часть с
+        #: коэффициентом ≈ 2, и на настоящих числах контрольной пары #1556
+        #: именно она дала 0,0553 из 0,0652 общего съезда. Мера, снявшая
+        #: половину шума, объявила бы воспроизводимой разницу, которую
+        #: контрольная пара переворачивает, — то есть ровно предмет ADR-1369.
+        if counts is not None:
+            again_half, again_half_why = _child_tree_counts(
+                root, module_rel, half, prefixes, message, context,
+                context_depth, import_depth)
+        else:
+            again_half_why = ("половины нет и в первом замере: " + (why or ""))
+    report["spawn_work_repeat"] = {"asked": bool(work_repeat),
+                                   "taken": repeat is not None
+                                            and again_half is not None,
+                                   "taken_full": repeat is not None,
+                                   "taken_half": again_half is not None,
+                                   "load": SPAWN_WORK_REPEAT_LOAD,
+                                   "why": repeat_why or again_half_why}
     for row in report.get("rows") or []:
         seen = None if counts is None else counts.get(row["door"])
         half_tree = None if seen is None else seen.get("tree")
@@ -4340,6 +4583,18 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         #: второй нагрузки — иначе дифференциал сводил бы родителя с внуком.
         half_work = None if seen is None else seen.get("spawn_work_cpu")
         row["spawn_work_cpu_half"] = half_work
+        #: ПЯТНАДЦАТАЯ ось (ADR-1369). ОБЕ стороны сравнения приезжают из
+        #: повторного замера порознь: шум постоянной части и шум ПОРОГА суть
+        #: разные числа, и сложить измеренное с выдуманным нулём значило бы
+        #: назвать воспроизводимой разницу, которой повтор не проверял.
+        again = None if repeat is None else repeat.get(row["door"])
+        twice = None if again_half is None else again_half.get(row["door"])
+        row["spawn_work_cpu_repeat"] = (None if again is None
+                                        else again.get("spawn_work_cpu"))
+        row["spawn_work_cpu_half_repeat"] = (None if twice is None
+                                             else twice.get("spawn_work_cpu"))
+        row["spawn_work_self_repeat"] = (None if again is None
+                                         else again.get("spawn_work_self"))
         row["record_chars_half"] = half_rec_chars
         row["record_bytes_half"] = half_rec_bytes
         row["parse_chars_half"] = half_chars
@@ -4478,6 +4733,22 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         #: ЕДИНИЦЫ: у семи…десятой событие меряется символом или байтом, здесь —
         #: СЕКУНДОЙ ЦПУ чужого процесса, и дверь может сжечь минуту ребёнком,
         #: не прочтя в своём процессе ни одного байта.
+        #: ПЯТНАДЦАТАЯ ось (ADR-1369) считается ЗДЕСЬ, а не внутри рода:
+        #: шум есть СВОЁ наблюдение со своими тремя исходами, и спрятать его
+        #: в вердикт значило бы лишить читателя числа, которым вердикт
+        #: обоснован. ОБЕ площадки вердикта зовут ОДНУ дверь: разойдись они —
+        #: ось пропала бы у одной из половин МОЛЧА (урок #1555, M13).
+        noise, noise_kind, noise_why = spawn_work_noise_for(
+            row.get("spawn_work_cpu"), half_work,
+            row.get("spawn_work_cpu_repeat"),
+            row.get("spawn_work_cpu_half_repeat"), row.get("spawn_work_self"),
+            row.get("spawn_work_self_repeat"), pages_full, len(half),
+            report.get("spawn_work_min"),
+            bool((report.get("spawn_work_repeat") or {}).get("asked")),
+            (report.get("spawn_work_repeat") or {}).get("why") or "")
+        row["spawn_work_noise"] = noise
+        row["spawn_work_noise_kind"] = noise_kind
+        row["spawn_work_noise_why"] = noise_why
         spawn_work_kind, spawn_work_why = spawn_work_verdict_for(
             row.get("spawn_work_cpu"), row.get("spawn_work_self"),
             row.get("spawn_work_unreaped", 0), row.get("spawns", 0),
@@ -4485,7 +4756,7 @@ def apply_differential(report: dict, root: Path, module_rel: str,
             bool(row.get("spawn_work_asked")),
             report.get("spawn_work_doors_missing") or (),
             bool(row.get("spawn_work_poisoned")),
-            report.get("spawn_work_min"))
+            report.get("spawn_work_min"), noise, noise_kind, noise_why)
         row["spawn_work_kind"] = spawn_work_kind
         #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Половинной нагрузки у неё НЕТ
         #: намеренно: собственная плата прибора пропорцией набора не
@@ -4622,6 +4893,20 @@ def seal_rows_without_differential(report: dict, threshold: int,
             report.get("foreign_spawn") or ())
         row["record_volume_kind"] = record_volume_kind
         row["record_volume_why"] = record_volume_why
+        #: ПЯТНАДЦАТАЯ ось (ADR-1369) — ВТОРАЯ площадка вердикта. Повтора в
+        #: дочернем режиме НЕТ по построению (ребёнка порождает родитель, и
+        #: третий уровень вложенности сводил бы родителя с внуком), поэтому
+        #: шум здесь НЕ СПРОШЕН — и сказано это СВОЕЙ причиной, а не нулём.
+        row["spawn_work_cpu_repeat"] = None
+        row["spawn_work_cpu_half_repeat"] = None
+        row["spawn_work_self_repeat"] = None
+        noise, noise_kind, noise_why = spawn_work_noise_for(
+            row.get("spawn_work_cpu"), None, None, None,
+            row.get("spawn_work_self"), None, pages_full, None,
+            report.get("spawn_work_min"), False, "")
+        row["spawn_work_noise"] = noise
+        row["spawn_work_noise_kind"] = noise_kind
+        row["spawn_work_noise_why"] = noise_why
         spawn_work_kind, spawn_work_why = spawn_work_verdict_for(
             row.get("spawn_work_cpu"), row.get("spawn_work_self"),
             row.get("spawn_work_unreaped", 0), row.get("spawns", 0),
@@ -4629,7 +4914,7 @@ def seal_rows_without_differential(report: dict, threshold: int,
             bool(row.get("spawn_work_asked")),
             report.get("spawn_work_doors_missing") or (),
             bool(row.get("spawn_work_poisoned")),
-            report.get("spawn_work_min"))
+            report.get("spawn_work_min"), noise, noise_kind, noise_why)
         row["spawn_work_kind"] = spawn_work_kind
         #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Половинной нагрузки у неё НЕТ
         #: намеренно: собственная плата прибора пропорцией набора не
@@ -4770,6 +5055,9 @@ _RECORD_VOLUME_LABEL = {
 #: Род ДВЕНАДЦАТОЙ оси печатается СВОИМ словом: единица у неё ТРЕТЬЯ (секунда
 #: ЦПУ), и общий ярлык с объёмами сказал бы, что их сложили.
 _SPAWN_WORK_LABEL = {
+    #: ПЯТНАДЦАТАЯ ось (ADR-1369): род НЕ ВОСПРОИЗВОДИМ — разница сторон внутри
+    #: ИЗМЕРЕННОГО шума. Своё слово, а не «НЕ ИЗМЕРЕНО»: шум назван числом.
+    SPAWN_WORK_NOISE_BOUND: "❔ РАЗНИЦА В ШУМЕ",
     "child_work_dominates": "🚨 РАБОТА ЖИВЁТ В ЧУЖОМ ПРОЦЕССЕ",
     "spawn_work_small": "◻️ работы детей мелочь",
     "spawn_work_scaled": "✅ работа детей по набору",
@@ -4833,7 +5121,14 @@ def exit_code_for(report: dict) -> int:
            or r.get("read_volume_kind") == "unmeasured"
            or r.get("name_volume_kind") == "unmeasured"
            or r.get("record_volume_kind") == "unmeasured"
-           or r.get("spawn_work_kind") == "unmeasured" for r in rows):
+           or r.get("spawn_work_kind") == "unmeasured"
+           #: ПЯТНАДЦАТАЯ ось (ADR-1369). Разница сторон внутри измеренного
+           #: шума означает, что на ЭТОЙ двери ось не ответила: род был бы
+           #: ответом о хосте. Исход ИМЕНУЕТСЯ своим словом (шум измерен и
+           #: назван), а в КОД идёт как НЕ ИЗМЕРЕНО — выдать его за ноль
+           #: значило бы объявить ЗАМЕРОМ НУЛЯ вопрос, на который меры нет.
+           or r.get("spawn_work_kind") == SPAWN_WORK_NOISE_BOUND
+           for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -4962,6 +5257,17 @@ def render(report: dict) -> str:
         out.append(f"порог РАБОТЫ ДЕТЕЙ "
                    f"[{report.get('spawn_work_min_whence', 'умолчание')}]: "
                    f"{bar_shown}")
+        #: ПЯТНАДЦАТАЯ ось (ADR-1369): ВЫБОР ПЕЧАТАЕТСЯ. Молчаливо снятый
+        #: повтор читался бы как «шума нет», а не как «шум не мерили».
+        swr = report.get("spawn_work_repeat") or {}
+        out.append("повторный замер ТЕХ ЖЕ нагрузок (шум ДВЕНАДЦАТОЙ оси) "
+                   f"[{report.get('spawn_work_repeat_whence', 'умолчание')}]: "
+                   + ("СНЯТ у обеих" if swr.get("taken") else
+                      "НЕ СНЯТ "
+                      + ("у ПОЛНОЙ" if not swr.get("taken_full")
+                         else "у ПОЛОВИННОЙ") if swr.get("asked")
+                      else "НЕ СПРОШЕН")
+                   + (f" · {swr['why']}" if swr.get("why") else ""))
         out.append("дверь УЧЁТА РАБОТЫ РЕБЁНКА посчитана: " +
                    (", ".join(report.get("spawn_work_door_counted") or [])
                     or "—") +
@@ -5214,6 +5520,21 @@ def render(report: dict) -> str:
                    f"{'—' if sws is None else format(sws, '.4f')} с · НЕ ПОЖАТО "
                    f"{row.get('spawn_work_unreaped', 0)} из "
                    f"{row.get('spawns', 0)} [{sw_mark}]")
+        #: ПЯТНАДЦАТАЯ ось (ADR-1369) печатается У КАЖДОЙ двери, а не только
+        #: при находке: «шум измерен и равен нулю» есть ЗАМЕР, и молчание о нём
+        #: сделало бы его неотличимым от «повтор не снят» (инв. #17).
+        swn = row.get("spawn_work_noise")
+        out.append(f"      ШУМ ВЕЛИЧИНЫ: "
+                   f"{'—' if swn is None else format(swn, '.4f')} с ЦПУ "
+                   f"(повтор полной "
+                   f"{'—' if row.get('spawn_work_cpu_repeat') is None else format(row['spawn_work_cpu_repeat'], '.4f')}"
+                   f" · повтор половины "
+                   f"{'—' if row.get('spawn_work_cpu_half_repeat') is None else format(row['spawn_work_cpu_half_repeat'], '.4f')}"
+                   f" · своя повтором "
+                   f"{'—' if row.get('spawn_work_self_repeat') is None else format(row['spawn_work_self_repeat'], '.4f')})"
+                   f" [{row.get('spawn_work_noise_kind', '?')}]")
+        if row.get("spawn_work_noise_why"):
+            out.append(f"      ШУМ ВЕЛИЧИНЫ: {row['spawn_work_noise_why']}")
         if row.get("spawn_work_verdict_why"):
             out.append(f"      РАБОТА ДЕТЕЙ: {row['spawn_work_verdict_why']}")
         #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) печатается У КАЖДОЙ двери, а не только
@@ -5550,6 +5871,13 @@ def main(argv=None) -> int:
                          "ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--no-differential", action="store_true",
                     help="не снимать вторую нагрузку (режим дочернего замера)")
+    ap.add_argument("--no-spawn-work-repeat", action="store_true",
+                    help="НЕ снимать повторный замер ТЕХ ЖЕ нагрузок "
+                         "(ПЯТНАДЦАТАЯ ось, ADR-1369). Шум ДВЕНАДЦАТОЙ оси "
+                         "тогда НЕ ИЗМЕРЕН, и род её становится НЕ ИЗМЕРЕНО с "
+                         "названной причиной — нулём шум не считается. Снимать "
+                         "вход стоит ровно затем, чтобы СНЯТЬ предмет СВОЕЙ оси "
+                         "и утверждать о чужой. ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
@@ -5635,6 +5963,9 @@ def main(argv=None) -> int:
                        "ВХОД" if args.record_volume_min is not None
                        else "умолчание = ОБЪЁМ СОДЕРЖИМОГО НАБОРА (своя "
                             "единица у каждой)",
+                   "spawn_work_repeat_whence":
+                       "ВХОД: повтор СНЯТ" if args.no_spawn_work_repeat
+                       else "умолчание = повторный замер ОБЕИХ нагрузок",
                    "spawn_work_min": args.spawn_work_min,
                    "spawn_work_min_whence":
                        "ВХОД" if args.spawn_work_min is not None
@@ -5663,7 +5994,8 @@ def main(argv=None) -> int:
                 apply_differential(report, root, module_rel, payload, threshold,
                                    args.spawn_min, args.door_prefix,
                                    args.door_message, context,
-                                   args.context_depth, args.import_depth)
+                                   args.context_depth, args.import_depth,
+                                   not args.no_spawn_work_repeat)
 
     print(json.dumps(report, ensure_ascii=False) if args.json else render(report))
     return exit_code_for(report)

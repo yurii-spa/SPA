@@ -759,8 +759,16 @@ def enforce_delivery_lets_a_child_burn_the_cpu(file_args: list, allow=False,
     #: такая дверь неотличима от `enforce_delivery_asks_a_child_one_point_question`:
     #: порождение ОДНО, поток КОРОТКИЙ, обходов нет, чтений нет. Различить их
     #: может ТОЛЬКО работа ребёнка — и в этом доказательство, что ось новая.
+    #: ⚠️ **Намеренная правка ADR-1369 (инв. #16): НАГРУЗКА ПОДНЯТА, а не
+    #: утверждение ослаблено.** С `range(3000000)` (≈0,12 с ЦПУ) разница сторон
+    #: у этой двери сравнялась с ИЗМЕРЕННЫМ шумом, и род уехал в
+    #: `spawn_work_noise_bound` — то есть сцена перестала различать двери по
+    #: вине собственной мелкости, а не по вине кода. Ослабить проверку до
+    #: «любой род, лишь бы разный» значило бы спрятать предмет ADR-1369 в той
+    #: самой пробе, которая его сторожит. Цена замерена: ≈1,2 с ЦПУ на зов,
+    #: по четыре зова на сцену.
     subprocess.run([sys.executable, "-c",
-                    "sum(i * i for i in range(3000000))"],
+                    "sum(i * i for i in range(20000000))"],
                    capture_output=True)
 
 
@@ -2275,7 +2283,17 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
                          #: при этом СТРОЖЕ прежней: обязательных ключей стало
                          #: на один больше. Обоснование — в ADR-1366 и в
                          #: журнале цикла #1553.
-                         "record_chars", "record_bytes", "spawn_work_cpu"}, seen
+                         #: ⚠️ **Намеренная правка ADR-1369 (инв. #16):**
+                         #: ПЯТНАДЦАТАЯ ось добавила ключ `spawn_work_self` —
+                         #: СОБСТВЕННУЮ работу двери во втором замере. Он и
+                         #: есть ПОРОГ ДВЕНАДЦАТОЙ оси, и без него шум ПОРОГА
+                         #: сложить с шумом постоянной части нечем: ось
+                         #: объявляла бы НЕ ИЗМЕРЕНО у КАЖДОЙ двери по вине
+                         #: самой меры. Проверка СТРОЖЕ прежней: обязательных
+                         #: ключей стало на один больше. Обоснование — ADR-1369
+                         #: и журнал цикла #1556.
+                         "record_chars", "record_bytes", "spawn_work_cpu",
+                         "spawn_work_self"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -6496,8 +6514,13 @@ def test_an_unreaped_child_mutes_the_spawn_work_axis():
     #: ОТРИЦАТЕЛЬНЫМ, то есть обратная половина утверждала бы о ПРОПОРЦИОНАЛЬНОЙ
     #: двери — чистом роде, которого проба не проверяет (дословно находка
     #: #1552 о сцене, ждавшей `name_volume_scaled` при пороге `small`).
+    #: ⚠️ ШУМ ОБЪЯВЛЕН ИЗМЕРЕННЫМ НУЛЁМ (ADR-1369): предмет пробы — НЕПОЖАТЫЙ
+    #: ребёнок, и без снятия предмета ЧУЖОЙ оси обратная половина пришла бы
+    #: `unmeasured` ПО ПРИЧИНЕ ШУМА, то есть СОВПАЛА бы с прямой — ровно то,
+    #: что проба и запрещает («немота идёт именно от непожатого»).
     kind2, why2 = ticc.spawn_work_verdict_for(
-        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True)
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True,
+        noise=0.0, noise_kind=ticc.SPAWN_WORK_NOISE_MEASURED)
     assert kind2 == "child_work_dominates", (kind2, why2)
 
 
@@ -6513,8 +6536,13 @@ def test_a_poisoned_window_mutes_the_HEIR_not_only_the_culprit():
     assert kind == "unmeasured", kind
     assert "ОТРАВЛЕНО" in why, why
     #: Обратная половина — ТЕ ЖЕ числа с чистым окном.
+    #: ⚠️ ШУМ ОБЪЯВЛЕН ИЗМЕРЕННЫМ НУЛЁМ (ADR-1369) затем, чтобы проба сняла
+    #: предмет ЧУЖОЙ оси и утверждала о СВОЁМ — об отравленном окне. Без этого
+    #: род пришёл бы `unmeasured` по причине ШУМА, и обратная половина
+    #: подтверждала бы не то утверждение, которое проверяет.
     kind2, _ = ticc.spawn_work_verdict_for(
-        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True, poisoned=False)
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True, poisoned=False,
+        noise=0.0, noise_kind=ticc.SPAWN_WORK_NOISE_MEASURED)
     assert kind2 == "child_work_dominates", kind2
 
 
@@ -6550,15 +6578,19 @@ def test_the_threshold_is_the_doors_OWN_work_not_an_invented_constant():
     константа была бы выдуманным порогом. Проба двигает ТОЛЬКО порог и ждёт
     РАЗНЫХ родов: совпади они — порог не участвовал бы в вердикте вовсе.
     """
+    #: ⚠️ ШУМ ОБЪЯВЛЕН ИЗМЕРЕННЫМ НУЛЁМ (ADR-1369): предмет ЭТОЙ пробы — ПОРОГ,
+    #: и без снятия чужого предмета оба рода пришли бы `unmeasured` по причине
+    #: шума, то есть совпали бы — ровно то, что проба и запрещает.
+    _quiet = {"noise": 0.0, "noise_kind": ticc.SPAWN_WORK_NOISE_MEASURED}
     low, _ = ticc.spawn_work_verdict_for(
-        0.40, 0.01, 0, 1, 0.40, 8, 4, "ok", True)
+        0.40, 0.01, 0, 1, 0.40, 8, 4, "ok", True, **_quiet)
     high, _ = ticc.spawn_work_verdict_for(
-        0.40, 9.99, 0, 1, 0.40, 8, 4, "ok", True)
+        0.40, 9.99, 0, 1, 0.40, 8, 4, "ok", True, **_quiet)
     assert low == "child_work_dominates", low
     assert high == "spawn_work_small", high
     #: Порога НЕТ вовсе ⇒ НЕ ИЗМЕРЕНО, а не «мелочь».
     none_kind, none_why = ticc.spawn_work_verdict_for(
-        0.40, None, 0, 1, 0.40, 8, 4, "ok", True)
+        0.40, None, 0, 1, 0.40, 8, 4, "ok", True, **_quiet)
     assert none_kind == "unmeasured", none_kind
     assert "СОБСТВЕННАЯ" in none_why, none_why
 
@@ -6795,9 +6827,18 @@ def test_the_report_prints_BOTH_sides_of_the_child_work(tmp_path):
     #: #1553 нашёл ровно эту дыру — мутация, стёршая ЗНАЧЕНИЕ порога и
     #: оставившая слово, ВЫЖИЛА у первой редакции пробы. Читателю нужен порог,
     #: а не упоминание о нём.
+    #: ⚠️ **Намеренная правка ADR-1369 (инв. #16), и она СУЖАЕТ ОТБОР, а не
+    #: утверждение.** ПЯТНАДЦАТАЯ ось добавила ВТОРУЮ строку с тем же ярлыком —
+    #: ПРИЧИНУ рода, и полей «своя N» у неё нет по построению. Отбери проба
+    #: любую строку с ярлыком — её вердикт зависел бы от того, какой род выпал
+    #: двери СЕГОДНЯ, а род ЭТОЙ оси и есть ровно то, что ADR-1369 признал
+    #: невоспроизводимым. Утверждение прежнее: у КАЖДОЙ строки ДАННЫХ есть
+    #: ЧИСЛО после слова «своя», и строк данных РОВНО столько, сколько дверей.
     sides = [ln for ln in text.splitlines() if "РАБОТА ДЕТЕЙ:" in ln
-             and "с ЦПУ" in ln]
-    assert sides, [ln for ln in text.splitlines() if "РАБОТА ДЕТЕЙ" in ln]
+             and "(на половине" in ln]
+    assert len(sides) == len(got["rows"]), (
+        len(sides), len(got["rows"]),
+        [ln for ln in text.splitlines() if "РАБОТА ДЕТЕЙ" in ln])
     for ln in sides:
         own = re.search(r"своя (\d+\.\d{4}|—) с", ln)
         assert own is not None, ln
@@ -7203,3 +7244,426 @@ def test_the_report_prints_the_measured_zero_and_the_declared_sinks(tmp_path):
         assert sink in text, sink
     assert "вне приписки:" in text and "ADR-1366" in text, [
         ln for ln in text.splitlines() if "вне приписки" in ln]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ПЯТНАДЦАТАЯ ось (ADR-1369) — ВОСПРОИЗВОДИМОСТЬ вердикта ДВЕНАДЦАТОЙ.
+#
+# Числа сцен — ЖИВОЙ ЗАМЕР контрольной пары #1556 (два свежих дерева ОДНОЙ
+# вершины `9461edf37`, 66 страниц, `__pycache__` = 0 у обоих), дверь
+# `enforce_delivery_parses_under_declared_python`. Выдуманных чисел здесь нет
+# ни одного: на этой двери род и переехал `child_work_dominates` →
+# `spawn_work_small` БЕЗ единого изменённого байта.
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: ЗАМЕР дерева A (где род вышел НАХОДКОЙ) и дерева B (где той же находки нет).
+_PAIR_PAGES = (66, 34)
+_PAIR_A = {"cpu": 0.08524, "half": 0.081541, "self": 0.038739}
+_PAIR_B = {"cpu": 0.094487, "half": 0.054678, "self": 0.03389}
+
+
+def _noise_of_the_measured_pair():
+    """Шум ЖИВОЙ пары одной дверью. Одно объявление на все сцены ниже."""
+    return ticc.spawn_work_noise_for(
+        _PAIR_A["cpu"], _PAIR_A["half"], _PAIR_B["cpu"], _PAIR_B["half"],
+        _PAIR_A["self"], _PAIR_B["self"], *_PAIR_PAGES)
+
+
+def test_the_measured_pair_flips_the_verdict_and_the_noise_catches_it():
+    """Главная проба оси: НАХОДКА, которой нет на соседнем хосте, НЕ находка.
+
+    Без ADR-1369 прибор печатал на дереве A род `child_work_dominates`, на
+    дереве B — `spawn_work_small`, и оба раза УВЕРЕННО. Теперь разница сторон
+    сверяется с ИЗМЕРЕННЫМ шумом, и род честно говорит «ответил бы о хосте».
+    """
+    noise, kind, why = _noise_of_the_measured_pair()
+    assert kind == ticc.SPAWN_WORK_NOISE_MEASURED, (kind, why)
+    fixed = ticc.fixed_component(_PAIR_A["cpu"], _PAIR_A["half"], *_PAIR_PAGES)
+    gap = abs(fixed - _PAIR_A["self"])
+    #: Предмет пробы — именно ОТНОШЕНИЕ: шум БОЛЬШЕ разницы, ради которой
+    #: прибор звал дверь находкой. Утверждать «шум > 0» было бы тавтологией.
+    assert noise > gap, (noise, gap)
+    verdict, reason = ticc.spawn_work_verdict_for(
+        _PAIR_A["cpu"], _PAIR_A["self"], 0, 2, _PAIR_A["half"], *_PAIR_PAGES,
+        "ok", True, (), False, None, noise, kind, why)
+    assert verdict == ticc.SPAWN_WORK_NOISE_BOUND, (verdict, reason)
+    assert "НЕ ПРЕВЫШАЕТ" in reason and "ХОСТЕ" in reason, reason
+
+    #: ОБРАТНАЯ ПОЛОВИНА — тот же замер при повторе БЕЗ СЪЕЗДА: род остаётся
+    #: НАХОДКОЙ. Без неё проба утверждала бы «ось молчит всегда», то есть
+    #: подтверждала бы ослабление вместо починки (инв. #16).
+    quiet, quiet_kind, quiet_why = ticc.spawn_work_noise_for(
+        _PAIR_A["cpu"], _PAIR_A["half"], _PAIR_A["cpu"], _PAIR_A["half"],
+        _PAIR_A["self"], _PAIR_A["self"], *_PAIR_PAGES)
+    assert (quiet, quiet_kind) == (0.0, ticc.SPAWN_WORK_NOISE_MEASURED), (
+        quiet, quiet_kind, quiet_why)
+    still, still_why = ticc.spawn_work_verdict_for(
+        _PAIR_A["cpu"], _PAIR_A["self"], 0, 2, _PAIR_A["half"], *_PAIR_PAGES,
+        "ok", True, (), False, None, quiet, quiet_kind, quiet_why)
+    assert still == "child_work_dominates", (still, still_why)
+
+
+def test_a_repeat_of_the_FULL_load_alone_would_not_have_caught_it():
+    """Повтор ОДНОЙ полной нагрузки шум НЕ ЛОВИТ — и это ИЗМЕРЕНО.
+
+    Первая редакция двери повторяла только полную нагрузку. На живых числах
+    пары она даёт шум МЕНЬШЕ разницы сторон, то есть род остался бы находкой:
+    господствующий источник съезда — ПОЛОВИННЫЙ замер, входящий в постоянную
+    часть с коэффициентом ``pages_full / (pages_full - pages_half)``.
+
+    Проба стои́т здесь затем, чтобы «повторять обе» не выглядело вкусовщиной:
+    сними вторую половину повтора — и эта проба покраснеет ЧИСЛОМ.
+    """
+    pf, ph = _PAIR_PAGES
+    fixed = ticc.fixed_component(_PAIR_A["cpu"], _PAIR_A["half"], pf, ph)
+    gap = abs(fixed - _PAIR_A["self"])
+    #: Шум, какой дала бы мера, повторившая ТОЛЬКО полную нагрузку.
+    half_blind = abs(ticc.fixed_component(_PAIR_B["cpu"], _PAIR_A["half"],
+                                          pf, ph) - fixed) \
+        + abs(_PAIR_B["self"] - _PAIR_A["self"])
+    assert half_blind < gap, (half_blind, gap)
+    #: А мера, повторяющая ОБЕ, — ловит.
+    both, _kind, _why = _noise_of_the_measured_pair()
+    assert both > gap, (both, gap)
+
+
+def test_the_noise_door_SUMS_both_sides_and_a_maximum_would_not():
+    """Стороны шумят НЕЗАВИСИМО: максимум назвал бы воспроизводимым съезд.
+
+    Сцена РАЗЛИЧАЮЩАЯ намеренно: у обеих сторон съезд НЕНУЛЕВОЙ и РАЗНЫЙ,
+    поэтому сумма и максимум дают разные числа. Совпади они — мутация «брать
+    максимум» выжила бы, не отличаясь от верного кода (урок #1555, M12).
+    """
+    pf, ph = 66, 34
+    noise, kind, why = ticc.spawn_work_noise_for(
+        0.10, 0.08, 0.12, 0.08, 0.05, 0.09, pf, ph)
+    assert kind == ticc.SPAWN_WORK_NOISE_MEASURED, (kind, why)
+    drift_fixed = abs(ticc.fixed_component(0.12, 0.08, pf, ph)
+                      - ticc.fixed_component(0.10, 0.08, pf, ph))
+    drift_bar = abs(0.09 - 0.05)
+    assert drift_fixed > 0 and drift_bar > 0, (drift_fixed, drift_bar)
+    assert drift_fixed != drift_bar, (drift_fixed, drift_bar)
+    assert noise == round(drift_fixed + drift_bar, 6), (noise, drift_fixed,
+                                                        drift_bar)
+    assert noise > max(drift_fixed, drift_bar), noise
+
+
+def test_a_bar_named_by_INPUT_carries_zero_noise_by_measurement():
+    """Порог-ВХОД замером не является — шума у него РОВНО ноль, и это ЗАМЕР.
+
+    Обратная половина обязательна: без неё мутация «шум порога всегда ноль»
+    выжила бы, ведь в названной сцене он и так ноль.
+    """
+    pf, ph = 66, 34
+    named, kind, _why = ticc.spawn_work_noise_for(
+        0.10, 0.08, 0.12, 0.08, 0.05, 0.09, pf, ph, limit=0.02)
+    assert kind == ticc.SPAWN_WORK_NOISE_MEASURED, kind
+    drift_fixed = abs(ticc.fixed_component(0.12, 0.08, pf, ph)
+                      - ticc.fixed_component(0.10, 0.08, pf, ph))
+    assert named == round(drift_fixed, 6), (named, drift_fixed)
+    #: ОБРАТНАЯ ПОЛОВИНА — тот же замер БЕЗ названного входа: съезд
+    #: собственной работы двери в шум ВХОДИТ.
+    measured, _k2, _w2 = ticc.spawn_work_noise_for(
+        0.10, 0.08, 0.12, 0.08, 0.05, 0.09, pf, ph)
+    assert measured > named, (measured, named)
+
+
+def test_the_noise_names_WHICH_repeat_is_missing_and_they_differ():
+    """«Не спрашивал» · «нет полной» · «нет половины» — ТРИ разных причины.
+
+    Склей их — и читатель отчёта не узнал бы, снимать ли ему вход или чинить
+    дочерний замер (инв. #17: исходы обязаны быть РАЗЛИЧИМЫ, а не просто
+    ненулевые).
+    """
+    pf, ph = 66, 34
+    none_asked = ticc.spawn_work_noise_for(0.1, 0.08, None, None, 0.05, None,
+                                           pf, ph, asked=False)
+    no_full = ticc.spawn_work_noise_for(0.1, 0.08, None, 0.08, 0.05, 0.05,
+                                        pf, ph, why="ребёнок не отдал JSON")
+    no_half = ticc.spawn_work_noise_for(0.1, 0.08, 0.1, None, 0.05, 0.05,
+                                        pf, ph)
+    both_gone = ticc.spawn_work_noise_for(0.1, 0.08, None, None, 0.05, 0.05,
+                                          pf, ph)
+    for value, kind, _why in (none_asked, no_full, no_half, both_gone):
+        assert value is None, value
+        assert kind == ticc.SPAWN_WORK_NOISE_UNMEASURED, kind
+    assert "НЕ СПРОШЕН" in none_asked[2], none_asked[2]
+    assert "ПОЛНОЙ" in no_full[2] and "JSON" in no_full[2], no_full[2]
+    assert "ПОЛОВИННОЙ" in no_half[2], no_half[2]
+    assert "целиком" in both_gone[2], both_gone[2]
+    #: Четыре причины РАЗЛИЧНЫ между собой — иначе они и были бы одной.
+    assert len({none_asked[2], no_full[2], no_half[2], both_gone[2]}) == 4
+
+
+def test_the_own_side_missing_in_the_repeat_is_unmeasured_not_zero():
+    """Собственная работа, не ответившая во втором замере, — НЕ нулевой шум."""
+    pf, ph = 66, 34
+    value, kind, why = ticc.spawn_work_noise_for(0.1, 0.08, 0.1, 0.08, 0.05,
+                                                 None, pf, ph)
+    assert value is None and kind == ticc.SPAWN_WORK_NOISE_UNMEASURED, (value,
+                                                                        kind)
+    assert "ПОРОГА" in why, why
+    #: ОБРАТНАЯ ПОЛОВИНА: та же пропажа при НАЗВАННОМ входе шума не гасит —
+    #: порога-замера там нет вовсе, и спрашивать о нём нечего.
+    named, named_kind, _ = ticc.spawn_work_noise_for(0.1, 0.08, 0.1, 0.08,
+                                                     0.05, None, pf, ph,
+                                                     limit=0.02)
+    assert named_kind == ticc.SPAWN_WORK_NOISE_MEASURED, named_kind
+    assert named == 0.0, named
+
+
+def test_an_unmeasured_noise_mutes_the_twelfth_axis_with_a_named_reason():
+    """Шум НЕ ИЗМЕРЕН ⇒ род НЕ ИЗМЕРЕНО, а не «шума ноль» (инв. #17)."""
+    kind, why = ticc.spawn_work_verdict_for(
+        _PAIR_A["cpu"], _PAIR_A["self"], 0, 2, _PAIR_A["half"], *_PAIR_PAGES,
+        "ok", True, (), False, None, None,
+        ticc.SPAWN_WORK_NOISE_UNMEASURED, "повтор НЕ СНЯТ целиком")
+    assert kind == "unmeasured", kind
+    assert "НЕ СНЯТ" in why, why
+    #: Причина НЕ выдумывается, когда её принесли: дверь шума уже объяснила,
+    #: чего не хватило, и вердикт обязан донести ЕЁ слова, а не свои.
+    bare, bare_why = ticc.spawn_work_verdict_for(
+        _PAIR_A["cpu"], _PAIR_A["self"], 0, 2, _PAIR_A["half"], *_PAIR_PAGES,
+        "ok", True, (), False, None)
+    assert bare == "unmeasured", bare
+    assert "шум величины НЕ ИЗМЕРЕН" in bare_why, bare_why
+    #: ОБРАТНАЯ ПОЛОВИНА: тот же замер с ИЗМЕРЕННЫМ шумом род ставит.
+    ok_kind, _ = ticc.spawn_work_verdict_for(
+        _PAIR_A["cpu"], _PAIR_A["self"], 0, 2, _PAIR_A["half"], *_PAIR_PAGES,
+        "ok", True, (), False, None, 0.0, ticc.SPAWN_WORK_NOISE_MEASURED, "")
+    assert ok_kind == "child_work_dominates", ok_kind
+
+
+def test_the_noise_question_stands_BEFORE_the_rod_not_beside_it():
+    """Порядок несущий: род, вынесенный до вопроса о шуме, и есть предмет.
+
+    Сцена подаёт НАХОДКУ (постоянная часть выше порога) при НЕИЗМЕРЕННОМ шуме:
+    пропусти дверь вопрос о шуме вперёд — и прибор назвал бы предметом то, о
+    чём не знает, воспроизводим ли его вердикт.
+    """
+    kind, _why = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True, (), False, None, None,
+        ticc.SPAWN_WORK_NOISE_UNMEASURED, "")
+    assert kind == "unmeasured", kind
+    #: А отсев НЕ ИЗМЕРЕНО по НЕПОЖАТОМУ ребёнку стои́т ВЫШЕ шума: там ось
+    #: молчит по своей причине, и подменять её причиной шума нельзя.
+    leaky, leaky_why = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 1, 2, 0.9, 8, 4, "ok", True, (), False, None, None,
+        ticc.SPAWN_WORK_NOISE_UNMEASURED, "")
+    assert leaky == "unmeasured" and "НЕ ПОЖАТО" in leaky_why, leaky_why
+
+
+def test_the_noise_bound_kind_goes_to_the_UNMEASURED_exit_code():
+    """Разница в шуме — вопрос БЕЗ ответа, и код обязан это сказать.
+
+    Выдай его за 0 — прибор объявил бы ЗАМЕРОМ НУЛЯ ось, на которую не
+    ответил; выдай за 1 — назвал бы предметом то, чего не измерил.
+    """
+    clean = {"door": "d", "kind": "no_file_read", "walk_kind": "no_walk",
+             "names_kind": "no_walk", "spawn_kind": "no_spawn",
+             "records_kind": "no_records", "parses_kind": "no_parse",
+             "volume_kind": "no_volume", "read_volume_kind": "no_read_volume",
+             "name_volume_kind": "no_name_volume",
+             "record_volume_kind": "no_record_volume",
+             "spawn_work_kind": "no_spawn_work"}
+    assert ticc.exit_code_for({"outcome": "measured",
+                               "rows": [dict(clean)]}) == ticc.CLEAN_EXIT
+    noisy = dict(clean, spawn_work_kind=ticc.SPAWN_WORK_NOISE_BOUND)
+    assert ticc.exit_code_for({"outcome": "measured",
+                               "rows": [noisy]}) == ticc.UNMEASURED_EXIT
+    #: И находка РЯДОМ с ним даёт 1 со сказанной нижней границей, а не 2.
+    found = dict(clean, spawn_work_kind="child_work_dominates")
+    assert ticc.exit_code_for({"outcome": "measured",
+                               "rows": [noisy, found]}) == ticc.FOUND_EXIT
+
+
+def test_BOTH_verdict_sites_ask_the_noise_door():
+    """Площадок вердикта ДВЕ, и ось обязана быть у ОБЕИХ (урок #1555, M13).
+
+    Проводка меряется **AST**: совпадение подстроки зачло бы упоминание имени
+    в докстринге или в комментарии за зов.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    sites = {node.name: node for node in ast.walk(tree)
+             if isinstance(node, ast.FunctionDef)
+             and node.name in ("apply_differential",
+                               "seal_rows_without_differential")}
+    assert sorted(sites) == ["apply_differential",
+                             "seal_rows_without_differential"], sorted(sites)
+    for name, node in sites.items():
+        called = {c.func.id for c in ast.walk(node)
+                  if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        assert "spawn_work_noise_for" in called, (name, sorted(called))
+        assert "spawn_work_verdict_for" in called, (name, sorted(called))
+
+
+def test_the_repeat_runs_the_SAME_loads_not_a_third_one(tmp_path, monkeypatch):
+    """Повтор берёт ТЕ ЖЕ нагрузки: иначе разница была бы сигналом, не шумом.
+
+    Сцена перехватывает ЕДИНСТВЕННУЮ дверь дочернего замера и записывает, с
+    какими наборами её звали. Мутация, подавшая повтору третий набор (или
+    половину вместо полной), краснеет ЧИСЛОМ страниц, а не словом.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    seen: list = []
+    real = ticc._child_tree_counts
+
+    def _spy(root_, module_rel, paths, *a, **kw):
+        seen.append(list(paths))
+        return real(root_, module_rel, paths, *a, **kw)
+
+    monkeypatch.setattr(ticc, "_child_tree_counts", _spy)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    assert len(seen) == 3, [len(s) for s in seen]
+    half = ticc.half_payload(pages)
+    assert seen[0] == half, (len(seen[0]), len(half))
+    #: ПОВТОР ПОЛНОЙ — РОВНО исходный набор, а не «побольше половины».
+    assert seen[1] == list(pages), (len(seen[1]), len(pages))
+    #: ПОВТОР ПОЛОВИНЫ — РОВНО та же половина, что в первом замере.
+    assert seen[2] == half, (len(seen[2]), len(half))
+    assert (got["spawn_work_repeat"]["taken"]
+            and got["spawn_work_repeat"]["taken_full"]
+            and got["spawn_work_repeat"]["taken_half"]), got["spawn_work_repeat"]
+
+
+def test_the_child_measurement_carries_the_OWN_work_too(tmp_path):
+    """Шум ПОРОГА нельзя снять, не получив второго замера СВОЕЙ работы.
+
+    Не доехал бы ключ — дверь шума объявляла бы НЕ ИЗМЕРЕНО у КАЖДОЙ двери, и
+    ось молчала бы по вине самой меры, а не предмета.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py", pages)
+    assert counts is not None, why
+    seen = counts["enforce_delivery_lets_a_child_burn_the_cpu"]
+    assert "spawn_work_self" in seen, sorted(seen)
+    assert seen["spawn_work_self"] is not None, seen
+    #: ОБРАТНАЯ ПОЛОВИНА: у молчащей двери ключ приезжает ЧИСЛОМ, а не
+    #: пропадает — иначе «нулей нет» было бы неотличимо от «ключа нет».
+    quiet = counts["enforce_delivery_silent"]
+    assert quiet.get("spawn_work_self") is not None, quiet
+
+
+def test_the_axis_is_muted_with_a_named_reason_when_the_input_removes_it(
+        tmp_path):
+    """Снятый вход ПЕЧАТАЕТСЯ и гасит ось СВОЕЙ причиной, а не нулём.
+
+    Это и есть рычаг, которым проба чужой оси снимает предмет ЭТОЙ, — но
+    снятый молча он читался бы как «шума нет».
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8,
+                            work_repeat=False)
+    rows = _rows(got)
+    burner = rows["enforce_delivery_lets_a_child_burn_the_cpu"]
+    assert burner["spawn_work_noise"] is None, burner["spawn_work_noise"]
+    assert burner["spawn_work_noise_kind"] == ticc.SPAWN_WORK_NOISE_UNMEASURED
+    assert burner["spawn_work_kind"] == "unmeasured", burner
+    assert "НЕ СПРОШЕН" in burner["spawn_work_verdict_why"], burner
+    assert got["spawn_work_repeat"]["asked"] is False, got["spawn_work_repeat"]
+
+
+def test_the_noise_and_the_choice_of_the_repeat_are_BOTH_printed(tmp_path):
+    """Шум печатается У КАЖДОЙ двери, а выбор повтора — в шапке.
+
+    «Шум измерен и равен нулю» есть ЗАМЕР, и молчание о нём сделало бы его
+    неотличимым от «повтор не снят» (инв. #17).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": len(pages)})
+    text = ticc.render(got)
+    #: ⚠️ Спрашивается ЧИСЛО после слова, а не слово: мутация, стёршая
+    #: значение и оставившая ярлык, пережила бы проверку на подстроку
+    #: (дословно находка #1553 о пороге РАБОТЫ ДЕТЕЙ).
+    lines = [ln for ln in text.splitlines() if "ШУМ ВЕЛИЧИНЫ:" in ln
+             and "повтор полной" in ln]
+    assert lines, [ln for ln in text.splitlines() if "ШУМ" in ln]
+    #: ⚠️ И ЧИСЛО после ярлыка — не только ярлык. Первая редакция спрашивала
+    #: подстроку, и мутация, стёршая ЗНАЧЕНИЕ повтора и оставившая слова,
+    #: ПЕРЕЖИЛА БЫ её (дословно находка #1553 о пороге РАБОТЫ ДЕТЕЙ).
+    import re as _re
+    with_numbers = [ln for ln in lines
+                    if _re.search(r"повтор полной (—|\d+\.\d{4})", ln)
+                    and _re.search(r"повтор половины (—|\d+\.\d{4})", ln)]
+    assert with_numbers == lines, [ln for ln in lines
+                                   if ln not in with_numbers]
+    assert any("повторный замер ТЕХ ЖЕ нагрузок" in ln
+               for ln in text.splitlines()), [ln for ln in text.splitlines()
+                                              if "повторный" in ln]
+
+
+def test_the_HALF_repeat_failing_alone_is_named_and_does_not_pass_for_taken(
+        tmp_path, monkeypatch):
+    """«Снят у полной» и «снят у обеих» — РАЗНЫЕ утверждения (инв. #17).
+
+    Сцена РАЗЛИЧАЮЩАЯ: полный повтор удаётся, ПОЛОВИННЫЙ — нет. Без неё
+    мутация, объявляющая повтор снятым по ОДНОЙ стороне, выжила бы: в обычном
+    прогоне обе стороны снимаются вместе, и флаги совпадают (урок #1555, M12 —
+    мутация без различающей сцены выживает).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    real = ticc._child_tree_counts
+    calls = {"n": 0}
+
+    def _flaky(*a, **kw):
+        calls["n"] += 1
+        #: ТРЕТИЙ зов — повтор ПОЛОВИНЫ (первый — половина, второй — повтор
+        #: полной). Валим именно его.
+        if calls["n"] == 3:
+            return None, "дочерний замер не отдал JSON (сцена)"
+        return real(*a, **kw)
+
+    monkeypatch.setattr(ticc, "_child_tree_counts", _flaky)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    swr = got["spawn_work_repeat"]
+    assert swr["taken_full"] is True, swr
+    assert swr["taken_half"] is False, swr
+    assert swr["taken"] is False, swr
+    assert "JSON" in (swr["why"] or ""), swr
+    rows = _rows(got)
+    burner = rows["enforce_delivery_lets_a_child_burn_the_cpu"]
+    assert burner["spawn_work_noise_kind"] == ticc.SPAWN_WORK_NOISE_UNMEASURED
+    assert "ПОЛОВИННОЙ" in burner["spawn_work_noise_why"], burner
+    assert burner["spawn_work_kind"] == "unmeasured", burner
+
+
+def test_the_repeat_is_ON_by_default_and_the_input_only_removes_it():
+    """Умолчание — СНИМАТЬ повтор; вход его ОТНИМАЕТ, а не включает.
+
+    Будь наоборот — ось молчала бы у каждого штатного прогона, и починка
+    ADR-1369 приехала бы выключенной, то есть ослаблением под видом починки
+    (инв. #16). Вопрос задаётся **AST**: подстрока зачла бы упоминание входа
+    в справке.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    main = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef) and n.name == "main")
+    wired = [c for c in ast.walk(main)
+             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+             and c.func.id == "apply_differential"]
+    assert len(wired) == 1, len(wired)
+    passed = [a for a in wired[0].args
+              if isinstance(a, ast.UnaryOp) and isinstance(a.op, ast.Not)
+              and isinstance(a.operand, ast.Attribute)
+              and a.operand.attr == "no_spawn_work_repeat"]
+    assert len(passed) == 1, ast.dump(wired[0])
+    #: И сам параметр двери объявлен ВКЛЮЧЁННЫМ: умолчание живёт в ОДНОМ
+    #: месте, и два объявления одного умолчания суть два правила.
+    door = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef)
+                and n.name == "apply_differential")
+    names = [a.arg for a in door.args.args]
+    idx = names.index("work_repeat") - (len(names) - len(door.args.defaults))
+    assert door.args.defaults[idx].value is True, ast.dump(
+        door.args.defaults[idx])
