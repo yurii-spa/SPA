@@ -300,6 +300,33 @@ git-части вердикта о ЦЕНЕ не дал. Доминирует д
 объём РАЗБОРА и объём ЧТЕНИЯ, — и общий рычаг не дал бы ни одной пробе снять
 предмет одной оси, чтобы утверждать о другой. ВЫБОР ПЕЧАТАЕТСЯ.
 
+РОДЫ ОСИ РАЗМЕРА ИМЁН (ДЕВЯТАЯ ось, ADR-1363):
+
+=====================  ======================================================
+род                    когда
+=====================  ======================================================
+``tree_name_volume``   ПОСТОЯННАЯ часть ПОЛУЧЕННЫХ ИМЁН ≥ объёма ИМЁН
+                       набора — **ПРЕДМЕТ**
+``name_volume_small``  постоянная часть ЕСТЬ, но порога не достигла
+``name_volume_scaled`` постоянной части нет — имена объясняет доставка
+``no_name_volume``     не перечислено ни одного каталога — **ЗАМЕР НУЛЯ**
+``unmeasured``         ось не спрошена · форма ПЕРЕЧИСЛЕНИЯ не раскрыта ·
+                       РАЗМЕР ИМЕНИ НЕ ВЗЯТ хотя бы у одного · объём имён
+                       набора не измерен · нет дифференциала · дверь
+                       подняла исключение
+=====================  ======================================================
+
+Ось закрывает долг, названный ВОСЬМОЙ дословно: «население класса за пределами
+РАЗБОРА и ЧТЕНИЯ НЕ ИЗМЕРЕНО — у ОБХОДА и ИМЁН размер живёт в длине самих
+имён». Ось ИМЁН (ADR-1357) победила ось ОБХОДА доводом «один зов отдаёт
+итератор любой длины» и остановилась на ШТУКЕ: каталог из тридцати имён по три
+символа был НЕОТЛИЧИМ от каталога из тридцати имён по двести.
+
+Порог — **СВОЙ ВХОД** (``--name-volume-min``), и дверь у него ДРУГАЯ
+(``payload_name_volume``), а не та, что у седьмой с восьмой: те сравнивают с
+объёмом СОДЕРЖИМОГО набора, эта — с объёмом его ИМЁН, и общий порог равнял бы
+имя файла с его текстом. ВЫБОР ПЕЧАТАЕТСЯ.
+
 ДИФФЕРЕНЦИАЛ СНИМАЕТСЯ ВТОРЫМ ПРОЦЕССОМ, И ЭТО НЕ КАПРИЗ. Слепок байтов
 (ADR-774) ПЕРЕСЪЁМКЕ НЕ ПОДЛЕЖИТ — второй пин стёр бы наблюдение, ради которого
 пин берётся. Значит вторая нагрузка требует второго процесса; обойти инвариант
@@ -903,7 +930,11 @@ class _CountedEnumeration:
         except StopIteration:
             self._finish(ENUM_EXHAUSTED)
             raise
-        self._sink(self._door, got=1)
+        #: ДЕВЯТАЯ ось (ADR-1363): размер имени снимается ЗДЕСЬ, в момент
+        #: выдачи, у ТОГО ЖЕ объекта, который дверь получила. Спросить его
+        #: позже было бы некому — итератор отдаёт имя и забывает его.
+        size, unit, form = handed_name_size(item)
+        self._sink(self._door, got=1, size=size, unit=unit, form=form)
         return item
 
     def __enter__(self):
@@ -941,7 +972,15 @@ def observe_enumeration(door: str, got, sink):
     закрыл у самой оси обхода.
     """
     if isinstance(got, (list, tuple)):
-        sink(door, got=len(got), **{ENUM_EXHAUSTED: 1})
+        #: ДЕВЯТАЯ ось (ADR-1363). Размер берётся у КАЖДОГО имени и СУММОЙ, а
+        #: не у списка: `len` списка есть ЧИСЛО имён, то есть ровно счёт
+        #: событий, который ось и закрывает (дословный урок `readlines`,
+        #: восьмая ось). Форма объявляется у кусков — смешанный список честнее
+        #: назвать нераскрытым, чем сложить символы с байтами.
+        for item in got:
+            size, unit, form = handed_name_size(item)
+            sink(door, got=1, size=size, unit=unit, form=form)
+        sink(door, **{ENUM_EXHAUSTED: 1})
         return got
     if hasattr(got, "__next__") or hasattr(got, "__iter__"):
         return _CountedEnumeration(door, got, sink)
@@ -1636,6 +1675,75 @@ def read_chunk_size(door: str, value) -> tuple:
     return None, None
 
 
+def handed_name_size(item) -> tuple:
+    """Что отдало перечисление → ``(размер, ЕДИНИЦА, ФОРМА)``. ЕДИНСТВЕННАЯ дверь.
+
+    ДЕВЯТАЯ ось (ADR-1363) отвечает на вопрос, которого не было ни у оси
+    ОБХОДА, ни у оси ИМЁН: **какой ОБЪЁМ имён дверь получила**, а не сколько
+    штук. Ось имён (ADR-1357) победила ось обхода ровно этим доводом — «один
+    зов отдаёт итератор любой длины», — и остановилась на штуке: каталог из
+    тридцати имён по три символа был НЕОТЛИЧИМ от каталога из тридцати имён по
+    двести. Долг назван заказом владельца (G1314 п. 1, второй) дословно: «у
+    ОБХОДА и ИМЁН размер живёт в длине самих имён».
+
+    **ЕДИНИЦ ДВЕ, СУДЯТСЯ ПОРОЗНЬ, НЕ СКЛАДЫВАЮТСЯ** — как у седьмой и
+    восьмой, и по той же причине: ``os.listdir(str)`` отдаёт СИМВОЛЫ,
+    ``os.listdir(bytes)`` — БАЙТЫ (замер 30.12, python 3.13.11: тот же каталог,
+    формы возврата ``str`` и ``bytes``), и на кириллице это числа,
+    расходящиеся вдвое.
+
+    **ФОРМ ТРИ, и спрашиваются они ПО ТИПУ, а не по наличию атрибута.** Замер
+    30.12 на всех ТРЁХ объявленных дверях: ``os.listdir`` отдаёт ``str`` либо
+    ``bytes``; ``os.scandir`` и глоббер — ``os.DirEntry``, чей ``.name`` есть
+    ``str`` (байты — если двери дали байты). Размер ``DirEntry`` берётся у его
+    ``.name``: он КЭШИРОВАН из ответа ``readdir``, то есть мера не платит на
+    собственной оси ни одним обращением к диску.
+
+    ⚠️ **Утиная проверка «есть ли атрибут ``name``» ОТВЕРГНУТА, и это выбор, а
+    не недосмотр:** ``pathlib.Path`` тоже несёт ``.name``, но означает он ХВОСТ
+    полного пути, и зачесть полному пути длину его хвоста значило бы
+    НЕДОСЧИТАТЬ по построению — то есть ошибиться в сторону «дёшево», ровно как
+    ошибался бы счёт событий. Форма, которой мера не знает, есть ТРЕТИЙ ИСХОД
+    (инв. #17), а не ноль символов; ветка ДОСТИЖИМА — подай ``Path``, и дверь
+    честно скажет «форма не раскрыта».
+    """
+    if isinstance(item, str):
+        return len(item), "chars", "str"
+    if isinstance(item, (bytes, bytearray)):
+        return len(item), "bytes", "bytes"
+    #: Личность спрашивается ПО ТИПУ (см. ⚠️ выше). Размер берётся у `.name`
+    #: той же ЕДИНСТВЕННОЙ дверью — второй разбор формы означал бы два правила
+    #: на одно утверждение, и байтовый `.name` посчитался бы символами.
+    if isinstance(item, os.DirEntry):
+        size, unit, _ = handed_name_size(item.name)
+        return size, unit, "direntry"
+    return None, None, type(item).__name__
+
+
+def payload_name_volume(paths) -> tuple:
+    """Набор → ``(символов, байтов)``. ЕДИНСТВЕННАЯ дверь ОБЪЁМА ИМЁН набора.
+
+    Это ПОРОГ девятой оси, и он НЕ ЕСТЬ порог седьмой и восьмой. Те сравнивают
+    прочитанное и разобранное с ОБЪЁМОМ СОДЕРЖИМОГО набора; эта ось меряет
+    ИМЕНА, и сравнивать имена с содержимым значило бы равнять разнородное —
+    дословно тот же довод, которым объём отделён от страниц.
+
+    Порог — объём СОБСТВЕННЫХ имён доставки: «дверь получила имён на N
+    символов, а вся доставка зовётся M символами». Берётся ХВОСТ пути
+    (``Path.name``), а не путь целиком, потому что именно хвост есть то, что
+    отдаёт перечисление каталога, и порог обязан быть в той же величине, что
+    измеряемое.
+
+    **Дверь не платит ни на одной оси, которую судит:** ни одного обращения к
+    диску, ни одного перечисления каталога — только длина уже имеющихся строк.
+    Поэтому её можно звать где угодно, в отличие от ``payload_volume``, чья
+    символьная половина требует настоящего чтения.
+    """
+    total_chars = sum(len(Path(p).name) for p in paths)
+    total_bytes = sum(len(os.fsencode(Path(p).name)) for p in paths)
+    return total_chars, total_bytes
+
+
 def payload_volume(paths) -> tuple:
     """Набор → ``(символов, байтов, причина)``. ЕДИНСТВЕННАЯ дверь ОБЪЁМА набора.
 
@@ -2220,6 +2328,106 @@ def read_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
     return "no_read_volume", "; ".join(aside)
 
 
+def name_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
+                            names_full: int, unwrapped: int,
+                            chars_half, bytes_half,
+                            volume_chars, volume_bytes,
+                            pages_full: int, pages_half, state: str,
+                            asked: bool = True) -> tuple:
+    """Род ДЕВЯТОЙ оси — РАЗМЕРА ИМЕНИ → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
+
+    Ось отвечает на вопрос, которого не было ни у одной из ВОСЬМИ. Восьмая
+    (ADR-1362) сняла РАЗМЕР у ЧТЕНИЯ и сама назвала свой предел дословно:
+    «население класса за пределами РАЗБОРА и ЧТЕНИЯ НЕ ИЗМЕРЕНО — у ОБХОДА и
+    ИМЁН размер живёт в длине самих имён». Это и есть долг, названный заказом
+    владельца (G1314 п. 1, второй).
+
+    **ПОРОГ ЗДЕСЬ СВОЙ, И ЭТО НЕ ПРИХОТЬ.** Седьмая и восьмая оси сравнивают
+    своё число с ОБЪЁМОМ СОДЕРЖИМОГО набора (``payload_volume``); эта мерит
+    ИМЕНА, и тот же порог равнял бы разнородное — имя файла не есть его
+    содержимое. Порогом служит ОБЪЁМ ИМЁН набора (``payload_name_volume``,
+    дверь ОДНА): «дверь получила имён на N символов, а вся доставка зовётся M».
+
+    **Порядок исходов тот же, что у восьми соседних, и по той же причине:**
+    сперва НЕ ИЗМЕРЕНО (ось не спрошена · форма перечисления не раскрыта ·
+    размер имени не взят · поднятое исключение), затем ЗАМЕР НУЛЯ, и только
+    потом ПОСТОЯННАЯ ЧАСТЬ.
+
+    **ВОПРОСА «ПРОПАЛА ЛИ ДВЕРЬ СЧЁТА» ЗДЕСЬ НЕТ, и это НАЗВАННЫЙ выбор.** Он
+    отвечен ВЫШЕ и ЖЁСТЧЕ самой осью ОБХОДА: пропажа любой из трёх дверей
+    (``WALK_DOORS``) обращает в НЕ ИЗМЕРЕНО весь замер обхода, а не одну
+    строку. Повторить вопрос здесь значило бы завести ветку, недостижимую ни
+    для одной мутации, — а такие СНИМАЮТ (урок M15, #1521).
+
+    **ЗАМЕР НУЛЯ здесь ШТАТЕН и не есть немота:** дверь, не перечислившая ни
+    одного каталога (слепок байтов ADR-774 отдаёт уезжающее из ПАМЯТИ), честно
+    получила ноль имён — тот же довод, которым ``no_read_volume`` объявлен
+    чистым у восьмой оси.
+    """
+    if not asked:
+        return "unmeasured", (
+            "ось РАЗМЕРА ИМЕНИ НЕ СПРОШЕНА — сток объёма не подан, и «имён на "
+            "ноль символов» было бы молчанием под видом замера")
+    if state != "ok":
+        return "unmeasured", ""
+    #: Нераскрытая форма перечисления стои́т ВЫШЕ замера нуля намеренно: дверь
+    #: получила возврат, которого мера не развернула, и имена могли прийти
+    #: МИМО счёта — ответ «имён ноль» был бы замером нуля НЕИЗМЕРЕННОГО.
+    if unwrapped:
+        return "unmeasured", (
+            f"у {unwrapped} перечислени(я/й) форма возврата НЕ РАСКРЫТА — "
+            f"имена могли прийти мимо счёта, и объём был бы НИЖНЕЙ ГРАНИЦЕЙ "
+            f"под видом объёма")
+    if sizeless:
+        return "unmeasured", (
+            f"у {sizeless} имен(и/ён) РАЗМЕР НЕ ВЗЯТ (форма не раскрыта: не "
+            f"текст, не байты и не `os.DirEntry`) — объём был бы НИЖНЕЙ "
+            f"ГРАНИЦЕЙ под видом объёма")
+    if names_full == 0:
+        return "no_name_volume", ""
+    #: Единица за единицей, БЕЗ СЛОЖЕНИЯ — дословно правило седьмой и восьмой.
+    verdicts: list = []
+    for unit, full, half, limit in (
+            ("символах", chars_full, chars_half, volume_chars),
+            ("байтах", bytes_full, bytes_half, volume_bytes)):
+        if not full:
+            continue
+        if half is None:
+            verdicts.append(("unmeasured",
+                             f"дифференциал РАЗМЕРА ИМЕНИ в {unit} НЕ СНЯТ — "
+                             f"«объём имён от набора НЕ зависит» и «растёт "
+                             f"вместе с ним» НЕРАЗЛИЧИМЫ"))
+            continue
+        if limit is None:
+            verdicts.append(("unmeasured",
+                             f"ОБЪЁМ ИМЁН НАБОРА в {unit} НЕ ИЗМЕРЕН — порога "
+                             f"нет, и сравнивать постоянную часть не с чем"))
+            continue
+        fixed = fixed_component(full, half, pages_full, pages_half or 0)
+        if fixed >= limit:
+            verdicts.append(("tree_name_volume",
+                             f"постоянная часть ПОЛУЧЕННЫХ ИМЁН в {unit}: "
+                             f"{fixed} при пороге {limit}"))
+        elif fixed >= 1:
+            verdicts.append(("name_volume_small", ""))
+        else:
+            verdicts.append(("name_volume_scaled", ""))
+    unmeas = [w[1] for w in verdicts if w[0] == "unmeasured" and w[1]]
+    for want in ("tree_name_volume", "unmeasured", "name_volume_small",
+                 "name_volume_scaled"):
+        named = [w for w in verdicts if w[0] == want]
+        if named:
+            why = [w[1] for w in named if w[1]]
+            if want != "unmeasured":
+                why += unmeas
+            return want, "; ".join(why)
+    #: ДОСТИЖИМО и это ЗАМЕР: перечисление, отдавшее имена ПУСТОЙ длины, в
+    #: природе не встречается, но обе единицы могут быть нулевыми при непустом
+    #: счёте имён, если КАЖДОЕ имя оказалось без размера, — и эта ветка уже
+    #: снята `sizeless` выше. Ответ «объёма имён нет» тут ВЕРЕН.
+    return "no_name_volume", ""
+
+
 def spawn_verdict_for(enum_full: int, enum_half, unparsed: int,
                       pages_full: int, pages_half, min_enum: int, state: str,
                       doors_missing: tuple | list = (),
@@ -2516,7 +2724,15 @@ def fresh_tally() -> dict:
             #: счёт, потому что читателю нужно имя, а не «сколько раз».
             "read_chars": 0, "read_bytes": 0, "read_sizeless": 0,
             "read_peeked": 0, "read_unwrapped": 0, "read_escapes": set(),
-            "read_doors": {}}
+            "read_doors": {},
+            #: ДЕВЯТАЯ ось (ADR-1363) — РАЗМЕР ИМЕНИ. Единицы те же ДВЕ и по
+            #: той же причине (`os.listdir(bytes)` отдаёт байты — ЗАМЕР, не
+            #: догадка). `name_sizeless` — имена, у которых размер НЕ ВЗЯТ:
+            #: форма не раскрыта, и объём был бы НИЖНЕЙ границей под видом
+            #: объёма. `name_size_forms` — счёт ПО ФОРМАМ; он не род и не
+            #: находка, а то, чем читатель проверяет, о чём ему ответили.
+            "name_chars": 0, "name_bytes": 0, "name_sizeless": 0,
+            "name_size_forms": {}}
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
@@ -2644,12 +2860,15 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             tally["walk_doors"].get(door_name, 0) + 1
 
     def bump_names(door_name: str, *, got: int = 0, exhausted: int = 0,
-                   abandoned: int = 0, unwrapped: int = 0) -> None:
-        """Сток ОСИ ИМЁН. Счёт и ИСХОД перечисления идут РАЗНЫМИ ключами.
+                   abandoned: int = 0, unwrapped: int = 0,
+                   size=None, unit=None, form=None) -> None:
+        """Сток ОСИ ИМЁН и ОСИ РАЗМЕРА ИМЕНИ. Счёт, ИСХОД и ОБЪЁМ — РАЗНЫМИ ключами.
 
-        Сложи их — и «дверь получила 30 000 имён» стало бы неотличимо от
-        «дверь сделала 30 000 перечислений», то есть ось имён повторила бы
-        ровно тот дефект, который закрывает.
+        Сложи счёт с исходом — и «дверь получила 30 000 имён» стало бы
+        неотличимо от «дверь сделала 30 000 перечислений», то есть ось имён
+        повторила бы ровно тот дефект, который закрывает. Сложи счёт с
+        ОБЪЁМОМ (ADR-1363) — и повторила бы его ВТОРОЙ раз, на этаж ниже:
+        «имён 30 000» и «имён на 390 000 символов» суть РАЗНЫЕ утверждения.
         """
         tally["walk_names"] += got
         tally["names_exhausted"] += exhausted
@@ -2658,6 +2877,17 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         if got:
             tally["name_doors"][door_name] = \
                 tally["name_doors"].get(door_name, 0) + got
+        #: Размер спрашивается ТОЛЬКО у выданного имени (`got`): исход
+        #: перечисления имени не несёт, и приписать ему размер значило бы
+        #: посчитать объём там, где не было имени.
+        if got:
+            if form is not None:
+                tally["name_size_forms"][form] = \
+                    tally["name_size_forms"].get(form, 0) + 1
+            if size is None or unit is None:
+                tally["name_sizeless"] += 1
+            else:
+                tally[f"name_{unit}"] += size
 
     def bump_spawn(argv):
         """Сток ПОРОЖДЕНИЯ. Возвращает РОДОСЛОВНУЮ — её берёт дверь вывода.
@@ -2826,6 +3056,8 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "walk_names": 0, "names_exhausted": 0,
                              "names_abandoned": 0, "names_unwrapped": 0,
                              "name_doors": {}, "names_asked": True,
+                             "name_chars": 0, "name_bytes": 0,
+                             "name_sizeless": 0, "name_size_forms": {},
                              "child_records": 0, "records_counted": 0,
                              "records_unknown_form": 0,
                              "records_uncaptured": 0,
@@ -2925,6 +3157,15 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "names_unwrapped": tally["names_unwrapped"],
                          "name_doors": dict(tally["name_doors"]),
                          "names_asked": True,
+                         #: ДЕВЯТАЯ ось (ADR-1363). Объём имён и СЧЁТ имён —
+                         #: РАЗНЫЕ ключи по той же причине, по какой счёт и
+                         #: исход: «имён 30 000» не есть «имён на 390 000
+                         #: символов», и свести их значило бы вернуть счёт
+                         #: событий под именем объёма.
+                         "name_chars": tally["name_chars"],
+                         "name_bytes": tally["name_bytes"],
+                         "name_sizeless": tally["name_sizeless"],
+                         "name_size_forms": dict(tally["name_size_forms"]),
                          #: Счёт записей и ИСХОДЫ наблюдения — РАЗНЫЕ ключи:
                          #: исход отвечает «всё ли, что ребёнок отдал, мера
                          #: увидела», и свести его со счётом значило бы выдать
@@ -3082,7 +3323,11 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         "parse_chars": r.get("parse_chars", 0),
                         "parse_bytes": r.get("parse_bytes", 0),
                         "read_chars": r.get("read_chars", 0),
-                        "read_bytes": r.get("read_bytes", 0)}
+                        "read_bytes": r.get("read_bytes", 0),
+                        #: ДЕВЯТАЯ ось (ADR-1363) — теми же ДВУМЯ ключами и по
+                        #: той же причине: одна сумма приехала бы без единицы.
+                        "name_chars": r.get("name_chars", 0),
+                        "name_bytes": r.get("name_bytes", 0)}
             for r in data.get("rows") or []}, ""
 
 
@@ -3166,6 +3411,17 @@ def apply_differential(report: dict, root: Path, module_rel: str,
                                    else given_read)
     report["read_volume_bytes"] = (volume_bytes if given_read is None
                                    else given_read)
+    #: Порог ДЕВЯТОЙ оси берётся ДРУГОЙ дверью, и это не копия соседней.
+    #: Седьмая и восьмая судят объём СОДЕРЖИМОГО, эта — объём ИМЁН, и общий
+    #: порог равнял бы имя файла с его содержимым (ADR-1363).
+    name_volume_chars, name_volume_bytes = payload_name_volume(payload)
+    given_name = report.get("name_volume_min")
+    report["name_volume_chars"] = (name_volume_chars if given_name is None
+                                   else given_name)
+    report["name_volume_bytes"] = (name_volume_bytes if given_name is None
+                                   else given_name)
+    report["name_volume_measured_chars"] = name_volume_chars
+    report["name_volume_measured_bytes"] = name_volume_bytes
     counts, why = (None, "")
     if len(half) >= pages_full:
         why = ("вторая нагрузка не ВЫШЛА МЕНЬШЕ первой — прирост нулевой у "
@@ -3190,10 +3446,14 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         half_bytes = None if seen is None else seen.get("parse_bytes")
         half_read_chars = None if seen is None else seen.get("read_chars")
         half_read_bytes = None if seen is None else seen.get("read_bytes")
+        half_name_chars = None if seen is None else seen.get("name_chars")
+        half_name_bytes = None if seen is None else seen.get("name_bytes")
         row["parse_chars_half"] = half_chars
         row["parse_bytes_half"] = half_bytes
         row["read_chars_half"] = half_read_chars
         row["read_bytes_half"] = half_read_bytes
+        row["name_chars_half"] = half_name_chars
+        row["name_bytes_half"] = half_name_bytes
         row["tree_half"] = half_tree
         row["walks_half"] = half_walks
         row["walk_names_half"] = half_names
@@ -3286,6 +3546,21 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["read_volume_kind"] = read_volume_kind
         row["read_volume_why"] = read_volume_why or (
             row.get("why", "") if read_volume_kind == "unmeasured" else "")
+        #: ДЕВЯТАЯ ось (ADR-1363) делит с восьмой ЕДИНИЦУ ОБЪЁМА и НЕ ДЕЛИТ ни
+        #: порог, ни событие: у восьмой событие — ЧТЕНИЕ файла, у девятой —
+        #: ВЫДАЧА ИМЕНИ каталогом, и расхождение между ними есть сам предмет
+        #: (дверь может обойти дерево, не прочтя ни одного файла).
+        name_volume_kind, name_volume_why = name_volume_verdict_for(
+            row.get("name_chars", 0), row.get("name_bytes", 0),
+            row.get("name_sizeless", 0), row.get("walk_names", 0),
+            row.get("names_unwrapped", 0),
+            half_name_chars, half_name_bytes,
+            report.get("name_volume_chars"), report.get("name_volume_bytes"),
+            pages_full, len(half), row.get("state", "ok"),
+            bool(row.get("names_asked")))
+        row["name_volume_kind"] = name_volume_kind
+        row["name_volume_why"] = name_volume_why or (
+            row.get("why", "") if name_volume_kind == "unmeasured" else "")
     return report
 
 
@@ -3304,6 +3579,8 @@ def seal_rows_without_differential(report: dict, threshold: int,
         row["parse_bytes_half"] = None
         row["read_chars_half"] = None
         row["read_bytes_half"] = None
+        row["name_chars_half"] = None
+        row["name_bytes_half"] = None
         kind, reason = verdict_for(row.get("tree", 0), None,
                                    row.get("payload", 0), pages_full, None,
                                    threshold, row.get("state", "ok"),
@@ -3380,6 +3657,17 @@ def seal_rows_without_differential(report: dict, threshold: int,
             row.get("read_peeked", 0))
         row["read_volume_kind"] = read_volume_kind
         row["read_volume_why"] = read_volume_why
+        name_volume_kind, name_volume_why = name_volume_verdict_for(
+            row.get("name_chars", 0), row.get("name_bytes", 0),
+            row.get("name_sizeless", 0), row.get("walk_names", 0),
+            row.get("names_unwrapped", 0),
+            None, None,
+            report.get("name_volume_chars"),
+            report.get("name_volume_bytes"),
+            pages_full, None, row.get("state", "ok"),
+            bool(row.get("names_asked")))
+        row["name_volume_kind"] = name_volume_kind
+        row["name_volume_why"] = name_volume_why
     return report
 
 
@@ -3479,6 +3767,19 @@ _READ_VOLUME_LABEL = {
 }
 
 
+#: Род ДЕВЯТОЙ оси (ADR-1363) печатается СВОИМ словом по той же причине, что и
+#: восемь соседних: единица у неё та же, что у восьмой (символ и байт), а
+#: СОБЫТИЕ другое — выдача ИМЕНИ, а не чтение файла. Общий ярлык сказал бы,
+#: что их сложили.
+_NAME_VOLUME_LABEL = {
+    "tree_name_volume": "🚨 ПОЛУЧАЕТ ОБЪЁМ ИМЁН ДЕРЕВА",
+    "name_volume_small": "◻️ имён по объёму мелочь",
+    "name_volume_scaled": "✅ объём имён по набору",
+    "no_name_volume": "⬜ объёма имён нет",
+    "unmeasured": "❔ объём ИМЁН НЕ ИЗМЕРЕН",
+}
+
+
 
 def exit_code_for(report: dict) -> int:
     """Вердикт прибора → код возврата. ЕДИНСТВЕННАЯ дверь кода.
@@ -3505,7 +3806,12 @@ def exit_code_for(report: dict) -> int:
            or r.get("records_kind") == "child_records"
            or r.get("parses_kind") == "tree_parse"
            or r.get("volume_kind") == "tree_volume"
-           or r.get("read_volume_kind") == "tree_read_volume" for r in rows):
+           or r.get("read_volume_kind") == "tree_read_volume"
+           #: ДЕВЯТАЯ ось входит в предмет по тому же доводу, что и ось ИМЁН:
+           #: дверь, получившая имён дерева на объём больше, чем зовётся вся
+           #: доставка, платит ЦЕНУ, которой набор не объясняет, — и без этой
+           #: строки прибор объявил бы ЗАМЕРОМ НУЛЯ находку, которую видел.
+           or r.get("name_volume_kind") == "tree_name_volume" for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
            or r.get("walk_kind") == "unmeasured"
@@ -3514,7 +3820,8 @@ def exit_code_for(report: dict) -> int:
            or r.get("records_kind") == "unmeasured"
            or r.get("parses_kind") == "unmeasured"
            or r.get("volume_kind") == "unmeasured"
-           or r.get("read_volume_kind") == "unmeasured" for r in rows):
+           or r.get("read_volume_kind") == "unmeasured"
+           or r.get("name_volume_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -3570,6 +3877,18 @@ def render(report: dict) -> str:
                    f"символов {'НЕ ИЗМЕРЕН' if rc is None else rc} · байтов "
                    f"{'НЕ ИЗМЕРЕН' if rb is None else rb} · двери счёта: "
                    f"{report.get('counted_read_size_door', COUNTED_READ_SIZE_DOOR)}")
+        #: Порог ДЕВЯТОЙ оси печатается СВОЕЙ строкой и берётся ДРУГОЙ дверью
+        #: (`payload_name_volume`): он мерит ИМЕНА доставки, а не её
+        #: содержимое, и перепутать эти два числа значило бы сравнить имя
+        #: файла с его текстом. Двери ОБХОДА, у которых имена и считаются,
+        #: напечатаны НИЖЕ — у этой оси своей двери нет вовсе.
+        nc = report.get("name_volume_chars")
+        nb = report.get("name_volume_bytes")
+        out.append("порог оси РАЗМЕРА ИМЁН (объём ИМЁН набора, НЕ его "
+                   "содержимого) "
+                   f"[{report.get('name_volume_min_whence', 'умолчание')}]: "
+                   f"символов {'НЕ ИЗМЕРЕН' if nc is None else nc} · байтов "
+                   f"{'НЕ ИЗМЕРЕН' if nb is None else nb}")
     if report.get("outcome") == "measured":
         #: Двери ОБХОДА печатаются ПОИМЁННО: «обходов 0» у двери, которая
         #: перечисляет каталоги чужой дверью, читается как ЗАМЕР НУЛЯ, и
@@ -3785,6 +4104,26 @@ def render(report: dict) -> str:
                 f"{k} {v}" for k, v in sorted(row["read_doors"].items())))
         if row.get("read_volume_why"):
             out.append(f"      объём ЧТЕНИЯ: {row['read_volume_why']}")
+        nv_mark = _NAME_VOLUME_LABEL.get(
+            row.get("name_volume_kind", "unmeasured"),
+            row.get("name_volume_kind", "?"))
+        #: ДЕВЯТАЯ ось печатает ОБЕ единицы, НЕВЗЯТЫЙ размер и СЧЁТ имён рядом.
+        #: Счёт стои́т рядом нарочно: он и есть та мера, которую ось победила, и
+        #: читатель обязан видеть ОБА числа, чтобы «имён 30 000» не читалось
+        #: снова как ответ о цене.
+        nch = row.get("name_chars_half")
+        nby = row.get("name_bytes_half")
+        out.append(f"      объём ИМЁН: символов {row.get('name_chars', 0)}"
+                   f" (на половине {'—' if nch is None else nch}) · байтов "
+                   f"{row.get('name_bytes', 0)} "
+                   f"(на половине {'—' if nby is None else nby}) · размер НЕ "
+                   f"ВЗЯТ {row.get('name_sizeless', 0)} · имён ШТУК "
+                   f"{row.get('walk_names', 0)} [{nv_mark}]")
+        if row.get("name_size_forms"):
+            out.append("      имена по формам: " + " · ".join(
+                f"{k} {v}" for k, v in sorted(row["name_size_forms"].items())))
+        if row.get("name_volume_why"):
+            out.append(f"      объём ИМЁН: {row['name_volume_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
@@ -3794,6 +4133,7 @@ def render(report: dict) -> str:
     parses_kinds: dict = {}
     volume_kinds: dict = {}
     read_volume_kinds: dict = {}
+    name_volume_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -3810,6 +4150,8 @@ def render(report: dict) -> str:
         volume_kinds[vk] = volume_kinds.get(vk, 0) + 1
         rvk = row.get("read_volume_kind", "unmeasured")
         read_volume_kinds[rvk] = read_volume_kinds.get(rvk, 0) + 1
+        nvk = row.get("name_volume_kind", "unmeasured")
+        name_volume_kinds[nvk] = name_volume_kinds.get(nvk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -3826,6 +4168,8 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(volume_kinds.items())))
     out.append("итог по родам РАЗМЕРА ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(read_volume_kinds.items())))
+    out.append("итог по родам РАЗМЕРА ИМЁН: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(name_volume_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
@@ -3838,6 +4182,8 @@ def render(report: dict) -> str:
                       if r.get("volume_kind") == "tree_volume"]
     read_volume_subject = [r for r in rows
                            if r.get("read_volume_kind") == "tree_read_volume"]
+    name_volume_subject = [r for r in rows
+                           if r.get("name_volume_kind") == "tree_name_volume"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
@@ -3848,7 +4194,8 @@ def render(report: dict) -> str:
                | {r["door"] for r in records_subject}
                | {r["door"] for r in parses_subject}
                | {r["door"] for r in volume_subject}
-               | {r["door"] for r in read_volume_subject})
+               | {r["door"] for r in read_volume_subject}
+               | {r["door"] for r in name_volume_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
               or r.get("names_kind") == "unmeasured"
@@ -3856,7 +4203,8 @@ def render(report: dict) -> str:
               or r.get("records_kind") == "unmeasured"
               or r.get("parses_kind") == "unmeasured"
               or r.get("volume_kind") == "unmeasured"
-              or r.get("read_volume_kind") == "unmeasured"}
+              or r.get("read_volume_kind") == "unmeasured"
+              or r.get("name_volume_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
@@ -3865,7 +4213,8 @@ def render(report: dict) -> str:
                f"{len(records_subject)}, по оси РАЗБОРА "
                f"{len(parses_subject)}, по оси РАЗМЕРА "
                f"{len(volume_subject)}, по оси РАЗМЕРА ЧТЕНИЯ "
-               f"{len(read_volume_subject)}")
+               f"{len(read_volume_subject)}, по оси РАЗМЕРА ИМЁН "
+               f"{len(name_volume_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -3990,6 +4339,16 @@ def main(argv=None) -> int:
                          "объём РАЗБОРА и объём ЧТЕНИЯ — РАЗНЫЕ утверждения, и "
                          "общий рычаг не дал бы снять предмет одной оси, чтобы "
                          "утверждать о другой. ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--name-volume-min", type=int, default=None,
+                    help="порог оси РАЗМЕРА ИМЁН (ADR-1363): какой ОБЪЁМ "
+                         "ПОЛУЧЕННЫХ ИМЁН, не объяснённый набором, делает "
+                         "дверь предметом. Умолчание — ОБЪЁМ ИМЁН НАБОРА (НЕ "
+                         "его содержимого: имя файла не есть его текст), у "
+                         "каждой единицы свой. Вход СВОЙ, а не общий с "
+                         "`--read-volume-min`: объём ЧТЕНИЯ и объём ИМЁН — "
+                         "РАЗНЫЕ утверждения, и общий рычаг не дал бы снять "
+                         "предмет одной оси, чтобы утверждать о другой. "
+                         "ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--door-prefix", action="append", default=None,
                     help="ОХВАТ: приставка имени двери (повторяемый). "
                          "Умолчание — объявленный охват соседа-прибора, и "
@@ -4092,7 +4451,12 @@ def main(argv=None) -> int:
                    "read_volume_min": args.read_volume_min,
                    "read_volume_min_whence":
                        "ВХОД" if args.read_volume_min is not None
-                       else "умолчание = ОБЪЁМ НАБОРА (своя единица у каждой)"})
+                       else "умолчание = ОБЪЁМ НАБОРА (своя единица у каждой)",
+                   "name_volume_min": args.name_volume_min,
+                   "name_volume_min_whence":
+                       "ВХОД" if args.name_volume_min is not None
+                       else "умолчание = ОБЪЁМ ИМЁН НАБОРА (своя единица "
+                            "у каждой)"})
 
     if not payload:
         report.update({"outcome": "unmeasured",

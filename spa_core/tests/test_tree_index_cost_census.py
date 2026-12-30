@@ -30,6 +30,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -557,6 +558,63 @@ def enforce_delivery_walks_once_per_page(file_args: list, allow=False,
         list(os.scandir(Path(TREE) / "walk"))
 
 
+def enforce_delivery_gets_long_names(file_args: list, allow=False,
+                                     runner_file=None, branch="main"):
+    #: ПРЕДМЕТ ДЕВЯТОЙ оси (ADR-1363): имён РОВНО столько же, сколько у
+    #: `enforce_delivery_walks_the_empty_walk_dir`, а объём их — в полсотни раз
+    #: больше. До девятой оси эти две двери прибор не различал НИЧЕМ.
+    for _entry in os.scandir(Path(TREE) / "walklong"):
+        pass
+
+
+def enforce_delivery_gets_short_names(file_args: list, allow=False,
+                                      runner_file=None, branch="main"):
+    #: ОБРАТНАЯ половина того же контроля: ТОТ ЖЕ счёт имён, объём МАЛЫЙ.
+    for _entry in os.scandir(Path(TREE) / "walk"):
+        pass
+
+
+def enforce_delivery_gets_cyrillic_names(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: ЕДИНИЦЫ: те же имена дают РАЗНЫЕ числа символов и байтов.
+    for _entry in os.scandir(Path(TREE) / "walkru"):
+        pass
+
+
+def enforce_delivery_lists_names_as_bytes(file_args: list, allow=False,
+                                          runner_file=None, branch="main"):
+    #: ФОРМА `bytes` — ЗАМЕР, а не догадка: `os.listdir`, которому дали байты,
+    #: отдаёт БАЙТЫ, и единица у такого имени ДРУГАЯ. Сцена нужна затем, что
+    #: без неё ветка «байтовое имя» в двери размера была бы недостижимой.
+    os.listdir(os.fsencode(str(Path(TREE) / "walk")))
+
+
+def enforce_delivery_gets_few_huge_names(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: РАЗЛИЧАЮЩАЯ дверь ВИЛКИ: имён ВСЕГО ТРИ (ось имён назовёт мелочью), а
+    #: объём их — шестьсот символов (ось РАЗМЕРА ИМЕНИ назовёт предметом).
+    #: Эта дверь попадает в объединение ТОЛЬКО девятой осью.
+    for _entry in os.scandir(Path(TREE) / "walkfew"):
+        pass
+
+
+def enforce_delivery_gets_middling_names(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: РАЗЛИЧАЮЩАЯ дверь ПОРОГА: двадцать символов имён — больше объёма
+    #: СОДЕРЖИМОГО набора (8) и меньше объёма его ИМЁН (32).
+    for _entry in os.scandir(Path(TREE) / "walktiny"):
+        pass
+
+
+def enforce_delivery_gets_names_per_page(file_args: list, allow=False,
+                                         runner_file=None, branch="main"):
+    #: ОБРАТНАЯ половина ПРОПОРЦИОНАЛЬНОСТИ: объём имён растёт ВМЕСТЕ с
+    #: набором, постоянной части нет — род обязан выйти `name_volume_scaled`.
+    for _page in file_args:
+        for _entry in os.scandir(Path(TREE) / "walklong"):
+            pass
+
+
 def enforce_delivery_only_globs_the_whole_tree(file_args: list, allow=False,
                                                runner_file=None,
                                                branch="main"):
@@ -873,6 +931,33 @@ def _fake_tree(tmp_path, pages=8, vocab=16, tail_py=False, walkdirs=12):
     #: чтения, иначе «обошёл» и «прочёл» в ней неразличимы по построению.
     for i in range(walkdirs):
         (root / "walk" / f"d{i}").mkdir(parents=True)
+    #: Сцена ДЕВЯТОЙ оси (ADR-1363): РОВНО СТОЛЬКО ЖЕ имён, что и в `walk`, но
+    #: имена ДЛИННЫЕ. Равенство счёта здесь НЕСУЩЕЕ: ось имён (ADR-1357)
+    #: ответит об этих двух каталогах ОДИНАКОВО, и различить их может только
+    #: ось РАЗМЕРА имени. Сделай каталоги разной длины — и мутация «считать
+    #: штуки вместо символов» ВЫЖИЛА БЫ, потому что оба числа разошлись бы
+    #: заодно (дословный урок «вилка, у которой концы СОВПАЛИ»).
+    for i in range(walkdirs):
+        (root / "walklong" / (f"d{i}" + "n" * 100)).mkdir(parents=True)
+    #: Кириллица в ИМЕНИ: символы и байты расходятся ВДВОЕ ровно так же, как у
+    #: содержимого, и сцена на латинице не отличила бы одну единицу от другой.
+    (root / "walkru").mkdir(parents=True)
+    for i in range(walkdirs):
+        (root / "walkru" / (f"d{i}" + "щ" * 10)).mkdir(parents=True)
+    #: РАЗЛИЧАЮЩАЯ сцена для ВИЛКИ (мутация M14, цикл #1550): МАЛО имён, но
+    #: ОГРОМНЫХ. Ось ИМЁН считает ШТУКИ и назовёт такую дверь мелочью; ось
+    #: РАЗМЕРА ИМЕНИ назовёт её ПРЕДМЕТОМ. Без неё предмет девятой оси в
+    #: КАЖДОЙ сцене совпадал с предметом оси имён, и снятие её из объединения
+    #: не меняло НИЧЕГО — то есть мутация выживала при верном коде.
+    (root / "walkfew").mkdir(parents=True)
+    for i in range(3):
+        (root / "walkfew" / (f"f{i}" + "h" * 198)).mkdir(parents=True)
+    #: РАЗЛИЧАЮЩАЯ сцена для ПОРОГА (мутация M9): объём имён ЛЕЖИТ МЕЖДУ
+    #: объёмом содержимого набора (8 символов) и объёмом его имён (32).
+    #: Подмени дверь порога — и род этой двери СМЕНИТСЯ, а у всех прочих нет.
+    (root / "walktiny").mkdir(parents=True)
+    for nm in ("aaaaa", "bbbbb", "ccccc", "ddddd"):
+        (root / "walktiny" / nm).mkdir(parents=True)
     made = []
     for i in range(pages):
         page = root / "pages" / f"{i}.md"
@@ -1204,13 +1289,29 @@ def test_an_unwrapped_return_shape_is_unmeasured_not_zero_names():
 
 def test_a_list_return_is_exhausted_by_construction():
     """`os.listdir` отдаёт СПИСОК: все имена уже у двери, исход верен ПО
-    ПОСТРОЕНИЮ, и считать их по одному нечем."""
+    ПОСТРОЕНИЮ.
+
+    ⚠️ **Намеренная правка ADR-1363 (инв. #16: проверка УСИЛЕНА, а не
+    ослаблена).** Прежняя редакция заявляла в докстринге «считать их по одному
+    нечем» и сообщала стоку ОДИН зов с `got=3`. ДЕВЯТАЯ ось показала, что
+    утверждение было неверно: размер имени берётся У КАЖДОГО имени, и один
+    суммарный зов не смог бы выразить ни «у двух имён форма РАЗНАЯ», ни «у
+    одного размер НЕ ВЗЯТ» — то есть нижняя граница поехала бы под видом
+    объёма. Теперь зовов СТОЛЬКО ЖЕ, сколько имён, плюс ОДИН про исход; сумма
+    `got` не изменилась ни на единицу, а проверка стала строже на три зова и
+    на три ключа. Обоснование — в теле изменения, в ADR-1363 и в журнале
+    цикла #1550.
+    """
     seen = []
     got = ticc.observe_enumeration("os.listdir", ["a", "b", "c"],
                                    lambda d, **kw: seen.append((d, kw)))
     assert got == ["a", "b", "c"]
-    assert seen == [("os.listdir",
-                     {"got": 3, ticc.ENUM_EXHAUSTED: 1})], seen
+    assert seen == [("os.listdir", {"got": 1, "size": 1, "unit": "chars",
+                                    "form": "str"})] * 3 + [
+        ("os.listdir", {ticc.ENUM_EXHAUSTED: 1})], seen
+    #: Сумма выданного НЕ ИЗМЕНИЛАСЬ — это и есть доказательство, что правка
+    #: переразложила зовы, а не переписала счёт.
+    assert sum(kw.get("got", 0) for _d, kw in seen) == 3, seen
 
 
 def test_the_measure_does_not_exhaust_the_enumeration_for_the_door():
@@ -1236,7 +1337,15 @@ def test_the_measure_does_not_exhaust_the_enumeration_for_the_door():
     assert seen == [], seen
     assert next(wrapped) == "a"
     assert consumed == ["a"], consumed
-    assert seen == [("os.scandir", {"got": 1})], seen
+    #: ⚠️ **Намеренная правка ADR-1363 (инв. #16: проверка УСИЛЕНА, а не
+    #: ослаблена).** ДЕВЯТАЯ ось снимает РАЗМЕР имени в тот же миг, что ось
+    #: имён снимает штуку, поэтому сток несёт теперь и его. Утверждение стало
+    #: СТРОЖЕ: прежде проба требовала ОДИН ключ, теперь — ЧЕТЫРЕ, и в их числе
+    #: `size`, которого в момент потребления НЕ БЫЛО БЫ, вздумай мера
+    #: спрашивать объём ПОСЛЕ перечисления. Обоснование — в теле изменения, в
+    #: ADR-1363 и в журнале цикла #1550.
+    assert seen == [("os.scandir", {"got": 1, "size": 1, "unit": "chars",
+                                    "form": "str"})], seen
 
 
 def test_the_outcome_of_one_enumeration_is_declared_exactly_once():
@@ -1751,11 +1860,20 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     #: порог — и код стал бы 1 по ЧУЖОЙ оси. Проверка СТРОЖЕ прежней:
     #: утверждение «код 2» требует теперь снятия предмета с ЧЕТЫРЁХ осей.
     #: Обоснование — в теле изменения, в ADR-1362 и в журнале цикла #1549.
+    #: ⚠️ **Намеренная правка ADR-1363 (инв. #16): порогов стало ПЯТЬ.**
+    #: ДЕВЯТАЯ ось (РАЗМЕР ИМЁН) несёт СВОЙ вход, и дверь порога у неё ДРУГАЯ:
+    #: объём ИМЁН набора, а не его содержимого. Сцена перечисляет каталоги с
+    #: длинными именами при наборе из восьми коротких, то есть предмет девятой
+    #: оси у неё ЕСТЬ и он ВЕРЕН. Не подними порог — и код стал бы 1 по ЧУЖОЙ
+    #: оси, то есть проба снова отвечала бы не о своём предмете. Проверка
+    #: СТРОЖЕ прежней: «код 2» требует теперь снятия предмета с ПЯТИ осей.
+    #: Обоснование — в теле изменения, в ADR-1363 и в журнале цикла #1550.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
                 "--tree-min", "9999", "--spawn-min", "9999",
                 "--volume-min", "99999999",
-                "--read-volume-min", "99999999"])
+                "--read-volume-min", "99999999",
+                "--name-volume-min", "99999999"])
     assert got.returncode == 2, got.stdout
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
@@ -1958,7 +2076,20 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
                          #: ВОСЬМАЯ ось (ADR-1362) едет ТЕМ ЖЕ дочерним
                          #: замером и ДВУМЯ ключами по единицам: доедь одна
                          #: сумма — она приехала бы без единицы вовсе.
-                         "read_chars", "read_bytes"}, seen
+                         "read_chars", "read_bytes",
+                         #: ⚠️ ШЕСТАЯ намеренная правка (ADR-1363, инв. #16:
+                         #: проверка УСИЛЕНА в шестой раз). Осей стало ДЕВЯТЬ,
+                         #: и ключи `name_chars`/`name_bytes` обязаны ехать по
+                         #: той же причине, что `parse_chars`: не поедут — у
+                         #: оси РАЗМЕРА ИМЁН останется ОДНА точка, и род
+                         #: каждой двери станет `unmeasured` по вине самой
+                         #: меры. Ключей ДВА, потому что единицы РАЗНЫЕ:
+                         #: `os.listdir(bytes)` отдаёт БАЙТЫ (замер 30.12).
+                         #: Равенство множеству строже ещё на ДВА
+                         #: ОБЯЗАТЕЛЬНЫХ ключа, а не слабее; что они доезжают
+                         #: НЕПУСТЫМИ, утверждает отдельная проба
+                         #: `the_child_measurement_carries_the_name_volume_axis_too`.
+                         "name_chars", "name_bytes"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -5161,3 +5292,345 @@ def test_the_read_volume_threshold_is_not_paid_on_the_axis_it_measures():
                     and inner.func.id == "payload_volume"):
                 callers.add(node.name)
     assert callers == {"apply_differential"}, callers
+
+
+# ---------------------------------------------------------------------------
+# ДЕВЯТАЯ ось (ADR-1363) — РАЗМЕР ИМЕНИ.
+# ---------------------------------------------------------------------------
+
+
+def test_the_handed_name_size_answers_by_form_not_by_duck_typing():
+    """ЕДИНСТВЕННАЯ дверь размера имени: форма спрашивается ПО ТИПУ.
+
+    Замер 30.12 (python 3.13.11) назвал ТРИ формы, и каждая проверяется здесь
+    своим утверждением, а не одним «что-нибудь вернулось».
+    """
+    assert ticc.handed_name_size("щщщ") == (3, "chars", "str")
+    assert ticc.handed_name_size(b"BBBB") == (4, "bytes", "bytes")
+    assert ticc.handed_name_size(bytearray(b"BB")) == (2, "bytes", "bytes")
+
+
+def test_a_direntry_is_measured_by_its_cached_name(tmp_path):
+    """`os.DirEntry` → размер его `.name`, и обращения к диску НЕТ ни одного."""
+    (tmp_path / ("x" * 40)).mkdir()
+    with os.scandir(tmp_path) as it:
+        entry = next(iter(it))
+        assert ticc.handed_name_size(entry) == (40, "chars", "direntry")
+
+
+def test_a_path_is_not_credited_with_the_length_of_its_tail():
+    """⚠️ ПРЕДМЕТ отвергнутой утиной проверки.
+
+    `pathlib.Path` тоже несёт `.name`, но означает он ХВОСТ полного пути.
+    Зачти дверь его утиной проверкой — и полному пути в сотню символов
+    досталась бы длина хвоста, то есть мера ошибалась бы в сторону «ДЁШЕВО»,
+    ровно как ошибается счёт событий. Форма, которой мера не знает, есть
+    ТРЕТИЙ ИСХОД (инв. #17), а не ноль символов.
+    """
+    long_path = Path("/a/very/long/directory/chain/that/costs/characters/t.md")
+    size, unit, form = ticc.handed_name_size(long_path)
+    assert (size, unit) == (None, None), (size, unit)
+    assert form == "PosixPath", form
+    #: Обратная половина: хвост этого же пути дверь мерит ВЕРНО — отказ выше
+    #: про ФОРМУ, а не про неумение считать.
+    assert ticc.handed_name_size(long_path.name) == (4, "chars", "str")
+
+
+def test_the_name_volume_tally_is_zeroed_by_the_door_that_declares_it():
+    """Ключи ДЕВЯТОЙ оси объявлены ТАМ ЖЕ, где обнуляются."""
+    keys = ticc.fresh_tally()
+    for want in ("name_chars", "name_bytes", "name_sizeless",
+                 "name_size_forms"):
+        assert want in keys, want
+
+
+def test_thirty_long_names_are_told_apart_from_thirty_short_ones(tmp_path):
+    """ПРЕДМЕТ ОСИ: у обеих дверей счёт имён РАВЕН, а цена разная в полсотни раз.
+
+    Равенство счёта здесь НЕСУЩЕЕ. Разойдись каталоги ещё и числом имён — и
+    мутация «считать штуки вместо символов» ВЫЖИЛА БЫ: оба числа изменились бы
+    заодно, и проба не различила бы, на какое из них смотрит прибор.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    long_row = rows["enforce_delivery_gets_long_names"]
+    short_row = rows["enforce_delivery_gets_short_names"]
+    #: ОСЬ ИМЁН их не различает ВООБЩЕ…
+    assert long_row["walk_names"] == short_row["walk_names"] == 12, (
+        long_row["walk_names"], short_row["walk_names"])
+    #: …а ОСЬ РАЗМЕРА ИМЕНИ различает.
+    assert long_row["name_chars"] > 1200, long_row["name_chars"]
+    assert short_row["name_chars"] < 40, short_row["name_chars"]
+
+
+def test_the_two_name_units_are_carried_by_different_keys(tmp_path):
+    """Кириллица в ИМЕНИ: символы и байты расходятся — одна сумма была бы без
+    единицы, а `os.listdir(bytes)` отдаёт БАЙТЫ (замер 30.12)."""
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    rows = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))
+    ru = rows["enforce_delivery_gets_cyrillic_names"]
+    raw = rows["enforce_delivery_lists_names_as_bytes"]
+    #: Текстовое имя кладётся в СИМВОЛЫ и только в них…
+    assert ru["name_chars"] > 0 and ru["name_bytes"] == 0, ru
+    assert ru["name_size_forms"] == {"direntry": 12}, ru["name_size_forms"]
+    #: …а байтовое — в БАЙТЫ и только в них.
+    assert raw["name_bytes"] > 0 and raw["name_chars"] == 0, raw
+    assert raw["name_size_forms"] == {"bytes": 12}, raw["name_size_forms"]
+
+
+def test_the_name_volume_threshold_is_about_names_not_contents(tmp_path):
+    """Порог ДЕВЯТОЙ оси берётся ДРУГОЙ дверью, и числа эти РАЗНЫЕ.
+
+    Сравни объём имён с объёмом содержимого — и мера равняла бы имя файла с
+    его текстом. На живой нагрузке эти два числа расходятся на порядки.
+    """
+    root, pages = _fake_tree(tmp_path)
+    names_chars, names_bytes = ticc.payload_name_volume(pages)
+    body_chars, body_bytes, _why = ticc.payload_volume(pages)
+    #: Имена восьми страниц — по четыре символа (`0.md`), содержимое — по одному.
+    assert (names_chars, names_bytes) == (32, 32), (names_chars, names_bytes)
+    assert (body_chars, body_bytes) == (8, 8), (body_chars, body_bytes)
+    assert names_chars != body_chars, (names_chars, body_chars)
+
+
+def test_the_name_volume_door_pays_on_no_axis_it_judges(tmp_path):
+    """Дверь порога не открывает файлов и не перечисляет каталогов.
+
+    `payload_volume` символьной половиной ЧИТАЕТ файлы, и потому её зовут вне
+    окна счёта. У этой двери такого ограничения нет — и это ЗАМЕР: счётчики
+    стоят, а числа их не двигаются ни на единицу.
+    """
+    root, pages = _fake_tree(tmp_path)
+    opens, walks = [], []
+    restore_walk, named, missing = ticc.install_walk_counters(walks.append)
+    before_open = io.open
+    try:
+        io.open = lambda *a, **k: (opens.append(a), before_open(*a, **k))[1]
+        ticc.payload_name_volume(pages)
+    finally:
+        io.open = before_open
+        restore_walk()
+    assert named and not missing, (named, missing)
+    assert opens == [], opens
+    assert walks == [], walks
+
+
+def test_the_name_volume_axis_is_unmeasured_when_nobody_asked_it():
+    """Сток не подан ⇒ «имён на ноль символов» было бы молчанием под видом замера."""
+    kind, why = ticc.name_volume_verdict_for(0, 0, 0, 0, 0, None, None,
+                                             65, 32, 8, 4, "ok", False)
+    assert kind == "unmeasured" and "НЕ СПРОШЕНА" in why, why
+    #: Обратная половина: ось СПРОШЕНА — род отвечает своим словом.
+    assert ticc.name_volume_verdict_for(0, 0, 0, 0, 0, None, None, 65, 32,
+                                        8, 4, "ok", True)[0] == "no_name_volume"
+
+
+def test_an_unwrapped_enumeration_mutes_the_name_volume_axis():
+    """Форма ПЕРЕЧИСЛЕНИЯ не раскрыта ⇒ имена могли прийти МИМО счёта."""
+    kind, why = ticc.name_volume_verdict_for(99, 0, 0, 1, 1, 99, 0,
+                                             65, 32, 8, 4, "ok", True)
+    assert kind == "unmeasured" and "НЕ РАСКРЫТА" in why, (kind, why)
+    #: Обратная половина: та же сцена БЕЗ нераскрытой формы даёт предмет.
+    assert ticc.name_volume_verdict_for(99, 0, 0, 1, 0, 99, 0, 65, 32,
+                                        8, 4, "ok", True)[0] == "tree_name_volume"
+
+
+def test_a_name_size_that_cannot_be_taken_mutes_the_axis():
+    """РАЗМЕР ИМЕНИ НЕ ВЗЯТ ⇒ объём был бы НИЖНЕЙ границей под видом объёма."""
+    kind, why = ticc.name_volume_verdict_for(99, 0, 1, 1, 0, 99, 0,
+                                             65, 32, 8, 4, "ok", True)
+    assert kind == "unmeasured" and "РАЗМЕР НЕ ВЗЯТ" in why, (kind, why)
+
+
+def test_the_name_volume_axis_is_unmeasured_without_the_differential():
+    """Без второй нагрузки «от набора НЕ зависит» и «растёт с ним» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.name_volume_verdict_for(99, 0, 0, 1, 0, None, None,
+                                             65, 32, 8, None, "ok", True)
+    assert kind == "unmeasured" and "дифференциал" in why, (kind, why)
+
+
+def test_a_door_that_enumerates_nothing_has_a_measured_zero_name_volume():
+    """ЗАМЕР НУЛЯ штатен: дверь, не перечислившая каталогов, имён не получала."""
+    kind, why = ticc.name_volume_verdict_for(0, 0, 0, 0, 0, 0, 0,
+                                             65, 32, 8, 4, "ok", True)
+    assert (kind, why) == ("no_name_volume", ""), (kind, why)
+
+
+def test_the_name_volume_axis_scales_with_the_payload(tmp_path):
+    """ОБРАТНАЯ половина предмета: объём имён РАСТЁТ вместе с набором."""
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = _rows(got)
+    scaled = rows["enforce_delivery_gets_names_per_page"]
+    fixed = rows["enforce_delivery_gets_long_names"]
+    #: Пропорциональная дверь предметом НЕ является…
+    assert scaled["name_volume_kind"] == "name_volume_scaled", scaled
+    #: …а постоянная — является, и это РАЗНЫЕ роды на одной нагрузке.
+    assert fixed["name_volume_kind"] == "tree_name_volume", fixed
+
+
+def test_a_name_volume_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ДЕВЯТУЮ ось: иначе предмет вернул бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "name_volume_kind": "tree_name_volume"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+    #: Обратная половина: тот же ряд БЕЗ находки девятой оси даёт ноль.
+    report["rows"][0]["name_volume_kind"] = "name_volume_scaled"
+    assert ticc.exit_code_for(report) == ticc.CLEAN_EXIT
+
+
+def test_an_unmeasured_name_volume_axis_alone_yields_two():
+    """НЕ ИЗМЕРЕНО девятой оси нулём НЕ считается."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "name_volume_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_the_child_measurement_carries_the_name_volume_axis_too(tmp_path):
+    """Ключи ДЕВЯТОЙ оси доезжают из дочернего замера НЕПУСТЫМИ.
+
+    Не доедут — у оси останется ОДНА точка, и род каждой двери станет
+    `unmeasured` по вине самой меры.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py",
+                                          ticc.half_payload(pages))
+    assert counts is not None, why
+    seen = counts["enforce_delivery_gets_long_names"]
+    assert seen["name_chars"] > 1200, seen
+    assert seen["name_bytes"] == 0, seen
+
+
+def test_the_report_prints_the_name_volume_beside_the_count(tmp_path):
+    """Счёт имён печатается РЯДОМ с объёмом: читатель обязан видеть ОБА.
+
+    Он и есть та мера, которую ось победила; спрячь его — и «имён 30 000»
+    снова читалось бы как ответ о цене.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    #: Ключи охвата `render` берёт у `main`, а не у `measure` — без них проба
+    #: падала бы на `KeyError`, то есть отвечала бы о СВОЕЙ недостаче под видом
+    #: находки о печати (дефект первой редакции этой пробы, найден прогоном).
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages)})
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    text = ticc.render(got)
+    assert "объём ИМЁН: символов" in text, text[:400]
+    assert "имён ШТУК" in text, text[:400]
+    assert "порог оси РАЗМЕРА ИМЁН" in text, text[:400]
+    assert "итог по родам РАЗМЕРА ИМЁН" in text, text[:400]
+    assert "по оси РАЗМЕРА ИМЁН" in text, text[:400]
+
+
+def test_few_huge_names_enter_the_subject_by_the_ninth_axis_alone(tmp_path):
+    """РАЗЛИЧАЮЩАЯ сцена ВИЛКИ: дверь, которую видит ТОЛЬКО девятая ось.
+
+    Мало имён, но огромных: ось ИМЁН считает ШТУКИ и зовёт такую дверь мелочью,
+    ось РАЗМЕРА ИМЕНИ зовёт её ПРЕДМЕТОМ. Без этой сцены предмет девятой оси в
+    КАЖДОЙ сцене совпадал с предметом оси имён, и снятие её из ОБЪЕДИНЕНИЯ не
+    меняло ничего — мутация выживала при верном коде (замер M14, цикл #1550).
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_gets_few_huge_names"]
+    #: Ось ИМЁН (штуки) предметом её НЕ зовёт…
+    assert row["walk_names"] == 3, row
+    assert row["names_kind"] != "tree_names", row["names_kind"]
+    #: …а ось РАЗМЕРА ИМЕНИ — зовёт.
+    assert row["name_chars"] == 600, row["name_chars"]
+    assert row["name_volume_kind"] == "tree_name_volume", row
+    #: Предмет ТОЛЬКО девятой оси — утверждается ПОИМЁННО по всем девяти родам,
+    #: иначе «её видит только девятая» осталось бы словами.
+    other = (row.get("kind") == "tree_index"
+             or row.get("walk_kind") == "tree_walk"
+             or row.get("names_kind") == "tree_names"
+             or row.get("spawn_kind") == "child_enum"
+             or row.get("records_kind") == "child_records"
+             or row.get("parses_kind") == "tree_parse"
+             or row.get("volume_kind") == "tree_volume"
+             or row.get("read_volume_kind") == "tree_read_volume")
+    assert not other, row
+    #: И она доходит до ОБЪЕДИНЕНИЯ — утверждается ЧИСЛО вилки, а не появление
+    #: имени в тексте: имя печатается в построчном перечне при ЛЮБОМ составе
+    #: объединения, поэтому «имя есть в отчёте» мутацию НЕ ВИДИТ (дефект первой
+    #: редакции этой пробы, найден прогоном M14).
+    subject = {r["door"] for r in got["rows"]
+               if r.get("kind") == "tree_index"
+               or r.get("walk_kind") == "tree_walk"
+               or r.get("names_kind") == "tree_names"
+               or r.get("spawn_kind") == "child_enum"
+               or r.get("records_kind") == "child_records"
+               or r.get("parses_kind") == "tree_parse"
+               or r.get("volume_kind") == "tree_volume"
+               or r.get("read_volume_kind") == "tree_read_volume"
+               or r.get("name_volume_kind") == "tree_name_volume"}
+    assert "enforce_delivery_gets_few_huge_names" in subject, sorted(subject)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages)})
+    printed = re.search(r"ВИЛКА населения предмета: (\d+) …", ticc.render(got))
+    assert printed is not None, ticc.render(got)[-600:]
+    assert int(printed.group(1)) == len(subject), (printed.group(1),
+                                                   sorted(subject))
+
+
+def test_the_threshold_door_decides_the_kind_of_a_middling_door(tmp_path):
+    """РАЗЛИЧАЮЩАЯ сцена ПОРОГА: подмени дверь порога — и род СМЕНИТСЯ.
+
+    Двадцать символов имён лежат МЕЖДУ объёмом СОДЕРЖИМОГО набора (8) и
+    объёмом его ИМЁН (32). Без такой двери обе мерки давали один и тот же род
+    у каждой двери, и подмена порога на чужой выживала (замер M9, цикл #1550).
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    row = _rows(got)["enforce_delivery_gets_middling_names"]
+    assert row["name_chars"] == 20, row["name_chars"]
+    #: При ВЕРНОМ пороге (объём ИМЁН набора = 32) это МЕЛОЧЬ…
+    assert got["name_volume_chars"] == 32, got["name_volume_chars"]
+    assert row["name_volume_kind"] == "name_volume_small", row
+    #: …а при ЧУЖОМ (объём СОДЕРЖИМОГО набора = 8) стало бы ПРЕДМЕТОМ.
+    body_chars, _b, _w = ticc.payload_volume(pages)
+    assert body_chars == 8, body_chars
+    kind, _why2 = ticc.name_volume_verdict_for(
+        row["name_chars"], row["name_bytes"], row["name_sizeless"],
+        row["walk_names"], row["names_unwrapped"],
+        row["name_chars_half"], row["name_bytes_half"],
+        body_chars, body_chars, len(pages),
+        got["differential"]["pages_half"], "ok", True)
+    assert kind == "tree_name_volume", kind
+
+
+def test_a_name_of_an_unknown_form_reaches_the_tally_as_a_third_outcome(
+        tmp_path, monkeypatch):
+    """ТРЕТИЙ ИСХОД доходит ДО СЧЁТА, а не только до двери размера.
+
+    Ни одна из ТРЁХ объявленных дверей формы, которой мера не знает, не отдаёт
+    (ЗАМЕР 30.12), поэтому ветка `name_sizeless` в СТОКЕ недостижима ничем,
+    кроме подмены двери ДО установки счётчиков. Без этой сцены мутация
+    «считать нераскрытую форму нулём» ВЫЖИВАЕТ (замер M5, цикл #1550), и объём
+    поехал бы НИЖНЕЙ ГРАНИЦЕЙ под видом объёма.
+    """
+    root, pages = _fake_tree(tmp_path, walkdirs=12)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    #: Подменяется `os.listdir`, а НЕ `os.scandir`: сам прибор `os.listdir` не
+    #: зовёт ни разу (ЗАМЕР), поэтому подмена задевает ровно двери сцены и не
+    #: двигает ни одного чужого числа.
+    monkeypatch.setattr(os, "listdir", lambda *a, **k: [object(), object()])
+    row = _rows(ticc.measure(root, "fake_delivery.py", pages, mod))[
+        "enforce_delivery_lists_names_as_bytes"]
+    assert row["walk_names"] == 2, row
+    #: Размер НЕ ВЗЯТ у обоих, и это ОТДЕЛЬНОЕ число, а не ноль объёма.
+    assert row["name_sizeless"] == 2, row
+    assert (row["name_chars"], row["name_bytes"]) == (0, 0), row
+    assert row["name_size_forms"] == {"object": 2}, row["name_size_forms"]

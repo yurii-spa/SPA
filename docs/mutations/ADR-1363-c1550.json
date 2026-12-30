@@ -1,0 +1,104 @@
+{
+  "title": "ADR-1363 — девятая ось прибора цены дверей (РАЗМЕР ИМЕНИ), цикл #1550",
+  "tests": [
+    "spa_core/tests/test_tree_index_cost_census.py"
+  ],
+  "mutations": [
+    {
+      "name": "M1 размер имени НЕ снимается в момент выдачи (ось слепнет целиком)",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        size, unit, form = handed_name_size(item)\n        self._sink(self._door, got=1, size=size, unit=unit, form=form)",
+      "new": "        self._sink(self._door, got=1)"
+    },
+    {
+      "name": "M2 счёт ШТУК вместо символов — дефект, который ось и закрывает",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            else:\n                tally[f\"name_{unit}\"] += size",
+      "new": "            else:\n                tally[f\"name_{unit}\"] += 1"
+    },
+    {
+      "name": "M3 утиная проверка `.name` — полный путь получает длину ХВОСТА",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if isinstance(item, os.DirEntry):\n        size, unit, _ = handed_name_size(item.name)\n        return size, unit, \"direntry\"",
+      "new": "    if hasattr(item, \"name\"):\n        size, unit, _ = handed_name_size(item.name)\n        return size, unit, \"direntry\""
+    },
+    {
+      "name": "M4 байтовое имя объявлено СИМВОЛАМИ — единицы схлопнуты",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if isinstance(item, (bytes, bytearray)):\n        return len(item), \"bytes\", \"bytes\"",
+      "new": "    if isinstance(item, (bytes, bytearray)):\n        return len(item), \"chars\", \"bytes\""
+    },
+    {
+      "name": "M5 форма НЕ РАСКРЫТА считается НУЛЁМ, а не третьим исходом",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            if size is None or unit is None:\n                tally[\"name_sizeless\"] += 1",
+      "new": "            if False:\n                tally[\"name_sizeless\"] += 1"
+    },
+    {
+      "name": "M6 вердикт не спрашивает НЕВЗЯТЫЙ размер (нижняя граница как объём)",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if sizeless:\n        return \"unmeasured\", (\n            f\"у {sizeless} имен(и/ён) РАЗМЕР НЕ ВЗЯТ (форма не раскрыта: не \"",
+      "new": "    if False:\n        return \"unmeasured\", (\n            f\"у {sizeless} имен(и/ён) РАЗМЕР НЕ ВЗЯТ (форма не раскрыта: не \""
+    },
+    {
+      "name": "M7 вердикт не спрашивает НЕРАСКРЫТУЮ форму перечисления",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if unwrapped:\n        return \"unmeasured\", (\n            f\"у {unwrapped} перечислени(я/й) форма возврата НЕ РАСКРЫТА — \"",
+      "new": "    if False:\n        return \"unmeasured\", (\n            f\"у {unwrapped} перечислени(я/й) форма возврата НЕ РАСКРЫТА — \""
+    },
+    {
+      "name": "M8 «ось не спрошена» молчит — немота под видом замера нуля",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if not asked:\n        return \"unmeasured\", (\n            \"ось РАЗМЕРА ИМЕНИ НЕ СПРОШЕНА — сток объёма не подан, и «имён на \"",
+      "new": "    if False:\n        return \"unmeasured\", (\n            \"ось РАЗМЕРА ИМЕНИ НЕ СПРОШЕНА — сток объёма не подан, и «имён на \""
+    },
+    {
+      "name": "M9 порог взят у СОДЕРЖИМОГО набора — имя файла равняется его тексту",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    name_volume_chars, name_volume_bytes = payload_name_volume(payload)",
+      "new": "    name_volume_chars, name_volume_bytes, _nwhy = payload_volume(payload)"
+    },
+    {
+      "name": "M10 код возврата НЕ спрашивает девятую ось — находка станет нулём",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "           or r.get(\"name_volume_kind\") == \"tree_name_volume\" for r in rows):",
+      "new": "           or False for r in rows):"
+    },
+    {
+      "name": "M11 ЗАМЕР НУЛЯ подменён: объём имён «нет» при любом счёте",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    if names_full == 0:\n        return \"no_name_volume\", \"\"",
+      "new": "    if names_full >= 0:\n        return \"no_name_volume\", \"\""
+    },
+    {
+      "name": "M12 список имён уходит ОДНИМ суммарным зовом — форма и невзятый размер теряются",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "        for item in got:\n            size, unit, form = handed_name_size(item)\n            sink(door, got=1, size=size, unit=unit, form=form)",
+      "new": "        sink(door, got=len(got))"
+    },
+    {
+      "name": "M13 порог имён считает ПОЛНЫЙ путь, а не хвост — порог не в той величине",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "    total_chars = sum(len(Path(p).name) for p in paths)",
+      "new": "    total_chars = sum(len(str(Path(p))) for p in paths)"
+    },
+    {
+      "name": "M14 вилка населения не знает предмета девятой оси",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "               | {r[\"door\"] for r in name_volume_subject})",
+      "new": "               | set())"
+    },
+    {
+      "name": "M15 счёт имён скрыт из печати — «объём» читается без той меры, что он победил",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "                   f\"ВЗЯТ {row.get('name_sizeless', 0)} · имён ШТУК \"",
+      "new": "                   f\"ВЗЯТ {row.get('name_sizeless', 0)} · \""
+    },
+    {
+      "name": "M16 ключи девятой оси выпали из ЕДИНСТВЕННОЙ двери набора счёта",
+      "file": "scripts/tree_index_cost_census.py",
+      "old": "            \"name_chars\": 0, \"name_bytes\": 0, \"name_sizeless\": 0,\n            \"name_size_forms\": {}}",
+      "new": "            \"name_sizeless\": 0, \"name_size_forms\": {}}"
+    }
+  ]
+}
