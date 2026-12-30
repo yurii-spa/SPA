@@ -341,6 +341,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 
 TREE = "{tree}"
@@ -748,6 +749,86 @@ def enforce_delivery_asks_a_child_for_records_per_page(file_args: list,
     for _page in file_args:
         subprocess.run([_fake_tar_program(), "-t", "-f", "-"],
                        input=_fake_tar_stream(20), capture_output=True)
+
+
+def enforce_delivery_lets_a_child_burn_the_cpu(file_args: list, allow=False,
+                                               runner_file=None,
+                                               branch="main"):
+    #: Сцена ДВЕНАДЦАТОЙ оси (ADR-1366): ребёнок ЖЖЁТ ПРОЦЕССОР, а в СВОЁМ
+    #: процессе дверь не делает почти ничего. Для одиннадцати соседних осей
+    #: такая дверь неотличима от `enforce_delivery_asks_a_child_one_point_question`:
+    #: порождение ОДНО, поток КОРОТКИЙ, обходов нет, чтений нет. Различить их
+    #: может ТОЛЬКО работа ребёнка — и в этом доказательство, что ось новая.
+    subprocess.run([sys.executable, "-c",
+                    "sum(i * i for i in range(3000000))"],
+                   capture_output=True)
+
+
+def enforce_delivery_lets_a_child_sleep(file_args: list, allow=False,
+                                        runner_file=None, branch="main"):
+    #: ОБРАТНАЯ половина по ЕДИНИЦЕ: ребёнок висит на СТЕНЕ и не жжёт
+    #: процессор. Меряй ось стенными секундами — и этот ребёнок стал бы
+    #: «дороже» жгущего; замер 30.12 назвал расхождение: 1,051 с стены при
+    #: 0,0078 с ЦПУ. Сцена и есть то, что делает выбор единицы ПРОВЕРЯЕМЫМ.
+    subprocess.run([sys.executable, "-c", "import time; time.sleep(0.35)"],
+                   capture_output=True)
+    #: ⚠️ И ОБРАТНАЯ половина по ПОРОГУ: дверь работает САМА больше, чем её
+    #: ребёнок. Без этой строки обе двери выходили бы одним родом
+    #: (`child_work_dominates`), и мутация «считать порогом константу» ВЫЖИЛА
+    #: БЫ — сцена не различала бы порог вовсе. Арифметика в своём процессе ни
+    #: одной из одиннадцати соседних осей не касается: ни чтения, ни обхода,
+    #: ни разбора, ни потока она не производит.
+    #: ⚠️ ЗАПАС НЕСУЩИЙ, и он измерен: при `range(400000)` своя работа двери
+    #: (~0,02 с) была ОДНОГО ПОРЯДКА с запуском дочернего интерпретатора
+    #: (~0,012 с), и ПОЛНЫЙ прогон батареи — то есть машина под нагрузкой —
+    #: переворачивал род. Проба зеленела в одиночку и краснела в наборе: это
+    #: гонка СЦЕНЫ, а не находка о коде (дословно § «СОСЕД ПО ПРОЦЕССУ»).
+    #: Запас поднят до ~14× — разница родов перестала зависеть от загрузки.
+    sum(i * i for i in range(5000000))
+
+
+def enforce_delivery_leaves_a_child_unreaped(file_args: list, allow=False,
+                                             runner_file=None, branch="main"):
+    #: ТРЕТИЙ ИСХОД ДВЕНАДЦАТОЙ оси: ребёнка ПОРОДИЛИ и НЕ ПОЖАЛИ. Его работа
+    #: в дельту учёта не попадает ВОВСЕ (замер 30.12: 0,0000 при УЖЕ
+    #: ОТРАБОТАВШЕМ ребёнке, и те же 0,0646 появились после `wait()`), поэтому
+    #: «работы ноль» здесь было бы НИЖНЕЙ ГРАНИЦЕЙ под видом замера. Дверь
+    #: намеренно НЕ зовёт ни `wait`, ни `communicate`, ни `poll`.
+    #: ⚠️ Сон ЗДЕСЬ НЕСУЩИЙ, и он воспроизводит РОВНО тот замер: ребёнок обязан
+    #: УСПЕТЬ отработать, оставшись непожатым, — иначе сцена показывала бы не
+    #: «работа мимо дельты», а «ребёнок ещё жив», то есть ОТРАВУ наследника,
+    #: которая есть ДРУГОЕ наблюдение и живёт в своей сцене (`lingers_*`).
+    _KEPT.append(subprocess.Popen(
+        [sys.executable, "-c", "sum(i * i for i in range(300000))"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+    time.sleep(0.4)
+
+
+def enforce_delivery_lingers_an_unreaped_sleeper(file_args: list, allow=False,
+                                                 runner_file=None,
+                                                 branch="main"):
+    #: Сцена ОТРАВЫ: ребёнок не пожат И ВСЁ ЕЩЁ РАБОТАЕТ, поэтому слив его не
+    #: берёт, и его секунды лягут на дельту СЛЕДУЮЩЕЙ двери. Имя выбрано так,
+    #: чтобы по алфавиту (двери сортируются) наследником стала следующая
+    #: функция, а не чужая сцена: `lingers_an` < `lingers_heir`.
+    _KEPT.append(subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(3)"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+
+def enforce_delivery_lingers_heir_does_nothing(file_args: list, allow=False,
+                                               runner_file=None,
+                                               branch="main"):
+    #: НАСЛЕДНИК отравленного окна. Своего ребёнка у него нет НИ ОДНОГО —
+    #: значит всякая секунда в его дельте пришла от СОСЕДА, и ось обязана
+    #: сказать об этом, а не напечатать «детей НЕ ПОРОЖДАЛА».
+    return None
+
+
+#: Непожатый ребёнок обязан ПЕРЕЖИТЬ зов двери — иначе сборщик мусора дожал бы
+#: его раньше, чем прибор успел спросить `returncode`, и сцена проверяла бы
+#: расторопность сборщика, а не ось.
+_KEPT = []
 
 
 def enforce_delivery_hands_a_child_a_broken_tar(file_args: list, allow=False,
@@ -1939,14 +2020,28 @@ def test_cli_threshold_is_an_input_that_changes_the_verdict(tmp_path):
     #: то есть проба снова отвечала бы не о своём предмете. Проверка СТРОЖЕ
     #: прежней: «код 2» требует теперь снятия предмета с ШЕСТИ осей.
     #: Обоснование — в теле изменения, в ADR-1364 и в журнале цикла #1551.
+    #: ⚠️ **Намеренная правка ADR-1366 (инв. #16): порогов стало СЕМЬ.**
+    #: ДВЕНАДЦАТАЯ ось (РАЗМЕР ПОРОЖДЕНИЯ) несёт СВОЙ вход по той же причине,
+    #: что и четыре предыдущих, и ещё по одной: её единица — СЕКУНДА ЦПУ, то
+    #: есть ТРЕТЬЯ в приборе, и `--tree-min` её не трогает ПО ПОСТРОЕНИЮ.
+    #: Двери сцены почти ничего не делают в СВОЁМ процессе и порождают
+    #: интерпретатор, поэтому предмет двенадцатой оси у неё ЕСТЬ и он ВЕРЕН
+    #: (живой прогон: `child_work_dominates 12`). Не подними порог — и код
+    #: стал бы 1 по ЧУЖОЙ оси, то есть проба снова отвечала бы не о своём
+    #: предмете. Проверка СТРОЖЕ прежней: «код 2» требует теперь снятия
+    #: предмета с СЕМИ осей, а не с шести. Обоснование — в теле изменения, в
+    #: ADR-1366 и в журнале цикла #1553.
     got = _cli(["--repo-root", str(root), "--delivery-module",
                 "fake_delivery.py", "--payload", "pages/*.md",
                 "--tree-min", "9999", "--spawn-min", "9999",
                 "--volume-min", "99999999",
                 "--read-volume-min", "99999999",
                 "--name-volume-min", "99999999",
-                "--record-volume-min", "99999999"])
+                "--record-volume-min", "99999999",
+                "--spawn-work-min", "99999999"])
     assert got.returncode == 2, got.stdout
+    assert "порог РАБОТЫ ДЕТЕЙ [ВХОД]: 99999999.0" in got.stdout, [
+        ln for ln in got.stdout.splitlines() if "РАБОТЫ ДЕТЕЙ" in ln]
     assert "порог предмета: 9999 (ВХОД)" in got.stdout
     assert "ОБХОДИТ ДЕРЕВО" not in got.stdout
     assert "ПОСТОЯННАЯ МЕЛОЧЬ enforce_delivery_walks_the_tree" in got.stdout
@@ -2174,7 +2269,13 @@ def test_the_child_measurement_carries_the_walk_axis_too(tmp_path):
                          #: ещё на ДВА ОБЯЗАТЕЛЬНЫХ ключа, а не слабее; что
                          #: они доезжают НЕПУСТЫМИ, утверждает отдельная проба
                          #: `the_child_measurement_carries_the_record_volume_axis_too`.
-                         "record_chars", "record_bytes"}, seen
+                         #: ⚠️ **Намеренная правка ADR-1366 (инв. #16):**
+                         #: ДВЕНАДЦАТАЯ ось добавила ОДИН ключ, и он ОДИН, а не
+                         #: два, — у секунды ЦПУ второй единицы нет. Проверка
+                         #: при этом СТРОЖЕ прежней: обязательных ключей стало
+                         #: на один больше. Обоснование — в ADR-1366 и в
+                         #: журнале цикла #1553.
+                         "record_chars", "record_bytes", "spawn_work_cpu"}, seen
     assert seen["walks"] >= 12
     assert seen["walk_doors"] and sum(seen["walk_doors"].values()) == seen["walks"]
     #: Имена ДОЕХАЛИ непустыми: ключ, приехавший нулём у двери, которая
@@ -5536,6 +5637,114 @@ def test_the_name_volume_axis_is_unmeasured_without_the_differential():
     assert kind == "unmeasured" and "дифференциал" in why, (kind, why)
 
 
+def test_an_abandoned_enumeration_mutes_a_CLEAN_name_volume_verdict():
+    """ОДИННАДЦАТАЯ ось (ADR-1365): брошенное перечисление ⇒ «чисто» НЕ ВЫДАЁТСЯ.
+
+    Объём ПОЛУЧЕННЫХ имён у брошенного перечисления есть НИЖНЯЯ ГРАНИЦА того,
+    что каталог СОДЕРЖАЛ. Объявить на ней «✅ имена по набору» значило бы
+    угадать в сторону дешевизны — fail-OPEN, тише красного и потому опаснее.
+    """
+    #: Постоянной части нет (объём ровно по набору) ⇒ до ADR-1365 род был
+    #: `name_volume_scaled`, то есть ЧИСТЫЙ. Та же сцена с брошенным
+    #: перечислением обязана стать НЕ ИЗМЕРЕНО с НАЗВАННОЙ причиной.
+    kind, why = ticc.name_volume_verdict_for(8, 0, 0, 1, 0, 8, 0,
+                                            65, 32, 8, 8, "ok", True, 1)
+    assert kind == "unmeasured", (kind, why)
+    assert "БРОШЕНО" in why and "НИЖНЯЯ ГРАНИЦА" in why, why
+    #: ОБРАТНАЯ половина: ТА ЖЕ сцена с ИСЧЕРПАННЫМИ перечислениями отвечает
+    #: ЧИСТЫМ родом — иначе проба краснела бы на ВЕРНОМ состоянии. Какой
+    #: именно из двух чистых родов, решает порог, и УГАДЫВАТЬ его здесь нечего:
+    #: утверждение пробы — «род чистый», а не «род вот этот».
+    clean = ticc.name_volume_verdict_for(8, 0, 0, 1, 0, 8, 0, 65, 32,
+                                         8, 8, "ok", True, 0)[0]
+    assert clean in ("name_volume_small", "name_volume_scaled"), clean
+
+
+def test_an_abandoned_enumeration_does_NOT_mute_a_FINDING():
+    """АСИММЕТРИЯ: нижняя граница находку УСИЛИВАЕТ, а не гасит.
+
+    Настоящий объём не МЕНЬШЕ полученного, поэтому дверь, уже перешагнувшая
+    порог, перешагнула бы его и при полном перечислении. Погасить находку
+    брошенностью значило бы ошибиться в сторону «чисто» — ровно наоборот тому,
+    ради чего ось заведена.
+    """
+    kind, why = ticc.name_volume_verdict_for(99, 0, 0, 1, 0, 99, 0,
+                                            65, 32, 8, 4, "ok", True, 7)
+    assert kind == "tree_name_volume", (kind, why)
+    #: Оговорка НЕ ПРОПАДАЕТ: читатель обязан узнать, что число — граница.
+    assert "БРОШЕНО" in why, why
+
+
+def test_an_abandoned_enumeration_that_handed_no_name_is_not_a_measured_zero():
+    """Ноль ПОЛУЧЕННОГО при неизвестном каталоге ≠ ЗАМЕР НУЛЯ (инв. #17)."""
+    kind, why = ticc.name_volume_verdict_for(0, 0, 0, 0, 0, 0, 0,
+                                            65, 32, 8, 4, "ok", True, 1)
+    assert kind == "unmeasured" and "БРОШЕНО" in why, (kind, why)
+    #: Обратная половина — она же ЗАМЕР НУЛЯ: ничего не брошено ⇒ род чистый.
+    assert ticc.name_volume_verdict_for(0, 0, 0, 0, 0, 0, 0, 65, 32,
+                                        8, 4, "ok", True, 0)[0] == \
+        "no_name_volume"
+
+
+def test_the_abandoned_rod_is_REACHABLE_on_the_probers_own_doors(tmp_path):
+    """Род ДОСТИЖИМ, и это ЗАМЕР: ветка, которой не бывает, подлежит СНЯТИЮ.
+
+    Замер 30.12 на 13 живых дверях дал «брошено 0» — то есть предмет оси
+    СЕГОДНЯ пуст. Пустой предмет делает обязательным именно этот контроль:
+    без него ветка была бы недостижимой, а такие СНИМАЮТ (урок M15, #1521).
+    """
+    (tmp_path / "a.txt").write_text("x")
+    (tmp_path / "b.txt").write_text("y")
+    seen = {"ab": 0, "exh": 0}
+
+    def names(door, *, got=0, exhausted=0, abandoned=0, unwrapped=0,
+              size=None, unit=None, form=None):
+        seen["ab"] += abandoned
+        seen["exh"] += exhausted
+
+    restore, named, missing = ticc.install_walk_counters(
+        lambda _n: None, names=names)
+    try:
+        assert named and not missing, (named, missing)
+        with os.scandir(tmp_path) as it:
+            for _entry in it:
+                break                      #: БРОСАЕМ до конца — вот и род
+        list(os.scandir(tmp_path))         #: а это — ИСЧЕРПАНО, для контраста
+    finally:
+        restore()
+    assert seen == {"ab": 1, "exh": 1}, seen
+
+
+def test_BOTH_name_volume_call_sites_ask_about_completeness():
+    """Забытый ВТОРОЙ сайт — половина починки, и она тиха (ADR-1075).
+
+    Умолчание ``abandoned=0`` есть ПРЕТЕНЗИЯ «ничего не брошено». Сайт, её не
+    передавший, объявлял бы эту претензию ЗА наблюдение, которого не видел, —
+    и молчал бы ровно там, где ось заведена. Меряется AST, а не подстрокой:
+    имя оси встречается и в прозе докстринга.
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree)
+             if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name)
+             and n.func.id == "name_volume_verdict_for"]
+    assert len(calls) == 2, [ast.unparse(c.func) for c in calls]
+    #: Вход ТРЕЙЛИНГОВЫЙ и позиционный (как `read_peeked` у восьмой оси),
+    #: поэтому спрашивается ЧИСЛО аргументов, а не имя ключа. Сколько их
+    #: ДОЛЖНО быть, спрашивается У САМОЙ ДВЕРИ: выписанное из головы число
+    #: есть догадка, и первая редакция этой пробы на ней и ошиблась — назвала
+    #: 15 при настоящих 14 и доложила о СВОЕЙ недостаче как о дефекте сайта.
+    door = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef)
+                and n.name == "name_volume_verdict_for")
+    want = len(door.args.args)
+    assert door.args.args[-1].arg == "abandoned", door.args.args[-1].arg
+    for call in calls:
+        assert len(call.args) == want, (
+            f"сайт строки {call.lineno} передаёт {len(call.args)} аргумент(ов) "
+            f"из {want} — ось ПОЛНОТЫ ему не задана")
+
+
 def test_a_door_that_enumerates_nothing_has_a_measured_zero_name_volume():
     """ЗАМЕР НУЛЯ штатен: дверь, не перечислившая каталогов, имён не получала."""
     kind, why = ticc.name_volume_verdict_for(0, 0, 0, 0, 0, 0, 0,
@@ -5669,7 +5878,15 @@ def test_few_huge_names_enter_the_subject_by_the_ninth_axis_alone(tmp_path):
                #: ослаблением: утверждение «напечатанное число равно моему
                #: пересчёту» стало строже ещё на одну ось. Обоснование — здесь,
                #: в ADR-1364 и в журнале цикла #1551.
-               or r.get("record_volume_kind") == "tree_record_volume"}
+               or r.get("record_volume_kind") == "tree_record_volume"
+               #: ⚠️ **Намеренная правка ADR-1366 (инв. #16), тот же класс и
+               #: та же починка:** осей стало ОДИННАДЦАТЬ в объединении, и
+               #: пересчёт, не знающий ДВЕНАДЦАТОЙ, разошёлся бы с
+               #: НАПЕЧАТАННОЙ вилкой (замер: 41 против 38). Утверждение
+               #: «напечатанное число равно моему пересчёту» стало строже ещё
+               #: на одну ось. Обоснование — здесь, в ADR-1366 и в журнале
+               #: цикла #1553.
+               or r.get("spawn_work_kind") == "child_work_dominates"}
     assert "enforce_delivery_gets_few_huge_names" in subject, sorted(subject)
     got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
                 "payload_globs": [], "payload_files": len(pages)})
@@ -6091,7 +6308,13 @@ def test_the_tenth_axis_brings_a_door_the_ninth_would_miss(tmp_path):
                or r.get("volume_kind") == "tree_volume"
                or r.get("read_volume_kind") == "tree_read_volume"
                or r.get("name_volume_kind") == "tree_name_volume"
-               or r.get("record_volume_kind") == "tree_record_volume"}
+               or r.get("record_volume_kind") == "tree_record_volume"
+               #: ⚠️ **Намеренная правка ADR-1366 (инв. #16):** предмет
+               #: прибора есть ОБЪЕДИНЕНИЕ осей, и ДВЕНАДЦАТАЯ в него входит.
+               #: Не впиши её сюда — и проба сверяла бы НАПЕЧАТАННУЮ вилку со
+               #: СВОИМ неполным счётом, то есть краснела бы на ВЕРНОМ коде.
+               #: Обоснование — в ADR-1366 и в журнале цикла #1553.
+               or r.get("spawn_work_kind") == "child_work_dominates"}
     without_tenth = {r["door"] for r in rows
                      if r.get("kind") == "tree_index"
                      or r.get("walk_kind") == "tree_walk"
@@ -6109,4 +6332,429 @@ def test_the_tenth_axis_brings_a_door_the_ninth_would_miss(tmp_path):
                 "threshold": len(pages)})
     text = ticc.render(got)
     assert f"ВИЛКА населения предмета: {len(subject)} … " in text, [
+        ln for ln in text.splitlines() if "ВИЛКА" in ln]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ДВЕНАДЦАТАЯ ось (ADR-1366) — РАЗМЕР ПОРОЖДЕНИЯ: РАБОТА РЕБЁНКА
+#
+# Шестая и последняя ось РАЗМЕРА. Прежние пять решений объявляли её
+# НЕИЗМЕРИМОЙ («родитель не видит РАБОТЫ РЕБЁНКА ни секундами, ни чтениями»),
+# и половина посылки ВЕРНА: стенные секунды работой не являются. Неверен был
+# ВЫВОД — процессорные секунды ПОЖАТЫХ потомков родителю видны дверью УЧЁТА
+# ОС. Каждая проба ниже — положительный контроль ровно на то состояние, ради
+# которого ось написана, И обратная половина, где ось обязана МОЛЧАТЬ.
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_child_work_door_is_asked_before_it_is_counted():
+    """«Умеет ли прибор спросить» — ОТДЕЛЬНЫЙ вопрос (урок `pyflakes`)."""
+    take, missing = ticc.install_child_work_meter()
+    #: Обратная половина: на ЭТОЙ машине дверь ЕСТЬ, и мера обязана это
+    #: сказать, а не молчать про обе стороны одинаково.
+    assert missing == [], missing
+    assert take is not None
+    got, why = take()
+    assert why == "", why
+    assert isinstance(got, tuple) and len(got) == 2, got
+    #: Пропажа двери есть ТРЕТИЙ исход, а не ноль секунд.
+    kind, reason = ticc.spawn_work_verdict_for(
+        None, None, 0, 0, None, 8, 4, "ok", True,
+        doors_missing=("resource.getrusage (нет RUSAGE_CHILDREN)",))
+    assert kind == "unmeasured", kind
+    assert "НЕ ИЗМЕРЕНО" in reason and "RUSAGE_CHILDREN" in reason, reason
+
+
+def _lack(reason: str) -> str:
+    """Причина пропажи → ИМЕНА, которых у носителя нет. Одна дверь на пробу."""
+    head, _, tail = reason.partition("(нет ")
+    return tail.rstrip(")").strip()
+
+
+def test_a_holder_without_RUSAGE_SELF_is_a_THIRD_OUTCOME_not_a_default(
+        monkeypatch):
+    """Пропажа ЛЮБОГО из двух имён двери учёта — НЕ ИЗМЕРЕНО, а не умолчание.
+
+    ⚠️ Сцена нужна потому, что первый мутационный прогон #1553 назвал дыру:
+    мутация «перечень пропаж всегда пуст» ВЫЖИЛА — на ЭТОЙ машине оба имени
+    есть, и список пуст и так. Утверждение «прибор спрашивает о НАЛИЧИИ» на
+    такой машине не проверяется ничем, кроме носителя, у которого имени НЕТ.
+    Это дыра СЦЕНЫ, а не эквивалентный мутант: носитель подменяем, и разница
+    ИЗМЕРИМА (урок «эквивалентный мутант ≠ дыра сцены»).
+    """
+    class _NoSelf:
+        RUSAGE_CHILDREN = 1
+
+        @staticmethod
+        def getrusage(who):                                   # pragma: no cover
+            raise AssertionError("мера не вправе звать дверь, не спросив о ней")
+
+    monkeypatch.setitem(ticc._DOOR_HOLDERS, "resource", _NoSelf)
+    take, missing = ticc.install_child_work_meter()
+    assert take is None, take
+    #: ⚠️ Спрашивается ЧАСТЬ ПРИЧИНЫ «нет …», а не вся строка: ИМЯ ДВЕРИ само
+    #: несёт слово `RUSAGE_CHILDREN`, и проверка целой строки отвечала бы на
+    #: вопрос «как называется дверь», а не «чего у носителя нет». Первая
+    #: редакция этой пробы на том и покраснела — дефект МОЙ, не кода.
+    assert missing and _lack(missing[0]) == "RUSAGE_SELF", missing
+
+    #: Обратная половина — носитель, у которого НЕТ ВТОРОГО имени: пропажа
+    #: называется ПОИМЁННО, а не «чего-то нет».
+    class _NoChildren:
+        RUSAGE_SELF = 0
+
+        @staticmethod
+        def getrusage(who):                                   # pragma: no cover
+            raise AssertionError("мера не вправе звать дверь, не спросив о ней")
+
+    monkeypatch.setitem(ticc._DOOR_HOLDERS, "resource", _NoChildren)
+    take2, missing2 = ticc.install_child_work_meter()
+    assert take2 is None, take2
+    assert missing2 and _lack(missing2[0]) == "RUSAGE_CHILDREN", missing2
+
+    #: И третья половина — МОДУЛЯ НЕТ ВОВСЕ (Windows): тоже третий исход, и
+    #: причина у него СВОЯ, а не общая с пропажей имени.
+    monkeypatch.setitem(ticc._DOOR_HOLDERS, "resource", None)
+    take3, missing3 = ticc.install_child_work_meter()
+    assert take3 is None, take3
+    assert missing3 and "модуля" in missing3[0], missing3
+
+
+def test_the_spawn_work_axis_is_unmeasured_when_nobody_asked_it():
+    """«Не спрашивали» и «работы ноль» — РАЗНЫЕ утверждения (инв. #17)."""
+    kind, why = ticc.spawn_work_verdict_for(
+        0.0, 0.0, 0, 0, 0.0, 8, 4, "ok", asked=False)
+    assert kind == "unmeasured", kind
+    assert "НЕ СПРОШЕНА" in why, why
+    #: Обратная половина — тот же нулевой счёт, но ось СПРОШЕНА.
+    kind2, _why2 = ticc.spawn_work_verdict_for(
+        0.0, 0.0, 0, 0, 0.0, 8, 4, "ok", asked=True)
+    assert kind2 == "no_spawn_work", kind2
+
+
+def test_an_unreaped_child_mutes_the_spawn_work_axis():
+    """Работа НЕПОЖАТОГО ребёнка в дельту учёта не попадает ВОВСЕ."""
+    kind, why = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 1, 2, 0.0, 8, 4, "ok", True)
+    assert kind == "unmeasured", kind
+    assert "НЕ ПОЖАТО" in why, why
+    #: Обратная половина: ТЕ ЖЕ числа при нуле непожатых дают НАХОДКУ, то есть
+    #: немота идёт именно от непожатого, а не от самих секунд.
+    #: ⚠️ Половина НАГРУЗКИ здесь РАВНА полной намеренно: предмет оси —
+    #: ПОСТОЯННАЯ часть, и возьми сцена `cpu_half=0.0`, пересечение вышло бы
+    #: ОТРИЦАТЕЛЬНЫМ, то есть обратная половина утверждала бы о ПРОПОРЦИОНАЛЬНОЙ
+    #: двери — чистом роде, которого проба не проверяет (дословно находка
+    #: #1552 о сцене, ждавшей `name_volume_scaled` при пороге `small`).
+    kind2, why2 = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True)
+    assert kind2 == "child_work_dominates", (kind2, why2)
+
+
+def test_a_poisoned_window_mutes_the_HEIR_not_only_the_culprit():
+    """Секунды непожатого ребёнка лягут на дельту СЛЕДУЮЩЕЙ двери.
+
+    Погаси ось только у виновника — и наследник получил бы ЧУЖОЕ число под
+    видом своего, то есть ось отвечала бы о СОСЕДЕ (дословно дефект
+    `names_exhausted`, ползшего нарастающим итогом, #1542).
+    """
+    kind, why = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True, poisoned=True)
+    assert kind == "unmeasured", kind
+    assert "ОТРАВЛЕНО" in why, why
+    #: Обратная половина — ТЕ ЖЕ числа с чистым окном.
+    kind2, _ = ticc.spawn_work_verdict_for(
+        0.9, 0.01, 0, 2, 0.9, 8, 4, "ok", True, poisoned=False)
+    assert kind2 == "child_work_dominates", kind2
+
+
+def test_child_seconds_with_zero_counted_spawns_are_not_a_measured_zero():
+    """`os.system` даёт пожатого потомка МИМО `subprocess.Popen`.
+
+    Замер 30.12: 0,0722 с ЦПУ при НУЛЕ посчитанных порождений. Выдать это за
+    ЗАМЕР НУЛЯ значило бы объявить нулём неизмеренное.
+    """
+    kind, why = ticc.spawn_work_verdict_for(
+        0.0722, 0.01, 0, 0, 0.0, 8, 4, "ok", True)
+    assert kind == "unmeasured", kind
+    assert "МИМО" in why, why
+    #: Обратная половина: секунд НЕТ и порождений НЕТ — это ЗАМЕР НУЛЯ.
+    kind2, why2 = ticc.spawn_work_verdict_for(
+        0.0, 0.01, 0, 0, 0.0, 8, 4, "ok", True)
+    assert kind2 == "no_spawn_work", (kind2, why2)
+    assert kind2 != kind
+
+
+def test_the_spawn_work_axis_is_unmeasured_without_the_differential():
+    """По ОДНОЙ точке «от набора не зависит» и «растёт с ним» НЕРАЗЛИЧИМЫ."""
+    kind, why = ticc.spawn_work_verdict_for(
+        0.5, 0.01, 0, 2, None, 8, 4, "ok", True)
+    assert kind == "unmeasured", kind
+    assert "дифференциал" in why, why
+
+
+def test_the_threshold_is_the_doors_OWN_work_not_an_invented_constant():
+    """ПОРОГ — собственная работа двери ТОГО ЖЕ окна, и он РЕШАЕТ род.
+
+    Секунды ЦПУ с объёмом набора в байтах не сравнимы (разные единицы), а
+    константа была бы выдуманным порогом. Проба двигает ТОЛЬКО порог и ждёт
+    РАЗНЫХ родов: совпади они — порог не участвовал бы в вердикте вовсе.
+    """
+    low, _ = ticc.spawn_work_verdict_for(
+        0.40, 0.01, 0, 1, 0.40, 8, 4, "ok", True)
+    high, _ = ticc.spawn_work_verdict_for(
+        0.40, 9.99, 0, 1, 0.40, 8, 4, "ok", True)
+    assert low == "child_work_dominates", low
+    assert high == "spawn_work_small", high
+    #: Порога НЕТ вовсе ⇒ НЕ ИЗМЕРЕНО, а не «мелочь».
+    none_kind, none_why = ticc.spawn_work_verdict_for(
+        0.40, None, 0, 1, 0.40, 8, 4, "ok", True)
+    assert none_kind == "unmeasured", none_kind
+    assert "СОБСТВЕННАЯ" in none_why, none_why
+
+
+def test_maxrss_is_excluded_and_the_reason_is_NAMED():
+    """Величина, которая не складывается, объёмом не является.
+
+    У ``RUSAGE_CHILDREN`` ``ru_maxrss`` есть МАКСИМУМ по пожатым детям, а не их
+    сумма, и единица у него платформозависима. Молчаливое исключение было бы
+    выдумкой под видом замера (урок ADR-1219 об охвате-константе).
+    """
+    assert "ru_maxrss" in ticc.SPAWN_WORK_EXCLUDED
+    assert "МАКСИМУМ" in ticc.SPAWN_WORK_EXCLUDED
+    #: Слагаемые объявлены ЕДИНСТВЕННЫМ перечнем, и `ru_maxrss` в него не
+    #: входит — иначе исключение жило бы в двух местах, то есть было бы двумя
+    #: правилами.
+    assert "ru_maxrss" not in ticc.SPAWN_WORK_FIELDS
+    assert set(ticc.SPAWN_WORK_FIELDS) == {"ru_utime", "ru_stime"}
+
+
+def test_the_spawn_work_tally_is_zeroed_by_the_door_that_declares_it():
+    """Ключ ДВЕНАДЦАТОЙ оси берётся ОТТУДА ЖЕ, откуда обнуляется."""
+    assert ticc.fresh_tally()["spawn_procs"] == []
+    #: Два объявления одного набора суть ДВА ПРАВИЛА: выпади ключ из копии в
+    #: `reset`, и непожатые порождения поползли бы НАРАСТАЮЩИМ итогом по
+    #: соседним дверям (ровно так 29.12 поползли `names_exhausted`).
+    #: ⚠️ Вопрос задаётся **AST**, а не счётом вхождений строки: первая
+    #: редакция этой пробы выписала «ровно два» ИЗ ГОЛОВЫ при настоящих трёх и
+    #: доложила о СВОЕЙ недостаче как о дефекте кода — дословно находка #1552
+    #: про ожидаемый счёт аргументов. Утверждение пробы в том, что ключ
+    #: объявлен РОВНО ОДНИМ СЛОВАРЁМ; сколько раз его ЧИТАЮТ — не её предмет.
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    declared = [node for node in ast.walk(tree)
+                if isinstance(node, ast.Dict)
+                and any(isinstance(k, ast.Constant) and k.value == "spawn_procs"
+                        for k in node.keys if k is not None)]
+    assert len(declared) == 1, len(declared)
+
+
+def test_a_spawn_work_subject_alone_yields_one_not_zero():
+    """Код возврата спрашивает и ДВЕНАДЦАТУЮ ось: иначе находка дала бы 0."""
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "no_read_volume",
+                        "name_volume_kind": "no_name_volume",
+                        "record_volume_kind": "no_record_volume",
+                        "spawn_work_kind": "child_work_dominates"}]}
+    assert ticc.exit_code_for(report) == ticc.FOUND_EXIT
+
+
+def test_an_unmeasured_spawn_work_alone_yields_two():
+    report = {"outcome": "measured",
+              "rows": [{"door": "d", "kind": "no_file_read",
+                        "walk_kind": "no_walk", "names_kind": "no_walk",
+                        "spawn_kind": "no_child_enum",
+                        "records_kind": "no_child_enum",
+                        "parses_kind": "no_parse", "volume_kind": "no_volume",
+                        "read_volume_kind": "no_read_volume",
+                        "name_volume_kind": "no_name_volume",
+                        "record_volume_kind": "no_record_volume",
+                        "spawn_work_kind": "unmeasured"}]}
+    assert ticc.exit_code_for(report) == ticc.UNMEASURED_EXIT
+
+
+def test_the_cpu_burning_child_is_told_apart_from_the_sleeping_one(tmp_path):
+    """ВЫБОР ЕДИНИЦЫ ПРОВЕРЯЕМ: жгущий ребёнок дороже спящего.
+
+    Это несущая проба оси. Прежние решения объявляли работу ребёнка
+    неизмеримой, ссылаясь на то, что СТЕННЫЕ секунды работой не являются, — и
+    ровно это сцена подтверждает с другой стороны: спящий ребёнок висит на
+    стене дольше жгущего, а работы не несёт. Меряй ось стеной — и роли двух
+    дверей ПЕРЕВЕРНУЛИСЬ бы.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    rows = _rows(got)
+    burner = rows["enforce_delivery_lets_a_child_burn_the_cpu"]
+    sleeper = rows["enforce_delivery_lets_a_child_sleep"]
+    #: Обе двери породили РОВНО по одному ребёнку: по оси ПОРОЖДЕНИЯ они
+    #: неразличимы, и различить их может ТОЛЬКО эта ось.
+    assert burner["spawns"] == sleeper["spawns"] == 1, (burner, sleeper)
+    assert burner["spawn_work_cpu"] > sleeper["spawn_work_cpu"], (
+        burner["spawn_work_cpu"], sleeper["spawn_work_cpu"])
+    #: А СТЕННЫЕ секунды у спящего БОЛЬШЕ: его ребёнок висит 0,35 с, тогда как
+    #: жгущий укладывается заметно быстрее. Проба этого не измеряет (стена не
+    #: воспроизводима на чужом хосте) — но именно ради этой перестановки
+    #: единица и выбрана, и сцена её ДЕРЖИТ.
+    assert sleeper["spawn_work_self"] > sleeper["spawn_work_cpu"], sleeper
+    #: Обратная половина по НАБЛЮДЕНИЮ: спящий ребёнок не «ноль» — он
+    #: ИЗМЕРЕН и мал. Утверждать «ровно ноль» значило бы привязаться к тому,
+    #: сколько ЦПУ стоит старт интерпретатора на этом хосте.
+    assert sleeper["spawn_work_cpu"] is not None
+    assert sleeper["spawn_work_unreaped"] == 0, sleeper
+
+
+def test_the_unreaped_rod_is_REACHABLE_on_a_real_door(tmp_path):
+    """Род «НЕ ПОЖАТО» ДОСТИЖИМ на настоящей двери, а не только в сцене рода.
+
+    Предмет на живых дверях доставки ПУСТ (замер 30.12: непожатых 0 из 13),
+    и это делает контроль ОБЯЗАТЕЛЬНЫМ: без него ветка была бы недостижимой,
+    а такие СНИМАЮТ, а не оставляют «на всякий случай» (урок M15, #1521).
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = _rows(got)
+    leaky = rows["enforce_delivery_leaves_a_child_unreaped"]
+    assert leaky["spawns"] == 1, leaky
+    assert leaky["spawn_work_unreaped"] == 1, leaky
+    assert leaky["spawn_work_kind"] == "unmeasured", leaky
+    assert "НЕ ПОЖАТО" in leaky["spawn_work_verdict_why"], leaky
+    #: Обратная половина на НАСТОЯЩЕЙ двери: СЛЕДУЮЩАЯ по алфавиту дверь
+    #: (`lets_a_child_burn_the_cpu` идёт сразу за `leaves_a_child_unreaped`)
+    #: немотой НЕ заражается — ребёнок виновника УСПЕЛ отработать, и слив его
+    #: взял. Без этой половины проба утверждала бы, что ось молчит ВСЕГДА, и
+    #: ни одна мутация её бы не убила.
+    burner = rows["enforce_delivery_lets_a_child_burn_the_cpu"]
+    assert burner["spawn_work_unreaped"] == 0, burner
+    assert burner["spawn_work_kind"] != "unmeasured", burner
+
+
+def test_the_poison_reaches_the_HEIR_on_real_doors(tmp_path):
+    """Непожатый ребёнок гасит ось и у СЛЕДУЮЩЕЙ двери, а не только у своей.
+
+    Дверей в поддельном модуле больше одной, и порядок зова — порядок
+    объявления: наследник непожатой двери обязан получить `unmeasured` с
+    причиной ОБ ОТРАВЕ, а не свой чистый род.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = got["rows"]
+    names = [r["door"] for r in rows]
+    culprit = names.index("enforce_delivery_lingers_an_unreaped_sleeper")
+    #: Наследник выбран ПО СПИСКУ ПРИБОРА, а не по имени: утверждение пробы в
+    #: том, что отрава достаётся СЛЕДУЮЩЕЙ двери, и назови её проба по имени —
+    #: она зеленела бы, даже перестань отрава передаваться по порядку.
+    assert culprit + 1 < len(rows), names
+    heir = rows[culprit + 1]
+    assert heir["door"] == "enforce_delivery_lingers_heir_does_nothing", heir["door"]
+    assert heir["spawn_work_poisoned"] is True, heir
+    assert heir["spawn_work_kind"] == "unmeasured", heir
+    assert "ОТРАВЛЕНО" in heir["spawn_work_verdict_why"], heir
+    #: Наследник НЕ ПОРОЖДАЛ ни одного ребёнка — значит без отравы он вышел бы
+    #: ЗАМЕРОМ НУЛЯ, и именно его отрава и подменяет.
+    assert heir["spawns"] == 0, heir
+    #: Обратная половина: ВИНОВНИК отравленным НЕ помечен — отрава идёт
+    #: ВПЕРЁД, и пометь она и его, причина у него подменилась бы с «НЕ ПОЖАТО»
+    #: на «ОТРАВЛЕНО», то есть читатель не узнал бы, кто виноват.
+    assert rows[culprit]["spawn_work_poisoned"] is False, rows[culprit]
+    assert "НЕ ПОЖАТО" in rows[culprit]["spawn_work_verdict_why"], rows[culprit]
+
+
+def test_the_twelfth_axis_tells_apart_what_the_eleven_call_IDENTICAL(tmp_path):
+    """Доказательство, что ось ДВЕНАДЦАТАЯ, а не переименованная.
+
+    Две двери сцены неразличимы для ВСЕХ ОДИННАДЦАТИ соседних осей: у каждой
+    РОВНО одно порождение, обходов нет, чтений дерева нет, поток короткий, а
+    разбор у обеих один и тот же. Единственное, чем они отличаются, — ГДЕ
+    живёт работа: у одной в ЧУЖОМ процессе, у другой в СВОЁМ. Род им ставит
+    только эта ось.
+
+    ⚠️ Проба сверяет РОДЫ соседей на РАВЕНСТВО, а не на чистоту, и это
+    НАМЕРЕННО: обе двери несут `volume_kind == "tree_volume"`, потому что
+    САМ ПРИБОР разбирает переданную ребёнку программу
+    (`foreign_spawn_observe` → `enumerating_calls_in` → `ast.parse`), и этот
+    разбор ложится на ось РАЗБОРА СУДИМОЙ двери — замер 30.12:
+    `parse_chars` вышел РОВНО длиной строки `-c` (34 и 29 символов). Это
+    отдельная находка о приборе (`inbox-pribor-tseny-dverei-platit-na-osi-razbor`),
+    и чинить её ПРИЦЕПОМ запрещено: прицепная починка ломает дифференциал
+    (ADR-1278/1301). Равенство родов эту находку ОБХОДИТ, а не прячет: она
+    бьёт по ОБЕИМ дверям одинаково.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    #: Половина НАГРУЗКИ работу ребёнка не уменьшает: дверь жжёт один и тот же
+    #: цикл независимо от набора, поэтому постоянная часть ≈ полной.
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    rows = _rows(got)
+    burner = rows["enforce_delivery_lets_a_child_burn_the_cpu"]
+    worker = rows["enforce_delivery_lets_a_child_sleep"]
+    eleven = ("kind", "walk_kind", "names_kind", "spawn_kind", "records_kind",
+              "parses_kind", "volume_kind", "read_volume_kind",
+              "name_volume_kind", "record_volume_kind")
+    for key in eleven:
+        assert burner[key] == worker[key], (key, burner[key], worker[key])
+    assert burner["spawns"] == worker["spawns"] == 1, (burner, worker)
+    #: А ДВЕНАДЦАТАЯ ось ставит им РАЗНЫЕ рода — в этом вся проба.
+    assert burner["spawn_work_kind"] == "child_work_dominates", burner
+    assert worker["spawn_work_kind"] == "spawn_work_small", worker
+    assert ticc.exit_code_for(got) == ticc.FOUND_EXIT
+
+
+def test_the_child_measurement_carries_the_spawn_work_axis_too(tmp_path):
+    """Ключ ДВЕНАДЦАТОЙ оси доезжает из дочернего замера.
+
+    Не доехал бы — половина была бы `None` у КАЖДОЙ двери, и ось объявляла бы
+    «дифференциал НЕ СНЯТ» по вине самой меры, а не предмета.
+    """
+    root, pages = _fake_tree(tmp_path)
+    counts, why = ticc._child_tree_counts(root, "fake_delivery.py", pages)
+    assert counts is not None, why
+    seen = counts["enforce_delivery_lets_a_child_burn_the_cpu"]
+    assert "spawn_work_cpu" in seen, sorted(seen)
+    assert seen["spawn_work_cpu"] is not None and seen["spawn_work_cpu"] > 0, seen
+    #: Обратная половина: у двери БЕЗ порождений ключ приезжает ИЗМЕРЕННЫМ
+    #: НУЛЁМ, а не пропадает — иначе «нулей нет» было бы неотличимо от
+    #: «ключа нет».
+    quiet = counts["enforce_delivery_silent"]
+    assert quiet.get("spawn_work_cpu") == 0, quiet
+
+
+def test_the_report_prints_BOTH_sides_of_the_child_work(tmp_path):
+    """Порог печатается РЯДОМ с числом: без него «0,42 с» не значит ничего."""
+    root, pages = _fake_tree(tmp_path)
+    mod, _why = ticc._neighbour(_ROOT / "scripts")
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    ticc.apply_differential(got, root, "fake_delivery.py", pages, threshold=8)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": len(pages)})
+    text = ticc.render(got)
+    assert "РАБОТА ДЕТЕЙ:" in text, text[:400]
+    assert "НЕ ПОЖАТО" in text
+    #: ⚠️ Спрашивается НЕ СЛОВО «своя», а ЧИСЛО ПОСЛЕ него: мутационный прогон
+    #: #1553 нашёл ровно эту дыру — мутация, стёршая ЗНАЧЕНИЕ порога и
+    #: оставившая слово, ВЫЖИЛА у первой редакции пробы. Читателю нужен порог,
+    #: а не упоминание о нём.
+    sides = [ln for ln in text.splitlines() if "РАБОТА ДЕТЕЙ:" in ln
+             and "с ЦПУ" in ln]
+    assert sides, [ln for ln in text.splitlines() if "РАБОТА ДЕТЕЙ" in ln]
+    for ln in sides:
+        own = re.search(r"своя (\d+\.\d{4}|—) с", ln)
+        assert own is not None, ln
+    assert "итог по родам РАЗМЕРА ПОРОЖДЕНИЯ:" in text, [
+        ln for ln in text.splitlines() if "итог по родам" in ln]
+    #: ВЫБОР двери учёта и ИСКЛЮЧЁННОЕ поле ПЕЧАТАЮТСЯ: умолчание, о котором
+    #: читатель не знает, есть выдумка под видом замера (урок ADR-1219).
+    assert "дверь УЧЁТА РАБОТЫ РЕБЁНКА посчитана:" in text
+    assert "ru_maxrss" in text
+    assert "по оси РАЗМЕРА ПОРОЖДЕНИЯ" in text, [
         ln for ln in text.splitlines() if "ВИЛКА" in ln]

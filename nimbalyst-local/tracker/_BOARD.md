@@ -2,11 +2,11 @@
 
 > Авто-генерится `scripts/build_tracker_board.py` из `nimbalyst-local/tracker/*.md`. НЕ править вручную — правь карточки. Источник правды — карточки, это индекс (bootstrap).
 >
-> Собрана: 2026-12-30T02:18:07Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
+> Собрана: 2026-12-30T10:14:16Z · сверка с карточками: `python3 scripts/build_tracker_board.py --check` (сторож `spa_core/tests/test_tracker_board_matches_cards.py`).
 >
-> Сверено с `origin/main` (4e4f5df31) · у **1** своя правка, кто новее — не измерено.
+> Сверено с `origin/main` (eb85fa379) · у **1** своя правка, кто новее — не измерено.
 >
-> Всего карточек: **1833** · ждёт владельца: **25** · занято сессиями: **13**.
+> Всего карточек: **1834** · ждёт владельца: **25** · занято сессиями: **13**.
 
 ## 🔴 ЖДЁТ ВЛАДЕЛЬЦА (needs-owner)
 
@@ -56,9 +56,9 @@
 
 ## 📓 КАРТОЧКИ-ТЕТРАДИ (хронику читать за один приём нельзя)
 
-> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1833 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1813 · НЕ ИЗМЕРЕНО 0.
+> Мерит `scripts/tracker_chronicle_share_census.py` (ADR-1066 / ADR-1206) по ПЕРЕСЕЧЕНИЮ двух осей: доля хроники ≥ 50% И более 30000 символов. Каталог: `nimbalyst-local/tracker`. Карточек 1834 · с записями цикла 20 · записей нет ВОВСЕ (не «0 %») 1814 · НЕ ИЗМЕРЕНО 0.
 
-- **76.9% хроники** · 176450 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
+- **77.1% хроники** · 177783 симв. · записей 9  ·  `inbox-task-portfolio-cio-dynamic-capital-alloc.md`
 
 > Лекарство — ПЕРЕНОС записей цикла в названный архив (ADR-1066), а не удаление: `docs/journal/CARD-archive-*.md` + побайтовая сверка.
 
@@ -477,7 +477,7 @@
 ### · closed
 - Считать ли верный отказ по правилам допуска неисправностью флота  ·  `owner-decision-schitat-li-vernyi-otkaz-po-pravilam-dopu.md` · 2026-10-08
 
-## 📥 Inbox (задания: Telegram / заметки / голос)  (1112)
+## 📥 Inbox (задания: Telegram / заметки / голос)  (1113)
 
 ### · blocked
 - Установить и проверить точную формулу Paper APY (§5 приказа CIO) — критерий §50 без мерки, работы без адреса  ·  `inbox-tochnaya-formula-paper-apy-prover.md` · 2026-11-29
@@ -1418,6 +1418,7 @@
 - Прибор ADR-362 считает одно чтение origin/main дважды: своя строка двери и зов снаружи  ·  `inbox-pribor-adr-362-schitaet-odno-chtenie-ori.md` · 2026-11-18
 - Прибор мутаций по дельте слеп к SUBFAILED и называет своё слепое пятно дырой покрытия  ·  `inbox-pribor-mutatsii-po-delte-slep-k-subfaile.md` · 2026-10-26
 - Прибор наблюдённости капитала каждый цикл кричит про спор TVL, а деньгам это не вредит  ·  `inbox-pribor-nablyudennosti-kapitala-kazhdyi-t.md` · 2026-09-15
+- Прибор цены дверей платит на оси РАЗБОРА, которую сам судит  ·  `inbox-pribor-tseny-dverei-platit-na-osi-razbor.md` · 2026-12-30
 - Приборы бросают одноразовый стенд: 87 ГБ снято, остаток класса измерен — 35 файлов без уборки  ·  `inbox-pribory-brosayut-odnorazovyi-stend-87-gb.md` · 2026-10-03
 - Причина единственной строки forbidden_import_baseline печатается, но никем не перемеряется  ·  `inbox-prichina-edinstvennoi-stroki-forbidden-i.md` · 2026-11-27
 - Причина, которая возникает только в облаке, не доходит до учёта повторов  ·  `inbox-prichina-kotoraya-voznikaet-tolko-v-obla.md` · 2026-10-23

@@ -445,6 +445,15 @@ import subprocess
 import sys
 import tarfile
 import weakref
+
+try:                                    # pragma: no cover — ветка платформы
+    import resource as _resource
+except ImportError:                     # pragma: no cover — Windows
+    #: Отсутствие модуля НЕ гасится нулём и НЕ поднимает исключение: дверь
+    #: УЧЁТА просто не найдётся, и ось РАЗМЕРА ПОРОЖДЕНИЯ скажет об этом
+    #: СВОИМИ словами (`install_child_work_meter`). Третий исход у границы
+    #: платформы — тот же третий исход (инв. #17).
+    _resource = None
 from pathlib import Path
 
 #: Сосед по семейству. Перечень дверей и сбор нагрузки берутся У НЕГО, своей
@@ -603,6 +612,37 @@ FOREIGN_SPAWN_DOORS = frozenset({
 #: обёртку. Поэтому зачёт идёт НЕРАВЕНСТВОМ, и остаток сверх потолка —
 #: НЕ ИЗМЕРЕНО, а не ноль.
 PIPE_WRAPPERS_PER_SPAWN = 3
+
+#: Дверь УЧЁТА РАБОТЫ РЕБЁНКА — ОС, а не интерпретатор. `getrusage` с
+#: `RUSAGE_CHILDREN` отдаёт накопленный счёт ПОЖАТЫХ потомков: их процессорные
+#: секунды родителю ВИДНЫ, и это ЗАМЕР (30.12, Darwin, python 3.13.11), а не
+#: рассуждение — три ребёнка подряд дали 0,0109 · 0,0961 · 0,0078 с.
+#: ⚠️ **Прежняя редакция правила объявляла работу ребёнка НЕИЗМЕРИМОЙ** («ни
+#: секунды, ни чтения чужого процесса этим деревом дверей не считаются»,
+#: ADR-1364/1365). Половина посылки ВЕРНА и подтверждена замером: СТЕННЫЕ
+#: секунды работой не являются — спящий ребёнок дал 1,051 с стены при 0,0078 с
+#: ЦПУ, то есть расхождение в 135 раз. Неверен был ВЫВОД: из «стена не мера»
+#: не следует «мера не существует», и сказать об этом может ТОЛЬКО замер.
+SPAWN_WORK_DOOR = ("resource.getrusage(RUSAGE_CHILDREN)", "resource",
+                   "getrusage")
+
+#: Единица оси — СЕКУНДА ЦПУ, и она ТРЕТЬЯ в приборе. С символом и байтом она
+#: не складывается ровно по той же причине, по какой не складываются они сами:
+#: сумма величин разных единиц есть число без единицы.
+SPAWN_WORK_UNIT = "секундах ЦПУ"
+
+#: Поля `getrusage`, которые ось СКЛАДЫВАЕТ. Пользовательское и системное
+#: время — обе суть РАБОТА, выполненная за ребёнка процессором, и делить их
+#: значило бы отвечать двумя числами на один вопрос.
+SPAWN_WORK_FIELDS = ("ru_utime", "ru_stime")
+
+#: ⚠️ `ru_maxrss` в ось НЕ ВХОДИТ, и причина ИЗМЕРЕНА, а не выведена: у
+#: `RUSAGE_CHILDREN` это МАКСИМУМ по пожатым детям, а не их СУММА (замер
+#: 30.12: три ребёнка подряд — 23 232 512 → 23 232 512 → 23 232 512, то есть
+#: второй и третий не прибавили НИ БАЙТА), и единица у него
+#: платформозависима (Darwin — байты, Linux — килобайты). Величина, которая
+#: не складывается и не знает своей единицы, объёмом не является.
+SPAWN_WORK_EXCLUDED = "ru_maxrss (МАКСИМУМ по детям, не сумма; единица платформозависима)"
 
 #: Зовы `git`, которыми ЧУЖОЙ ПРОЦЕСС ПЕРЕЧИСЛЯЕТ: один такой зов проходит
 #: дерево вершины либо список ссылок ЦЕЛИКОМ, и страницами набора эта цена не
@@ -903,7 +943,7 @@ def foreign_spawn_observe(items: list) -> tuple:
 #: ИЗМЕРЕНО у КАЖДОЙ двери. Ошибка шла бы не в сторону «чисто», но прибор
 #: отвечал бы о классе, которого не мерил; поймала это собственная батарея.
 _DOOR_HOLDERS = {"os": os, "glob": _glob, "subprocess": subprocess,
-                 "builtins": builtins}
+                 "builtins": builtins, "resource": _resource}
 
 
 def _door_holder(dotted: str):
@@ -1483,6 +1523,50 @@ def install_spawn_counter(bump, stash=None) -> tuple:
         setattr(holder, attr, real)
 
     return restore, [name], []
+
+
+def install_child_work_meter() -> tuple:
+    """Дверь УЧЁТА работы ребёнка → ``(снять|None, пропажи)``.
+
+    Возвращает замыкание, отдающее ``(секунды ДЕТЕЙ, секунды СВОИ)`` на момент
+    зова, и перечень НЕ НАЙДЕННОГО.
+
+    **«Умеет ли прибор спросить» — ОТДЕЛЬНЫЙ вопрос, и он задаётся ДО счёта.**
+    Дословный урок `pyflakes` (`.claude/rules/deployment.md`, § про pid): код
+    возврата рабочего зова на вопрос «инструмент есть?» не отвечает, а
+    отсутствие двери есть ТРЕТИЙ ИСХОД, а не ноль секунд. Ноль секунд при
+    отсутствующей двери был бы НИЖНЕЙ ГРАНИЦЕЙ под видом замера, и ошибка шла
+    бы в сторону «дёшево» — та самая сторона, в которую правилу ошибаться
+    нельзя.
+
+    Пропажа возможна: `resource` отсутствует на Windows целиком, а
+    ``RUSAGE_CHILDREN`` — не у каждой реализации.
+    """
+    name, dotted, attr = SPAWN_WORK_DOOR
+    holder = _door_holder(dotted)
+    if holder is None:
+        return None, [f"{name} (модуля `{dotted}` в этом интерпретаторе нет)"]
+    fn = getattr(holder, attr, None)
+    if not callable(fn):
+        return None, [f"{name} (атрибута `{attr}` нет либо он не вызываем)"]
+    missing = [who for who in ("RUSAGE_CHILDREN", "RUSAGE_SELF")
+               if not hasattr(holder, who)]
+    if missing:
+        return None, [f"{name} (нет {', '.join(missing)})"]
+    kids, mine = holder.RUSAGE_CHILDREN, holder.RUSAGE_SELF
+
+    def take():
+        #: Сложение объявлено ЕДИНСТВЕННЫМ перечнем `SPAWN_WORK_FIELDS`: два
+        #: места, называющие слагаемые, суть два правила, и выпади поле из
+        #: одной копии — ось отвечала бы о РАЗНЫХ величинах у разных дверей.
+        try:
+            a, b = fn(kids), fn(mine)
+        except OSError as exc:                                      # pragma: no cover
+            return None, str(exc)
+        return (sum(getattr(a, f) for f in SPAWN_WORK_FIELDS),
+                sum(getattr(b, f) for f in SPAWN_WORK_FIELDS)), ""
+
+    return take, []
 
 
 def foreign_spawn_doors(src: str) -> set:
@@ -2438,7 +2522,7 @@ def name_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
                             chars_half, bytes_half,
                             volume_chars, volume_bytes,
                             pages_full: int, pages_half, state: str,
-                            asked: bool = True) -> tuple:
+                            asked: bool = True, abandoned: int = 0) -> tuple:
     """Род ДЕВЯТОЙ оси — РАЗМЕРА ИМЕНИ → ``(род, причина)``. ЕДИНСТВЕННАЯ дверь.
 
     Ось отвечает на вопрос, которого не было ни у одной из ВОСЬМИ. Восьмая
@@ -2468,6 +2552,46 @@ def name_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
     одного каталога (слепок байтов ADR-774 отдаёт уезжающее из ПАМЯТИ), честно
     получила ноль имён — тот же довод, которым ``no_read_volume`` объявлен
     чистым у восьмой оси.
+
+    ⚠️ **ПОЛНОТА (``abandoned``, ADR-1365) — ОДИННАДЦАТАЯ ось, и спрашивается
+    она ЗДЕСЬ, а не рядом.** Заказ владельца (G1316 п. 2, от ADR-1364) назвал
+    долг дословно: «у ОБХОДА [размер живёт] в длине тех же имён, то есть МОЖЕТ
+    совпасть с девятой осью, и это НЕ ПРОВЕРЕНО». Проверено 30.12, и ответ
+    РАЗДЕЛЯЕТ два чтения «размера обхода», которые до сих пор стояли под одним
+    словом:
+
+    * **объём ПОЛУЧЕННЫХ имён** — на него отвечает эта ось, и отвечает ТОЧНО;
+    * **объём имён, которые каталог СОДЕРЖАЛ** — на него не отвечает никто.
+
+    Различает их РОВНО ОДИН род: **БРОШЕННОЕ перечисление**. У ИСЧЕРПАННОГО
+    оба числа равны ПО ПОСТРОЕНИЮ (итератор отдал всё, что было); у брошенного
+    второе строго больше, и насколько — не сказано ничем. ``_CountedEnumeration``
+    знает этот род с ADR-1357 и печатает его РЯДОМ, но **РОД ДЕВЯТОЙ ОСИ его не
+    спрашивал ВОВСЕ**: при ``abandoned > 0`` дверь получала «✅ имена по набору»
+    на НИЖНЕЙ ГРАНИЦЕ, то есть «чисто» выдавалось за замер — дословно тот
+    fail-OPEN, против которого написан весь файл (урок ``pyflakes``,
+    `.claude/rules/deployment.md` § про pid).
+
+    **АСИММЕТРИЯ ОБЯЗАТЕЛЬНА, и она достаётся даром от порядка исходов ниже.**
+    Нижняя граница НАХОДКУ только УСИЛИВАЕТ (настоящий объём не меньше), а
+    «чисто» на ней есть угадывание в сторону, которой правило не позволяет
+    ошибаться. ``tree_name_volume`` стои́т в порядке ВЫШЕ ``unmeasured``,
+    поэтому находка переживает брошенность и несёт оговорку в причине, а
+    ``name_volume_small``/``name_volume_scaled`` стоя́т НИЖЕ и уступают ей.
+    Отдельной ветки для этого не заведено НАМЕРЕННО: два правила на одно
+    утверждение разошлись бы (урок ADR-1330 п. 4).
+
+    **ЗАМЕР 30.12 на 13 живых дверях: брошено 0** (исчерпано 270 · 697 · 1 · 1,
+    прочие не перечисляли) ⇒ **сегодня оба чтения СОВПАДАЮТ, и это ЗАМЕР НУЛЯ,
+    а не тождество**. Род ДОСТИЖИМ, и это тоже замер, а не рассуждение:
+    ``os.scandir`` с выходом из цикла по ``break`` даёт ``abandoned=1`` на
+    настоящих дверях прибора.
+
+    **ВТОРОЕ чтение этим прибором НЕ ИЗМЕРИМО, и причина НАЗВАНА:** узнать,
+    сколько имён каталог содержал, можно только перечислив его, то есть
+    заплатив на оси, которую мера судит (дословный запрет ADR-1346: «дверь,
+    судящая порождение, не вправе платить порождением»). Это ТРЕТИЙ ИСХОД с
+    причиной, а не ноль.
     """
     if not asked:
         return "unmeasured", (
@@ -2488,8 +2612,19 @@ def name_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
             f"у {sizeless} имен(и/ён) РАЗМЕР НЕ ВЗЯТ (форма не раскрыта: не "
             f"текст, не байты и не `os.DirEntry`) — объём был бы НИЖНЕЙ "
             f"ГРАНИЦЕЙ под видом объёма")
+    #: ОДИННАДЦАТАЯ ось (ADR-1365). Причина СОБИРАЕТСЯ здесь, а ПРИМЕНЯЕТСЯ
+    #: порядком исходов ниже: вернуть её сразу значило бы погасить НАХОДКУ,
+    #: которую нижняя граница только усиливает (см. ⚠️ ПОЛНОТА выше).
+    partial = ""
+    if abandoned:
+        partial = (
+            f"{abandoned} перечислени(е/й) БРОШЕНО до конца — объём ПОЛУЧЕННЫХ "
+            f"имён есть НИЖНЯЯ ГРАНИЦА объёма, который каталоги СОДЕРЖАЛИ, и "
+            f"«чисто» на ней было бы угадыванием в сторону дешевизны")
     if names_full == 0:
-        return "no_name_volume", ""
+        #: Брошенное перечисление, не отдавшее НИ ОДНОГО имени, — это ноль
+        #: ПОЛУЧЕННОГО при неизвестном содержимом каталога, а не замер нуля.
+        return ("unmeasured", partial) if partial else ("no_name_volume", "")
     #: Единица за единицей, БЕЗ СЛОЖЕНИЯ — дословно правило седьмой и восьмой.
     verdicts: list = []
     for unit, full, half, limit in (
@@ -2517,6 +2652,8 @@ def name_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
             verdicts.append(("name_volume_small", ""))
         else:
             verdicts.append(("name_volume_scaled", ""))
+    if partial:
+        verdicts.append(("unmeasured", partial))
     unmeas = [w[1] for w in verdicts if w[0] == "unmeasured" and w[1]]
     for want in ("tree_name_volume", "unmeasured", "name_volume_small",
                  "name_volume_scaled"):
@@ -2822,6 +2959,108 @@ def record_volume_verdict_for(chars_full: int, bytes_full: int, sizeless: int,
     return "no_record_volume", ""
 
 
+def spawn_work_verdict_for(cpu_full, self_full, unreaped: int,
+                           spawns_full: int, cpu_half,
+                           pages_full: int, pages_half, state: str,
+                           asked: bool = True,
+                           doors_missing: tuple | list = (),
+                           poisoned: bool = False, limit=None) -> tuple:
+    """Род ДВЕНАДЦАТОЙ оси — РАЗМЕРА ПОРОЖДЕНИЯ → ``(род, причина)``.
+    ЕДИНСТВЕННАЯ дверь.
+
+    Ось закрывает ШЕСТУЮ и последнюю ось РАЗМЕРА, названную долгом ADR-1361…
+    1365 дословно: «у ПОРОЖДЕНИЯ размер живёт в РАБОТЕ РЕБЁНКА, которой
+    родитель не видит ВОВСЕ». **Посылка ИЗМЕРЕНА, и она ЛОЖНА наполовину:**
+    стенные секунды работой действительно не являются (спящий ребёнок — 1,051 с
+    стены при 0,0078 с ЦПУ, расхождение 135×), но процессорные секунды пожатых
+    потомков родителю ВИДНЫ через дверь УЧЁТА ОС (:data:`SPAWN_WORK_DOOR`).
+    Объявить ось неизмеримой ЧТЕНИЕМ правила было нельзя — только замером, и
+    замер ответил «измерима».
+
+    **ПОРОГ — СОБСТВЕННАЯ РАБОТА ДВЕРИ того же окна, и у этого выбора нет
+    выдуманного числа.** Сравнивать секунды ЦПУ с объёмом набора в байтах
+    значило бы складывать разные единицы (запрет итога отчёта); брать
+    константу — выдумывать порог. Собственная работа двери измеряется ТОЙ ЖЕ
+    дверью (``RUSAGE_SELF``) в ТОМ ЖЕ окне, и вопрос «дороже ли дверь обошлась
+    в ЧУЖОМ процессе, чем в своём» и есть предмет оси.
+
+    **ОСЬ ОТВЕЧАЕТ ТАМ, ГДЕ ОСЬ ПОРОЖДЕНИЯ СЛЕПА, и это доказательство, что
+    она ДВЕНАДЦАТАЯ, а не переименованная.** Дверь учёта видит ЛЮБОГО пожатого
+    потомка, включая пришедших МИМО `subprocess.Popen`: `os.system` дал
+    0,0722 с ЦПУ при НУЛЕ посчитанных порождений (замер 30.12). Для оси ПОРОЖДЕНИЯ
+    это чужая дверь и `unmeasured`; здесь — измеренные секунды, которым не
+    находится ни одного объявленного родителя, то есть СВОЙ третий исход.
+
+    **ЧЕГО ОСЬ НЕ ПРОЩАЕТ — НЕПОЖАТОГО РЕБЁНКА.** `getrusage` считает
+    потомков, которых процесс ДОЖДАЛСЯ; работа живого либо незажатого ребёнка в
+    дельту НЕ ПОПАДАЕТ ВОВСЕ. Это ЗАМЕР, а не оговорка: ребёнок, уже
+    отработавший 0,0646 с, до `wait()` давал дельту РОВНО 0,0000, и те же
+    0,0646 появились после. Поэтому ``returncode is None`` хотя бы у одного
+    порождения ⇒ НЕ ИЗМЕРЕНО: число было бы НИЖНЕЙ ГРАНИЦЕЙ под видом замера.
+
+    **И НЕ ПРОЩАЕТ ОТРАВЛЕННОГО ОКНА.** Непожатый ребёнок ПРЕДЫДУЩЕЙ двери
+    жнётся позже — и его секунды лягут на дельту СЛЕДУЮЩЕЙ, то есть ось начнёт
+    отвечать о СОСЕДЕ (дословно дефект `names_exhausted`, ползшего нарастающим
+    итогом, #1542). ``poisoned`` гасит ось у наследника, а не только у виновника.
+
+    **ЗАМЕР НУЛЯ ОДИН** (``no_spawn_work`` — дверь не породила ни одного
+    процесса), и в него НЕ СХЛОПЫВАЕТСЯ «секунды есть, порождений ноль»: первое
+    есть измеренный ноль, второе — ребёнок мимо посчитанной двери.
+    """
+    if not asked:
+        return "unmeasured", (
+            "ось РАЗМЕРА ПОРОЖДЕНИЯ НЕ СПРОШЕНА — измеритель не подан, и «работы "
+            "на ноль секунд» было бы молчанием под видом замера")
+    if doors_missing:
+        return "unmeasured", (
+            f"объявленной двери УЧЁТА в этом интерпретаторе НЕТ "
+            f"({'; '.join(doors_missing)}) — работа была бы НИЖНЕЙ ГРАНИЦЕЙ под "
+            f"видом работы: НЕ ИЗМЕРЕНО")
+    if state != "ok":
+        return "unmeasured", ""
+    if poisoned:
+        return "unmeasured", (
+            "окно ОТРАВЛЕНО: предыдущая дверь оставила НЕПОЖАТОГО ребёнка, и его "
+            "секунды лягут на эту дельту — ось отвечала бы о СОСЕДЕ")
+    if unreaped:
+        return "unmeasured", (
+            f"{unreaped} порождени(е/я) НЕ ПОЖАТО в окне (`returncode is None`) — "
+            f"работа такого ребёнка в дельту НЕ ПОПАДАЕТ вовсе: НЕ ИЗМЕРЕНО")
+    if cpu_full is None:
+        return "unmeasured", (
+            "дверь УЧЁТА не ответила в этом окне — секунд нет не потому, что их "
+            "ноль, а потому, что их не спросили")
+    if cpu_full > 0 and spawns_full == 0:
+        return "unmeasured", (
+            f"пожатые потомки сожгли {cpu_full:.4f} с ЦПУ при НУЛЕ посчитанных "
+            f"порождений — ребёнок пришёл МИМО `{SPAWN_DOOR[0]}`, и чья это "
+            f"работа, мера не знает")
+    if spawns_full == 0:
+        return "no_spawn_work", ""
+    if cpu_half is None:
+        return "unmeasured", (
+            "дифференциал РАЗМЕРА ПОРОЖДЕНИЯ НЕ СНЯТ — «работа детей от набора НЕ "
+            "зависит» и «растёт вместе с ним» НЕРАЗЛИЧИМЫ")
+    if self_full is None:
+        return "unmeasured", (
+            "СОБСТВЕННАЯ работа двери НЕ ИЗМЕРЕНА — порога нет, и сравнивать "
+            "постоянную часть не с чем")
+    fixed = fixed_component(cpu_full, cpu_half, pages_full, pages_half or 0)
+    #: ПОРОГ — ВХОД, как у четырёх соседних осей РАЗМЕРА, и по той же причине:
+    #: без входа ни одна проба не может СНЯТЬ предмет СВОЕЙ оси, чтобы
+    #: утверждать о чужой, — её вердикт стал бы ответом о соседе. Умолчание же
+    #: ВЫДУМАННЫМ числом не является: это СОБСТВЕННАЯ работа двери того же окна,
+    #: измеренная той же дверью учёта. ВЫБОР ПЕЧАТАЕТСЯ.
+    bar = self_full if limit is None else limit
+    if fixed >= bar and bar > 0:
+        return "child_work_dominates", (
+            f"постоянная часть РАБОТЫ ДЕТЕЙ в {SPAWN_WORK_UNIT}: {fixed:.4f} при "
+            f"пороге {bar:.4f} (собственная работа двери {self_full:.4f})")
+    if fixed > 0:
+        return "spawn_work_small", ""
+    return "spawn_work_scaled", ""
+
+
 @contextlib.contextmanager
 def silenced_stdout():
     """Заглушить вывод НА УРОВНЕ ДЕСКРИПТОРА 1, а не только ``sys.stdout``.
@@ -2918,7 +3157,7 @@ def neighbour_takes_message(fn) -> bool:
 
 
 def fresh_tally() -> dict:
-    """Пустой счёт ВСЕХ ДЕСЯТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
+    """Пустой счёт ВСЕХ ДВЕНАДЦАТИ осей. ЕДИНСТВЕННАЯ дверь набора ключей.
 
     Первичный счёт и обнуление ПЕРЕД каждой дверью берут набор ОТСЮДА: два
     объявления одного набора суть ДВА ПРАВИЛА, и ключ, выпавший из одной
@@ -2974,7 +3213,14 @@ def fresh_tally() -> dict:
             #: канал дверь читала сама, и объём был бы НИЖНЕЙ границей.
             "record_chars": 0, "record_bytes": 0, "record_sizeless": 0,
             "record_sides": 0, "record_observed": 0,
-            "record_size_forms": {}}
+            "record_size_forms": {},
+            #: ДВЕНАДЦАТАЯ ось — РАЗМЕР ПОРОЖДЕНИЯ. Ключ ОДИН и он СПИСОК
+            #: порождённых объектов: ось спрашивает у каждого `returncode`,
+            #: потому что РАБОТА НЕПОЖАТОГО ребёнка в дельту учёта не попадает
+            #: вовсе (замер 30.12). Счётчика секунд в наборе НЕТ намеренно —
+            #: секунды снимаются ВНЕ окна счёта, дверью учёта ОС: позови её
+            #: прибор внутри, и обнуление перед дверью стёрло бы начало окна.
+            "spawn_procs": []}
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
@@ -3248,6 +3494,12 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
 
     def stash_spawn(proc, seen) -> None:
         spawn_pedigree[proc] = seen
+        #: ДВЕНАДЦАТАЯ ось (ADR-1366): ссылка СИЛЬНАЯ и НАМЕРЕННО. Слабая
+        #: исчезла бы ровно у того порождения, чей `__del__` отдал ребёнка
+        #: позднему уборщику, — то есть у ЕДИНСТВЕННОГО рода, ради которого
+        #: вопрос и задаётся, и «спросить не у кого» стало бы неотличимо от
+        #: «все пожаты».
+        tally["spawn_procs"].append(proc)
 
     def observe_out(proc, given, out) -> None:
         """Дверь ВЫВОДА → ось ЗАПИСЕЙ. Спрашивается ТОЛЬКО перечисляющий ребёнок.
@@ -3317,6 +3569,12 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     #: (урок ADR-1073 о красноте на ВЕРНОМ состоянии).
     restore_parses, parse_named, parse_missing = install_parse_counter(
         bump_parse)
+    #: Дверь УЧЁТА работы ребёнка НИЧЕГО НЕ ПОДМЕНЯЕТ — она ОС-овая и
+    #: возвращателя у неё нет по построению. Поэтому и спрашивается она
+    #: ОТДЕЛЬНО: «умеет ли прибор спросить» есть вопрос, который обязан быть
+    #: задан ДО счёта (урок `pyflakes`), а не выведен из нулевой дельты.
+    work_meter, work_missing = install_child_work_meter()
+    work_poisoned = False
     try:
         #: Пин заглушкой дескриптора НЕ оборачивается НАМЕРЕННО: замер 28.12
         #: показал, что машинный канал портили РОВНО две строки, и обе — из
@@ -3347,6 +3605,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "record_sizeless": 0, "record_sides": 0,
                              "record_observed": 0, "record_size_forms": {},
                              "record_volume_asked": True,
+                             "spawn_work_cpu": None, "spawn_work_self": None,
+                             "spawn_work_unreaped": 0,
+                             "spawn_work_poisoned": False,
+                             "spawn_work_asked": work_meter is not None,
+                             "spawn_work_why": "",
                              "parses": 0, "parse_ast": 0, "parse_code": 0,
                              "parse_repeats": 0, "parse_unkeyed": 0,
                              "parse_modes": {}, "parses_asked": True,
@@ -3393,6 +3656,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             #: Счёт обнуляется ПОСЛЕ построения: захват слепка зовёт ВНЕШНЮЮ
             #: дверь, и её открытия этой двери не принадлежат.
             reset()
+            #: ОКНО оси РАЗМЕРА ПОРОЖДЕНИЯ открывается ПОСЛЕ обнуления и
+            #: ПОСЛЕ построения аргумента: захват слепка зовёт ВНЕШНЮЮ дверь,
+            #: и её дети этой двери не принадлежат — дословно тот же довод,
+            #: по которому здесь же обнуляется счёт открытий.
+            work_before, work_why = (None, "")
+            if work_meter is not None:
+                work_before, work_why = work_meter()
             if built["state"] != "built":
                 state, why = "unbuilt", built["reason"]
             elif ctx["state"] == "unmeasured":
@@ -3414,7 +3684,50 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                     state = "raised"
                     why = (f"дверь подняла {type(exc).__name__}: "
                            f"{str(exc)[:140]} — НЕ ИЗМЕРЕНО")
+            work_after = None
+            if work_meter is not None and work_before is not None:
+                work_after, work_why = work_meter()
+            #: Непожатый ребёнок спрашивается У КАЖДОГО порождения окна, а не
+            #: у счётчика: `returncode is None` есть СВОЙСТВО ОБЪЕКТА, и
+            #: выводить его из числа зовов значило бы угадывать.
+            work_unreaped = sum(
+                1 for proc in tally["spawn_procs"]
+                if getattr(proc, "returncode", None) is None)
+            #: СЛИВ остатков — НЕ ПОДМЕНА наблюдения, а ЛОКАЛИЗАЦИЯ находки.
+            #: Счёт непожатых снят ВЫШЕ, то есть виновник своего `unmeasured`
+            #: уже не потеряет; слив лишь не даёт его секундам лечь на дельту
+            #: СЛЕДУЮЩЕЙ двери. Зовётся `poll` — НЕ `wait`: ожидание блокирует
+            #: прибор на чужом процессе, а таймаут был бы выдуманным числом.
+            #: Ребёнок, который ВСЁ ЕЩЁ работает, слиться не может, и тогда
+            #: наследник ОТРАВЛЕН по-настоящему — это ЗАМЕР, а не оговорка.
+            for proc in tally["spawn_procs"]:
+                try:
+                    proc.poll()
+                except BaseException:                               # noqa: BLE001
+                    pass
+            work_still_running = sum(
+                1 for proc in tally["spawn_procs"]
+                if getattr(proc, "returncode", None) is None)
+            work_cpu = work_self = None
+            if work_before is not None and work_after is not None:
+                work_cpu = round(work_after[0] - work_before[0], 6)
+                work_self = round(work_after[1] - work_before[1], 6)
+            row_poisoned = work_poisoned
+            #: Отрава ПЕРЕДАЁТСЯ НАСЛЕДНИКУ, и ПОСЛЕ СЛИВА: наследник слитого
+            #: ребёнка чужого числа не получит, а наследник ВСЁ ЕЩЁ РАБОТАЮЩЕГО
+            #: получит обязательно — его секунды лягут на дельту соседа, и
+            #: погасить ось только у виновника значило бы оставить соседу чужое
+            #: число под видом своего. Два РАЗНЫХ наблюдения («не пожат» и
+            #: «всё ещё работает») дают два РАЗНЫХ исхода, и свести их значило
+            #: бы погасить ось у всего остатка модуля из-за одной двери.
+            work_poisoned = bool(work_still_running)
             rows.append({"door": name, "state": state,
+                         "spawn_work_cpu": work_cpu,
+                         "spawn_work_self": work_self,
+                         "spawn_work_unreaped": work_unreaped,
+                         "spawn_work_poisoned": row_poisoned,
+                         "spawn_work_asked": work_meter is not None,
+                         "spawn_work_why": work_why,
                          "context": ctx.get("whence", ""),
                          "context_state": ctx["state"],
                          "context_env": ctx.get("env", []),
@@ -3534,6 +3847,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             "record_doors_missing": record_missing,
             "parse_door_counted": parse_named,
             "parse_doors_missing": parse_missing,
+            #: ДВЕНАДЦАТАЯ ось (ADR-1366): дверь УЧЁТА названа и её пропажа
+            #: гасит ТОЛЬКО эту ось — счёт порождений при отсутствующем
+            #: `getrusage` остаётся верным (урок ADR-1073 о красноте на ВЕРНОМ).
+            "spawn_work_door_counted": [] if work_missing else [SPAWN_WORK_DOOR[0]],
+            "spawn_work_doors_missing": work_missing,
+            "spawn_work_unit": SPAWN_WORK_UNIT,
+            "spawn_work_excluded": SPAWN_WORK_EXCLUDED,
             "counted_parse_door": COUNTED_PARSE_DOOR,
             "counted_read_size_door": COUNTED_READ_SIZE_DOOR,
             "foreign_parse": sorted(foreign_parse_doors(src)),
@@ -3628,7 +3948,14 @@ def _child_tree_counts(root: Path, module_rel: str, paths: list,
                         #: ДЕСЯТАЯ ось (ADR-1364) — теми же ДВУМЯ ключами и по
                         #: той же причине: одна сумма приехала бы без единицы.
                         "record_chars": r.get("record_chars", 0),
-                        "record_bytes": r.get("record_bytes", 0)}
+                        "record_bytes": r.get("record_bytes", 0),
+                        #: ДВЕНАДЦАТАЯ ось (ADR-1366) — ОДНИМ ключом, и это не
+                        #: расхождение с соседями, а СВОЙСТВО ЕДИНИЦЫ: у секунды
+                        #: ЦПУ второй единицы нет. `None` сюда приехать МОЖЕТ
+                        #: (двери учёта у ребёнка может не быть) и подставлять
+                        #: вместо него ноль ЗАПРЕЩЕНО: «работы не было» и
+                        #: «спросить было нечем» — разные утверждения (инв. #17).
+                        "spawn_work_cpu": r.get("spawn_work_cpu")}
             for r in data.get("rows") or []}, ""
 
 
@@ -3763,6 +4090,12 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         half_name_bytes = None if seen is None else seen.get("name_bytes")
         half_rec_chars = None if seen is None else seen.get("record_chars")
         half_rec_bytes = None if seen is None else seen.get("record_bytes")
+        #: ДВЕНАДЦАТАЯ ось (ADR-1366). Вторая нагрузка идёт в ОТДЕЛЬНОМ
+        #: процессе, и дверь учёта там своя: каждый процесс считает СВОИХ
+        #: пожатых потомков. Это не вторая копия числа, а то же наблюдение у
+        #: второй нагрузки — иначе дифференциал сводил бы родителя с внуком.
+        half_work = None if seen is None else seen.get("spawn_work_cpu")
+        row["spawn_work_cpu_half"] = half_work
         row["record_chars_half"] = half_rec_chars
         row["record_bytes_half"] = half_rec_bytes
         row["parse_chars_half"] = half_chars
@@ -3874,7 +4207,8 @@ def apply_differential(report: dict, root: Path, module_rel: str,
             half_name_chars, half_name_bytes,
             report.get("name_volume_chars"), report.get("name_volume_bytes"),
             pages_full, len(half), row.get("state", "ok"),
-            bool(row.get("names_asked")))
+            bool(row.get("names_asked")),
+            row.get("names_abandoned", 0))
         row["name_volume_kind"] = name_volume_kind
         row["name_volume_why"] = name_volume_why or (
             row.get("why", "") if name_volume_kind == "unmeasured" else "")
@@ -3896,6 +4230,21 @@ def apply_differential(report: dict, root: Path, module_rel: str,
         row["record_volume_kind"] = record_volume_kind
         row["record_volume_why"] = record_volume_why or (
             row.get("why", "") if record_volume_kind == "unmeasured" else "")
+        #: ДВЕНАДЦАТАЯ ось (ADR-1366). С одиннадцатью соседями у неё нет общей
+        #: ЕДИНИЦЫ: у семи…десятой событие меряется символом или байтом, здесь —
+        #: СЕКУНДОЙ ЦПУ чужого процесса, и дверь может сжечь минуту ребёнком,
+        #: не прочтя в своём процессе ни одного байта.
+        spawn_work_kind, spawn_work_why = spawn_work_verdict_for(
+            row.get("spawn_work_cpu"), row.get("spawn_work_self"),
+            row.get("spawn_work_unreaped", 0), row.get("spawns", 0),
+            half_work, pages_full, len(half), row.get("state", "ok"),
+            bool(row.get("spawn_work_asked")),
+            report.get("spawn_work_doors_missing") or (),
+            bool(row.get("spawn_work_poisoned")),
+            report.get("spawn_work_min"))
+        row["spawn_work_kind"] = spawn_work_kind
+        row["spawn_work_verdict_why"] = spawn_work_why or (
+            row.get("why", "") if spawn_work_kind == "unmeasured" else "")
     return report
 
 
@@ -4002,7 +4351,8 @@ def seal_rows_without_differential(report: dict, threshold: int,
             report.get("name_volume_chars"),
             report.get("name_volume_bytes"),
             pages_full, None, row.get("state", "ok"),
-            bool(row.get("names_asked")))
+            bool(row.get("names_asked")),
+            row.get("names_abandoned", 0))
         row["name_volume_kind"] = name_volume_kind
         row["name_volume_why"] = name_volume_why
         record_volume_kind, record_volume_why = record_volume_verdict_for(
@@ -4017,6 +4367,16 @@ def seal_rows_without_differential(report: dict, threshold: int,
             report.get("foreign_spawn") or ())
         row["record_volume_kind"] = record_volume_kind
         row["record_volume_why"] = record_volume_why
+        spawn_work_kind, spawn_work_why = spawn_work_verdict_for(
+            row.get("spawn_work_cpu"), row.get("spawn_work_self"),
+            row.get("spawn_work_unreaped", 0), row.get("spawns", 0),
+            None, pages_full, None, row.get("state", "ok"),
+            bool(row.get("spawn_work_asked")),
+            report.get("spawn_work_doors_missing") or (),
+            bool(row.get("spawn_work_poisoned")),
+            report.get("spawn_work_min"))
+        row["spawn_work_kind"] = spawn_work_kind
+        row["spawn_work_verdict_why"] = spawn_work_why
     return report
 
 
@@ -4139,6 +4499,15 @@ _RECORD_VOLUME_LABEL = {
     "record_volume_small": "◻️ потока по объёму мелочь",
     "record_volume_scaled": "✅ объём потока по набору",
     "no_record_volume": "⬜ порождала, потока НЕ ПОЛУЧИЛА",
+}
+
+#: Род ДВЕНАДЦАТОЙ оси печатается СВОИМ словом: единица у неё ТРЕТЬЯ (секунда
+#: ЦПУ), и общий ярлык с объёмами сказал бы, что их сложили.
+_SPAWN_WORK_LABEL = {
+    "child_work_dominates": "🚨 РАБОТА ЖИВЁТ В ЧУЖОМ ПРОЦЕССЕ",
+    "spawn_work_small": "◻️ работы детей мелочь",
+    "spawn_work_scaled": "✅ работа детей по набору",
+    "no_spawn_work": "⬜ детей НЕ ПОРОЖДАЛА",
     "no_spawn_volume": "⬜ не порождала процессов",
     "unmeasured": "❔ объём ПОТОКА НЕ ИЗМЕРЕН",
 }
@@ -4181,6 +4550,11 @@ def exit_code_for(report: dict) -> int:
            #: которой набор не объясняет, и БЕЗ этой строки прибор объявил бы
            #: ЗАМЕРОМ НУЛЯ находку, которую видел.
            or r.get("record_volume_kind") == "tree_record_volume"
+           #: ДВЕНАДЦАТАЯ ось входит в предмет по тому же доводу: дверь, чьи
+           #: дети сожгли процессорных секунд БОЛЬШЕ, чем сожгла она сама,
+           #: платит цену, которой набор не объясняет, — и БЕЗ этой строки
+           #: прибор объявил бы ЗАМЕРОМ НУЛЯ находку, которую видел.
+           or r.get("spawn_work_kind") == "child_work_dominates"
            for r in rows):
         return FOUND_EXIT
     if any(r.get("kind") == "unmeasured"
@@ -4192,7 +4566,8 @@ def exit_code_for(report: dict) -> int:
            or r.get("volume_kind") == "unmeasured"
            or r.get("read_volume_kind") == "unmeasured"
            or r.get("name_volume_kind") == "unmeasured"
-           or r.get("record_volume_kind") == "unmeasured" for r in rows):
+           or r.get("record_volume_kind") == "unmeasured"
+           or r.get("spawn_work_kind") == "unmeasured" for r in rows):
         return UNMEASURED_EXIT
     return CLEAN_EXIT
 
@@ -4305,6 +4680,31 @@ def render(report: dict) -> str:
         #: как ЗАМЕР НУЛЯ, и отличить его от немоты можно ТОЛЬКО по составу
         #: посчитанного. `ast.parse` названа ВНУТРИ имени двери намеренно:
         #: она посчитана ЧЕРЕЗ неё, а не пропущена.
+        #: Дверь УЧЁТА работы ребёнка печатается по той же причине, что и
+        #: четыре соседние, и ещё по одной: у неё НЕТ подмены, то есть её
+        #: пропажу нельзя заметить по пустому счёту — только по этой строке.
+        #: Рядом печатается ИСКЛЮЧЁННОЕ поле: умолчание, о котором читатель не
+        #: знает, есть выдумка под видом замера (урок ADR-1219).
+        #: ⚠️ Значение берётся ОТДЕЛЬНЫМ именем, а не выражением ВНУТРИ
+        #: f-строки: перенос строки внутри `{...}` законен только с 3.12
+        #: (PEP 701), а объявленный раннер CI — **3.11**. Первая редакция этой
+        #: строки разбиралась локально и НЕ разбиралась у объявленного
+        #: интерпретатора — ровно предмет ADR-1200, и поймала его та же дверь.
+        bar_shown = report.get("spawn_work_min")
+        if bar_shown is None:
+            bar_shown = "своя работа двери"
+        out.append(f"порог РАБОТЫ ДЕТЕЙ "
+                   f"[{report.get('spawn_work_min_whence', 'умолчание')}]: "
+                   f"{bar_shown}")
+        out.append("дверь УЧЁТА РАБОТЫ РЕБЁНКА посчитана: " +
+                   (", ".join(report.get("spawn_work_door_counted") or [])
+                    or "—") +
+                   (" · НЕ НАЙДЕНА: " +
+                    "; ".join(report["spawn_work_doors_missing"])
+                    if report.get("spawn_work_doors_missing") else "") +
+                   f" · единица — {report.get('spawn_work_unit', SPAWN_WORK_UNIT)}"
+                   f" · ИСКЛЮЧЕНО: "
+                   f"{report.get('spawn_work_excluded', SPAWN_WORK_EXCLUDED)}")
         out.append("дверь РАЗБОРА посчитана: " +
                    (", ".join(report.get("parse_door_counted") or []) or "—") +
                    (" · НЕ НАЙДЕНА: " +
@@ -4531,6 +4931,25 @@ def render(report: dict) -> str:
                 f"{k} {v}" for k, v in sorted(row["record_size_forms"].items())))
         if row.get("record_volume_why"):
             out.append(f"      объём ПОТОКА: {row['record_volume_why']}")
+        #: ДВЕНАДЦАТАЯ ось печатает ОБЕ стороны — работу ДЕТЕЙ и СОБСТВЕННУЮ
+        #: работу двери, — потому что вторая и есть ПОРОГ первой: без неё
+        #: «0,42 с» не говорит ничего. Непожатые порождения стоя́т рядом
+        #: числом: они и есть причина, по которой число может быть НИЖНЕЙ
+        #: границей, и читатель обязан видеть её, а не только вердикт.
+        sw_mark = _SPAWN_WORK_LABEL.get(
+            row.get("spawn_work_kind", "unmeasured"),
+            row.get("spawn_work_kind", "?"))
+        swc, swh = row.get("spawn_work_cpu"), row.get("spawn_work_cpu_half")
+        sws = row.get("spawn_work_self")
+        out.append(f"      РАБОТА ДЕТЕЙ: "
+                   f"{'—' if swc is None else format(swc, '.4f')} с ЦПУ "
+                   f"(на половине "
+                   f"{'—' if swh is None else format(swh, '.4f')}) · своя "
+                   f"{'—' if sws is None else format(sws, '.4f')} с · НЕ ПОЖАТО "
+                   f"{row.get('spawn_work_unreaped', 0)} из "
+                   f"{row.get('spawns', 0)} [{sw_mark}]")
+        if row.get("spawn_work_verdict_why"):
+            out.append(f"      РАБОТА ДЕТЕЙ: {row['spawn_work_verdict_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
@@ -4542,6 +4961,7 @@ def render(report: dict) -> str:
     read_volume_kinds: dict = {}
     name_volume_kinds: dict = {}
     record_volume_kinds: dict = {}
+    spawn_work_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -4562,6 +4982,8 @@ def render(report: dict) -> str:
         name_volume_kinds[nvk] = name_volume_kinds.get(nvk, 0) + 1
         kvk = row.get("record_volume_kind", "unmeasured")
         record_volume_kinds[kvk] = record_volume_kinds.get(kvk, 0) + 1
+        swk = row.get("spawn_work_kind", "unmeasured")
+        spawn_work_kinds[swk] = spawn_work_kinds.get(swk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -4582,6 +5004,8 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(name_volume_kinds.items())))
     out.append("итог по родам РАЗМЕРА ПОТОКА: " + " · ".join(
         f"{k} {v}" for k, v in sorted(record_volume_kinds.items())))
+    out.append("итог по родам РАЗМЕРА ПОРОЖДЕНИЯ: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(spawn_work_kinds.items())))
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
@@ -4599,6 +5023,9 @@ def render(report: dict) -> str:
     record_volume_subject = [
         r for r in rows
         if r.get("record_volume_kind") == "tree_record_volume"]
+    spawn_work_subject = [
+        r for r in rows
+        if r.get("spawn_work_kind") == "child_work_dominates"]
     #: Вилка считается по ОБЪЕДИНЕНИЮ дверей, а не по сумме осей: дверь,
     #: попавшая в предмет ОБЕИМИ осями, есть ОДНА дверь, и сложить их значило
     #: бы посчитать её дважды (дословный урок `run`/`Popen`, #1517).
@@ -4611,7 +5038,8 @@ def render(report: dict) -> str:
                | {r["door"] for r in volume_subject}
                | {r["door"] for r in read_volume_subject}
                | {r["door"] for r in name_volume_subject}
-               | {r["door"] for r in record_volume_subject})
+               | {r["door"] for r in record_volume_subject}
+               | {r["door"] for r in spawn_work_subject})
     unmeas = {r["door"] for r in rows
               if r["kind"] == "unmeasured" or r.get("walk_kind") == "unmeasured"
               or r.get("names_kind") == "unmeasured"
@@ -4621,7 +5049,8 @@ def render(report: dict) -> str:
               or r.get("volume_kind") == "unmeasured"
               or r.get("read_volume_kind") == "unmeasured"
               or r.get("name_volume_kind") == "unmeasured"
-              or r.get("record_volume_kind") == "unmeasured"}
+              or r.get("record_volume_kind") == "unmeasured"
+              or r.get("spawn_work_kind") == "unmeasured"}
     out.append(f"ВИЛКА населения предмета: {len(subject)} … "
                f"{len(subject | unmeas)} — неизмеренное нулём НЕ считается; "
                f"по оси ЧТЕНИЯ {len(read_subject)}, по оси ОБХОДА "
@@ -4632,7 +5061,8 @@ def render(report: dict) -> str:
                f"{len(volume_subject)}, по оси РАЗМЕРА ЧТЕНИЯ "
                f"{len(read_volume_subject)}, по оси РАЗМЕРА ИМЁН "
                f"{len(name_volume_subject)}, по оси РАЗМЕРА ПОТОКА "
-               f"{len(record_volume_subject)}")
+               f"{len(record_volume_subject)}, по оси РАЗМЕРА ПОРОЖДЕНИЯ "
+               f"{len(spawn_work_subject)}")
     out.append("⚠️ обёртки канала В ПРЕДМЕТ ЧТЕНИЯ НЕ ВХОДЯТ (ADR-1344): "
                "`subprocess` оборачивает дескрипторы порождённого процесса той "
                "же посчитанной дверью, и до ADR-1344 они числились ФАЙЛАМИ "
@@ -4767,6 +5197,17 @@ def main(argv=None) -> int:
                          "РАЗНЫЕ утверждения, и общий рычаг не дал бы снять "
                          "предмет одной оси, чтобы утверждать о другой. "
                          "ВЫБОР ПЕЧАТАЕТСЯ")
+    ap.add_argument("--spawn-work-min", type=float, default=None,
+                    help="порог оси РАЗМЕРА ПОРОЖДЕНИЯ (ADR-1366): какая "
+                         "РАБОТА ДЕТЕЙ в СЕКУНДАХ ЦПУ, не объяснённая набором, "
+                         "делает дверь предметом. Умолчание — СОБСТВЕННАЯ "
+                         "работа двери того же окна (`RUSAGE_SELF`), то есть "
+                         "не константа, а ЗАМЕР: вопрос оси — «обошлась ли "
+                         "дверь в ЧУЖОМ процессе дороже, чем в своём». Вход "
+                         "СВОЙ, а не общий с объёмными осями: секунда ЦПУ и "
+                         "байт — РАЗНЫЕ единицы, и общий рычаг не дал бы снять "
+                         "предмет одной оси, чтобы утверждать о другой. "
+                         "ВЫБОР ПЕЧАТАЕТСЯ")
     ap.add_argument("--record-volume-min", type=int, default=None,
                     help="порог оси РАЗМЕРА ПОТОКА (ADR-1364): какой ОБЪЁМ "
                          "ПОТОКА РЕБЁНКА, не объяснённый набором, делает "
@@ -4891,7 +5332,12 @@ def main(argv=None) -> int:
                    "record_volume_min_whence":
                        "ВХОД" if args.record_volume_min is not None
                        else "умолчание = ОБЪЁМ СОДЕРЖИМОГО НАБОРА (своя "
-                            "единица у каждой)"})
+                            "единица у каждой)",
+                   "spawn_work_min": args.spawn_work_min,
+                   "spawn_work_min_whence":
+                       "ВХОД" if args.spawn_work_min is not None
+                       else "умолчание = СОБСТВЕННАЯ работа двери "
+                            "(`RUSAGE_SELF` того же окна)"})
 
     if not payload:
         report.update({"outcome": "unmeasured",
