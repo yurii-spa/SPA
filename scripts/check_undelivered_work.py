@@ -2302,6 +2302,56 @@ def _import_completeness():
     return history_completeness
 
 
+def _import_continuation():
+    """Дверь оси ПРОДОЛЖЕНИЯ — ИЗ ДЕРЕВА ЭТОГО ФАЙЛА (ADR-1370).
+
+    Та же дисциплина и по той же причине, что у :func:`_import_completeness`:
+    своя копия правила «тронула ли база путь ПОСЛЕ объявления» разошлась бы с
+    прибором молча, и тогда шаг 0a и перепись отвечали бы РАЗНОЕ об одном пути.
+    Ввоз ЛЕНИВЫЙ, а его отказ — ТРЕТИЙ исход, а не падение шага 0a.
+    """
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from successor_continuation_census import (                     # noqa: PLC0415
+        CONT_UNMEASURED, continuation_verdict)
+    return continuation_verdict, CONT_UNMEASURED
+
+
+def continuation_of(rel, announced_at, report, git=_git, cache=None, door=None):
+    """(род, причина) оси ПРОДОЛЖЕНИЯ для пути находки — или честное «не измерено».
+
+    Ось отвечает на вопрос, которого у шага 0a не было до ADR-1370: **тронула ли
+    база этот путь ПОСЛЕ момента объявления**. Тронула ⇒ у пути ЕСТЬ преемник, и
+    «байтов дерева в истории нет» объясняется его переписью не хуже, чем потерей.
+
+    **Находку это НЕ СНИМАЕТ, и раздел по роду НЕ переключается.** «Преемник
+    тронул путь» не равно «преемник привёз ИМЕННО эту работу»: он мог править
+    соседнюю функцию того же файла. Прецедент ровно тот же, что у ``DIR_MIXED``
+    (ADR-1218): оба числа НАЗВАНЫ, подъём целым файлом делать вслепую нельзя, а
+    находка остаётся находкой.
+
+    Клон, у которого спрашивается история, берётся из УЖЕ ИЗМЕРЕННОГО ответа
+    ``report["blob_history"]`` — своего выбора у этой оси нет НИ ОДНОГО, иначе
+    две двери одного прогона отвечали бы о РАЗНЫХ графах (§ «поправка #1031»).
+    """
+    hist = (report or {}).get("blob_history") or {}
+    if hist.get("state") != "measured" or not hist.get("repo"):
+        return None, (f"ПРОДОЛЖЕНИЕ НЕ ИЗМЕРЕНО: клон, способный ответить об "
+                      f"истории пути, не назван — {hist.get('reason') or 'ось не задана'}")
+    if door is None:
+        try:
+            door = _import_continuation()
+        except Exception as exc:                                    # noqa: BLE001
+            return None, (f"ПРОДОЛЖЕНИЕ НЕ ИЗМЕРЕНО: дверь оси не ввезена "
+                          f"({type(exc).__name__}: {exc})")
+    verdict, _unmeasured = door
+    kind, why = verdict(hist["repo"], report.get("base_sha"), rel, announced_at,
+                        git=git, cache=cache)
+    return kind, why
+
+
 def blob_history_source(root, base_sha, *, mirrors=(BLOB_HISTORY_MIRROR_DEFAULT,),
                         git=_git, completeness=None):
     """КАКОЙ клон вправе отвечать об истории пути — ЗАМЕР, а не умолчание.
@@ -3610,6 +3660,16 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             return entries          # журнал не прочитан ⇒ объявлений нет ⇒ прежнее поведение
     dropped_decls = dropped_declarations(_all_entries())
     seen, hist_cache, card_cache = {}, {}, {}
+    # Кэш оси ПРОДОЛЖЕНИЯ и её дверь — ОДИН раз за прогон (ADR-1370). Кэш хранит
+    # ОТВЕТ git об истории пути, а не готовый род: род зависит ещё и от момента
+    # объявления, и подставить его из чужой записи значило бы ответить о чужом
+    # моменте. Дверь ввозится один раз, иначе отказ ввоза печатался бы на каждой
+    # находке по разу.
+    continuation_cache = {}
+    try:
+        continuation_door = _import_continuation()
+    except Exception:                                               # noqa: BLE001
+        continuation_door = None
     reap_ledger, ledger_error = read_reap_ledger(root)
     report = {
         "base_ref": base_ref,
@@ -3825,6 +3885,7 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             # Направление расхождения (ADR-1218). `None` до вопроса — вопрос задаётся только
             # ветке DIFFERS: у ABSENT сравнивать не с чем, файла на базе нет вовсе.
             direction, direction_why = None, None
+            continuation, continuation_why = None, None
             rel, err = resolve_rel(raw, root, git=git)
             if rel is None:
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
@@ -4148,6 +4209,21 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                                              f"деревьям: {direction_why}")
                     detail = f"{detail}; направление: {direction_why}"
 
+                    # ...и ПРИШЁЛ ЛИ ЗА ПУТЁМ ПРЕЕМНИК (ADR-1370). Ось отвечает
+                    # на вопрос, которого не задавала ни одна из соседних:
+                    # «байтов дерева в истории пути нет» верно и тогда, когда
+                    # работа ДОСТАВЛЕНА, а преемник тот же файл ПЕРЕПИСАЛ, —
+                    # после переписи старая формулировка строк в истории не
+                    # встретится уже НИКОГДА. Замер #1557: все 6 находок дня
+                    # были объявлениями цикла #1552, чью работу поднял #1553
+                    # (`547cc800e`, в теле дословно «подъём мёртвого #1552»).
+                    # Раздел по роду НЕ переключается: см. `continuation_of`.
+                    continuation, continuation_why = continuation_of(
+                        rel, entry.get("ts"), report, git=git,
+                        cache=continuation_cache, door=continuation_door)
+                    if continuation_why:
+                        detail = f"{detail}; преемник: {continuation_why}"
+
                 # Прямой ответ в тех же данных: работу этого объявления уже довели, и
                 # закрытие УЖЕ на базе. Ветка стоит ПОСЛЕ разбора DIFFERS намеренно — сначала
                 # снимаются дешёвые и точные объяснения (устаревшая копия, чужие деревья), и
@@ -4198,6 +4274,12 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                              # выбирается по НЕМУ, и машинный читатель спрашивает ключ, а не
                              # ищет слова подстрокой (ADR-333).
                              "direction": direction, "direction_detail": direction_why,
+                             # Род оси ПРОДОЛЖЕНИЯ — у находки, а не только в
+                             # тексте: сводка раздела считает ПО НЕМУ, и машинный
+                             # читатель спрашивает ключ, а не ищет слова
+                             # подстрокой (ADR-333 / ADR-1370).
+                             "continuation": continuation,
+                             "continuation_detail": continuation_why,
                              "summary": (entry.get("summary") or "")[:160],
                              # Строка, которую написала сессия. Нужна ровно для сверки с
                              # объявлением «намеренно не доставлено»: `rel` один на все
@@ -4469,7 +4551,7 @@ def genus_door():
             f"({type(exc).__name__}: {exc}). Своей копии предикатов у тела нет "
             f"намеренно (ADR-1277) — разделы печатать нечем") from exc
     for name in ("genus_of", "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN",
-                 "GENUS_BEHIND"):
+                 "GENUS_BEHIND", "continuation_clause", "continuation_counts"):
         if not hasattr(mod, name):
             raise RuntimeError(
                 f"РОД НАХОДКИ НЕ ИЗМЕРЕН: у двери {path} нет `{name}` — версия двери "
@@ -4563,12 +4645,17 @@ def render(report) -> str:
         out.append(f"🕳  ОСИРОТЕЛО, НО ОКНО НЕ ИСТЕКЛО ({len(orphans)}) — объявлено недавно, "
                    f"объявленный долгоживущий процесс сессии завершился, а на {base} этого нет "
                    "(ждать больше некого — сверить руками и поднять):")
+        out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(orphans, lead='')}")
         _findings_block(orphans)
 
     if expired:
         out.append("")
         out.append(f"⚠️  НЕ ДОСТАВЛЕНО ({len(expired)}) — объявлено давно, "
                    f"активность не подтверждена, а объявленного на {base} нет:")
+        # Приписка об оси ПРОДОЛЖЕНИЯ — у ОБОИХ разделов подъёма и ЕДИНСТВЕННОЙ
+        # дверью классификатора промпта (ADR-1370): разойдись сводка раздела со
+        # сводкой промпта — родом назывались бы разные вещи, ровно дефект ADR-1277.
+        out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(expired, lead='')}")
         _findings_block(expired)
 
     if foreign:

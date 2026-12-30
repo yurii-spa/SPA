@@ -144,6 +144,25 @@ RAISE_GENERA = (GENUS_ORPHAN, GENUS_EXPIRED)
 #: Значение поля `direction` у рода «стухшая копия» — то же, что `check_undelivered_work.DIR_BEHIND`.
 DIR_BEHIND = "behind"
 
+#: Значения поля `continuation` — те же, что `successor_continuation_census.CONT_*`
+#: (ADR-1370). Копия ЗНАЧЕНИЙ здесь — тот же названный выбор, что у `DIR_BEHIND`
+#: строкой выше: классификатор промпта не ввозит ни одного модуля, и ввоз ради
+#: пяти строк сделал бы его отказ зависимым от чужого `sys.path`. Что копия не
+#: разошлась с дверью, держит ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ
+#: `test_prefix_continuation_values_match_the_census_door` — своей правды у этих
+#: строк нет, и расхождение КРАСНЕЕТ, а не живёт молча.
+CONT_CONTINUED = "continued"
+CONT_ABANDONED = "abandoned"
+CONT_NEVER = "never"
+CONT_OUT_OF_SCOPE = "out_of_scope"
+CONT_UNMEASURED = "unmeasured"
+
+#: ШЕСТОЙ исход — у строки нет ключа `continuation` ВОВСЕ: версия шага 0a в дереве
+#: старше оси. Это НЕ «ось ответила „не измерено“», и склеить их нельзя (инв. #17):
+#: первое чинится прогоном, второе — обновлением дерева, и читателю надо знать, что
+#: именно сломано. Ключ назван `absent` и печатается НУЛЁМ наравне с прочими.
+CONT_ABSENT = "absent"
+
 
 def genus_of(row: Dict[str, Any]) -> str:
     """Род ОДНОЙ строки находок. Порядок проверок — ТОТ ЖЕ, что у тела отчёта.
@@ -170,6 +189,62 @@ def genus_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
     for row in rows:
         out[genus_of(row)] += 1
     return out
+
+
+def continuation_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """Сколько строк каждого рода оси ПРОДОЛЖЕНИЯ. ВСЕ ШЕСТЬ ключей есть ВСЕГДА.
+
+    Пустой род печатается НУЛЁМ: «рода нет» и «род измерен и пуст» читатель обязан
+    различать (инв. #17). Неизвестное значение (версия шага 0a новее этого
+    классификатора) идёт в :data:`CONT_UNMEASURED`, а НЕ теряется и не падает: ось
+    обязана ошибаться в сторону «не измерено», а не в сторону тишины.
+    """
+    out = {CONT_CONTINUED: 0, CONT_ABANDONED: 0, CONT_NEVER: 0,
+           CONT_OUT_OF_SCOPE: 0, CONT_UNMEASURED: 0, CONT_ABSENT: 0}
+    for row in rows:
+        if "continuation" not in row:
+            out[CONT_ABSENT] += 1
+            continue
+        kind = row.get("continuation")
+        if kind is None:
+            out[CONT_UNMEASURED] += 1
+        elif kind in out:
+            out[kind] += 1
+        else:
+            out[CONT_UNMEASURED] += 1
+    return out
+
+
+def continuation_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
+    """Приписка к приказу «поднять»: ПРИШЁЛ ЛИ за путём преемник (ADR-1370).
+
+    Печатается ВСЕГДА, и все числа — включая нули: приказ «поднять N путей» без неё
+    одинаково звучал про путь, который базе неизвестен вовсе, и про путь, который
+    преемник переписал четыре раза за восемь часов (замер #1557: 6 из 6 находок дня
+    были вторым). Находку приписка НЕ СНИМАЕТ — она меняет ПЕРВОЕ ДЕЙСТВИЕ:
+    смотреть diff вместо подъёма файла целиком.
+    """
+    c = continuation_counts(rows)
+    text = (f"{lead}преемник: ПРОДОЛЖИЛ путь {c[CONT_CONTINUED]} "
+            f"(поднимать НЕ целиком — смотреть diff) · не пришёл {c[CONT_ABANDONED]} · "
+            f"базе путь неизвестен вовсе {c[CONT_NEVER]}")
+    #: Хвост третьего исхода печатается ПОЧЛЕННО и только НЕНУЛЕВЫМИ членами —
+    #: тот же порядок, что у `un_own`/`un_sibling` ниже в этом файле. Причина не
+    #: косметическая: соседний страж `test_unmeasured_is_never_zero_washed`
+    #: утверждает ПОДСТРОКОЙ «при пустом третьем исходе слов „НЕ ИЗМЕРЕНО“ в
+    #: промпте быть не должно», и нулевой член этого хвоста читался бы им как
+    #: находка третьего исхода там, где её нет. Утверждение стража ВЕРНО, мера у
+    #: него грубая (подстрока на весь текст, а предикатов в тексте теперь два) —
+    #: поэтому правится ВЫВОД, а не страж (инв. #16). Различие «рода нет» против
+    #: «род измерен и пуст» при этом не теряется: три РОДА выше печатаются нулями
+    #: всегда, а хвост сам по себе есть семейство «ответа не было».
+    tail = [(f"НЕ ИЗМЕРЕНО {c[CONT_UNMEASURED]}", c[CONT_UNMEASURED]),
+            (f"оси нет в отчёте {c[CONT_ABSENT]}", c[CONT_ABSENT]),
+            (f"вне охвата {c[CONT_OUT_OF_SCOPE]}", c[CONT_OUT_OF_SCOPE])]
+    named = [label for label, n in tail if n]
+    if named:
+        text += " · " + " · ".join(named) + " — нулём это не считается"
+    return text
 
 
 class NotMeasured(Exception):
@@ -418,7 +493,8 @@ def prefix(rc: Any, doc_or_error: Any) -> str:
                 if hidden else "")
         parts.append(
             f"ШАГ 0a — НЕДОСТАВЛЕННАЯ РАБОТА, ПОДНЯТЬ {len(raise_rows)} путь(ей) мёртвых "
-            f"сессий{aside}: {listed}{tail}. Поднять ЕЁ до выбора своей задачи (протокол, "
+            f"сессий{aside}{continuation_clause(raise_rows)}: {listed}{tail}. "
+            f"Поднять ЕЁ до выбора своей задачи (протокол, "
             f"«Шаг 0a»): работа уже сделана и измерена, а на origin/main её нет — потерять "
             f"её дороже, чем сделать новую")
     elif no_raise:
