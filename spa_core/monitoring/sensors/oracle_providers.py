@@ -40,6 +40,15 @@ _FEEDS = {
 }
 _DECIMALS = 8
 
+# Фиды только для монитора пега. НЕ входят в `_FEEDS`: `oracle_feeds()` их не видит, поэтому
+# сенсор оракула RTMR и биржевой кворум для этих активов не включаются.
+# USDe / USD, Ethereum mainnet (docs.chain.link → Price Feeds; heartbeat 82 800 с, отклонение 0,5 %).
+_PEG_ONLY_FEEDS = {
+    "USDE": "0xa569d910839Ae8865Da8F8e70FfFb0cBA869F961",
+}
+# Хартбит фида — 23 ч; старше суток ⇒ ответ считается устаревшим (цены нет).
+PEG_ONLY_MAX_AGE_S = 86400
+
 
 def _eth_call(rpc: str, to: str, data: str) -> str | None:
     payload = json.dumps({"jsonrpc": "2.0", "method": "eth_call",
@@ -93,6 +102,24 @@ def chainlink_reader(address: str, decimals: int = _DECIMALS):
             return cached[0]
         raise SourceError("all RPCs failed for Chainlink feed")  # → sensor treats as stale critical
     return fn
+
+
+def peg_only_price(asset: str, now_s: float | None = None, max_age_s: int = PEG_ONLY_MAX_AGE_S):
+    """Цена актива из его Chainlink-фида либо None. Никогда не бросает и не подставляет 1.0:
+    нет фида / RPC не ответили / ответ не разбирается / цена ≤ 0 / ответ старше `max_age_s` ⇒ None
+    (монитор покажет «не измерено»)."""
+    import time as _t
+    addr = _PEG_ONLY_FEEDS.get(str(asset).upper())
+    if not addr:
+        return None
+    try:
+        price, updated_at = chainlink_reader(addr)()
+    except Exception:  # noqa: BLE001 — сбой источника ⇒ цены нет, не тревога
+        return None
+    now_s = float(now_s if now_s is not None else _t.time())
+    if not isinstance(price, (int, float)) or price <= 0 or now_s - float(updated_at) > max_age_s:
+        return None
+    return float(price)
 
 
 def oracle_feeds(assets: list | None = None) -> dict:
