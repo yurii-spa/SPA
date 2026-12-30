@@ -6809,3 +6809,397 @@ def test_the_report_prints_BOTH_sides_of_the_child_work(tmp_path):
     assert "ru_maxrss" in text
     assert "по оси РАЗМЕРА ПОРОЖДЕНИЯ" in text, [
         ln for ln in text.splitlines() if "ВИЛКА" in ln]
+
+
+# --------------------------------------------------------------------------
+# ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) — СОБСТВЕННАЯ ПЛАТА ПРИБОРА
+# --------------------------------------------------------------------------
+
+
+def test_the_prober_work_guard_is_a_depth_and_not_a_flag():
+    """Вложенные стоки: выход ВНУТРЕННЕГО не снимает объявление ВНЕШНЕГО.
+
+    Положительный контроль НЕСУЩЕГО выбора. Стоки прибора ВЛОЖЕНЫ
+    (`observe_out` зовёт и сток размера записи, и сток самих записей); сделай
+    сторож флагом — и события внешнего стока, идущие ПОСЛЕ возврата
+    внутреннего, приписались бы ДВЕРИ, то есть мера дала бы fail-OPEN ровно
+    там, ради чего написана.
+    """
+    guard = ticc.ProberWorkGuard()
+    assert not guard.active and guard.depth == 0
+    with guard.claim():
+        assert guard.active and guard.depth == 1
+        with guard.claim():
+            assert guard.depth == 2
+        #: ВОТ ОНО: внутренний сток вышел, внешний ЕЩЁ ИДЁТ.
+        assert guard.active, guard.depth
+        assert guard.depth == 1
+    #: ОБРАТНАЯ половина: по выходе из внешнего объявление СНЯТО — иначе
+    #: сторож приписал бы прибору весь остаток прогона.
+    assert not guard.active and guard.depth == 0
+
+
+def test_the_guard_leaves_the_depth_as_it_found_it_when_the_sink_raises():
+    """Сорвавшийся сток не приписывает прибору ВЕСЬ ОСТАТОК прогона.
+
+    Возврат стои́т в ``finally``: состояние, пережившее сцену, есть дефект,
+    даже когда зелено (`.claude/rules/deployment.md` § «СОСЕД ПО ПРОЦЕССУ»).
+    """
+    guard = ticc.ProberWorkGuard()
+    with pytest.raises(RuntimeError):
+        with guard.claim():
+            raise RuntimeError("сток сорвался")
+    assert guard.depth == 0 and not guard.active
+
+
+def test_the_self_pay_verdict_tells_a_measured_zero_from_a_mute_one():
+    """Три исхода ЧЕТЫРНАДЦАТОЙ оси различимы, и ноль есть ЗАМЕР (инв. #17).
+
+    Сведи «приписано ноль» с «приписывать было нечем» — и немота выдавалась бы
+    за замер; ровно это и отличает ADR-1368 от предшественников, где
+    собственная плата на одиннадцати осях была НЕ ИЗМЕРЕНА, а читалась как
+    ноль.
+    """
+    free, why = ticc.self_pay_verdict_for(0, {}, True, "ok")
+    assert free == ticc.SELF_PAY_FREE and why == "", (free, why)
+
+    found, why = ticc.self_pay_verdict_for(3, {"разбор": 2, "чтение": 1},
+                                           True, "ok")
+    assert found == ticc.SELF_PAY_FOUND, found
+    assert "разбор×2" in why and "чтение×1" in why, why
+
+    mute, why = ticc.self_pay_verdict_for(0, {}, False, "ok")
+    assert mute == ticc.SELF_PAY_UNMEASURED, mute
+    assert "НЕ СПРОШЕНА" in why, why
+
+    #: Дверь, которая НЕ ОТРАБОТАЛА, о собственной плате не говорит ничего:
+    #: событий её окна не случилось вовсе. Выдать это за `self_free` значило
+    #: бы объявить замером нулём то, чего никто не мерил.
+    silent, why = ticc.self_pay_verdict_for(0, {}, True, "raised")
+    assert silent == ticc.SELF_PAY_UNMEASURED, silent
+    assert "raised" in why, why
+
+
+def test_the_axis_is_asked_at_EVERY_door_and_todays_answer_is_a_measured_zero(
+        tmp_path):
+    """Ось спрашивается у КАЖДОЙ двери, и сегодняшний ответ — НОЛЬ ЗАМЕРОМ.
+
+    Это и есть число, ради которого ось написана: ADR-1346 и ADR-1367 закрыли
+    собственную плату на ДВУХ осях из тринадцати, а на остальных одиннадцати
+    она оставалась НЕ ИЗМЕРЕНА. Проба утверждает ОБЕ половины: ось СПРОШЕНА у
+    всех дверей (``self_paid_asked``) И приписано ноль — «ответа нет» и «ответ
+    ноль» обязаны быть различимы.
+    """
+    _got, rows, _root, _pages = _measured(tmp_path)
+    assert rows, "ни одной двери — сцена не выражает свой предмет"
+    free = 0
+    for name, row in rows.items():
+        assert row.get("self_paid_asked") is True, (name, row)
+        assert row.get("self_paid", None) == 0, (name, row.get("self_paid"),
+                                                 row.get("self_paid_sinks"))
+        if row.get("state") == "ok":
+            assert row.get("self_pay_kind") == ticc.SELF_PAY_FREE, (
+                name, row.get("self_pay_kind"), row.get("self_pay_why"))
+            free += 1
+        else:
+            #: ТРЕТИЙ ИСХОД И ЕГО ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ: дверь, которая НЕ
+            #: ОТРАБОТАЛА, о собственной плате не говорит ничего — событий её
+            #: окна не случилось вовсе, и выдать это за ЗАМЕР НУЛЯ значило бы
+            #: объявить нулём неизмеренное (инв. #17).
+            assert row.get("self_pay_kind") == ticc.SELF_PAY_UNMEASURED, (
+                name, row.get("state"), row.get("self_pay_kind"))
+    assert free >= 10, free
+    #: Предпосылка: сцена НЕСЁТ дверь, которая срывается, — иначе ветка
+    #: третьего исхода выше НЕДОСТИЖИМА, и проба молчала бы о ней.
+    assert any(r.get("state") != "ok" for r in rows.values()), sorted(
+        (n, r.get("state")) for n, r in rows.items())
+
+
+def _charged(root, pages, mod, monkeypatch, sink_work):
+    """Замер ОДНОГО И ТОГО ЖЕ дерева, где СТОК прибора делает ``sink_work``.
+
+    Форма ровно та, что у аварий ADR-1346/1367: сток, позванный подменённой
+    дверью, сам задевает ДРУГУЮ подменённую дверь. Подменяется
+    :func:`spawn_observe` — она и есть сток, который в обеих авариях платил, —
+    а подлинник зовётся ДАЛЬШЕ, иначе сцена потеряла бы род порождения и
+    покраснела бы о соседней оси.
+
+    **Работа делается на КАЖДОМ порождении, а не на первом.** Счёт обнуляется
+    ПЕРЕД каждой дверью, поэтому плата, сделанная однажды, легла бы на ту
+    дверь, которая порождает ПЕРВОЙ, — а это не та дверь, о которой проба
+    утверждает. Первая редакция помощника попалась ровно на этом.
+
+    **Дерево у «до» и «после» ОДНО И ТО ЖЕ**: сравнивать числа двух РАЗНЫХ
+    фальшивых деревьев значило бы приписать правке разницу самих деревьев.
+    """
+    real_observe = ticc.spawn_observe
+    calls = []
+
+    def paying(args, git_subcommand):
+        calls.append(1)
+        sink_work(root)
+        return real_observe(args, git_subcommand)
+
+    monkeypatch.setattr(ticc, "spawn_observe", paying)
+    try:
+        got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    finally:
+        monkeypatch.undo()
+    assert got["outcome"] == "measured", got.get("why")
+    assert calls, "сток ни разу не позван — сцена не выражает свой предмет"
+    return _rows(got)
+
+
+def test_the_probers_own_read_is_charged_to_the_prober_not_to_the_door(
+        tmp_path, monkeypatch):
+    """Чтение, сделанное СТОКОМ, не ложится на ось ЧТЕНИЯ судимой двери.
+
+    Положительный контроль формы ADR-1346: пока сток читал чужую программу
+    счётным ``io.open``, КАЖДЫЙ спрошенный ребёнок прибавлял двери по чтению
+    ВНЕ набора. Подлинная дверь (``os.open``) ту аварию закрыла, но закрыла
+    РОВНО её; приписка закрывает КЛАСС — она спрашивает у стока, а не у
+    догадки автора.
+    """
+    probe = tmp_path / "prober-own-read.txt"
+    probe.write_text("щ" * 500, encoding="utf-8")
+
+    def reads_through_the_counted_door(_root):
+        #: Имя `io.open` разрешается В МОМЕНТ ЗОВА, то есть достаёт СЧЁТЧИК —
+        #: иначе сцена читала бы подлинник и не выражала бы свой предмет.
+        with io.open(probe, encoding="utf-8") as fh:
+            fh.read()
+
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    clean_rows = _charged(root, pages, mod, monkeypatch, lambda _r: None)
+    rows = _charged(root, pages, mod, monkeypatch,
+                    reads_through_the_counted_door)
+    door = "enforce_delivery_asks_a_child_with_three_streams"
+    assert rows[door]["self_paid"] >= 1, rows[door]
+    assert rows[door]["self_paid_sinks"].get("чтение") == 1, rows[door]
+    #: ОБРАТНАЯ половина: БЕЗ работы стока приписывать нечего, и ноль здесь
+    #: есть ЗАМЕР. Без неё утверждение выше держалось бы на том, что ось
+    #: приписывает что угодно.
+    assert clean_rows[door]["self_paid"] == 0, clean_rows[door]
+    #: НЕСУЩЕЕ: число ДВЕРИ не выросло ни на одно чтение и ни на один байт.
+    #: ⚠️ Ключ СТРОКИ — `descriptors` (мн. ч.), а ключ СЧЁТА — `descriptor`:
+    #: набрав второй, проба падает `KeyError`, а не утверждает о равенстве.
+    for key in ("tree", "payload", "descriptors", "read_chars", "read_bytes"):
+        assert rows[door][key] == clean_rows[door][key], (
+            key, rows[door][key], clean_rows[door][key])
+
+
+def test_the_probers_own_parse_is_charged_to_the_prober_not_to_the_door(
+        tmp_path, monkeypatch):
+    """Разбор, сделанный СТОКОМ, не ложится на ось РАЗБОРА судимой двери.
+
+    Положительный контроль аварии ADR-1367, воспроизведённой дословно:
+    ``_PRISTINE_COMPILE`` подменён поздним зовом ``builtins.compile``, то есть
+    собственный разбор прибора снова идёт ЧЕРЕЗ СЧЁТНУЮ дверь. Тогда это дало
+    постоянную добавку в ДВА разбора на КАЖДЫЙ прогон и СМЕНИЛО РОД вердикта
+    у двух дверей (`parse_small` → `parse_scaled`) — то есть ошибка шла в
+    сторону «ДЁШЕВО», а не только «много».
+    """
+    monkeypatch.setattr(ticc, "_PRISTINE_COMPILE",
+                        lambda *a, **k: builtins.compile(*a, **k))
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    rows = _rows(got)
+    door = "enforce_delivery_asks_a_child_with_three_streams"
+    assert rows[door]["self_paid_sinks"].get("разбор", 0) >= 1, rows[door]
+
+    #: ОБРАТНАЯ половина — ПОДЛИННАЯ дверь на месте: приписывать нечего, и
+    #: ноль здесь есть ЗАМЕР. Без неё утверждение выше держалось бы на том,
+    #: что ось приписывает что угодно.
+    monkeypatch.undo()
+    clean = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert clean["outcome"] == "measured", clean.get("why")
+    clean_rows = _rows(clean)
+    assert clean_rows[door]["self_paid"] == 0, clean_rows[door]
+    #: И число ДВЕРИ от приписки НЕ ПОСТРАДАЛО: ось разбора у обоих замеров
+    #: одна и та же, то есть приписка ВЫЧЛА собственную плату, а не прибавила
+    #: её под другим именем.
+    assert rows[door]["parses"] == clean_rows[door]["parses"], (
+        rows[door]["parses"], clean_rows[door]["parses"])
+    assert rows[door]["parse_chars"] == clean_rows[door]["parse_chars"], (
+        rows[door]["parse_chars"], clean_rows[door]["parse_chars"])
+
+
+def test_the_probers_own_child_is_charged_once_and_is_never_reaped(
+        tmp_path, monkeypatch):
+    """Ребёнок, порождённый СТОКОМ, приписан ОДИН раз и в пожимаемые не попал.
+
+    Две находки одной сценой. Первая: сумма приписки обязана сходиться с её
+    разбивкой — посчитай одно порождение И в стоке порождения, И в стоке
+    родословной, и мера повторила бы дефект `run`/`Popen` (#1517), где от
+    двойного счёта все числа вышли вдвое. Вторая: чужой ребёнок не вправе
+    попасть в перечень ПОЖИМАЕМЫХ — ДВЕНАДЦАТАЯ ось спрашивает у каждого
+    ``returncode``, и ребёнок прибора отравил бы дельту двери.
+    """
+    #: Ребёнка ДВА, и второй НЕ ПОЖАТ — это РАЗЛИЧАЮЩАЯ сцена, без которой
+    #: мутация «ребёнок прибора попал в перечень пожимаемых» ВЫЖИВАЕТ (замер
+    #: #1555: пожатый `subprocess.run` оставляет `returncode` выставленным, и
+    #: «не пожато 0» выходит ОДИНАКОВО с гейтом и без него). Непожатого
+    #: ПОЖИМАЕТ САМА ПРОБА, после замера, — иначе она оставила бы зомби.
+    left = []
+
+    def spawns_a_child_of_its_own(_root):
+        subprocess.run([sys.executable, "-c", "pass"], capture_output=True)
+        left.append(subprocess.Popen([sys.executable, "-c", "pass"],
+                                     stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL))
+
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    clean_rows = _charged(root, pages, mod, monkeypatch, lambda _r: None)
+    try:
+        rows = _charged(root, pages, mod, monkeypatch,
+                        spawns_a_child_of_its_own)
+    finally:
+        for proc in left:
+            proc.wait()
+    assert left, "непожатый ребёнок не порождён — сцена не различает M12"
+    door = "enforce_delivery_asks_a_child_with_three_streams"
+    row = rows[door]
+    assert row["self_paid_sinks"].get("порождение") == 2, row
+    #: СУММА СХОДИТСЯ С РАЗБИВКОЙ — ни одно событие не посчитано дважды.
+    assert row["self_paid"] == sum(row["self_paid_sinks"].values()), row
+    #: Ребёнок прибора прошёл И через дверь ВЫВОДА: стоки ЗАПИСЕЙ и РАЗМЕРА
+    #: ЗАПИСИ приписаны ему же, и числа этих осей у двери НЕ ВЫРОСЛИ. Без
+    #: этих двух утверждений гейты обоих стоков не убивала бы ни одна
+    #: мутация, то есть стояли бы «на всякий случай».
+    assert row["self_paid_sinks"].get("записи", 0) >= 1, row
+    assert row["self_paid_sinks"].get("размер записи", 0) >= 1, row
+    for key in ("child_records", "records_unseen", "record_observed",
+                "record_chars", "record_bytes", "record_sides"):
+        assert row[key] == clean_rows[door][key], (
+            key, row[key], clean_rows[door][key])
+    #: Число ПОРОЖДЕНИЙ двери не выросло, и непожатых у неё по-прежнему нет.
+    assert row["spawns"] == clean_rows[door]["spawns"], (
+        row["spawns"], clean_rows[door]["spawns"])
+    #: НЕСУЩЕЕ (убийца M12): непожатый ребёнок ПРИБОРА в перечень ДВЕНАДЦАТОЙ
+    #: оси не попал — попади он туда, дверь получила бы чужое «не пожато 1» и
+    #: ОТРАВИЛА БЫ дельту наследника.
+    assert row["spawn_work_unreaped"] == 0, row
+    assert row["spawn_work_poisoned"] is False, row
+
+
+def test_the_probers_own_enumeration_is_charged_to_the_prober_not_the_door(
+        tmp_path, monkeypatch):
+    """Перечисление и ИМЕНА, добытые СТОКОМ, не ложатся на оси судимой двери.
+
+    Заказ G1319 п. 1 назвал ОБХОД и ИМЕНА кандидатами класса по построению:
+    `walk_names` спрашивает имена у ЧУЖОГО итератора, то есть сток ПОЛУЧАЕТ их
+    сам. Сцена воспроизводит эту форму — сток перечисляет каталог СЧЁТНОЙ
+    дверью, — и без неё гейты обоих стоков не убивала бы ни одна мутация.
+    """
+    def lists_a_directory(root):
+        #: Имя `os.listdir` разрешается В МОМЕНТ ЗОВА, то есть достаёт
+        #: СЧЁТЧИК: подмена стои́т на `os`, а не на локальной ссылке.
+        os.listdir(str(root / "vocab"))
+
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    clean_rows = _charged(root, pages, mod, monkeypatch, lambda _r: None)
+    rows = _charged(root, pages, mod, monkeypatch, lists_a_directory)
+    door = "enforce_delivery_asks_a_child_with_three_streams"
+    row = rows[door]
+    assert row["self_paid_sinks"].get("обход") == 1, row
+    #: ИМЕНА — ОТДЕЛЬНЫЙ сток и отдельное утверждение: обёртка перечисления
+    #: ставится у КАЖДОГО обхода, и имена приходят ПОЗЖЕ самого зова.
+    assert row["self_paid_sinks"].get("имена", 0) >= 1, row
+    #: НЕСУЩЕЕ: ни одна ось двери не выросла — ни счёт обходов, ни счёт имён,
+    #: ни объём имён.
+    for key in ("walks", "walk_names", "name_chars", "name_bytes",
+                "names_exhausted", "names_abandoned"):
+        assert row[key] == clean_rows[door][key], (
+            key, row[key], clean_rows[door][key])
+    #: ОБРАТНАЯ половина: БЕЗ работы стока приписывать нечего.
+    assert clean_rows[door]["self_paid"] == 0, clean_rows[door]
+
+
+def test_the_sealed_path_carries_the_axis_too(tmp_path):
+    """Вердикт оси ставится И на ЗАПЕЧАТАННОМ пути, а не только с дифференциалом.
+
+    Мест, ставящих род, ДВА: `apply_differential` и `seal_rows_without_differential`
+    (дочерний режим и прогон без второй нагрузки). Поставь род только в первом —
+    и у дочернего замера ось пропала бы МОЛЧА, то есть «плата не спрошена»
+    читалось бы как «её нет». Ось собственной платы половинной нагрузки НЕ
+    ИМЕЕТ, поэтому на запечатанном пути она обязана быть ПОЛНОЦЕННОЙ, а не
+    `unmeasured`: запечатывают НЕИЗМЕРЕННУЮ пропорцию, а не приписку.
+    """
+    root, pages = _fake_tree(tmp_path)
+    mod, why = ticc._neighbour(_ROOT / "scripts")
+    assert mod is not None, why
+    got = ticc.measure(root, "fake_delivery.py", pages, mod)
+    assert got["outcome"] == "measured", got.get("why")
+    ticc.seal_rows_without_differential(got, threshold=8, pages_full=len(pages))
+    rows = _rows(got)
+    free = 0
+    for name, row in rows.items():
+        assert "self_pay_kind" in row, (name, sorted(row))
+        if row.get("state") == "ok":
+            assert row["self_pay_kind"] == ticc.SELF_PAY_FREE, (
+                name, row["self_pay_kind"], row.get("self_pay_why"))
+            free += 1
+    assert free >= 10, free
+
+
+def test_every_declared_sink_is_charged_somewhere_and_every_charge_declared():
+    """Объявленный перечень стоков СВЕРЯЕТСЯ С КОДОМ, а не с памятью автора.
+
+    Объявление, у которого нет зова, есть украшение: читатель прочтёт «ось
+    спрашивает у восьми стоков» там, где спрашивает у шести. Зов, которого нет
+    в объявлении, — та же беда с другой стороны: отчёт напечатает перечень, в
+    котором найденного стока НЕТ. Меряется AST: совпадение по подстроке нашло
+    бы имя стока в ДОКСТРИНГЕ (дословная находка #1217).
+    """
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    charged = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call)
+                and getattr(node.func, "id", "") == "charge_self"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)):
+            charged.add(node.args[0].value)
+    declared = set(ticc.SELF_PAY_SINKS)
+    assert charged == declared, (sorted(declared - charged),
+                                 sorted(charged - declared))
+    #: Предпосылка сцены: зовы НАЙДЕНЫ. Пустое множество иначе совпало бы с
+    #: пустым объявлением, и проба молчала бы от своего же дефекта.
+    assert len(charged) == 7, sorted(charged)
+    #: И ось, у которой приписки НЕТ, названа вслух — иначе «её тут нет»
+    #: читалось бы как «собственной платы на ней ноль» (инв. #17).
+    assert "размер ЧТЕНИЯ" in ticc.SELF_PAY_DOORLESS_AXIS
+    assert "размер порождения" in ticc.SELF_PAY_DOORLESS_AXIS
+
+
+def test_the_report_prints_the_measured_zero_and_the_declared_sinks(tmp_path):
+    """Печать называет И ЗАМЕР НУЛЯ, И то, о ЧЁМ он: перечень стоков.
+
+    Без перечня «плата прибора ноль» прочиталось бы как «ноль по всем
+    тринадцати осям», тогда как приписка спрашивается у ВОСЬМИ стоков, а у
+    ДВЕНАДЦАТОЙ оси подменённой двери нет вовсе (урок ADR-1219: охват обязан
+    быть НАЗВАН, иначе читатель получает выдумку под видом замера).
+    """
+    got, _rows_, root, pages = _measured(tmp_path)
+    got.update({"repo_root": str(root), "delivery_module": "fake_delivery.py",
+                "payload_globs": [], "payload_files": len(pages),
+                "threshold": len(pages)})
+    text = ticc.render(got)
+    assert "итог по родам ПЛАТЫ ПРИБОРА" in text, text[-800:]
+    assert "ПЛАТА ПРИБОРА: 0 событ" in text, [
+        ln for ln in text.splitlines() if "ПЛАТА ПРИБОРА" in ln][:3]
+    assert "собственная плата прибора ИЗМЕРЕНА и равна НУЛЮ" in text, [
+        ln for ln in text.splitlines() if "ПРИБОР" in ln][:5]
+    for sink in ticc.SELF_PAY_SINKS:
+        assert sink in text, sink
+    assert "вне приписки:" in text and "ADR-1366" in text, [
+        ln for ln in text.splitlines() if "вне приписки" in ln]

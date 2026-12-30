@@ -661,6 +661,127 @@ SPAWN_WORK_FIELDS = ("ru_utime", "ru_stime")
 #: не складывается и не знает своей единицы, объёмом не является.
 SPAWN_WORK_EXCLUDED = "ru_maxrss (МАКСИМУМ по детям, не сумма; единица платформозависима)"
 
+#: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) — СОБСТВЕННАЯ ПЛАТА ПРИБОРА. Перечень СТОКОВ
+#: счёта, у которых событие может родиться НЕ У ДВЕРИ, а у самого прибора:
+#: каждая подменённая дверь зовёт сток, а сток — своё чтение, свой разбор и
+#: свой размер, и любой из них способен задеть ДРУГУЮ подменённую дверь.
+#: Перечень — ОБЪЯВЛЕНИЕ, и он ПЕЧАТАЕТСЯ: сток, которого в нём нет, своего
+#: числа не получит, и читатель обязан это видеть.
+#:
+#: **Почему ось ОДНА на все стоки, а не тринадцать подлинных дверей.**
+#: ADR-1346 и ADR-1367 закрыли собственную плату на ЧТЕНИИ и РАЗБОРЕ, сняв
+#: ПОДЛИННУЮ дверь на ввозе (`os.open`, `_PRISTINE_COMPILE`). Приём верен, но
+#: закрывает он РОВНО ту дверь, о которой автор догадался, и молчит об
+#: остальных: на одиннадцати осях собственная плата ОСТАВАЛАСЬ НЕ ИЗМЕРЕНА, а
+#: нулём это не считается (инв. #17). Приписка по ПОВТОРНОМУ ВХОДУ спрашивает
+#: ВСЕ стоки сразу и ОДНИМ правилом — событие, родившееся ВНУТРИ собственной
+#: работы прибора, принадлежит ПРИБОРУ, какой бы двери оно ни касалось.
+SELF_PAY_SINKS = (
+    "чтение",            #: `counting_open` — ось ЧТЕНИЯ (ADR-1344/1346)
+    "обход",             #: `bump_walk` — ось ОБХОДА
+    "имена",             #: `bump_names` — ПЯТАЯ и ДЕВЯТАЯ оси (ADR-1357/1363)
+    "порождение",        #: `bump_spawn` — ось ПОРОЖДЕНИЯ
+    "записи",            #: `bump_records` — ось ЗАПИСЕЙ (ADR-1357)
+    "размер записи",     #: `bump_record_volume` — ДЕСЯТАЯ ось (ADR-1364)
+    "разбор",            #: `bump_parse` — ШЕСТАЯ и СЕДЬМАЯ оси (ADR-1360/1361)
+)
+
+#: Ось, у которой ПОСЧИТАННОЙ ДВЕРИ НЕТ ВОВСЕ, и потому приписывать нечего:
+#: учёт работы ребёнка (ADR-1366) ничего не подменяет — он спрашивает у ОС, и
+#: окно его замера лежит ВНЕ подмен. Названа вслух, чтобы «про неё ничего не
+#: сказано» не читалось как «собственной платы ноль».
+SELF_PAY_DOORLESS_AXIS = ("размер порождения (ADR-1366) — подменённой двери у "
+                          "оси нет вовсе: учёт спрашивается у ОС, приписывать "
+                          "нечего · размер ЧТЕНИЯ (ADR-1362) — объёма у "
+                          "собственного чтения прибора не рождается: "
+                          "самоплатное открытие возвращается НЕОБЁРНУТЫМ")
+
+#: Исходы ЧЕТЫРНАДЦАТОЙ оси. Ноль есть ЗАМЕР НУЛЯ, а не немота (инв. #17).
+SELF_PAY_FREE = "self_free"                  #: приписано НОЛЬ — ЗАМЕР
+SELF_PAY_FOUND = "self_paid"                 #: прибор платил — НАХОДКА
+SELF_PAY_UNMEASURED = "self_pay_unmeasured"  #: спросить было нечем
+
+
+class ProberWorkGuard:
+    """ЕДИНСТВЕННАЯ дверь вопроса «событие родил ПРИБОР, а не ДВЕРЬ».
+
+    Прибор подменяет двери счётчиками, а счётчик зовёт СТОК прибора —
+    :func:`install_spawn_counter` зовёт разбор чужой программы, сток чтения
+    зовёт размер, сток записей зовёт форму потока. Любой из них способен
+    задеть ДРУГУЮ подменённую дверь, и тогда число двери доставки растёт на
+    работу, которой дверь не делала. Авария ИЗМЕРЕНА дважды: ADR-1346 (чтение
+    чужой программы счётной дверью) и ADR-1367 (`ast.parse` через счётный
+    `builtins.compile`, +2 разбора на КАЖДЫЙ прогон — и от этой постоянной
+    добавки у двери СМЕНИЛСЯ РОД вердикта, то есть ошибка шла в сторону
+    «дёшево»).
+
+    **Глубина, а не флаг, и это несущее различие.** Стоки ВЛОЖЕНЫ:
+    ``observe_out`` зовёт и сток размера записи, и сток самих записей. Сбрось
+    флаг по выходе из внутреннего — и события ВНЕШНЕГО стока, идущие после,
+    приписались бы ДВЕРИ, то есть мера дала бы fail-OPEN ровно в том месте,
+    ради которого написана.
+
+    **Эта дверь НИ ОДНОЙ подмены не ставит и ни одного счёта не ведёт.** Она
+    отвечает на вопрос «чья это работа», и приписка живёт у стоков: дверь,
+    судящая ось, не вправе на ней платить (ADR-1346 п. 4).
+    """
+
+    def __init__(self) -> None:
+        self._depth = 0
+
+    @property
+    def active(self) -> bool:
+        """Идёт ли прямо сейчас СОБСТВЕННАЯ работа прибора."""
+        return self._depth > 0
+
+    @property
+    def depth(self) -> int:
+        """Глубина вложения стоков — печатается, когда приписка расходится."""
+        return self._depth
+
+    @contextlib.contextmanager
+    def claim(self):
+        """Объявить участок СОБСТВЕННОЙ работой прибора.
+
+        Возврат стои́т в ``finally``: подмена (здесь — состояние), пережившая
+        сцену, есть дефект, даже когда зелена (`.claude/rules/deployment.md`
+        § «СОСЕД ПО ПРОЦЕССУ»). Поднятое исключение обязано оставить глубину
+        такой же, какой она была до входа, иначе ОДИН сорвавшийся сток
+        приписал бы прибору ВЕСЬ остаток прогона.
+        """
+        self._depth += 1
+        try:
+            yield self
+        finally:
+            self._depth -= 1
+
+
+def self_pay_verdict_for(self_paid: int, sinks, asked: bool,
+                         state: str) -> tuple:
+    """ЧЕТЫРНАДЦАТАЯ ось → ``(род, причина)``. Три исхода, ноль — ЗАМЕР.
+
+    ``asked`` отвечает на ОТДЕЛЬНЫЙ вопрос «умел ли прибор приписать» и
+    задаётся ДО счёта (дословный урок `pyflakes`): без него «приписано ноль»
+    было бы неотличимо от «приписывать было нечем», то есть немота выдавалась
+    бы за замер (инв. #17).
+
+    Дверь, которая НЕ ОТРАБОТАЛА (``state != "ok"``), о собственной плате
+    прибора не говорит ничего: события её окна не случились вовсе.
+    """
+    if not asked:
+        return SELF_PAY_UNMEASURED, ("приписка собственной платы НЕ СПРОШЕНА "
+                                     "— ось НЕ ИЗМЕРЕНА, а не равна нулю")
+    if state != "ok":
+        return SELF_PAY_UNMEASURED, (f"дверь не отработала ({state}) — о "
+                                     f"собственной плате прибора её окно не "
+                                     f"говорит ничего")
+    if self_paid:
+        named = ", ".join(f"{k}×{v}" for k, v in sorted(sinks.items()))
+        return SELF_PAY_FOUND, (f"ПРИБОР ПЛАТИЛ на оси этой двери: событий "
+                                f"{self_paid} ({named}) — число двери выросло "
+                                f"на работу, которой дверь не делала")
+    return SELF_PAY_FREE, ""
+
 #: Зовы `git`, которыми ЧУЖОЙ ПРОЦЕСС ПЕРЕЧИСЛЯЕТ: один такой зов проходит
 #: дерево вершины либо список ссылок ЦЕЛИКОМ, и страницами набора эта цена не
 #: объясняется вовсе. Перечень — ОБЪЯВЛЕНИЕ, и он ПЕЧАТАЕТСЯ.
@@ -3245,7 +3366,15 @@ def fresh_tally() -> dict:
             #: вовсе (замер 30.12). Счётчика секунд в наборе НЕТ намеренно —
             #: секунды снимаются ВНЕ окна счёта, дверью учёта ОС: позови её
             #: прибор внутри, и обнуление перед дверью стёрло бы начало окна.
-            "spawn_procs": []}
+            "spawn_procs": [],
+            #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) — СОБСТВЕННАЯ ПЛАТА ПРИБОРА. Счёт
+            #: и РАЗБИВКА ПО СТОКАМ идут РАЗНЫМИ ключами по той же причине, по
+            #: какой у соседей счёт и исход: «приписано четыре события» не
+            #: говорит, на КАКОЙ оси прибор платил, а починка у каждого стока
+            #: своя. Ключ обнуляется ТОЙ ЖЕ дверью, что и всё прочее, — иначе
+            #: приписка поползла бы НАРАСТАЮЩИМ итогом по соседним дверям
+            #: (ровно так 29.12 поползли `names_exhausted`/`names_abandoned`).
+            "self_paid": 0, "self_paid_sinks": {}}
 
 
 def measure(root: Path, module_rel: str, payload: list, neighbour,
@@ -3315,6 +3444,26 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     payload_set = {os.path.realpath(p) for p in payload}
     tally = fresh_tally()
     real_open = io.open
+    #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Сторож ОДИН на все стоки: событие,
+    #: родившееся внутри собственной работы прибора, принадлежит ПРИБОРУ.
+    guard = ProberWorkGuard()
+
+    def charge_self(sink: str) -> None:
+        """Приписать событие ПРИБОРУ. ЕДИНСТВЕННАЯ дверь приписки.
+
+        Счёт и разбивка по стокам ведутся РОВНО ЗДЕСЬ и ОДИН раз: два места,
+        производящих одно число, расходятся (урок ADR-1073), а разойдись они
+        — сумма перестала бы сходиться с разбивкой, и читатель не узнал бы, о
+        какой оси ему ответили.
+
+        Сток, которого нет в объявленном перечне, приписывается ВСЁ РАВНО и
+        под СВОИМ именем: молча уронить его значило бы объявить собственную
+        плату нулём там, где она есть (инв. #17). Расхождение с объявлением
+        ПЕЧАТАЕТСЯ отчётом.
+        """
+        tally["self_paid"] += 1
+        tally["self_paid_sinks"][sink] = \
+            tally["self_paid_sinks"].get(sink, 0) + 1
 
     def bump_read(door: str, *, size=None, unit=None,
                   peeked: int = 0, escape: int = 0,
@@ -3326,6 +3475,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         с объёмом — и «мера этого пути НЕ ВИДИТ» стало бы неотличимо от
         «прочитано ноль», то есть замером нуля неизмеренного (инв. #17).
         """
+        #: ⚠️ ГЕЙТА ПРИПИСКИ ЗДЕСЬ НЕТ, и это ЗАМЕР, а не недосмотр (ADR-1368).
+        #: Сток объёма чтения зовёт ТОЛЬКО обёртка `observe_read_stream`, а её
+        #: ставит ЕДИНСТВЕННОЕ место — `counting_open`, и ставит лишь на
+        #: НЕ-самоплатном открытии: самоплатное возвращается НЕОБЁРНУТЫМ,
+        #: поэтому объёма у собственного чтения прибора не рождается ВОВСЕ.
+        #: Гейт здесь не убила бы НИ ОДНА мутация, а такие СНИМАЮТ, а не
+        #: оставляют «на всякий случай» (урок M15, #1521).
         if escape:
             tally["read_escapes"].add(door)
             return
@@ -3351,11 +3507,19 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
             tally["read_doors"][door] = tally["read_doors"].get(door, 0) + 1
 
     def counting_open(file, *a, **k):
-        kind = classify_open(file, payload_set)
-        tally[kind] += 1
-        if kind == "tree" and len(tally["examples"]) < 3:
-            with contextlib.suppress(TypeError):
-                tally["examples"].append(str(os.fspath(file))[-70:])
+        if guard.active:
+            #: Открытие, сделанное САМИМ ПРИБОРОМ внутри его стока, на ось
+            #: ЧТЕНИЯ двери не ложится — и возврат НЕ ОБОРАЧИВАЕТСЯ: обёртка
+            #: отправила бы последующие чтения прибора на ось ОБЪЁМА ЧТЕНИЯ
+            #: уже ПОСЛЕ выхода из стока, где сторож молчит (ADR-1368).
+            charge_self("чтение")
+            return real_open(file, *a, **k)
+        with guard.claim():
+            kind = classify_open(file, payload_set)
+            tally[kind] += 1
+            if kind == "tree" and len(tally["examples"]) < 3:
+                with contextlib.suppress(TypeError):
+                    tally["examples"].append(str(os.fspath(file))[-70:])
         got = real_open(file, *a, **k)
         #: ВОСЬМАЯ ось (ADR-1362): объём рождается НЕ ЗДЕСЬ, а у
         #: ВОЗВРАЩЁННОГО объекта, поэтому считать его может только обёртка
@@ -3368,9 +3532,15 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         return observe_read_stream(got, bump_read)
 
     def bump_walk(door_name: str) -> None:
-        tally["walks"] += 1
-        tally["walk_doors"][door_name] = \
-            tally["walk_doors"].get(door_name, 0) + 1
+        if guard.active:
+            #: Перечисление, сделанное САМИМ ПРИБОРОМ, двери не принадлежит
+            #: (ADR-1368).
+            charge_self("обход")
+            return
+        with guard.claim():
+            tally["walks"] += 1
+            tally["walk_doors"][door_name] = \
+                tally["walk_doors"].get(door_name, 0) + 1
 
     def bump_names(door_name: str, *, got: int = 0, exhausted: int = 0,
                    abandoned: int = 0, unwrapped: int = 0,
@@ -3383,6 +3553,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         ОБЪЁМОМ (ADR-1363) — и повторила бы его ВТОРОЙ раз, на этаж ниже:
         «имён 30 000» и «имён на 390 000 символов» суть РАЗНЫЕ утверждения.
         """
+        if guard.active:
+            #: Имя, полученное САМИМ ПРИБОРОМ, двери не принадлежит — ни на
+            #: оси СЧЁТА имён, ни на оси их ОБЪЁМА (ADR-1368).
+            charge_self("имена")
+            return
         tally["walk_names"] += got
         tally["names_exhausted"] += exhausted
         tally["names_abandoned"] += abandoned
@@ -3408,11 +3583,19 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         Род и ярлык считаются РОВНО ЗДЕСЬ и ОДИН раз: спроси их дверь вывода
         заново, и одно число производили бы ДВА места (урок ADR-1073).
         """
-        tally["spawns"] += 1
-        kind, label = spawn_observe(argv, subcommand_door)
-        tally[f"spawn_{kind}"] = tally.get(f"spawn_{kind}", 0) + 1
-        tally["spawn_labels"][label] = \
-            tally["spawn_labels"].get(label, 0) + 1
+        if guard.active:
+            #: Ребёнок, порождённый САМИМ ПРИБОРОМ, двери не принадлежит.
+            #: Родословная при этом НЕ СТРОИТСЯ — её построение само зовёт
+            #: чтение и разбор, то есть плата прибора выросла бы от того, что
+            #: её измерили (ADR-1368). Возврат `None` читает `stash_spawn`.
+            charge_self("порождение")
+            return None
+        with guard.claim():
+            tally["spawns"] += 1
+            kind, label = spawn_observe(argv, subcommand_door)
+            tally[f"spawn_{kind}"] = tally.get(f"spawn_{kind}", 0) + 1
+            tally["spawn_labels"][label] = \
+                tally["spawn_labels"].get(label, 0) + 1
         return argv, kind, label
 
     def bump_records(label: str, *, got: int = 0, counted: int = 0,
@@ -3424,6 +3607,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         «наблюдений было 6238», то есть ось повторила бы ровно тот дефект,
         который закрывает.
         """
+        if guard.active:
+            #: Запись, прочитанная САМИМ ПРИБОРОМ, двери не принадлежит
+            #: (ADR-1368).
+            charge_self("записи")
+            return
         tally["child_records"] += got
         tally["records_counted"] += counted
         tally["records_unknown_form"] += unknown_form
@@ -3455,6 +3643,11 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         «наблюдений было два», то есть ось повторила бы ровно тот дефект,
         который закрывает.
         """
+        if guard.active:
+            #: Поток, прошедший через САМ ПРИБОР, двери не принадлежит
+            #: (ADR-1368).
+            charge_self("размер записи")
+            return
         tally["record_observed"] += 1
         for side, blob in zip(RECORD_STREAM_SIDES, (given, out)):
             outcome, size, unit, _why = child_stream_size(blob)
@@ -3488,6 +3681,13 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
         ``hash(tree)`` числом), то есть ветка под той причиной была бы
         НЕДОСТИЖИМА, а такие ветки СНИМАЮТ, а не оставляют «на всякий случай».
         """
+        if guard.active:
+            #: Разбор, сделанный САМИМ ПРИБОРОМ, двери не принадлежит — ни на
+            #: оси СЧЁТА разборов, ни на оси их РАЗМЕРА. Это та же авария, что
+            #: ADR-1367, но спрошенная ОДНИМ правилом у ВСЕХ стоков сразу:
+            #: подлинная дверь закрывает ту, о которой автор догадался.
+            charge_self("разбор")
+            return
         tally["parses"] += 1
         tally["parse_ast" if only_ast else "parse_code"] += 1
         tally["parse_modes"][mode] = tally["parse_modes"].get(mode, 0) + 1
@@ -3518,6 +3718,14 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
     spawn_pedigree: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 
     def stash_spawn(proc, seen) -> None:
+        if guard.active:
+            #: Событие УЖЕ приписано стоком порождения — второй приписки тут
+            #: нет НАМЕРЕННО: одно событие, посчитанное дважды, дало бы сумму,
+            #: не сходящуюся с разбивкой (дословный урок `run`/`Popen`, #1517).
+            #: Ребёнок прибора в перечень ПОЖИМАЕМЫХ не попадает: ось
+            #: ДВЕНАДЦАТАЯ спрашивает у каждого `returncode`, и чужой ребёнок
+            #: отравил бы дельту двери.
+            return
         spawn_pedigree[proc] = seen
         #: ДВЕНАДЦАТАЯ ось (ADR-1366): ссылка СИЛЬНАЯ и НАМЕРЕННО. Слабая
         #: исчезла бы ровно у того порождения, чей `__del__` отдал ребёнка
@@ -3644,6 +3852,8 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                              "read_sizeless": 0, "read_peeked": 0,
                              "read_unwrapped": 0, "read_escapes": [],
                              "read_doors": {}, "read_volume_asked": True,
+                             "self_paid": 0, "self_paid_sinks": {},
+                             "self_paid_asked": True,
                              "examples": [],
                              "why": "двери нет в ввезённом модуле"})
                 continue
@@ -3846,6 +4056,15 @@ def measure(root: Path, module_rel: str, payload: list, neighbour,
                          "read_escapes": sorted(tally["read_escapes"]),
                          "read_doors": dict(tally["read_doors"]),
                          "read_volume_asked": True,
+                         #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Счёт и РАЗБИВКА идут
+                         #: РАЗНЫМИ ключами: «приписано четыре» не говорит, на
+                         #: какой оси прибор платил, а починка у каждого стока
+                         #: своя. `self_paid_asked` отвечает на ОТДЕЛЬНЫЙ
+                         #: вопрос «умел ли прибор приписать» — без него ноль
+                         #: был бы неотличим от немоты (инв. #17).
+                         "self_paid": tally["self_paid"],
+                         "self_paid_sinks": dict(tally["self_paid_sinks"]),
+                         "self_paid_asked": True,
                          "examples": list(tally["examples"]), "why": why})
     finally:
         io.open = real_open
@@ -4268,6 +4487,17 @@ def apply_differential(report: dict, root: Path, module_rel: str,
             bool(row.get("spawn_work_poisoned")),
             report.get("spawn_work_min"))
         row["spawn_work_kind"] = spawn_work_kind
+        #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Половинной нагрузки у неё НЕТ
+        #: намеренно: собственная плата прибора пропорцией набора не
+        #: объясняется вовсе — она ПОСТОЯННАЯ добавка, и ровно этим она
+        #: ломала РОД вердикта у соседей (замер ADR-1367: +2 разбора на
+        #: КАЖДЫЙ прогон превратили `parse_small` в `parse_scaled`).
+        self_pay_kind, self_pay_why = self_pay_verdict_for(
+            row.get("self_paid", 0), row.get("self_paid_sinks") or {},
+            bool(row.get("self_paid_asked")), row.get("state", "ok"))
+        row["self_pay_kind"] = self_pay_kind
+        row["self_pay_why"] = self_pay_why or (
+            row.get("why", "") if self_pay_kind == SELF_PAY_UNMEASURED else "")
         row["spawn_work_verdict_why"] = spawn_work_why or (
             row.get("why", "") if spawn_work_kind == "unmeasured" else "")
     return report
@@ -4401,6 +4631,17 @@ def seal_rows_without_differential(report: dict, threshold: int,
             bool(row.get("spawn_work_poisoned")),
             report.get("spawn_work_min"))
         row["spawn_work_kind"] = spawn_work_kind
+        #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Половинной нагрузки у неё НЕТ
+        #: намеренно: собственная плата прибора пропорцией набора не
+        #: объясняется вовсе — она ПОСТОЯННАЯ добавка, и ровно этим она
+        #: ломала РОД вердикта у соседей (замер ADR-1367: +2 разбора на
+        #: КАЖДЫЙ прогон превратили `parse_small` в `parse_scaled`).
+        self_pay_kind, self_pay_why = self_pay_verdict_for(
+            row.get("self_paid", 0), row.get("self_paid_sinks") or {},
+            bool(row.get("self_paid_asked")), row.get("state", "ok"))
+        row["self_pay_kind"] = self_pay_kind
+        row["self_pay_why"] = self_pay_why or (
+            row.get("why", "") if self_pay_kind == SELF_PAY_UNMEASURED else "")
         row["spawn_work_verdict_why"] = spawn_work_why
     return report
 
@@ -4975,6 +5216,17 @@ def render(report: dict) -> str:
                    f"{row.get('spawns', 0)} [{sw_mark}]")
         if row.get("spawn_work_verdict_why"):
             out.append(f"      РАБОТА ДЕТЕЙ: {row['spawn_work_verdict_why']}")
+        #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368) печатается У КАЖДОЙ двери, а не только
+        #: при находке: «ноль приписано» есть ЗАМЕР, и молчание о нём сделало
+        #: бы его неотличимым от «не спрашивали» (инв. #17).
+        sp_sinks = row.get("self_paid_sinks") or {}
+        out.append(f"      ПЛАТА ПРИБОРА: {row.get('self_paid', 0)} "
+                   f"событ(ие/ий) [{row.get('self_pay_kind', '?')}]"
+                   + (" · " + " · ".join(f"{k} {v}"
+                                         for k, v in sorted(sp_sinks.items()))
+                      if sp_sinks else ""))
+        if row.get("self_pay_why"):
+            out.append(f"      ПЛАТА ПРИБОРА: {row['self_pay_why']}")
         if row.get("why"):
             out.append(f"      причина: {row['why']}")
         for ex in row.get("examples") or []:
@@ -4987,6 +5239,7 @@ def render(report: dict) -> str:
     name_volume_kinds: dict = {}
     record_volume_kinds: dict = {}
     spawn_work_kinds: dict = {}
+    self_pay_kinds: dict = {}
     for row in rows:
         kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
         wk = row.get("walk_kind", "unmeasured")
@@ -5009,6 +5262,8 @@ def render(report: dict) -> str:
         record_volume_kinds[kvk] = record_volume_kinds.get(kvk, 0) + 1
         swk = row.get("spawn_work_kind", "unmeasured")
         spawn_work_kinds[swk] = spawn_work_kinds.get(swk, 0) + 1
+        spk = row.get("self_pay_kind", SELF_PAY_UNMEASURED)
+        self_pay_kinds[spk] = self_pay_kinds.get(spk, 0) + 1
     out.append("итог по родам ЧТЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(kinds.items())))
     out.append("итог по родам ОБХОДА: " + " · ".join(
@@ -5031,6 +5286,28 @@ def render(report: dict) -> str:
         f"{k} {v}" for k, v in sorted(record_volume_kinds.items())))
     out.append("итог по родам РАЗМЕРА ПОРОЖДЕНИЯ: " + " · ".join(
         f"{k} {v}" for k, v in sorted(spawn_work_kinds.items())))
+    #: ЧЕТЫРНАДЦАТАЯ ось (ADR-1368). Печатается И перечень объявленных стоков,
+    #: И ось БЕЗ подменённой двери: читатель обязан видеть, О ЧЁМ его ответ, —
+    #: иначе «плата прибора ноль» прочиталось бы как «ноль по всем
+    #: тринадцати», а приписка спрашивается у ВОСЬМИ стоков.
+    out.append("итог по родам ПЛАТЫ ПРИБОРА: " + " · ".join(
+        f"{k} {v}" for k, v in sorted(self_pay_kinds.items())))
+    out.append("  стоки приписки (ОБЪЯВЛЕНИЕ): " + " · ".join(SELF_PAY_SINKS))
+    out.append(f"  вне приписки: {SELF_PAY_DOORLESS_AXIS}")
+    self_pay_total = sum(r.get("self_paid", 0) for r in rows)
+    self_pay_doors = [r["door"] for r in rows
+                      if r.get("self_pay_kind") == SELF_PAY_FOUND]
+    if self_pay_doors:
+        out.append(f"  🚨 ПРИБОР ПЛАТИЛ на {len(self_pay_doors)} двер(и/ях), "
+                   f"событий {self_pay_total}: "
+                   + ", ".join(sorted(self_pay_doors))
+                   + " — число этих дверей выросло на работу прибора, и "
+                     "ошибка идёт в сторону «ДОРОГО», а род вердикта у "
+                     "соседей — в сторону «ДЁШЕВО» (ADR-1367)")
+    else:
+        out.append(f"  ✅ собственная плата прибора ИЗМЕРЕНА и равна НУЛЮ у "
+                   f"всех {len(rows)} двер(и/ей) — это ЗАМЕР НУЛЯ, а не "
+                   f"немота")
     read_subject = [r for r in rows if r["kind"] == "tree_index"]
     walk_subject = [r for r in rows if r.get("walk_kind") == "tree_walk"]
     names_subject = [r for r in rows if r.get("names_kind") == "tree_names"]
