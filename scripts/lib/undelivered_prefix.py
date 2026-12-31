@@ -195,6 +195,97 @@ HUNK_UNMEASURED = "unmeasured"
 #: же причине, что у :data:`CONT_ABSENT` (инв. #17).
 HUNK_ABSENT = "absent"
 
+#: Ключи СТРУКТУРНОГО рода ПО ПАРАМ «дерево × путь» (ADR-1373). Род у находки —
+#: АГРЕГАТ по деревьям (fail-CLOSED: одно дерево с нетронутой областью перебивает
+#: всё), и это ВЕРНО для вердикта, но это ДРУГОЕ число, чем «сколько пар какого
+#: рода»: замер #1561 по находкам дня дал по парам 30,8 %, по путям 25 % — два
+#: разных ответа об одном дне. До ADR-1373 второе жило только в ТЕКСТЕ причины,
+#: то есть у читателя сводки его не было вовсе.
+HUNK_PAIR_KEY = "hunk_pairs"
+PROV_PAIR_KEY = "provenance_pairs"
+
+#: Сколько пар прибор насчитал у одной находки. Ключ объявлен отдельно, потому
+#: что знаменатель и слагаемые приходят ОДНИМ словарём, а спрашиваются порознь.
+PAIR_TOTAL = "trees"
+
+
+def pair_counts(rows: Sequence[Dict[str, Any]], key: str,
+                genera: Sequence[str]) -> Dict[str, int]:
+    """Род ПО ПАРАМ «дерево × путь» для оси ``key``. ОДНА дверь на ОБЕ оси.
+
+    Возвращает счётчики каждого рода из ``genera`` плюс три служебных числа, и
+    ВСЕ ОНИ ЕСТЬ ВСЕГДА (инв. #17):
+
+    * ``pairs`` — знаменатель: сколько пар прибор вообще насчитал;
+    * ``unnamed`` — пары, чей род не назван ни одним ключом из ``genera``
+      (версия шага 0a новее этого читателя). Они НЕ ТЕРЯЮТСЯ и нулём не
+      считаются: ось обязана ошибаться в сторону «не разобрано», а не тишины;
+    * ``axis_absent`` — находки, у которых оси пар НЕТ ВОВСЕ. Отдельно от
+      «ось ответила ноль» по той же причине, что :data:`HUNK_ABSENT`: словарь
+      ``{}`` прибор кладёт только там, где спрашивал, а ``None`` — там, где
+      вопрос не задавался.
+
+    Копии вычислений здесь НЕТ: числа приходят готовыми из той же петли по
+    деревьям, которая выносит вердикт (``hunk_of``/``provenance_of``,
+    ``tally_out``). Пересчитать их здесь значило бы завести ВТОРУЮ правду об
+    одном наблюдении — ровно тот дефект, против которого написано правило
+    «дверь ОДНА».
+    """
+    out: Dict[str, int] = {g: 0 for g in genera}
+    out["pairs"] = 0
+    out["unnamed"] = 0
+    out["axis_absent"] = 0
+    for row in rows:
+        tally = row.get(key)
+        if not isinstance(tally, dict):
+            out["axis_absent"] += 1
+            continue
+        total = tally.get(PAIR_TOTAL)
+        if not isinstance(total, int) or isinstance(total, bool):
+            out["axis_absent"] += 1
+            continue
+        out["pairs"] += total
+        named = 0
+        for genus in genera:
+            n = tally.get(genus)
+            if isinstance(n, int) and not isinstance(n, bool):
+                out[genus] += n
+                named += n
+        out["unnamed"] += max(total - named, 0)
+    return out
+
+
+def pair_clause(rows: Sequence[Dict[str, Any]], key: str,
+                always: Sequence[Tuple[str, str]],
+                tail_genera: Sequence[Tuple[str, str]]) -> str:
+    """Приписка ВТОРОГО ЗНАМЕНАТЕЛЯ к роду оси (ADR-1373).
+
+    ``always`` — роды, печатаемые ВСЕГДА, включая нули (род измерен и пуст ≠
+    рода нет). ``tail_genera`` и два служебных числа печатаются ТОЛЬКО
+    ненулевыми — дословно тот же порядок и та же причина, что у хвостов
+    :func:`continuation_clause`/:func:`provenance_clause`/:func:`hunk_clause`:
+    соседний страж ``test_unmeasured_is_never_zero_washed`` судит ПОДСТРОКОЙ
+    «НЕ ИЗМЕРЕНО», и нулевой член читался бы им как находка третьего исхода
+    там, где её нет. Утверждение стража ВЕРНО, мера у него грубая — поэтому
+    правится ВЫВОД, а не страж (инв. #16).
+
+    Находку приписка НЕ СНИМАЕТ ни одним числом — она отвечает на вопрос
+    «сколько РАБОТЫ за этим приказом», которого у сводки не было: «преемник
+    приходил во ВСЕ области у 3 путей» и «во все области у 73 пар из 237» —
+    РАЗНЫЕ утверждения, и первое печаталось вместо второго четыре цикла подряд.
+    """
+    genera = [g for g, _label in list(always) + list(tail_genera)]
+    c = pair_counts(rows, key, genera)
+    body = " · ".join(f"{label} {c[g]}" for g, label in always)
+    text = f" · по ПАРАМ «дерево × путь» ({c['pairs']}): {body}"
+    tail = [(f"{label} {c[g]}", c[g]) for g, label in tail_genera]
+    tail.append((f"род пары не назван {c['unnamed']}", c["unnamed"]))
+    tail.append((f"оси пар нет у находок: {c['axis_absent']}", c["axis_absent"]))
+    named = [label for label, n in tail if n]
+    if named:
+        text += " · " + " · ".join(named) + " — нулём это не считается"
+    return text
+
 
 def genus_of(row: Dict[str, Any]) -> str:
     """Род ОДНОЙ строки находок. Порядок проверок — ТОТ ЖЕ, что у тела отчёта.
@@ -330,6 +421,11 @@ def provenance_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str
     named = [label for label, n in tail if n]
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
+    #: ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — числа ВЫШЕ про ПУТИ, эти про ПАРЫ.
+    text += pair_clause(rows, PROV_PAIR_KEY,
+                        always=((PROV_REWRITTEN, "ПЕРЕПИСАНО"),
+                                (PROV_NOVEL, "с НОВЫМИ строками")),
+                        tail_genera=((PROV_UNMEASURED, "НЕ ИЗМЕРЕНО"),))
     return text
 
 
@@ -387,6 +483,11 @@ def hunk_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
     named = [label for label, n in tail if n]
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
+    #: ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — числа ВЫШЕ про ПУТИ, эти про ПАРЫ.
+    text += pair_clause(rows, HUNK_PAIR_KEY,
+                        always=((HUNK_COVERED, "во ВСЕ области"),
+                                (HUNK_UNTOUCHED, "есть НЕТРОНУТАЯ")),
+                        tail_genera=((HUNK_UNMEASURED, "НЕ ИЗМЕРЕНО"),))
     return text
 
 

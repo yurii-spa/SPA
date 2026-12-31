@@ -2401,7 +2401,7 @@ def _import_hunk():
 
 
 def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
-            regions_cache=None):
+            regions_cache=None, tally_out=None):
     """(род, причина) оси ОБЛАСТИ ПРАВКИ для НАБОРА деревьев находки (ADR-1372).
 
     Ось отвечает на вопрос, которого не задавала ни одна из трёх соседних:
@@ -2450,9 +2450,24 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
     # ОБЪЯСНЕНИЕ несёт ВСЕ ТРИ числа, как у `provenance_of`: деревьев у одного
     # пути десяток, и «untouched» без разбивки звучал бы так же, как находка
     # вовсе без оси.
-    tally = (f"деревьев {len(rows)}: преемник приходил во ВСЕ области у "
-             f"{len(covered)}, есть НЕТРОНУТАЯ область у {len(untouched)}, "
-             f"НЕ ИЗМЕРЕНО {len(unmeasured)}")
+    #
+    # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373). Те же три числа уходят СТРУКТУРОЙ в
+    # `tally_out`, а строка `tally` ниже собирается ИЗ НЕЁ — дверь ОДНА, и
+    # разойтись тексту с числом негде. До ADR-1373 разбивка жила ТОЛЬКО в
+    # тексте причины, то есть у читателя сводки её не было вовсе: приказ
+    # «поднять N путей» нёс род по ПУТЯМ (агрегат fail-CLOSED), а род по ПАРАМ
+    # «дерево × путь» приходилось вычитывать из тел находок глазами (замер
+    # #1561: по парам покрыто 30,8 %, по путям 25 % — РАЗНЫЕ числа об одном
+    # дне). Структура у находки, а не подстрока в причине: машинный читатель
+    # спрашивает ключ (ADR-333).
+    pair_tally = {"trees": len(rows), "covered": len(covered),
+                  "untouched": len(untouched), "unmeasured": len(unmeasured)}
+    if tally_out is not None:
+        tally_out.update(pair_tally)
+    tally = (f"деревьев {pair_tally['trees']}: преемник приходил во ВСЕ области у "
+             f"{pair_tally['covered']}, есть НЕТРОНУТАЯ область у "
+             f"{pair_tally['untouched']}, "
+             f"НЕ ИЗМЕРЕНО {pair_tally['unmeasured']}")
     if untouched:
         tree, _kind, why, _detail = untouched[0]
         more = (f"; ещё {len(untouched) - 1} дерев(о/а/ьев) с нетронутыми областями"
@@ -2475,7 +2490,8 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
                   "против вершины нет — это ЗАМЕР, а не неизмеримость")
 
 
-def provenance_of(trees, rel, report, git=_git, cache=None, door=None):
+def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
+                  tally_out=None):
     """(род, причина) оси ПРОВЕНАНСА для НАБОРА деревьев находки (ADR-1371).
 
     Ось отвечает на вопрос, которого у шага 0a не было: «своя» строка дерева —
@@ -2531,8 +2547,17 @@ def provenance_of(trees, rel, report, git=_git, cache=None, door=None):
     # (замер #1558 — десять), и «novel» без разбивки звучит так же, как
     # прежняя находка без оси, хотя девять деревьев из десяти несут текст,
     # который база УЖЕ видела.
-    tally = (f"деревьев {len(rows)}: ПЕРЕПИСАНО {len(rewritten)}, с НОВЫМИ "
-             f"строками {len(novel)}, НЕ ИЗМЕРЕНО {len(unmeasured)}")
+    #
+    # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — дословно та же дисциплина, что у
+    # `hunk_of`: числа уходят СТРУКТУРОЙ, а строка собирается ИЗ НЕЁ.
+    pair_tally = {"trees": len(rows), "rewritten": len(rewritten),
+                  "novel": len(novel), "unmeasured": len(unmeasured)}
+    if tally_out is not None:
+        tally_out.update(pair_tally)
+    tally = (f"деревьев {pair_tally['trees']}: ПЕРЕПИСАНО "
+             f"{pair_tally['rewritten']}, с НОВЫМИ "
+             f"строками {pair_tally['novel']}, НЕ ИЗМЕРЕНО "
+             f"{pair_tally['unmeasured']}")
     if novel:
         tree, _kind, why, detail = novel[0]
         more = (f"; ещё {len(novel) - 1} дерев(о/а/ьев) с новыми строками"
@@ -4116,6 +4141,11 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             continuation, continuation_why = None, None
             provenance, provenance_why = None, None
             hunk, hunk_why = None, None
+            # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373): род у находки — АГРЕГАТ по деревьям
+            # (fail-CLOSED), а единица пары «дерево × путь» своя. `None` до
+            # вопроса, и `None` отличается от пустого словаря: «оси пар в отчёте
+            # НЕТ» и «пар измерено ноль» читатель обязан различать (инв. #17).
+            provenance_pairs, hunk_pairs = None, None
             rel, err = resolve_rel(raw, root, git=git)
             if rel is None:
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
@@ -4462,9 +4492,10 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     # строками · 0 НЕ ИЗМЕРЕНО, то есть 81,7 % пар несут текст,
                     # который база УЖЕ видела. Раздел по роду НЕ переключается:
                     # см. `provenance_of` — ось ошибается в ОБЕ стороны.
+                    provenance_pairs = {}
                     provenance, provenance_why = provenance_of(
                         unseen, rel, report, git=git, cache=provenance_cache,
-                        door=provenance_door)
+                        door=provenance_door, tally_out=provenance_pairs)
                     if provenance_why:
                         detail = f"{detail}; провенанс строк: {provenance_why}"
 
@@ -4478,10 +4509,11 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     # (ось строк звала `novel`) падает ровно в тот участок,
                     # который он и переписал. Раздел по роду НЕ переключается:
                     # см. `hunk_of`.
+                    hunk_pairs = {}
                     hunk, hunk_why = hunk_of(
                         unseen, rel, entry.get("ts"), report, git=git,
                         cache=hunk_cache, door=hunk_door,
-                        regions_cache=hunk_region_cache)
+                        regions_cache=hunk_region_cache, tally_out=hunk_pairs)
                     if hunk_why:
                         detail = f"{detail}; области правки: {hunk_why}"
 
@@ -4547,12 +4579,20 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                              # слова подстрокой (ADR-333 / ADR-1371).
                              "provenance": provenance,
                              "provenance_detail": provenance_why,
+                             # ВТОРОЙ ЗНАМЕНАТЕЛЬ оси провенанса (ADR-1373):
+                             # род у ПАРЫ «дерево × путь». Ключ есть всегда, а
+                             # его значение `None` означает «оси пар в отчёте
+                             # НЕТ» — это НЕ ноль (инв. #17).
+                             "provenance_pairs": provenance_pairs or None,
                              # Род оси ОБЛАСТИ ПРАВКИ — у находки, а не только
                              # в тексте: сводка раздела считает ПО НЕМУ, и
                              # машинный читатель спрашивает ключ, а не ищет
                              # слова подстрокой (ADR-333 / ADR-1372).
                              "hunk": hunk,
                              "hunk_detail": hunk_why,
+                             # ВТОРОЙ ЗНАМЕНАТЕЛЬ оси областей (ADR-1373) — та
+                             # же дисциплина, что у `provenance_pairs` выше.
+                             "hunk_pairs": hunk_pairs or None,
                              "summary": (entry.get("summary") or "")[:160],
                              # Строка, которую написала сессия. Нужна ровно для сверки с
                              # объявлением «намеренно не доставлено»: `rel` один на все
