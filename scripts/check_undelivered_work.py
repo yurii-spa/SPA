@@ -2427,20 +2427,21 @@ def _import_subject():
     if here not in sys.path:
         sys.path.insert(0, here)
     from edit_subject_provenance_census import (                    # noqa: PLC0415
-        SUBJ_NO_NAMES, SUBJ_NOT_PYTHON, SUBJ_OTHER, SUBJ_OUT_OF_SCOPE,
+        SUBJ_NO_GRAMMAR, SUBJ_NO_NAMES, SUBJ_OTHER, SUBJ_OUT_OF_SCOPE,
         SUBJ_SAME, SUBJ_UNMEASURED, subject_verdict)
     # ПЯТЫЙ член — ПОЛНЫЙ вокабуляр рода (ADR-1374), в том же положении, что у
     # двух соседок. У этой оси родов ШЕСТЬ, и лишний против соседок ровно
-    # один — `SUBJ_NOT_PYTHON`: НАЗВАННАЯ ГРАНИЦА ОХВАТА, которую нельзя
-    # склеивать ни с замером (`SUBJ_NO_NAMES`), ни с неизмеримостью.
+    # один — `SUBJ_NO_GRAMMAR`: НАЗВАННАЯ ГРАНИЦА ОХВАТА, которую нельзя
+    # склеивать ни с замером (`SUBJ_NO_NAMES`), ни с неизмеримостью. С ADR-1376
+    # грамматик ДВЕ (`*.py` и `*.md`), и род перестал означать «не Python».
     #
     # ⚠️ ПОРЯДОК ЧЛЕНОВ ВОКАБУЛЯРА ЕСТЬ ЧАСТЬ КОНТРАКТА:
-    # ``(same, other, no_names, not_python, out_of_scope, unmeasured)``.
+    # ``(same, other, no_names, no_grammar, out_of_scope, unmeasured)``.
     # :func:`subject_of` берёт имена рода ОТСЮДА позиционно и литералов не
     # набирает ни одного — иначе вокабуляр был бы объявлен дважды и разошёлся
     # бы молча. Вокабуляр ИНОЙ длины остатка не именует вовсе (третий исход).
     return (subject_verdict, SUBJ_OTHER, SUBJ_SAME, SUBJ_UNMEASURED,
-            (SUBJ_SAME, SUBJ_OTHER, SUBJ_NO_NAMES, SUBJ_NOT_PYTHON,
+            (SUBJ_SAME, SUBJ_OTHER, SUBJ_NO_NAMES, SUBJ_NO_GRAMMAR,
              SUBJ_OUT_OF_SCOPE, SUBJ_UNMEASURED))
 
 
@@ -2459,7 +2460,7 @@ _PAIR_LABELS = {
     "same_subject": "субъект правки на базе ЕСТЬ у",
     "other_subject": "ЧУЖОЙ СУБЪЕКТ у",
     "no_subject": "имён не объявляет вовсе",
-    "not_python": "не Python (граница охвата)",
+    "no_grammar": "язык без грамматики имён (граница охвата)",
     "out_of_scope": "вне охвата",
     "unmeasured": "НЕ ИЗМЕРЕНО",
 }
@@ -2673,7 +2674,7 @@ def subject_of(trees, rel, report, git=_git, cache=None, door=None,
     # печаталась как неизмеримость — ровно предмет ADR-1374, на уровень выше.
     #
     # Роды остатка СРАВНИМЫ и порядок у них НЕ произволен: `rel` у находки ОДИН
-    # на все деревья, поэтому `not_python` есть свойство ПУТИ и приходит
+    # на все деревья, поэтому `no_grammar` есть свойство ПУТИ и приходит
     # все-или-ничего; `no_subject` — свойство СОДЕРЖИМОГО дерева; `out_of_scope`
     # — свойство объявленной строки.
     #
@@ -2687,13 +2688,13 @@ def subject_of(trees, rel, report, git=_git, cache=None, door=None,
         return None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН ({tally}): дверь назвала вокабуляр "
                       f"из {len(genera)} родов вместо шести — какой из них "
                       f"ГРАНИЦА ОХВАТА, а какой ЗАМЕР, по порядку не угадать")
-    no_names_kind, not_python_kind = genera[2], genera[3]
-    not_python = [r for r in rows if r[1] == not_python_kind]
+    no_names_kind, no_grammar_kind = genera[2], genera[3]
+    no_grammar = [r for r in rows if r[1] == no_grammar_kind]
     no_names = [r for r in rows if r[1] == no_names_kind]
-    if not_python:
-        return not_python_kind, (
-            f"{tally}; ГРАНИЦА ОХВАТА: путь не объявлял себя Python — "
-            f"разборщика объявленных имён у него нет вовсе, и это ИЗМЕРЕННОЕ "
+    if no_grammar:
+        return no_grammar_kind, (
+            f"{tally}; ГРАНИЦА ОХВАТА: у языка этого пути грамматики имён у оси "
+            f"НЕТ — разборщика объявленных имён нет вовсе, и это ИЗМЕРЕННОЕ "
             f"состояние, а не неизмеримость; «я не спрашивал» нулём не "
             f"считается")
     if no_names:

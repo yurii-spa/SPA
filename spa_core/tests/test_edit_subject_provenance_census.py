@@ -142,12 +142,18 @@ class SubjectVerdictOutcomes(unittest.TestCase):
         self.assertEqual(kind, M.SUBJ_OUT_OF_SCOPE)
         self.assertIn("АБСОЛЮТНЫЙ", why)
 
-    def test_non_python_is_a_named_coverage_boundary_not_unmeasured(self):
-        """«Я не спрашивал» и «я спросил и не смог» — РАЗНЫЕ исходы."""
-        git = FakeGit({"docs/STATE.md": "# b\n"})
-        kind, why, _ = M.subject_verdict(self.tmp, "docs/STATE.md", "/repo",
+    def test_a_language_without_a_grammar_is_a_named_boundary_not_unmeasured(self):
+        """«Я не спрашивал» и «я спросил и не смог» — РАЗНЫЕ исходы.
+
+        Пример переехал с `docs/STATE.md` на `*.yaml` ОСОЗНАННО (ADR-1376):
+        утверждений столько же и они те же, но `*.md` с этого решения СУДИТСЯ,
+        и прежний пример утверждал бы обратное новому поведению. Обратная
+        половина — :meth:`test_markup_is_judged_not_a_coverage_boundary`.
+        """
+        git = FakeGit({"x.yaml": "a: 1\n"})
+        kind, why, _ = M.subject_verdict(self.tmp, "x.yaml", "/repo",
                                          "abc", git=git)
-        self.assertEqual(kind, M.SUBJ_NOT_PYTHON)
+        self.assertEqual(kind, M.SUBJ_NO_GRAMMAR)
         self.assertNotEqual(kind, M.SUBJ_UNMEASURED)
         self.assertIn("ГРАНИЦА ОХВАТА", why)
         self.assertEqual(git.calls, [],
@@ -393,7 +399,7 @@ class ModuleDiscipline(unittest.TestCase):
                 self.assertNotIn(name, banned)
 
     def test_the_declared_vocabulary_has_exactly_one_unmeasured_genus(self):
-        genera = {M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_NO_NAMES, M.SUBJ_NOT_PYTHON,
+        genera = {M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_NO_NAMES, M.SUBJ_NO_GRAMMAR,
                   M.SUBJ_OUT_OF_SCOPE, M.SUBJ_UNMEASURED}
         self.assertEqual(len(genera), 6)
         self.assertEqual(M.SUBJECT_FINDING_KINDS, (M.SUBJ_OTHER,))
@@ -414,7 +420,7 @@ class ModuleDiscipline(unittest.TestCase):
         self.assertIs(door[0], canon.subject_verdict)
         self.assertEqual(door[1], canon.SUBJ_OTHER)
         self.assertEqual(door[4], (canon.SUBJ_SAME, canon.SUBJ_OTHER,
-                                   canon.SUBJ_NO_NAMES, canon.SUBJ_NOT_PYTHON,
+                                   canon.SUBJ_NO_NAMES, canon.SUBJ_NO_GRAMMAR,
                                    canon.SUBJ_OUT_OF_SCOPE,
                                    canon.SUBJ_UNMEASURED))
 
@@ -566,7 +572,7 @@ class PrefixClauseIsHonest(unittest.TestCase):
         """Копия ЗНАЧЕНИЙ в классификаторе промпта — названный выбор (он не
         ввозит ни одного модуля), и держит её ровно этот контроль."""
         for name in ("SUBJ_SAME", "SUBJ_OTHER", "SUBJ_NO_NAMES",
-                     "SUBJ_NOT_PYTHON", "SUBJ_OUT_OF_SCOPE", "SUBJ_UNMEASURED"):
+                     "SUBJ_NO_GRAMMAR", "SUBJ_OUT_OF_SCOPE", "SUBJ_UNMEASURED"):
             self.assertEqual(getattr(self.prefix, name), getattr(M, name),
                              f"копия значения {name} разошлась с дверью")
 
@@ -585,7 +591,7 @@ class PrefixClauseIsHonest(unittest.TestCase):
         self.assertNotIn("НЕ ИЗМЕРЕНО", self.prefix.subject_clause(rows))
 
     def test_the_coverage_boundary_is_named_separately_from_unmeasured(self):
-        rows = [{"subject": M.SUBJ_NOT_PYTHON}]
+        rows = [{"subject": M.SUBJ_NO_GRAMMAR}]
         text = self.prefix.subject_clause(rows)
         self.assertIn("ГРАНИЦА ОХВАТА", text)
         self.assertNotIn("НЕ ИЗМЕРЕНО", text)
@@ -627,7 +633,7 @@ class AggregateOverTrees(unittest.TestCase):
             return seq.pop(0)
 
         return (verdict, M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_UNMEASURED,
-                (M.SUBJ_SAME, M.SUBJ_OTHER, M.SUBJ_NO_NAMES, M.SUBJ_NOT_PYTHON,
+                (M.SUBJ_SAME, M.SUBJ_OTHER, M.SUBJ_NO_NAMES, M.SUBJ_NO_GRAMMAR,
                  M.SUBJ_OUT_OF_SCOPE, M.SUBJ_UNMEASURED))
 
     def test_one_foreign_subject_outranks_every_soft_genus(self):
@@ -658,12 +664,12 @@ class AggregateOverTrees(unittest.TestCase):
         «НЕ ИЗМЕРЕНО 4». ИЗМЕРЕННАЯ ГРАНИЦА ОХВАТА не есть неизмеримость."""
         kind, why = self.step0a.subject_of(
             ["t1", "t2"], "a.md", self.report,
-            door=self._door([(M.SUBJ_NOT_PYTHON, "не python", {}),
-                             (M.SUBJ_NOT_PYTHON, "не python", {})]))
-        self.assertEqual(kind, M.SUBJ_NOT_PYTHON)
+            door=self._door([(M.SUBJ_NO_GRAMMAR, "не python", {}),
+                             (M.SUBJ_NO_GRAMMAR, "не python", {})]))
+        self.assertEqual(kind, M.SUBJ_NO_GRAMMAR)
         self.assertIsNotNone(kind)
         self.assertIn("ГРАНИЦА ОХВАТА", why)
-        self.assertIn("не Python (граница охвата) 2", why,
+        self.assertIn("язык без грамматики имён (граница охвата) 2", why,
                       "замер без своих чисел замером не выглядит (урок ADR-1374)")
 
     def test_a_tree_without_names_is_its_own_genus_not_the_boundary(self):
@@ -687,7 +693,7 @@ class AggregateOverTrees(unittest.TestCase):
     def test_a_door_with_a_shorter_vocabulary_does_not_guess_the_order(self):
         """Имена рода остатка берутся ИЗ ВОКАБУЛЯРА ДВЕРИ позиционно; дверь
         иной длины остатка не именует вовсе — третий исход, а не догадка."""
-        door = (lambda *a, **k: (M.SUBJ_NOT_PYTHON, "не python", {}),
+        door = (lambda *a, **k: (M.SUBJ_NO_GRAMMAR, "не python", {}),
                 M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_UNMEASURED,
                 (M.SUBJ_SAME, M.SUBJ_OTHER, M.SUBJ_UNMEASURED))
         kind, why = self.step0a.subject_of(["t1"], "a.md", self.report,
@@ -721,12 +727,174 @@ class AggregateOverTrees(unittest.TestCase):
             ["t1", "t2", "t3"], "a.py", self.report,
             door=self._door([(M.SUBJ_SAME, "s", {"mine": 1}),
                              (M.SUBJ_OTHER, "o", {"absent": 1}),
-                             (M.SUBJ_NOT_PYTHON, "n", {})]),
+                             (M.SUBJ_NO_GRAMMAR, "n", {})]),
             tally_out=out)
         self.assertEqual(out["trees"], 3)
         self.assertEqual(out[M.SUBJ_OTHER], 1)
-        self.assertEqual(out[M.SUBJ_NOT_PYTHON], 1)
+        self.assertEqual(out[M.SUBJ_NO_GRAMMAR], 1)
 
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
+
+
+#: Тетрадь приказа в том виде, в каком её несёт ВЕРШИНА: заказ снят в архив,
+#: следом живой. Сцена ОДНА на обе половины контроля ротации — разойдись они,
+#: «ротация тиха» и «новый заказ найден» отвечали бы о РАЗНЫХ страницах.
+_CARD_AT_TIP = (
+    "# Карточка приказа\n"
+    "## СОСТОЯНИЕ ПРИКАЗА (цикл #1209, 2026-11-19)\n"
+    "### Заказ G1326 — В АРХИВЕ\n"
+    "Тело снято #1563. **Живой заказ — G1327 ниже.**\n"
+    "### Заказ G1327 (следующему циклу)\n"
+    "Тело заказа, которое правит КАЖДЫЙ цикл.\n"
+)
+
+
+class MarkupNameGrammar(unittest.TestCase):
+    """Грамматика имён для РАЗМЕТКИ (ADR-1376): единица — НОМЕР, не СТРОКА."""
+
+    def test_registry_numbers_are_named_from_headings(self):
+        names, unnamed, why = M.declared_markup_names(
+            "## Цикл #1550 (2026-12-30, `cycle-58376`, ADR-1363) — заголовок\n"
+            "### Заказ G1328 (следующему циклу)\n")
+        self.assertIsNone(why)
+        self.assertEqual(names, frozenset({
+            "Цикл:#1550", "Сессия:cycle-58376", "ADR:1363", "Заказ:G1328"}))
+        self.assertEqual(unnamed, 0)
+
+    def test_a_registry_prefix_keeps_equal_numbers_apart(self):
+        """`ADR-1325` и `Заказ G1325` — РАЗНЫЕ предметы под одним числом."""
+        names, _, _ = M.declared_markup_names("## ADR-1325 и заказ G1325\n")
+        self.assertEqual(names, frozenset({"ADR:1325", "Заказ:G1325"}))
+
+    def test_prose_mentions_are_references_not_declarations(self):
+        """Тело раздела внутрь НЕ раскрывается — как у питоньей грамматики.
+
+        Иначе «чужим субъектом» звалась бы страница, всего лишь сославшаяся на
+        чужой номер.
+        """
+        names, unnamed, _ = M.declared_markup_names(
+            "## Заголовок без номера\n"
+            "В теле упомянуты и ADR-999, и заказ G999, и цикл #999.\n")
+        self.assertEqual(names, frozenset())
+        self.assertEqual(unnamed, 1)
+
+    def test_headings_inside_a_fence_are_bytes_of_evidence_not_sections(self):
+        names, unnamed, _ = M.declared_markup_names(
+            "## Раздел\n```\n### Заказ G777 (из лога)\n```\n")
+        self.assertEqual(names, frozenset())
+        self.assertEqual(unnamed, 1, "раздел снаружи забора посчитан, из лога — нет")
+
+    def test_unnamed_headings_are_a_measured_boundary_not_a_silent_drop(self):
+        """ИЗМЕРЕННАЯ ГРАНИЦА грамматики — своё число (инв. #17, ADR-1374)."""
+        names, unnamed, why = M.declared_markup_names(
+            "# SPA — STATE\n## 🎯 Текущий фокус\n## 📋 Активные задачи\n")
+        self.assertIsNone(why)
+        self.assertEqual(names, frozenset())
+        self.assertEqual(unnamed, 3)
+
+    def test_a_short_hash_number_is_not_a_cycle_number(self):
+        """Ширина номера цикла — часть грамматики, а не украшение.
+
+        `#7` в заголовке есть номер ПУНКТА, а не цикла; принять его значило бы
+        объявлять чужой субъект на каждой странице, где перечислены пункты.
+        Граница измерена по живому дереву: номера циклов там четырёхзначные.
+        """
+        names, unnamed, _ = M.declared_markup_names("## Пункт #7 и цикл #1565\n")
+        self.assertEqual(names, frozenset({"Цикл:#1565"}))
+        self.assertEqual(unnamed, 0)
+
+    def test_bytes_that_are_not_a_string_are_unmeasured_with_a_reason(self):
+        names, unnamed, why = M.declared_markup_names(b"## x\n", where="дерева")
+        self.assertEqual(names, frozenset())
+        self.assertEqual(unnamed, 0)
+        self.assertIn("ИМЕНА НЕ РАЗОБРАНЫ", why)
+
+
+class GrammarDoor(unittest.TestCase):
+    """Выбор грамматики — ОДНА дверь на обе стороны сравнения."""
+
+    def test_the_door_names_both_declared_grammars(self):
+        self.assertEqual(M.grammar_for("a/b.py"), M.GRAMMAR_PYTHON)
+        self.assertEqual(M.grammar_for("docs/STATE.md"), M.GRAMMAR_MARKUP)
+
+    def test_an_undeclared_language_gets_no_grammar_not_a_guess(self):
+        self.assertIsNone(M.grammar_for("x.yaml"))
+
+    def test_an_unknown_grammar_name_is_unmeasured_not_silence(self):
+        """Ветка «род БЕЗ ГРАММАТИКИ не вынесли раньше» обязана быть громкой."""
+        names, extra, why = M.names_by_grammar("клингонский", "текст",
+                                               where="дерева")
+        self.assertEqual(names, frozenset())
+        self.assertEqual(extra, {})
+        self.assertIn("ИМЕНА НЕ РАЗОБРАНЫ", why)
+
+
+class MarkupSubjectVerdict(unittest.TestCase):
+    """Ось СУДИТ разметку, и ротация её НЕ будит (положительный контроль)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="subj-md-")
+
+    def test_markup_is_judged_not_a_coverage_boundary(self):
+        """Обратная половина к пробе о языке без грамматики: `*.md` СУДИТСЯ."""
+        tree = _tree(self.tmp, "docs/STATE.md", "## ADR-1376 — строка\n")
+        git = FakeGit({"docs/STATE.md": "## ADR-1376 — строка\n"})
+        kind, why, detail = M.subject_verdict(tree, "docs/STATE.md", "/repo",
+                                              "abc", git=git)
+        self.assertNotEqual(kind, M.SUBJ_NO_GRAMMAR)
+        self.assertEqual(kind, M.SUBJ_SAME)
+        self.assertEqual(detail["grammar"], M.GRAMMAR_MARKUP)
+        self.assertTrue(git.calls, "о разметке вершину теперь СПРАШИВАЮТ")
+
+    def test_a_plain_status_rotation_gives_same_subject(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ, которого требует заказ G1328 п. 1.
+
+        Дерево отличается от вершины ТОЛЬКО статусом заголовка. Грамматика
+        СТРОКИ объявила бы тут ЧУЖОЙ СУБЪЕКТ на каждой штатной ротации — мера,
+        ошибающаяся находкой всегда, учит себя игнорировать.
+        """
+        rotated = _CARD_AT_TIP.replace("### Заказ G1327 (следующему циклу)",
+                                       "### Заказ G1327 — В АРХИВЕ")
+        self.assertNotEqual(rotated, _CARD_AT_TIP, "сцена обязана РАЗЛИЧАТЬ")
+        tree = _tree(self.tmp, "card.md", rotated)
+        kind, why, detail = M.subject_verdict(
+            tree, "card.md", "/repo", "abc",
+            git=FakeGit({"card.md": _CARD_AT_TIP}))
+        self.assertEqual(kind, M.SUBJ_SAME, why)
+        self.assertEqual(detail["absent"], 0)
+
+    def test_a_genuinely_new_order_number_is_other_subject(self):
+        """Обратная половина: ось не нема — настоящий новый номер она НАЗЫВАЕТ."""
+        grown = _CARD_AT_TIP + "### Заказ G1328 (следующему циклу)\nтело\n"
+        tree = _tree(self.tmp, "card.md", grown)
+        kind, why, detail = M.subject_verdict(
+            tree, "card.md", "/repo", "abc",
+            git=FakeGit({"card.md": _CARD_AT_TIP}))
+        self.assertEqual(kind, M.SUBJ_OTHER, why)
+        self.assertEqual(detail["absent_sample"], ["Заказ:G1328"])
+        self.assertIn("Заказ:G1328", why)
+
+    def test_a_page_whose_headings_carry_no_number_is_a_named_zero(self):
+        """ЗАМЕР нуля, и ЦЕНА ГРАММАТИКИ едет рядом СВОИМ числом."""
+        tree = _tree(self.tmp, "docs/STATE.md",
+                     "# SPA — STATE\n## 🎯 Фокус\n## 📋 Задачи\n")
+        kind, why, detail = M.subject_verdict(tree, "docs/STATE.md", "/repo",
+                                              "abc", git=FakeGit())
+        self.assertEqual(kind, M.SUBJ_NO_NAMES)
+        self.assertEqual(detail["unnamed_headings"], 3)
+        self.assertIn("ИЗМЕРЕННАЯ ГРАНИЦА", why)
+        self.assertIn("3", why)
+
+    def test_both_sides_are_asked_by_the_same_grammar(self):
+        """Спроси стороны разными правилами — и «вершина не знает» значило бы
+        лишь то, что имена добывали по-разному."""
+        tree = _tree(self.tmp, "card.md", "### Заказ G1 (следующему циклу)\n")
+        kind, _, detail = M.subject_verdict(
+            tree, "card.md", "/repo", "abc",
+            git=FakeGit({"card.md": "### Заказ G1 — В АРХИВЕ\n"}))
+        self.assertEqual(kind, M.SUBJ_SAME)
+        self.assertEqual(detail["grammar"], M.GRAMMAR_MARKUP)
+        self.assertEqual(detail["theirs"], 1)

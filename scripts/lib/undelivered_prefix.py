@@ -208,13 +208,13 @@ SUBJ_PAIR_KEY = "subject_pairs"
 #: Рода оси СУБЪЕКТА ПРАВКИ (ADR-1375) — копия ЗНАЧЕНИЙ по той же причине и с
 #: тем же положительным контролем, что у `PROV_*`/`HUNK_*` выше
 #: (`test_prefix_subject_values_match_the_census_door`). Родов тут ШЕСТЬ, и
-#: лишний против соседок ровно один — :data:`SUBJ_NOT_PYTHON`: НАЗВАННАЯ
+#: лишний против соседок ровно один — :data:`SUBJ_NO_GRAMMAR`: НАЗВАННАЯ
 #: ГРАНИЦА ОХВАТА, которую нельзя склеивать ни с замером (`no_subject`), ни с
 #: неизмеримостью.
 SUBJ_SAME = "same_subject"
 SUBJ_OTHER = "other_subject"
 SUBJ_NO_NAMES = "no_subject"
-SUBJ_NOT_PYTHON = "not_python"
+SUBJ_NO_GRAMMAR = "no_grammar"
 SUBJ_OUT_OF_SCOPE = "out_of_scope"
 SUBJ_UNMEASURED = "unmeasured"
 
@@ -529,7 +529,7 @@ def subject_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
     этого классификатора) идёт в :data:`SUBJ_UNMEASURED`, а НЕ теряется и не
     падает.
     """
-    out = {SUBJ_SAME: 0, SUBJ_OTHER: 0, SUBJ_NO_NAMES: 0, SUBJ_NOT_PYTHON: 0,
+    out = {SUBJ_SAME: 0, SUBJ_OTHER: 0, SUBJ_NO_NAMES: 0, SUBJ_NO_GRAMMAR: 0,
            SUBJ_OUT_OF_SCOPE: 0, SUBJ_UNMEASURED: 0, SUBJ_ABSENT: 0}
     for row in rows:
         if "subject" not in row:
@@ -569,8 +569,8 @@ def subject_clause(rows: Sequence[Dict[str, Any]], lead: str = " \u00b7 ") -> st
     #: тот же порядок и та же причина, что у `hunk_clause`. ГРАНИЦА ОХВАТА едет
     #: В ЭТОМ ЖЕ хвосте и СВОИМ именем: склеить «я не спрашивал» с «я спросил и
     #: не смог» значило бы потерять то самое различие, ради которого род заведён.
-    tail = [(f"не Python — ГРАНИЦА ОХВАТА {c[SUBJ_NOT_PYTHON]}",
-             c[SUBJ_NOT_PYTHON]),
+    tail = [(f"язык без грамматики имён — ГРАНИЦА ОХВАТА "
+             f"{c[SUBJ_NO_GRAMMAR]}", c[SUBJ_NO_GRAMMAR]),
             (f"НЕ ИЗМЕРЕНО {c[SUBJ_UNMEASURED]}", c[SUBJ_UNMEASURED]),
             (f"оси нет в отчёте {c[SUBJ_ABSENT]}", c[SUBJ_ABSENT]),
             (f"вне охвата {c[SUBJ_OUT_OF_SCOPE]}", c[SUBJ_OUT_OF_SCOPE])]
@@ -583,7 +583,7 @@ def subject_clause(rows: Sequence[Dict[str, Any]], lead: str = " \u00b7 ") -> st
                         always=((SUBJ_OTHER, "ЧУЖОЙ СУБЪЕКТ"),
                                 (SUBJ_SAME, "субъект на базе ЕСТЬ"),
                                 (SUBJ_NO_NAMES, "имён не объявляет")),
-                        tail_genera=((SUBJ_NOT_PYTHON, "не Python"),
+                        tail_genera=((SUBJ_NO_GRAMMAR, "без грамматики"),
                                      (SUBJ_UNMEASURED, "НЕ ИЗМЕРЕНО"),
                                      (SUBJ_OUT_OF_SCOPE, "вне охвата")))
     return text

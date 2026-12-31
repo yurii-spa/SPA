@@ -108,6 +108,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -124,7 +125,7 @@ DEFAULT_LOG_REL = Path("data") / "session_changes.jsonl"
 SUBJ_OTHER = "other_subject"      # у дерева есть имя, неизвестное вершине
 SUBJ_SAME = "same_subject"        # вершина знает КАЖДОЕ имя дерева
 SUBJ_NO_NAMES = "no_subject"      # дерево не объявляет имён вовсе (ЗАМЕР)
-SUBJ_NOT_PYTHON = "not_python"    # путь не объявлял себя Python — ГРАНИЦА ОХВАТА
+SUBJ_NO_GRAMMAR = "no_grammar"    # у языка пути грамматики имён НЕТ — ГРАНИЦА ОХВАТА
 SUBJ_OUT_OF_SCOPE = "out_of_scope"  # путь АБСОЛЮТНЫЙ либо дерева нет
 SUBJ_UNMEASURED = "unmeasured"    # ответа НЕТ, и причина НАЗВАНА
 
@@ -137,6 +138,54 @@ SUBJECT_FINDING_KINDS = (SUBJ_OTHER,)
 #: («а вдруг это питон без расширения») ось не станет: это было бы угадывание
 #: языка, а не его объявление (урок ADR-1200 п. 3).
 PYTHON_SUFFIX = ".py"
+
+#: Расширение, по которому путь ОБЪЯВЛЯЕТ себя разметкой (ADR-1376). До него ось
+#: судила ТОЛЬКО `*.py`, а финдинг-набор шага 0a состоит из `*.md` каждый день:
+#: замер #1564 дал `not_python` 4 из 4 по путям и 33 из 33 по парам, то есть о
+#: собственном предмете ось не говорила НИЧЕГО.
+MARKUP_SUFFIX = ".md"
+
+#: Имена грамматик. Строки, а не функции: выбор грамматики ПЕЧАТАЕТСЯ читателю и
+#: уезжает в `detail`, и ярлык «какой грамматикой спрошено» обязан быть
+#: сравнимым между сторонами.
+GRAMMAR_PYTHON = "python"
+GRAMMAR_MARKUP = "markup"
+
+#: ⚠️ ОБРАЗЦЫ ЖИВУТ СТРОКАМИ, А НЕ `re.compile`: сторож «прибор не ИСПОЛНЯЕТ
+#: байты, которые судит» банит ИМЯ `compile`, и он прав по предмету — учить его
+#: исключению ради удобства значило бы понизить сторожа. `re` кэширует образцы
+#: сам, и их тут шесть.
+#:
+#: Заголовок разметки — её `def`: он ОТКРЫВАЕТ раздел, которым страница владеет.
+#: Тело раздела внутрь НЕ раскрывается по той же причине, по какой питонья
+#: грамматика не входит в тела функций: упоминание имени в прозе есть ССЫЛКА, а
+#: не объявление, и считать его объявлением значило бы звать «чужим субъектом»
+#: страницу, которая всего лишь сослалась на чужой номер.
+MARKUP_HEADING = r"^#{1,6}\s+(.*)$"
+
+#: Ограждённый блок заголовков НЕ содержит: строка `### …` внутри лога — это
+#: байты улики, а не раздел страницы. Признак намеренно грубый (любой забор
+#: переключает), и ошибается он в сторону МЕНЬШЕГО числа имён.
+MARKUP_FENCE = r"^\s*(```|~~~)"
+
+#: РЕЕСТРЫ, чьи номера страница объявляет заголовком. Единица — НОМЕР, а не
+#: СТРОКА заголовка, и это несущая половина ADR-1376: текст заголовка тетради
+#: несёт СТАТУС (`### Заказ G1325 — В АРХИВЕ`), поэтому грамматика «строка
+#: заголовка» давала бы ЧУЖОЙ СУБЪЕКТ на КАЖДОЙ штатной ротации — мера,
+#: ошибающаяся находкой всегда, учит себя игнорировать. Замер на живой ротации
+#: (`1138bda7e` → `570c0a7b1`): грамматика ТЕКСТА — 2 «новых имени», из них одно
+#: (`### Заказ G1327 — В АРХИВЕ`) есть ЧИСТАЯ смена статуса; грамматика НОМЕРА —
+#: ровно 1, и это настоящий новый заказ `G1328`.
+#:
+#: Реестр назван ПРИСТАВКОЙ имени, потому что номера разных реестров совпадают:
+#: `ADR-1325` и `Заказ G1325` — разные предметы, и склеить их значило бы
+#: объявить субъект известным вершине там, где вершина знает ДРУГОЕ.
+MARKUP_REGISTRIES = (
+    ("Заказ", r"(?i)\bзаказ\s+G(\d+)\b", "G"),
+    ("Цикл", r"#(\d{3,5})\b", "#"),
+    ("ADR", r"\bADR-(\d+)\b", ""),
+    ("Сессия", r"\bcycle-(\d+)\b", "cycle-"),
+)
 
 #: Сколько чужих имён называется поимённо в одной находке. Остальные — числом:
 #: дерево с настоящей работой несёт их десятками, и строка на каждое превратила
@@ -242,6 +291,92 @@ def declared_names(source, *, where="<дерево>"):
     return frozenset(names), None
 
 
+def declared_markup_names(source, *, where="<дерево>"):
+    """(имена, заголовков БЕЗ имени, причина). Причина непуста ⇒ НЕ РАЗОБРАНО.
+
+    Грамматика имён для РАЗМЕТКИ (ADR-1376). Имя — **НОМЕР РЕЕСТРА**, названный
+    заголовком: ``Заказ:G1328``, ``Цикл:#1565``, ``ADR:1376``,
+    ``Сессия:cycle-70036``. Реестр входит в имя приставкой: номера разных
+    реестров совпадают, и склеить их значило бы объявить субъект известным
+    вершине там, где вершина знает ДРУГОЕ.
+
+    **Единица — НОМЕР, а не СТРОКА заголовка, и это несущая половина.** Текст
+    заголовка тетради несёт СТАТУС (``### Заказ G1325 — В АРХИВЕ``), поэтому
+    грамматика «строка заголовка» объявляла бы ЧУЖОЙ СУБЪЕКТ на КАЖДОЙ штатной
+    ротации. Положительный контроль ровно на этом и стои́т: ротация, сменившая
+    ТОЛЬКО статус, обязана дать ``same_subject``.
+
+    **Второе возвращаемое — ИЗМЕРЕННАЯ ГРАНИЦА грамматики**, а не остаток к
+    выбрасыванию: заголовок, которому грамматика имени не дала, НЕ попадает в
+    имена и НЕ пропадает молча. Замер 31.12 по 3682 страницам дерева: заголовков
+    37 842, имя опознано у 7 106 (18 %), не опознано у 30 736; страниц хотя бы с
+    одним именем — 2 145. Склеить этот счёт с ``no_subject`` значило бы выдать
+    границу охвата за замер (инв. #17, урок ADR-1374).
+    """
+    if not isinstance(source, str):
+        return frozenset(), 0, (f"ИМЕНА НЕ РАЗОБРАНЫ у {where}: байты разметки "
+                                f"пришли не строкой ({type(source).__name__})")
+    names, unnamed, fenced = set(), 0, False
+    for line in source.splitlines():
+        if re.match(MARKUP_FENCE, line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        head = re.match(MARKUP_HEADING, line)
+        if not head:
+            continue
+        text = head.group(1)
+        named = False
+        for registry, rx, shape in MARKUP_REGISTRIES:
+            for number in re.findall(rx, text):
+                names.add(f"{registry}:{shape}{number}")
+                named = True
+        if not named:
+            unnamed += 1
+    return frozenset(names), unnamed, None
+
+
+def grammar_for(path_text):
+    """ЕДИНСТВЕННАЯ дверь выбора грамматики: имя грамматики либо ``None``.
+
+    ``None`` — НАЗВАННАЯ ГРАНИЦА ОХВАТА (:data:`SUBJ_NO_GRAMMAR`), а не
+    неизмеримость: у языка, чьей грамматики имён у оси нет, разборщика нет
+    ВОВСЕ, и выдумывать его ось не станет. Язык спрашивается у ОБЪЯВЛЕНИЯ
+    (суффикс пути), а не у содержимого: угадывать язык по байтам значило бы
+    вернуть класс ADR-1200 п. 3.
+
+    Дверь ОДНА на обе стороны сравнения НАМЕРЕННО: спроси стороны разными
+    грамматиками — и «вершина не знает имени» означало бы лишь то, что имена
+    добывали разными правилами.
+    """
+    text = str(path_text)
+    if text.endswith(PYTHON_SUFFIX):
+        return GRAMMAR_PYTHON
+    if text.endswith(MARKUP_SUFFIX):
+        return GRAMMAR_MARKUP
+    return None
+
+
+def names_by_grammar(grammar, source, *, where):
+    """(имена, подробности грамматики, причина) — ОДНА дверь на обе стороны.
+
+    Своей копии выбора у сторон нет ни одной: разойдись они — ось сравнивала бы
+    имена, добытые разными правилами, и звала бы это находкой о вершине.
+    """
+    if grammar == GRAMMAR_PYTHON:
+        names, why = declared_names(source, where=where)
+        return names, {}, why
+    if grammar == GRAMMAR_MARKUP:
+        names, unnamed, why = declared_markup_names(source, where=where)
+        return names, {"unnamed_headings": unnamed}, why
+    return frozenset(), {}, (f"ИМЕНА НЕ РАЗОБРАНЫ у {where}: грамматика "
+                             f"{grammar!r} этой двери неизвестна — род "
+                             f"{SUBJ_NO_GRAMMAR!r} обязан был быть вынесен "
+                             f"РАНЬШЕ, и молчание здесь выдало бы границу "
+                             f"охвата за ответ")
+
+
 def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
     """ЗНАЕТ ЛИ ВЕРШИНА СУБЪЕКТ ПРАВКИ: (род, причина, подробности).
 
@@ -251,8 +386,10 @@ def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
     Шесть исходов, и они РАЗЛИЧИМЫ (инв. #17):
 
     * ``SUBJ_OUT_OF_SCOPE`` — путь АБСОЛЮТНЫЙ: он называет чужое дерево.
-    * ``SUBJ_NOT_PYTHON`` — путь не объявлял себя Python. **ГРАНИЦА ОХВАТА**, а
-      не неизмеримость: разборщика имён у `*.md` нет вовсе.
+    * ``SUBJ_NO_GRAMMAR`` — у языка пути грамматики имён у оси НЕТ.
+      **ГРАНИЦА ОХВАТА**, а не неизмеримость: разборщика нет вовсе. С ADR-1376
+      объявленных грамматик ДВЕ (`*.py` и `*.md`), и `*.md` из этого рода
+      ВЫШЕЛ — он и составлял весь финдинг-набор шага 0a.
     * ``SUBJ_UNMEASURED`` — база не названа sha · байты дерева не прочитаны ·
       `git show` отказал · ИМЕНА НЕ РАЗОБРАНЫ (синтаксис любой стороны).
     * ``SUBJ_NO_NAMES`` — дерево не объявляет ни одного имени. **ЗАМЕР**, а не
@@ -267,12 +404,14 @@ def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
         return SUBJ_OUT_OF_SCOPE, ("путь АБСОЛЮТНЫЙ — он называет дерево, а не "
                                    "путь внутри репозитория: имён этой осью о "
                                    "нём не спрашивают"), {}
-    if not text.endswith(PYTHON_SUFFIX):
-        return SUBJ_NOT_PYTHON, (f"ГРАНИЦА ОХВАТА: путь не объявлял себя Python "
-                                 f"(`{PYTHON_SUFFIX}`) — разборщика объявленных "
-                                 f"имён у него нет вовсе, и выдумывать его ось "
-                                 f"не станет; «не спрашивал» нулём не "
-                                 f"считается"), {}
+    grammar = grammar_for(text)
+    if grammar is None:
+        return SUBJ_NO_GRAMMAR, (f"ГРАНИЦА ОХВАТА: у языка этого пути грамматики "
+                                 f"имён у оси НЕТ (объявленные ею — "
+                                 f"`{PYTHON_SUFFIX}`, `{MARKUP_SUFFIX}`) — "
+                                 f"разборщика объявленных имён нет вовсе, и "
+                                 f"выдумывать его ось не станет; «не "
+                                 f"спрашивал» нулём не считается"), {}
     if not base_sha:
         return SUBJ_UNMEASURED, ("СУБЪЕКТ НЕ ИЗМЕРЕН: базовая вершина не "
                                  "названа sha — читать содержимое по ИМЕНИ "
@@ -282,14 +421,24 @@ def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
     except (OSError, UnicodeDecodeError) as exc:
         return SUBJ_UNMEASURED, (f"СУБЪЕКТ НЕ ИЗМЕРЕН: файл дерева не прочитан "
                                  f"({type(exc).__name__}: {exc})"), {}
-    mine, why_mine = declared_names(tree_text, where="дерева")
+    mine, mine_extra, why_mine = names_by_grammar(grammar, tree_text,
+                                                  where="дерева")
     if why_mine:
         return SUBJ_UNMEASURED, f"СУБЪЕКТ НЕ ИЗМЕРЕН: {why_mine}", {}
     if not mine:
-        return SUBJ_NO_NAMES, ("ЗАМЕР: дерево не объявляет НИ ОДНОГО имени "
-                               "(`def`/`class`/присваивание уровня модуля) — "
-                               "субъекта, о котором можно спросить вершину, у "
-                               "этой правки нет"), {"mine": 0, "absent": 0}
+        # ⚠️ ЗАМЕР, а не граница охвата — но ЦЕНА ГРАММАТИКИ едет рядом СВОИМ
+        # числом: у разметки «имён нет» почти всегда значит «заголовки есть, и
+        # ни одному грамматика имени не дала». Склей их — и измеренная граница
+        # читалась бы как свойство страницы (урок ADR-1374).
+        return SUBJ_NO_NAMES, (
+            f"ЗАМЕР: дерево не объявляет НИ ОДНОГО имени грамматикой "
+            f"`{grammar}` — субъекта, о котором можно спросить вершину, у этой "
+            f"правки нет"
+            + (f"; заголовков, которым грамматика имени НЕ ДАЛА: "
+               f"{mine_extra['unnamed_headings']} — это ИЗМЕРЕННАЯ ГРАНИЦА "
+               f"грамматики, а не свойство страницы"
+               if mine_extra.get("unnamed_headings") else "")
+        ), {"mine": 0, "absent": 0, "grammar": grammar, **mine_extra}
     # СУЩЕСТВОВАНИЕ пути у вершины спрашивается КОДОМ ВОЗВРАТА `cat-file -e`, а
     # не выводом `git show` (урок ADR-1112 п. 4 / ADR-1220 п. 6): «пути у
     # вершины НЕТ» — ЗАМЕР, и склеить его с «git отказал» значило бы выдать
@@ -300,24 +449,27 @@ def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
         rc_exists, _, _ = git(repo, "cat-file", "-e", f"{base_sha}:{text}")
         if rc_exists != 0:
             cached = (None, None, f"ЗАМЕР: пути нет у вершины "
-                                  f"{str(base_sha)[:9]} вовсе")
+                                  f"{str(base_sha)[:9]} вовсе", {})
         else:
             rc, base_text, err = git(repo, "show", f"{base_sha}:{text}")
             if rc != 0:
                 cached = (None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН: путь у вершины ЕСТЬ, но "
                                  f"`git show {str(base_sha)[:9]}:{text}` rc={rc} "
-                                 f"{err.strip()[:120]!r}"), None)
+                                 f"{err.strip()[:120]!r}"), None, {})
             else:
-                theirs, why_theirs = declared_names(base_text, where="вершины")
+                theirs, tip_extra, why_theirs = names_by_grammar(
+                    grammar, base_text, where="вершины")
                 if why_theirs:
-                    cached = (None, f"СУБЪЕКТ НЕ ИЗМЕРЕН: {why_theirs}", None)
+                    cached = (None, f"СУБЪЕКТ НЕ ИЗМЕРЕН: {why_theirs}", None,
+                              {})
                 else:
-                    cached = (theirs, None, None)
+                    cached = (theirs, None, None, tip_extra)
         if tip_cache is not None:
             tip_cache[cache_key] = cached
-    theirs, why_tip, absent_path = cached
+    theirs, why_tip, absent_path, tip_extra = cached
     if why_tip:
-        return SUBJ_UNMEASURED, why_tip, {"mine": len(mine)}
+        return SUBJ_UNMEASURED, why_tip, {"mine": len(mine),
+                                          "grammar": grammar}
     if theirs is None:
         # Пути у вершины нет вовсе: вершина не знает НИ ОДНОГО имени дерева, и
         # это самый сильный вид находки — субъект отсутствует целиком.
@@ -328,10 +480,14 @@ def subject_verdict(tree, rel, repo, base_sha, *, git=_git, tip_cache=None):
             f"{f' … и ещё {len(absent) - NAMES_NAMED}' if len(absent) > NAMES_NAMED else ''}"
             f"); субъект правки отсутствует на базе ЦЕЛИКОМ"), {
                 "mine": len(mine), "absent": len(absent), "at_tip": False,
-                "absent_sample": absent[:NAMES_NAMED]}
+                "absent_sample": absent[:NAMES_NAMED], "grammar": grammar,
+                **mine_extra}
     absent = sorted(mine - theirs)
     detail = {"mine": len(mine), "theirs": len(theirs), "absent": len(absent),
-              "at_tip": True, "absent_sample": absent[:NAMES_NAMED]}
+              "at_tip": True, "absent_sample": absent[:NAMES_NAMED],
+              "grammar": grammar, **mine_extra,
+              **({"unnamed_headings_at_tip": tip_extra["unnamed_headings"]}
+                 if "unnamed_headings" in tip_extra else {})}
     if absent:
         more = (f" … и ещё {len(absent) - NAMES_NAMED}"
                 if len(absent) > NAMES_NAMED else "")
@@ -390,7 +546,7 @@ def census(entries, repo, base_sha, *, step0a, root, git=_git):
     report = {"base_sha": str(base_sha) if base_sha else None,
               "repo": str(repo), "pairs": [], "findings": [], "unmeasured": [],
               "tally": {k: 0 for k in (SUBJ_OTHER, SUBJ_SAME, SUBJ_NO_NAMES,
-                                       SUBJ_NOT_PYTHON, SUBJ_OUT_OF_SCOPE,
+                                       SUBJ_NO_GRAMMAR, SUBJ_OUT_OF_SCOPE,
                                        SUBJ_UNMEASURED)}}
     tip_cache: dict = {}
     seen = set()
@@ -449,11 +605,11 @@ def _render(report, whence):
     out = [f"вершина: {str(report.get('base_sha'))[:9]} · клон {report.get('repo')}",
            f"пар «дерево × путь», о которых СПРОШЕНО: {judged}"]
     out.append("  ЧУЖОЙ СУБЪЕКТ {other} · субъект на базе ЕСТЬ {same} · имён не "
-               "объявляет {nn} · НЕ PYTHON (граница охвата) {np} · НЕ ИЗМЕРЕНО "
+               "объявляет {nn} · БЕЗ ГРАММАТИКИ (граница охвата) {np} · НЕ ИЗМЕРЕНО "
                "{un}".format(
                    other=tally.get(SUBJ_OTHER, 0), same=tally.get(SUBJ_SAME, 0),
                    nn=tally.get(SUBJ_NO_NAMES, 0),
-                   np=tally.get(SUBJ_NOT_PYTHON, 0),
+                   np=tally.get(SUBJ_NO_GRAMMAR, 0),
                    un=tally.get(SUBJ_UNMEASURED, 0)))
     # ⚠️ ВНЕ ОХВАТА СЧИТАЕТСЯ В СТРОКАХ, А НЕ В ПАРАХ, и смешать их нельзя: у
     # строки, которую двери шага 0a не разобрали, ПАРЫ НЕТ ВОВСЕ — её нечем
