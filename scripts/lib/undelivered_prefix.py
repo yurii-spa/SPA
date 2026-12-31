@@ -203,6 +203,25 @@ HUNK_ABSENT = "absent"
 #: то есть у читателя сводки его не было вовсе.
 HUNK_PAIR_KEY = "hunk_pairs"
 PROV_PAIR_KEY = "provenance_pairs"
+SUBJ_PAIR_KEY = "subject_pairs"
+
+#: Рода оси СУБЪЕКТА ПРАВКИ (ADR-1375) — копия ЗНАЧЕНИЙ по той же причине и с
+#: тем же положительным контролем, что у `PROV_*`/`HUNK_*` выше
+#: (`test_prefix_subject_values_match_the_census_door`). Родов тут ШЕСТЬ, и
+#: лишний против соседок ровно один — :data:`SUBJ_NOT_PYTHON`: НАЗВАННАЯ
+#: ГРАНИЦА ОХВАТА, которую нельзя склеивать ни с замером (`no_subject`), ни с
+#: неизмеримостью.
+SUBJ_SAME = "same_subject"
+SUBJ_OTHER = "other_subject"
+SUBJ_NO_NAMES = "no_subject"
+SUBJ_NOT_PYTHON = "not_python"
+SUBJ_OUT_OF_SCOPE = "out_of_scope"
+SUBJ_UNMEASURED = "unmeasured"
+
+#: СЕДЬМОЙ исход оси субъекта — ключа `subject` у строки нет ВОВСЕ: версия шага
+#: 0a в дереве старше оси. Отдельно от «ось ответила „не измерено“» по той же
+#: причине, что у :data:`HUNK_ABSENT` (инв. #17).
+SUBJ_ABSENT = "absent"
 
 #: Сколько пар прибор насчитал у одной находки. Ключ объявлен отдельно, потому
 #: что знаменатель и слагаемые приходят ОДНИМ словарём, а спрашиваются порознь.
@@ -502,6 +521,74 @@ def hunk_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
     return text
 
 
+def subject_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """Сколько строк каждого рода оси СУБЪЕКТА ПРАВКИ. ВСЕ СЕМЬ ключей ВСЕГДА.
+
+    Пустой род печатается НУЛЁМ: «рода нет» и «род измерен и пуст» читатель
+    обязан различать (инв. #17). Неизвестное значение (версия шага 0a новее
+    этого классификатора) идёт в :data:`SUBJ_UNMEASURED`, а НЕ теряется и не
+    падает.
+    """
+    out = {SUBJ_SAME: 0, SUBJ_OTHER: 0, SUBJ_NO_NAMES: 0, SUBJ_NOT_PYTHON: 0,
+           SUBJ_OUT_OF_SCOPE: 0, SUBJ_UNMEASURED: 0, SUBJ_ABSENT: 0}
+    for row in rows:
+        if "subject" not in row:
+            out[SUBJ_ABSENT] += 1
+            continue
+        kind = row.get("subject")
+        if kind is None:
+            out[SUBJ_UNMEASURED] += 1
+        elif kind in out:
+            out[kind] += 1
+        else:
+            out[SUBJ_UNMEASURED] += 1
+    return out
+
+
+def subject_clause(rows: Sequence[Dict[str, Any]], lead: str = " \u00b7 ") -> str:
+    """Приписка к приказу «поднять»: НЕ ЗА ЭТИМ ЛИ преемник туда приходил.
+
+    ЧЕТВЁРТАЯ ось того же вопроса, и единица у неё СВОЯ (ADR-1375):
+    :func:`continuation_clause` судит ПУТЬ, :func:`provenance_clause` — СТРОКУ,
+    :func:`hunk_clause` — ОБЛАСТЬ (то есть АДРЕС), эта — **ИМЯ, ОБЪЯВЛЕННОЕ
+    ДЕРЕВОМ**. Единица была названа и не сделана ЧЕТЫРЕ цикла подряд
+    (ADR-1372 … заказ G1327 п. 1): ``covered`` соседней оси есть совпадение
+    АДРЕСА, и преемник мог прийти в тот же участок НЕ ЗА ЭТИМ.
+
+    **НАПРАВЛЕНИЕ У ЭТОЙ ПРИПИСКИ ОБРАТНОЕ соседкиному, и это НЕ симметрия.**
+    ``other_subject`` находку УСИЛИВАЕТ: имени, которое объявляет дерево, на
+    вершине нет НИ ОДНИМ объявлением, как бы ни совпали адреса.
+    ``same_subject`` находку НЕ СНИМАЕТ: имя могло жить на базе задолго до
+    объявления, а дерево правило лишь тело.
+    """
+    c = subject_counts(rows)
+    text = (f"{lead}субъект правки: ЧУЖОЙ СУБЪЕКТ {c[SUBJ_OTHER]} (смотреть "
+            f"ИМЕНА) \u00b7 субъект на базе ЕСТЬ {c[SUBJ_SAME]} (находку НЕ "
+            f"снимает) \u00b7 имён не объявляет вовсе {c[SUBJ_NO_NAMES]}")
+    #: Хвост третьего исхода — ПОЧЛЕННО и только НЕНУЛЕВЫМИ членами, дословно
+    #: тот же порядок и та же причина, что у `hunk_clause`. ГРАНИЦА ОХВАТА едет
+    #: В ЭТОМ ЖЕ хвосте и СВОИМ именем: склеить «я не спрашивал» с «я спросил и
+    #: не смог» значило бы потерять то самое различие, ради которого род заведён.
+    tail = [(f"не Python — ГРАНИЦА ОХВАТА {c[SUBJ_NOT_PYTHON]}",
+             c[SUBJ_NOT_PYTHON]),
+            (f"НЕ ИЗМЕРЕНО {c[SUBJ_UNMEASURED]}", c[SUBJ_UNMEASURED]),
+            (f"оси нет в отчёте {c[SUBJ_ABSENT]}", c[SUBJ_ABSENT]),
+            (f"вне охвата {c[SUBJ_OUT_OF_SCOPE]}", c[SUBJ_OUT_OF_SCOPE])]
+    named = [label for label, n in tail if n]
+    if named:
+        text += " \u00b7 " + " \u00b7 ".join(named) + " — нулём это не считается"
+    #: ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — числа ВЫШЕ про ПУТИ, эти про ПАРЫ. ТОЙ ЖЕ
+    #: ЕДИНСТВЕННОЙ дверью `pair_clause`, что и у двух соседок.
+    text += pair_clause(rows, SUBJ_PAIR_KEY,
+                        always=((SUBJ_OTHER, "ЧУЖОЙ СУБЪЕКТ"),
+                                (SUBJ_SAME, "субъект на базе ЕСТЬ"),
+                                (SUBJ_NO_NAMES, "имён не объявляет")),
+                        tail_genera=((SUBJ_NOT_PYTHON, "не Python"),
+                                     (SUBJ_UNMEASURED, "НЕ ИЗМЕРЕНО"),
+                                     (SUBJ_OUT_OF_SCOPE, "вне охвата")))
+    return text
+
+
 class NotMeasured(Exception):
     """Вердикт шага 0a не прочитан. Причина обязана быть названа."""
 
@@ -749,7 +836,8 @@ def prefix(rc: Any, doc_or_error: Any) -> str:
         parts.append(
             f"ШАГ 0a — НЕДОСТАВЛЕННАЯ РАБОТА, ПОДНЯТЬ {len(raise_rows)} путь(ей) мёртвых "
             f"сессий{aside}{continuation_clause(raise_rows)}"
-            f"{provenance_clause(raise_rows)}{hunk_clause(raise_rows)}: "
+            f"{provenance_clause(raise_rows)}{hunk_clause(raise_rows)}"
+            f"{subject_clause(raise_rows)}: "
             f"{listed}{tail}. "
             f"Поднять ЕЁ до выбора своей задачи (протокол, "
             f"«Шаг 0a»): работа уже сделана и измерена, а на origin/main её нет — потерять "

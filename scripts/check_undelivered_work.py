@@ -2414,6 +2414,36 @@ def _import_hunk():
              HUNK_UNMEASURED))
 
 
+def _import_subject():
+    """Дверь оси СУБЪЕКТА ПРАВКИ — ИЗ ДЕРЕВА ЭТОГО ФАЙЛА (ADR-1375).
+
+    Та же дисциплина и по той же причине, что у :func:`_import_provenance` и
+    :func:`_import_hunk`: своя копия правила «знает ли вершина имена, которые
+    объявляет дерево» разошлась бы с прибором молча. Ввоз ЛЕНИВЫЙ, его отказ —
+    ТРЕТИЙ исход, а не падение.
+    """
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from edit_subject_provenance_census import (                    # noqa: PLC0415
+        SUBJ_NO_NAMES, SUBJ_NOT_PYTHON, SUBJ_OTHER, SUBJ_OUT_OF_SCOPE,
+        SUBJ_SAME, SUBJ_UNMEASURED, subject_verdict)
+    # ПЯТЫЙ член — ПОЛНЫЙ вокабуляр рода (ADR-1374), в том же положении, что у
+    # двух соседок. У этой оси родов ШЕСТЬ, и лишний против соседок ровно
+    # один — `SUBJ_NOT_PYTHON`: НАЗВАННАЯ ГРАНИЦА ОХВАТА, которую нельзя
+    # склеивать ни с замером (`SUBJ_NO_NAMES`), ни с неизмеримостью.
+    #
+    # ⚠️ ПОРЯДОК ЧЛЕНОВ ВОКАБУЛЯРА ЕСТЬ ЧАСТЬ КОНТРАКТА:
+    # ``(same, other, no_names, not_python, out_of_scope, unmeasured)``.
+    # :func:`subject_of` берёт имена рода ОТСЮДА позиционно и литералов не
+    # набирает ни одного — иначе вокабуляр был бы объявлен дважды и разошёлся
+    # бы молча. Вокабуляр ИНОЙ длины остатка не именует вовсе (третий исход).
+    return (subject_verdict, SUBJ_OTHER, SUBJ_SAME, SUBJ_UNMEASURED,
+            (SUBJ_SAME, SUBJ_OTHER, SUBJ_NO_NAMES, SUBJ_NOT_PYTHON,
+             SUBJ_OUT_OF_SCOPE, SUBJ_UNMEASURED))
+
+
 #: Человеческий ЯРЛЫК рода пары. Это ПРЕДСТАВЛЕНИЕ, а не контракт: вокабуляр
 #: приходит ИЗ ДВЕРИ оси (`_import_provenance`/`_import_hunk` ввозят его из
 #: самого прибора), и род, которому ярлыка здесь не нашлось, печатается СВОИМ
@@ -2426,6 +2456,10 @@ _PAIR_LABELS = {
     "covered": "преемник приходил во ВСЕ области у",
     "untouched": "есть НЕТРОНУТАЯ область у",
     "none": "правок против вершины нет вовсе у",
+    "same_subject": "субъект правки на базе ЕСТЬ у",
+    "other_subject": "ЧУЖОЙ СУБЪЕКТ у",
+    "no_subject": "имён не объявляет вовсе",
+    "not_python": "не Python (граница охвата)",
     "out_of_scope": "вне охвата",
     "unmeasured": "НЕ ИЗМЕРЕНО",
 }
@@ -2562,6 +2596,115 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
     return None, (f"ОБЛАСТИ судить нечего ({tally}): ни у одного названного "
                   f"дерева правок против вершины нет — это ЗАМЕР, а не "
                   f"неизмеримость")
+
+
+def subject_of(trees, rel, report, git=_git, cache=None, door=None,
+               tally_out=None):
+    """(род, причина) оси СУБЪЕКТА ПРАВКИ для НАБОРА деревьев (ADR-1375).
+
+    Ось отвечает на вопрос, который ADR-1372 назвал вслух и оставил открытым
+    ЧЕТЫРЕ цикла подряд: **``covered`` есть совпадение АДРЕСА, а не СМЫСЛА.**
+    :func:`hunk_of` говорит, что преемник приходил в ТОТ ЖЕ участок; эта ось
+    спрашивает, знает ли вершина ИМЕНА, которые дерево объявляет, — и
+    ``other_subject`` означает, что преемник приходил туда НЕ ЗА ЭТИМ.
+
+    **АГРЕГАТ ЗЕРКАЛЕН соседкам, и это НЕ произвол.** У соседок fail-CLOSED
+    держит МЯГКИЙ род: он выносится, только когда ни одно дерево не несёт
+    жёсткого. Здесь жёсткий род САМ является находкой, поэтому одно дерево с
+    чужим субъектом перебивает всё — и это та же дисциплина, прочитанная с
+    нужной стороны: ослаблением было бы спрятать чужой субъект за «субъект на
+    базе есть».
+
+    **Находку это НЕ СНИМАЕТ, и раздел по роду НЕ переключается.**
+    ``same_subject`` — утверждение СЛАБОЕ: имя могло жить на базе задолго до
+    объявления, а дерево правило лишь тело.
+    """
+    hist = (report or {}).get("blob_history") or {}
+    if hist.get("state") != "measured" or not hist.get("repo"):
+        return None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН: клон, способный ответить об истории "
+                      f"пути, не назван — {hist.get('reason') or 'ось не задана'}")
+    if door is None:
+        try:
+            door = _import_subject()
+        except Exception as exc:                                    # noqa: BLE001
+            return None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН: дверь оси не ввезена "
+                          f"({type(exc).__name__}: {exc})")
+    verdict, other_kind, same_kind, unmeasured_kind = door[:4]
+    genera = _door_genera(door, (same_kind, other_kind, unmeasured_kind))
+    repo, base_sha = hist["repo"], report.get("base_sha")
+
+    rows = []
+    for tree in trees or ():
+        kind, why, detail = verdict(tree, rel, repo, base_sha, git=git,
+                                    tip_cache=cache)
+        rows.append((tree, kind, why, detail))
+    if not rows:
+        return None, "СУБЪЕКТ НЕ ИЗМЕРЕН: ни одного дерева не названо"
+    # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) и ПОЛНЫЙ ВОКАБУЛЯР (ADR-1374) — ТОЙ ЖЕ
+    # ЕДИНСТВЕННОЙ дверью, что у соседок. Своего счёта пар эта ось не держит:
+    # разойдись он — у одного наблюдения стало бы две правды.
+    tally = _pair_tally(rows, genera, tally_out)[1]
+    other = [r for r in rows if r[1] == other_kind]
+    unmeasured = [r for r in rows if r[1] == unmeasured_kind]
+    same = [r for r in rows if r[1] == same_kind]
+    if other:
+        tree, _kind, why, _detail = other[0]
+        more = (f"; ещё {len(other) - 1} дерев(о/а/ьев) с чужим субъектом"
+                if len(other) > 1 else "")
+        return other_kind, f"{tally}; у {tree} {why}{more}"
+    if unmeasured:
+        tree, _kind, why, _detail = unmeasured[0]
+        more = (f"; ещё {len(unmeasured) - 1} НЕ ИЗМЕРЕНО"
+                if len(unmeasured) > 1 else "")
+        return unmeasured_kind, f"{tally}; {tree}: {why}{more}"
+    if same:
+        total = sum((r[3] or {}).get("mine") or 0 for r in same)
+        return same_kind, (
+            f"{tally}; вершина знает КАЖДОЕ из {total} имён, объявленных "
+            f"{len(same)} дерев(ом/ьями) — субъект правки на базе ЕСТЬ; "
+            f"«доставлена ли РАБОТА» ось не решает: имя могло существовать "
+            f"задолго до объявления")
+    # ⚠️ ОСТАТОК ВОЗВРАЩАЕТ СВОЙ ИЗМЕРЕННЫЙ РОД, А НЕ `None`, и это НАХОДКА
+    # ЖИВОГО ПРОГОНА #1564, а не украшение. Первая редакция отдавала здесь
+    # `None` — зеркально соседкам, — и живой прогон дня показал цену: по ПАРАМ
+    # сводка честно сказала «не Python 33», а по ПУТЯМ те же находки
+    # напечатались как «НЕ ИЗМЕРЕНО 4», потому что классификатор промпта
+    # переводит `None` в третий исход. То есть ИЗМЕРЕННАЯ ГРАНИЦА ОХВАТА
+    # печаталась как неизмеримость — ровно предмет ADR-1374, на уровень выше.
+    #
+    # Роды остатка СРАВНИМЫ и порядок у них НЕ произволен: `rel` у находки ОДИН
+    # на все деревья, поэтому `not_python` есть свойство ПУТИ и приходит
+    # все-или-ничего; `no_subject` — свойство СОДЕРЖИМОГО дерева; `out_of_scope`
+    # — свойство объявленной строки.
+    #
+    # ИМЕНА РОДОВ ОСТАТКА БЕРУТСЯ ИЗ ВОКАБУЛЯРА ДВЕРИ ПОЗИЦИОННО, а не набраны
+    # здесь литералами: литерал в этом месте был бы ВТОРЫМ объявлением того же
+    # вокабуляра и разошёлся бы с прибором молча (урок ADR-1374). Порядок
+    # объявлен контрактом `_import_subject`; дверь, назвавшая вокабуляр ИНОЙ
+    # длины, остатка не именует вовсе — это ТРЕТИЙ исход с названной причиной,
+    # а не догадка о её порядке.
+    if len(genera) != 6:
+        return None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН ({tally}): дверь назвала вокабуляр "
+                      f"из {len(genera)} родов вместо шести — какой из них "
+                      f"ГРАНИЦА ОХВАТА, а какой ЗАМЕР, по порядку не угадать")
+    no_names_kind, not_python_kind = genera[2], genera[3]
+    not_python = [r for r in rows if r[1] == not_python_kind]
+    no_names = [r for r in rows if r[1] == no_names_kind]
+    if not_python:
+        return not_python_kind, (
+            f"{tally}; ГРАНИЦА ОХВАТА: путь не объявлял себя Python — "
+            f"разборщика объявленных имён у него нет вовсе, и это ИЗМЕРЕННОЕ "
+            f"состояние, а не неизмеримость; «я не спрашивал» нулём не "
+            f"считается")
+    if no_names:
+        return no_names_kind, (
+            f"{tally}; ЗАМЕР: ни одно названное дерево не объявляет имени, о "
+            f"котором можно спросить вершину")
+    # ЧИСЛА НЕСЁТ И ЭТА ВЕТКА (урок ADR-1374): сюда попадает только
+    # `out_of_scope` — объявленная строка, которую двери шага 0a не разобрали.
+    return None, (f"СУБЪЕКТ НЕ ИЗМЕРЕН ({tally}): ни одно названное дерево не "
+                  f"дало рода, кроме «вне охвата» — пары, о которой можно "
+                  f"спросить вершину, у этой находки нет")
 
 
 def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
@@ -3996,10 +4139,19 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
     #: — ещё и от содержимого конкретного дерева. РОД не кэшируется НИ ОДНИМ из
     #: них: он зависит ещё и от момента объявления (дисциплина кэша ADR-1370).
     hunk_region_cache = {}
+    #: Кэш оси СУБЪЕКТА (ADR-1375): имена ВЕРШИНЫ по ключу «клон + sha + путь».
+    #: Третий кэш и НЕ копия двух верхних: имена вершины не зависят ни от
+    #: дерева, ни от момента объявления, поэтому один `git show` на путь
+    #: отвечает всем деревьям сразу.
+    subject_tip_cache = {}
     try:
         hunk_door = _import_hunk()
     except Exception:                                               # noqa: BLE001
         hunk_door = None
+    try:
+        subject_door = _import_subject()
+    except Exception:                                               # noqa: BLE001
+        subject_door = None
     reap_ledger, ledger_error = read_reap_ledger(root)
     report = {
         "base_ref": base_ref,
@@ -4218,11 +4370,13 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             continuation, continuation_why = None, None
             provenance, provenance_why = None, None
             hunk, hunk_why = None, None
+            subject, subject_why = None, None
             # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373): род у находки — АГРЕГАТ по деревьям
             # (fail-CLOSED), а единица пары «дерево × путь» своя. `None` до
             # вопроса, и `None` отличается от пустого словаря: «оси пар в отчёте
             # НЕТ» и «пар измерено ноль» читатель обязан различать (инв. #17).
             provenance_pairs, hunk_pairs = None, None
+            subject_pairs = None
             rel, err = resolve_rel(raw, root, git=git)
             if rel is None:
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
@@ -4594,6 +4748,21 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     if hunk_why:
                         detail = f"{detail}; области правки: {hunk_why}"
 
+                    # ...и НЕ ЗА ЭТИМ ЛИ ОН ТУДА ПРИХОДИЛ (ADR-1375). Ось выше
+                    # отвечает об АДРЕСЕ и сама говорит, что совпадение участка
+                    # смыслом не является; единица «ИМЯ, объявленное деревом»
+                    # была названа ЧЕТЫРЕ цикла подряд (заказы G1323…G1327) и
+                    # спрашивает ровно смысл: знает ли вершина то, что дерево
+                    # объявляет. Раздел по роду НЕ переключается — `same_subject`
+                    # находку не снимает (см. `subject_of`).
+                    subject_pairs = {}
+                    subject, subject_why = subject_of(
+                        unseen, rel, report, git=git,
+                        cache=subject_tip_cache, door=subject_door,
+                        tally_out=subject_pairs)
+                    if subject_why:
+                        detail = f"{detail}; субъект правки: {subject_why}"
+
                 # Прямой ответ в тех же данных: работу этого объявления уже довели, и
                 # закрытие УЖЕ на базе. Ветка стоит ПОСЛЕ разбора DIFFERS намеренно — сначала
                 # снимаются дешёвые и точные объяснения (устаревшая копия, чужие деревья), и
@@ -4670,6 +4839,15 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                              # ВТОРОЙ ЗНАМЕНАТЕЛЬ оси областей (ADR-1373) — та
                              # же дисциплина, что у `provenance_pairs` выше.
                              "hunk_pairs": hunk_pairs or None,
+                             # Род оси СУБЪЕКТА ПРАВКИ (ADR-1375) — у находки,
+                             # а не только в тексте: сводка считает ПО НЕМУ, и
+                             # машинный читатель спрашивает ключ, а не ищет
+                             # слова подстрокой (ADR-333).
+                             "subject": subject,
+                             "subject_detail": subject_why,
+                             # ВТОРОЙ ЗНАМЕНАТЕЛЬ оси субъекта — та же
+                             # дисциплина, что у `provenance_pairs` выше.
+                             "subject_pairs": subject_pairs or None,
                              "summary": (entry.get("summary") or "")[:160],
                              # Строка, которую написала сессия. Нужна ровно для сверки с
                              # объявлением «намеренно не доставлено»: `rel` один на все
@@ -4943,7 +5121,8 @@ def genus_door():
     for name in ("genus_of", "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN",
                  "GENUS_BEHIND", "continuation_clause", "continuation_counts",
                  "provenance_clause", "provenance_counts",
-                 "hunk_clause", "hunk_counts"):
+                 "hunk_clause", "hunk_counts",
+                 "subject_clause", "subject_counts"):
         if not hasattr(mod, name):
             raise RuntimeError(
                 f"РОД НАХОДКИ НЕ ИЗМЕРЕН: у двери {path} нет `{name}` — версия двери "
@@ -5040,6 +5219,7 @@ def render(report) -> str:
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(orphans, lead='')}")
         out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(orphans, lead='')}")
         out.append(f"   сводка оси ОБЛАСТИ ПРАВКИ: {_g.hunk_clause(orphans, lead='')}")
+        out.append(f"   сводка оси СУБЪЕКТА ПРАВКИ: {_g.subject_clause(orphans, lead='')}")
         _findings_block(orphans)
 
     if expired:
@@ -5052,6 +5232,7 @@ def render(report) -> str:
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(expired, lead='')}")
         out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(expired, lead='')}")
         out.append(f"   сводка оси ОБЛАСТИ ПРАВКИ: {_g.hunk_clause(expired, lead='')}")
+        out.append(f"   сводка оси СУБЪЕКТА ПРАВКИ: {_g.subject_clause(expired, lead='')}")
         _findings_block(expired)
 
     if foreign:

@@ -1,0 +1,732 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Батарея оси СУБЪЕКТА ПРАВКИ (ADR-1375).
+
+Каждая проба — положительный контроль измеренного состояния: ось отвечает
+ИМЕНАМИ, а не адресом, и шесть её исходов РАЗЛИЧИМЫ (инв. #17). Дверь к git
+инъектируется ЦЕЛИКОМ: ни одна проба к настоящему серверу не ходит.
+
+FROZEN-DATE-OK: нет ни одной литеральной даты — ось о свежести не спрашивает
+вовсе (момент объявления ей не нужен, см. шапку прибора).
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+MODULE_PATH = SCRIPTS / "edit_subject_provenance_census.py"
+
+
+def _load():
+    """Прибор ввозится ИЗ ДЕРЕВА ЭТОГО ТЕСТА, а не из того, что нашлось первым."""
+    if str(SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS))
+    spec = importlib.util.spec_from_file_location(
+        "edit_subject_provenance_census", MODULE_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+M = _load()
+
+
+class FakeGit:
+    """Дверь к git, у которой ответ ОБЪЯВЛЕН сценой, а не добыт у машины.
+
+    ``blobs`` — что лежит у вершины: ``{путь: текст}``. Путь, которого в словаре
+    нет, у вершины ОТСУТСТВУЕТ, и `cat-file -e` отвечает об этом КОДОМ.
+    """
+
+    def __init__(self, blobs=None, show_rc=0, catfile_rc=None):
+        self.blobs = dict(blobs or {})
+        self.show_rc = show_rc
+        self.catfile_rc = catfile_rc
+        self.calls = []
+
+    def __call__(self, cwd, *args):
+        self.calls.append(tuple(args))
+        if args[0] == "cat-file":
+            rel = args[2].split(":", 1)[1]
+            if self.catfile_rc is not None:
+                return self.catfile_rc, "", "объявлено сценой"
+            return (0, "", "") if rel in self.blobs else (1, "", "нет такого пути")
+        if args[0] == "show":
+            rel = args[1].split(":", 1)[1]
+            if self.show_rc != 0:
+                return self.show_rc, "", "объявлено сценой"
+            return 0, self.blobs.get(rel, ""), ""
+        raise AssertionError(f"ось позвала git неожиданной дверью: {args}")
+
+
+def _tree(tmp, rel, text):
+    path = Path(tmp) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return str(tmp)
+
+
+class DeclaredNames(unittest.TestCase):
+    """Грамматика имени — ОБЪЯВЛЕНИЕ, а не догадка."""
+
+    def test_qualified_names_of_defs_classes_and_module_constants(self):
+        names, why = M.declared_names(
+            "X = 1\n"
+            "Y: int = 2\n"
+            "def foo(a):\n"
+            "    local = 3\n"
+            "    return local\n"
+            "class K:\n"
+            "    C = 4\n"
+            "    def m(self):\n"
+            "        inner = 5\n"
+            "    async def am(self):\n"
+            "        pass\n")
+        self.assertIsNone(why)
+        self.assertEqual(names, frozenset({"X", "Y", "foo", "K", "K.C",
+                                           "K.m", "K.am"}))
+
+    def test_locals_are_not_declarations(self):
+        """Локальная переменная объявлением НЕ является — иначе ось звала бы
+        «чужим субъектом» любую переименованную временную."""
+        names, _ = M.declared_names("def f():\n    tmp = 1\n    return tmp\n")
+        self.assertEqual(names, frozenset({"f"}))
+
+    def test_names_under_if_and_try_are_declarations(self):
+        names, _ = M.declared_names(
+            "import typing\n"
+            "if typing.TYPE_CHECKING:\n"
+            "    def gated():\n"
+            "        pass\n"
+            "try:\n"
+            "    def tried():\n"
+            "        pass\n"
+            "except ImportError:\n"
+            "    FALLBACK = None\n")
+        self.assertIn("gated", names)
+        self.assertIn("tried", names)
+        self.assertIn("FALLBACK", names)
+
+    def test_unparsable_source_is_a_named_reason_not_an_empty_measurement(self):
+        names, why = M.declared_names("def broken(:\n", where="дерева")
+        self.assertEqual(names, frozenset())
+        self.assertIsNotNone(why)
+        self.assertIn("НЕ РАЗОБРАНЫ", why)
+        self.assertIn("дерева", why)
+
+    def test_parsing_is_ast_not_execution(self):
+        """Разбор НЕ исполняет байты: модуль, который при импорте упал бы,
+        разбирается без единого побочного действия."""
+        names, why = M.declared_names("raise SystemExit(7)\nZ = 1\n")
+        self.assertIsNone(why)
+        self.assertEqual(names, frozenset({"Z"}))
+
+
+class SubjectVerdictOutcomes(unittest.TestCase):
+    """Шесть исходов, и они РАЗЛИЧИМЫ."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="c1564subj")
+
+    def test_absolute_path_is_out_of_scope(self):
+        kind, why, _ = M.subject_verdict("/tree", "/abs/x.py", "/repo", "abc",
+                                         git=FakeGit())
+        self.assertEqual(kind, M.SUBJ_OUT_OF_SCOPE)
+        self.assertIn("АБСОЛЮТНЫЙ", why)
+
+    def test_non_python_is_a_named_coverage_boundary_not_unmeasured(self):
+        """«Я не спрашивал» и «я спросил и не смог» — РАЗНЫЕ исходы."""
+        git = FakeGit({"docs/STATE.md": "# b\n"})
+        kind, why, _ = M.subject_verdict(self.tmp, "docs/STATE.md", "/repo",
+                                         "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_NOT_PYTHON)
+        self.assertNotEqual(kind, M.SUBJ_UNMEASURED)
+        self.assertIn("ГРАНИЦА ОХВАТА", why)
+        self.assertEqual(git.calls, [],
+                         "у пути вне грамматики имён git не спрашивают вовсе")
+
+    def test_missing_base_sha_is_unmeasured(self):
+        kind, why, _ = M.subject_verdict(self.tmp, "a.py", "/repo", "",
+                                         git=FakeGit())
+        self.assertEqual(kind, M.SUBJ_UNMEASURED)
+        self.assertIn("не названа sha", why)
+
+    def test_unreadable_tree_file_is_unmeasured(self):
+        kind, why, _ = M.subject_verdict(self.tmp, "gone.py", "/repo", "abc",
+                                         git=FakeGit())
+        self.assertEqual(kind, M.SUBJ_UNMEASURED)
+        self.assertIn("файл дерева не прочитан", why)
+
+    def test_tree_without_any_name_is_a_measurement_not_a_refusal(self):
+        tree = _tree(self.tmp, "plain.py", "print(1)\n")
+        kind, why, detail = M.subject_verdict(tree, "plain.py", "/repo", "abc",
+                                              git=FakeGit())
+        self.assertEqual(kind, M.SUBJ_NO_NAMES)
+        self.assertIn("ЗАМЕР", why)
+        self.assertEqual(detail["mine"], 0)
+
+    def test_path_absent_at_tip_names_every_name_as_foreign(self):
+        tree = _tree(self.tmp, "new.py", "def a():\n    pass\ndef b():\n    pass\n")
+        git = FakeGit({})          # вершина этого пути не знает вовсе
+        kind, why, detail = M.subject_verdict(tree, "new.py", "/repo", "abcdef123",
+                                              git=git)
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertFalse(detail["at_tip"])
+        self.assertEqual(detail["absent"], 2)
+        self.assertIn("ЦЕЛИКОМ", why)
+
+    def test_absence_at_tip_is_asked_by_exit_code_not_by_output(self):
+        """`cat-file -e` на успехе МОЛЧИТ: «пусто ⇒ пути нет» было бы подменой
+        измеренного состояния вердиктом (урок ADR-1112 п. 4)."""
+        tree = _tree(self.tmp, "x.py", "def a():\n    pass\n")
+        git = FakeGit({"x.py": "def a():\n    pass\n"}, catfile_rc=1)
+        kind, _, detail = M.subject_verdict(tree, "x.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertFalse(detail["at_tip"])
+        self.assertNotIn(("show", "abc:x.py"), git.calls)
+
+    def test_git_show_refusal_is_unmeasured_not_a_finding(self):
+        tree = _tree(self.tmp, "y.py", "def a():\n    pass\n")
+        git = FakeGit({"y.py": "def a():\n    pass\n"}, show_rc=128)
+        kind, why, _ = M.subject_verdict(tree, "y.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_UNMEASURED)
+        self.assertIn("rc=128", why)
+
+    def test_unparsable_tip_is_unmeasured_and_says_which_side(self):
+        tree = _tree(self.tmp, "z.py", "def a():\n    pass\n")
+        git = FakeGit({"z.py": "def broken(:\n"})
+        kind, why, _ = M.subject_verdict(tree, "z.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_UNMEASURED)
+        self.assertIn("вершины", why)
+
+    def test_tip_knowing_every_name_is_same_subject_and_does_not_lift(self):
+        tree = _tree(self.tmp, "s.py", "def a():\n    return 2\n")
+        git = FakeGit({"s.py": "def a():\n    return 1\nX = 0\n"})
+        kind, why, detail = M.subject_verdict(tree, "s.py", "/repo", "abcdef123",
+                                              git=git)
+        self.assertEqual(kind, M.SUBJ_SAME)
+        self.assertEqual(detail["absent"], 0)
+        self.assertIn("ось не решает", why,
+                      "слабый род обязан СКАЗАТЬ, что находку не снимает")
+
+    def test_one_name_absent_at_tip_is_named_in_the_reason(self):
+        tree = _tree(self.tmp, "m.py",
+                     "def kept():\n    pass\ndef added_by_me():\n    pass\n")
+        git = FakeGit({"m.py": "def kept():\n    pass\n"})
+        kind, why, detail = M.subject_verdict(tree, "m.py", "/repo", "abcdef123",
+                                              git=git)
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertEqual(detail["absent"], 1)
+        self.assertIn("added_by_me", why)
+        self.assertNotIn("kept", detail["absent_sample"])
+
+    def test_foreign_names_are_capped_and_the_rest_counted(self):
+        mine = "".join(f"def f{i}():\n    pass\n" for i in range(M.NAMES_NAMED + 3))
+        tree = _tree(self.tmp, "many.py", mine)
+        kind, why, detail = M.subject_verdict(tree, "many.py", "/repo", "abc",
+                                              git=FakeGit({"many.py": "X = 1\n"}))
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertEqual(len(detail["absent_sample"]), M.NAMES_NAMED)
+        self.assertIn("и ещё 3", why)
+
+
+class WhyTheAxisExists(unittest.TestCase):
+    """Положительные контроли ПРЕДМЕТА: ось отвечает об ИМЕНИ, а не о строке."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="c1564why")
+
+    def test_reformulated_signature_is_the_same_subject(self):
+        """Замер #1558: ось СТРОКИ зовёт переформулированную подпись НОВОЙ.
+        Ось ИМЕНИ обязана сказать «субъект тот же» — иначе она не отличается
+        от соседки ни одним ответом."""
+        tree = _tree(self.tmp, "r.py",
+                     "def door(poisoned: bool = False, limit=None) -> tuple:\n"
+                     "    return ()\n")
+        git = FakeGit({"r.py": "def door(poisoned: bool = False) -> tuple:\n"
+                               "    return ()\n"})
+        kind, _, _ = M.subject_verdict(tree, "r.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_SAME)
+
+    def test_a_rename_is_a_foreign_subject_even_at_the_same_address(self):
+        """Обратная половина: та же СТРОКА-адрес, другое ИМЯ — находка."""
+        tree = _tree(self.tmp, "r2.py", "def door_v2():\n    return ()\n")
+        git = FakeGit({"r2.py": "def door():\n    return ()\n"})
+        kind, why, _ = M.subject_verdict(tree, "r2.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertIn("door_v2", why)
+
+    def test_pure_reordering_keeps_the_subject(self):
+        """Класс ADR-1222 (слепота к ПОРЯДКУ) оси имени не вредит: перестановка
+        функций субъекта не меняет, и ось честно зовёт его тем же."""
+        tree = _tree(self.tmp, "o.py",
+                     "def b():\n    pass\ndef a():\n    pass\n")
+        git = FakeGit({"o.py": "def a():\n    pass\ndef b():\n    pass\n"})
+        kind, _, _ = M.subject_verdict(tree, "o.py", "/repo", "abc", git=git)
+        self.assertEqual(kind, M.SUBJ_SAME)
+
+
+class TipCache(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="c1564cache")
+
+    def test_tip_is_asked_once_per_path_not_once_per_tree(self):
+        t1 = _tree(self.tmp, "one/c.py", "def a():\n    pass\n")
+        t2 = _tree(Path(self.tmp) / "two", "c.py", "def a():\n    pass\n")
+        git = FakeGit({"c.py": "def a():\n    pass\n"})
+        cache: dict = {}
+        M.subject_verdict(str(Path(t1) / "one"), "c.py", "/repo", "abc",
+                          git=git, tip_cache=cache)
+        before = len(git.calls)
+        M.subject_verdict(t2, "c.py", "/repo", "abc", git=git, tip_cache=cache)
+        self.assertEqual(len(git.calls), before,
+                         "имена вершины не зависят от дерева — второй вопрос "
+                         "серверу был бы платой без ответа")
+
+    def test_cache_key_carries_the_sha_so_a_new_tip_is_re_asked(self):
+        t = _tree(self.tmp, "k.py", "def a():\n    pass\n")
+        git = FakeGit({"k.py": "def a():\n    pass\n"})
+        cache: dict = {}
+        M.subject_verdict(t, "k.py", "/repo", "sha1", git=git, tip_cache=cache)
+        n = len(git.calls)
+        M.subject_verdict(t, "k.py", "/repo", "sha2", git=git, tip_cache=cache)
+        self.assertGreater(len(git.calls), n)
+
+
+class Census(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="c1564cen")
+
+    class _Step0a:
+        """Двери шага 0a, объявленные сценой."""
+
+        def __init__(self, refuse=()):
+            self.refuse = set(refuse)
+
+        def resolve_rel(self, text, root):
+            if text in self.refuse:
+                return None, "сцена: путь не разобран"
+            if "::" not in text:
+                return None, "сцена: строка не несёт пары"
+            return text.split("::", 1)[1], None
+
+        def declaring_tree(self, text, root):
+            return text.split("::", 1)[0], None
+
+    def test_pairs_are_deduplicated_and_findings_collected(self):
+        tree = _tree(self.tmp, "c.py", "def mine():\n    pass\n")
+        git = FakeGit({"c.py": "X = 1\n"})
+        entries = [{"files": [f"{tree}::c.py"], "ts": "t", "session": "s"},
+                   {"files": [f"{tree}::c.py"], "ts": "t2", "session": "s2"}]
+        rep = M.census(entries, "/repo", "abcdef123", step0a=self._Step0a(),
+                       root=self.tmp, git=git)
+        self.assertEqual(rep["pairs_total"], 1)
+        self.assertEqual(rep["tally"][M.SUBJ_OTHER], 1)
+        self.assertEqual(len(rep["findings"]), 1)
+
+    def test_a_refused_door_is_out_of_scope_with_a_named_reason(self):
+        rep = M.census([{"files": ["bad"]}], "/repo", "abc",
+                       step0a=self._Step0a(refuse={"bad"}), root=self.tmp,
+                       git=FakeGit())
+        self.assertEqual(rep["tally"][M.SUBJ_OUT_OF_SCOPE], 1)
+        self.assertTrue(rep["pairs"][0]["why"])
+
+    def test_a_raising_door_does_not_kill_the_census(self):
+        class Boom(self._Step0a):
+            def resolve_rel(self, text, root):
+                raise OSError("File name too long")
+
+        rep = M.census([{"files": ["x" * 300]}], "/repo", "abc",
+                       step0a=Boom(), root=self.tmp, git=FakeGit())
+        self.assertEqual(rep["tally"][M.SUBJ_OUT_OF_SCOPE], 1)
+        self.assertIn("OSError", rep["pairs"][0]["why"])
+
+    def test_out_of_scope_counts_strings_and_stays_out_of_the_denominator(self):
+        """Знаменатель — ПАРЫ, а «вне охвата» — СТРОКИ: у неразобранной строки
+        пары нет вовсе, и сложить их значило бы выдать сумму, противоречащую
+        знаменателю (замер #1564: 129 против 102)."""
+        rep = M.census([{"files": ["bad1", "bad2", "bad3"]}], "/repo", "abc",
+                       step0a=self._Step0a(refuse={"bad1", "bad2", "bad3"}),
+                       root=self.tmp, git=FakeGit())
+        self.assertEqual(rep["tally"][M.SUBJ_OUT_OF_SCOPE], 3)
+        self.assertEqual(rep["pairs_total"], 0)
+        text = "\n".join(M._render(rep, "сцена"))
+        self.assertIn("вне охвата СТРОК объявления: 3", text)
+        self.assertIn("о которых СПРОШЕНО: 0", text)
+
+    def test_non_list_files_field_is_skipped_without_crashing(self):
+        rep = M.census([{"files": "not-a-list"}], "/repo", "abc",
+                       step0a=self._Step0a(), root=self.tmp, git=FakeGit())
+        self.assertEqual(rep["pairs_total"], 0)
+
+
+class ModuleDiscipline(unittest.TestCase):
+    """Правила, которые меряются AST самого прибора, а не прозой."""
+
+    def setUp(self):
+        self.tree = ast.parse(MODULE_PATH.read_text(encoding="utf-8"))
+
+    def test_the_module_never_calls_git_fetch(self):
+        """`git fetch` сдвинул бы refs/remotes под соседними дверями того же
+        прогона (урок ADR-1112 п. 4)."""
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                self.assertNotEqual(node.value, "fetch")
+
+    def test_the_module_never_executes_the_bytes_it_judges(self):
+        banned = {"exec", "eval", "compile", "import_module", "exec_module"}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = getattr(fn, "id", None) or getattr(fn, "attr", None)
+                self.assertNotIn(name, banned)
+
+    def test_the_declared_vocabulary_has_exactly_one_unmeasured_genus(self):
+        genera = {M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_NO_NAMES, M.SUBJ_NOT_PYTHON,
+                  M.SUBJ_OUT_OF_SCOPE, M.SUBJ_UNMEASURED}
+        self.assertEqual(len(genera), 6)
+        self.assertEqual(M.SUBJECT_FINDING_KINDS, (M.SUBJ_OTHER,))
+
+    def test_step_0a_imports_this_very_door(self):
+        """У шага 0a своей копии правила нет: разойдись они — две меры одного
+        прогона отвечали бы разное об одном дереве."""
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import check_undelivered_work as step0a
+        # ⚠️ Сверять надо с ввозом ПО ИМЕНИ, а не с нашей копией `M`: два
+        # независимых ввоза одного файла дают РАЗНЫЕ объекты, и `is` против
+        # копии краснел бы на ВЕРНОМ коде. Вопрос «та же ли реализация»
+        # отвечает ТОЛЬКО `is` — сверка `__qualname__` пережила бы мутанта,
+        # завёвшего свою `def` с тем же именем (урок ADR-1239 п. 1).
+        import edit_subject_provenance_census as canon
+        door = step0a._import_subject()
+        self.assertIs(door[0], canon.subject_verdict)
+        self.assertEqual(door[1], canon.SUBJ_OTHER)
+        self.assertEqual(door[4], (canon.SUBJ_SAME, canon.SUBJ_OTHER,
+                                   canon.SUBJ_NO_NAMES, canon.SUBJ_NOT_PYTHON,
+                                   canon.SUBJ_OUT_OF_SCOPE,
+                                   canon.SUBJ_UNMEASURED))
+
+
+class Cli(unittest.TestCase):
+    """Три исхода `main` РАЗЛИЧИМЫ кодом возврата, и охват ПЕЧАТАЕТСЯ."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp(prefix="c1564cli"))
+
+    def _run(self, argv, step0a=None, tip=("abcdef123", None)):
+        """(код, stdout, stderr). Потоки РАЗДЕЛЕНЫ намеренно: выбор охвата едет
+        в stderr, чтобы `--json` оставался разбираемым, — и проба обязана
+        смотреть туда же, куда смотрит читатель."""
+        import contextlib
+        import io
+        out, err = io.StringIO(), io.StringIO()
+        real_step, real_tip = M._import_step_0a, M._import_tip_door
+        if step0a is not None:
+            M._import_step_0a = lambda: step0a
+        M._import_tip_door = lambda: (lambda root, branch: tip)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = M.main(argv)
+        finally:
+            M._import_step_0a, M._import_tip_door = real_step, real_tip
+        return rc, out.getvalue(), err.getvalue()
+
+    class _Step0a:
+        def __init__(self, repo, state="measured"):
+            self.repo, self.state = repo, state
+
+        def blob_history_source(self, root, base_sha):
+            if self.state != "measured":
+                return {"state": "unmeasured", "reason": "сцена: клон усечён"}
+            return {"state": "measured", "repo": self.repo}
+
+        def resolve_rel(self, text, root):
+            return (text.split("::", 1)[1], None) if "::" in text else (None, "нет пары")
+
+        def declaring_tree(self, text, root):
+            return text.split("::", 1)[0], None
+
+    def _log(self, rows):
+        import json
+        path = self.tmp / "log.jsonl"
+        path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        return str(path)
+
+    def test_unreadable_log_is_code_2(self):
+        rc, out, err = self._run(["--log", str(self.tmp / "nope.jsonl")],
+                            step0a=self._Step0a("/repo"))
+        self.assertEqual(rc, 2)
+        self.assertIn("НЕ ПРОЧИТАН", out)
+
+    def test_truncated_clone_is_code_2_with_its_own_reason(self):
+        rc, out, err = self._run(["--log", self._log([])],
+                            step0a=self._Step0a("/repo", state="unmeasured"))
+        self.assertEqual(rc, 2)
+        self.assertIn("усечён", out)
+
+    def test_tip_not_obtained_is_code_2(self):
+        rc, out, err = self._run(["--log", self._log([])],
+                            step0a=self._Step0a("/repo"),
+                            tip=(None, "сервер не ответил"))
+        self.assertEqual(rc, 2)
+        self.assertIn("сервер не ответил", out)
+
+    def test_no_pairs_at_all_is_code_2_not_a_clean_zero(self):
+        rc, out, err = self._run(["--log", self._log([{"files": []}])],
+                            step0a=self._Step0a("/repo"))
+        self.assertEqual(rc, 2)
+        self.assertIn("НИ ОДНОЙ пары", out)
+
+    def test_default_coverage_is_printed_even_on_the_earliest_refusal(self):
+        rc, out, err = self._run(["--repo-root", str(self.tmp)],
+                                 step0a=self._Step0a("/repo"))
+        self.assertEqual(rc, 2)
+        self.assertIn("УМОЛЧАНИЕ", err)
+        self.assertIn("НЕ ПРОЧИТАН", out)
+
+    def test_json_stays_parseable_because_the_choice_rides_in_stderr(self):
+        import json
+        tree = _tree(self.tmp, "p.py", "def a():\n    pass\n")
+        real = M._git
+        M._git = FakeGit({"p.py": "def a():\n    pass\n"})
+        try:
+            rc, out, err = self._run(["--json", "--log",
+                                      self._log([{"files": [f"{tree}::p.py"]}])],
+                                     step0a=self._Step0a("/repo"))
+        finally:
+            M._git = real
+        self.assertEqual(rc, 0)
+        self.assertIn("охват", err)
+        self.assertEqual(json.loads(out)["coverage_choice"],
+                         err.strip().removeprefix("охват: "))
+
+    def test_a_clean_measurement_is_code_0(self):
+        tree = _tree(self.tmp, "ok.py", "def a():\n    pass\n")
+        real = M._git
+        M._git = FakeGit({"ok.py": "def a():\n    pass\n"})
+        try:
+            rc, out, err = self._run(["--log", self._log([{"files": [f"{tree}::ok.py"]}])],
+                                step0a=self._Step0a("/repo"))
+        finally:
+            M._git = real
+        self.assertEqual(rc, 0)
+        self.assertIn("ЗАМЕР НУЛЯ", out)
+
+    def test_a_foreign_subject_is_code_1(self):
+        tree = _tree(self.tmp, "f.py", "def only_mine():\n    pass\n")
+        real = M._git
+        M._git = FakeGit({"f.py": "X = 1\n"})
+        try:
+            rc, out, err = self._run(["--log", self._log([{"files": [f"{tree}::f.py"]}])],
+                                step0a=self._Step0a("/repo"))
+        finally:
+            M._git = real
+        self.assertEqual(rc, 1)
+        self.assertIn("only_mine", out)
+
+    def test_json_mode_prints_the_report(self):
+        import json
+        tree = _tree(self.tmp, "j.py", "def a():\n    pass\n")
+        real = M._git
+        M._git = FakeGit({"j.py": "def a():\n    pass\n"})
+        try:
+            rc, out, err = self._run(["--json", "--log",
+                                 self._log([{"files": [f"{tree}::j.py"]}])],
+                                step0a=self._Step0a("/repo"))
+        finally:
+            M._git = real
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["tally"][M.SUBJ_SAME], 1)
+
+
+class PrefixClauseIsHonest(unittest.TestCase):
+    """Приписка к приказу: все рода нулями, третий исход — только ненулевым."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "_prefix_for_subject", SCRIPTS / "lib" / "undelivered_prefix.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.prefix = mod
+
+    def test_prefix_subject_values_match_the_census_door(self):
+        """Копия ЗНАЧЕНИЙ в классификаторе промпта — названный выбор (он не
+        ввозит ни одного модуля), и держит её ровно этот контроль."""
+        for name in ("SUBJ_SAME", "SUBJ_OTHER", "SUBJ_NO_NAMES",
+                     "SUBJ_NOT_PYTHON", "SUBJ_OUT_OF_SCOPE", "SUBJ_UNMEASURED"):
+            self.assertEqual(getattr(self.prefix, name), getattr(M, name),
+                             f"копия значения {name} разошлась с дверью")
+
+    def test_every_genus_is_printed_as_a_zero(self):
+        """Мутация M34 первого прогона ВЫЖИЛА: те же слова печатает и раздел ПО
+        ПАРАМ, поэтому «есть где-нибудь в тексте» разделов не различает.
+        Смотреть надо В ГОЛОВУ — туда, где читатель видит числа ПО ПУТЯМ."""
+        text = self.prefix.subject_clause([], lead="")
+        head = text.split("по ПАРАМ")[0]
+        for word in ("ЧУЖОЙ СУБЪЕКТ 0", "субъект на базе ЕСТЬ 0",
+                     "имён не объявляет вовсе 0"):
+            self.assertIn(word, head)
+
+    def test_an_empty_third_outcome_prints_no_unmeasured_word(self):
+        rows = [{"subject": M.SUBJ_SAME}]
+        self.assertNotIn("НЕ ИЗМЕРЕНО", self.prefix.subject_clause(rows))
+
+    def test_the_coverage_boundary_is_named_separately_from_unmeasured(self):
+        rows = [{"subject": M.SUBJ_NOT_PYTHON}]
+        text = self.prefix.subject_clause(rows)
+        self.assertIn("ГРАНИЦА ОХВАТА", text)
+        self.assertNotIn("НЕ ИЗМЕРЕНО", text)
+
+    def test_a_row_without_the_key_is_absent_not_unmeasured(self):
+        counts = self.prefix.subject_counts([{"path": "a"}])
+        self.assertEqual(counts[self.prefix.SUBJ_ABSENT], 1)
+        self.assertEqual(counts[self.prefix.SUBJ_UNMEASURED], 0)
+
+    def test_an_unknown_value_falls_to_unmeasured_not_to_silence(self):
+        counts = self.prefix.subject_counts([{"subject": "что-то новое"}])
+        self.assertEqual(counts[self.prefix.SUBJ_UNMEASURED], 1)
+
+    def test_the_prompt_names_the_axis(self):
+        tree = ast.parse((SCRIPTS / "lib" / "undelivered_prefix.py")
+                         .read_text(encoding="utf-8"))
+        called = {n.func.id for n in ast.walk(tree)
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertIn("subject_clause", called,
+                      "ось, не названная в промпте, читателю приказа не видна")
+
+
+class AggregateOverTrees(unittest.TestCase):
+    """Агрегат по деревьям ЗЕРКАЛЕН соседкам: находка перебивает мягкий род."""
+
+    def setUp(self):
+        if str(SCRIPTS) not in sys.path:
+            sys.path.insert(0, str(SCRIPTS))
+        import check_undelivered_work as step0a
+        self.step0a = step0a
+        self.report = {"blob_history": {"state": "measured", "repo": "/repo"},
+                       "base_sha": "abcdef123"}
+
+    def _door(self, verdicts):
+        """Дверь оси, чьи ответы ОБЪЯВЛЕНЫ сценой (по дереву, по порядку)."""
+        seq = list(verdicts)
+
+        def verdict(tree, rel, repo, base_sha, *, git=None, tip_cache=None):
+            return seq.pop(0)
+
+        return (verdict, M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_UNMEASURED,
+                (M.SUBJ_SAME, M.SUBJ_OTHER, M.SUBJ_NO_NAMES, M.SUBJ_NOT_PYTHON,
+                 M.SUBJ_OUT_OF_SCOPE, M.SUBJ_UNMEASURED))
+
+    def test_one_foreign_subject_outranks_every_soft_genus(self):
+        kind, why = self.step0a.subject_of(
+            ["t1", "t2"], "a.py", self.report,
+            door=self._door([(M.SUBJ_SAME, "своё", {"mine": 3}),
+                             (M.SUBJ_OTHER, "чужое имя zzz", {"absent": 1})]))
+        self.assertEqual(kind, M.SUBJ_OTHER)
+        self.assertIn("zzz", why)
+
+    def test_unmeasured_outranks_same_but_not_other(self):
+        kind, _ = self.step0a.subject_of(
+            ["t1", "t2"], "a.py", self.report,
+            door=self._door([(M.SUBJ_SAME, "своё", {"mine": 1}),
+                             (M.SUBJ_UNMEASURED, "git отказал", {})]))
+        self.assertEqual(kind, M.SUBJ_UNMEASURED)
+
+    def test_all_same_says_out_loud_that_it_does_not_lift(self):
+        kind, why = self.step0a.subject_of(
+            ["t1"], "a.py", self.report,
+            door=self._door([(M.SUBJ_SAME, "своё", {"mine": 4})]))
+        self.assertEqual(kind, M.SUBJ_SAME)
+        self.assertIn("ось не решает", why)
+
+    def test_coverage_boundary_is_returned_as_its_own_measured_genus(self):
+        """НАХОДКА ЖИВОГО ПРОГОНА #1564: отдай здесь `None` — и по ПАРАМ сводка
+        скажет «не Python 33», а по ПУТЯМ те же находки напечатаются как
+        «НЕ ИЗМЕРЕНО 4». ИЗМЕРЕННАЯ ГРАНИЦА ОХВАТА не есть неизмеримость."""
+        kind, why = self.step0a.subject_of(
+            ["t1", "t2"], "a.md", self.report,
+            door=self._door([(M.SUBJ_NOT_PYTHON, "не python", {}),
+                             (M.SUBJ_NOT_PYTHON, "не python", {})]))
+        self.assertEqual(kind, M.SUBJ_NOT_PYTHON)
+        self.assertIsNotNone(kind)
+        self.assertIn("ГРАНИЦА ОХВАТА", why)
+        self.assertIn("не Python (граница охвата) 2", why,
+                      "замер без своих чисел замером не выглядит (урок ADR-1374)")
+
+    def test_a_tree_without_names_is_its_own_genus_not_the_boundary(self):
+        """Обратная половина: ЗАМЕР «имён нет» и ГРАНИЦА ОХВАТА — РАЗНЫЕ
+        состояния, и склеить их значило бы потерять одно из двух."""
+        kind, why = self.step0a.subject_of(
+            ["t1"], "a.py", self.report,
+            door=self._door([(M.SUBJ_NO_NAMES, "имён нет", {"mine": 0})]))
+        self.assertEqual(kind, M.SUBJ_NO_NAMES)
+        self.assertIn("ЗАМЕР", why)
+        self.assertNotIn("ГРАНИЦА ОХВАТА", why)
+
+    def test_only_out_of_scope_left_is_unmeasured_with_its_numbers(self):
+        kind, why = self.step0a.subject_of(
+            ["t1"], "a.py", self.report,
+            door=self._door([(M.SUBJ_OUT_OF_SCOPE, "строка не разобрана", {})]))
+        self.assertIsNone(kind)
+        self.assertIn("НЕ ИЗМЕРЕН", why)
+        self.assertIn("вне охвата 1", why)
+
+    def test_a_door_with_a_shorter_vocabulary_does_not_guess_the_order(self):
+        """Имена рода остатка берутся ИЗ ВОКАБУЛЯРА ДВЕРИ позиционно; дверь
+        иной длины остатка не именует вовсе — третий исход, а не догадка."""
+        door = (lambda *a, **k: (M.SUBJ_NOT_PYTHON, "не python", {}),
+                M.SUBJ_OTHER, M.SUBJ_SAME, M.SUBJ_UNMEASURED,
+                (M.SUBJ_SAME, M.SUBJ_OTHER, M.SUBJ_UNMEASURED))
+        kind, why = self.step0a.subject_of(["t1"], "a.md", self.report,
+                                           door=door)
+        self.assertIsNone(kind)
+        self.assertIn("вокабуляр", why)
+        self.assertIn("из 3 родов", why)
+
+    def test_a_truncated_clone_is_unmeasured_not_a_clean_pass(self):
+        kind, why = self.step0a.subject_of(
+            ["t1"], "a.py",
+            {"blob_history": {"state": "unmeasured", "reason": "клон усечён"}},
+            door=self._door([]))
+        self.assertIsNone(kind)
+        self.assertIn("клон усечён", why)
+
+    def test_no_trees_is_unmeasured_and_names_that_very_cause(self):
+        """Мутация M28 первого прогона ВЫЖИЛА: род у «деревьев нет» и у «остался
+        один out_of_scope» ОДИН И ТОТ ЖЕ (`None`), и различает их ТОЛЬКО
+        названная причина. Утверждать надо её."""
+        kind, why = self.step0a.subject_of([], "a.py", self.report,
+                                           door=self._door([]))
+        self.assertIsNone(kind)
+        self.assertIn("ни одного дерева не названо", why)
+
+    def test_the_pair_denominator_comes_from_the_single_door(self):
+        """Второй знаменатель считает ТА ЖЕ дверь `_pair_tally`, что у соседок:
+        своей копии счёта у оси нет, иначе у наблюдения стало бы две правды."""
+        out = {}
+        self.step0a.subject_of(
+            ["t1", "t2", "t3"], "a.py", self.report,
+            door=self._door([(M.SUBJ_SAME, "s", {"mine": 1}),
+                             (M.SUBJ_OTHER, "o", {"absent": 1}),
+                             (M.SUBJ_NOT_PYTHON, "n", {})]),
+            tally_out=out)
+        self.assertEqual(out["trees"], 3)
+        self.assertEqual(out[M.SUBJ_OTHER], 1)
+        self.assertEqual(out[M.SUBJ_NOT_PYTHON], 1)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
