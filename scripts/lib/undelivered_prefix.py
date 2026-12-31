@@ -179,6 +179,22 @@ PROV_UNMEASURED = "unmeasured"
 #: же причине, что у :data:`CONT_ABSENT` (инв. #17).
 PROV_ABSENT = "absent"
 
+#: Значения поля `hunk` — те же, что `hunk_region_provenance_census.HUNK_*`
+#: (ADR-1372), и копия ЗНАЧЕНИЙ здесь — тот же названный выбор, что у `PROV_*`
+#: выше: классификатор промпта не ввозит ни одного модуля. Что копия не
+#: разошлась с дверью, держит ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ
+#: `test_prefix_hunk_values_match_the_census_door`.
+HUNK_COVERED = "covered"
+HUNK_UNTOUCHED = "untouched"
+HUNK_NONE = "none"
+HUNK_OUT_OF_SCOPE = "out_of_scope"
+HUNK_UNMEASURED = "unmeasured"
+
+#: ШЕСТОЙ исход оси области правки — ключа `hunk` у строки нет ВОВСЕ: версия
+#: шага 0a в дереве старше оси. Отдельно от «ось ответила „не измерено“» по той
+#: же причине, что у :data:`CONT_ABSENT` (инв. #17).
+HUNK_ABSENT = "absent"
+
 
 def genus_of(row: Dict[str, Any]) -> str:
     """Род ОДНОЙ строки находок. Порядок проверок — ТОТ ЖЕ, что у тела отчёта.
@@ -311,6 +327,63 @@ def provenance_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str
     tail = [(f"НЕ ИЗМЕРЕНО {c[PROV_UNMEASURED]}", c[PROV_UNMEASURED]),
             (f"оси нет в отчёте {c[PROV_ABSENT]}", c[PROV_ABSENT]),
             (f"вне охвата {c[PROV_OUT_OF_SCOPE]}", c[PROV_OUT_OF_SCOPE])]
+    named = [label for label, n in tail if n]
+    if named:
+        text += " · " + " · ".join(named) + " — нулём это не считается"
+    return text
+
+
+def hunk_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """Сколько строк каждого рода оси ОБЛАСТИ ПРАВКИ. ВСЕ ШЕСТЬ ключей ВСЕГДА.
+
+    Пустой род печатается НУЛЁМ: «рода нет» и «род измерен и пуст» читатель
+    обязан различать (инв. #17). Неизвестное значение (версия шага 0a новее
+    этого классификатора) идёт в :data:`HUNK_UNMEASURED`, а НЕ теряется и не
+    падает: ось обязана ошибаться в сторону «не измерено», а не в сторону тишины.
+    """
+    out = {HUNK_COVERED: 0, HUNK_UNTOUCHED: 0, HUNK_NONE: 0,
+           HUNK_OUT_OF_SCOPE: 0, HUNK_UNMEASURED: 0, HUNK_ABSENT: 0}
+    for row in rows:
+        if "hunk" not in row:
+            out[HUNK_ABSENT] += 1
+            continue
+        kind = row.get("hunk")
+        if kind is None:
+            out[HUNK_UNMEASURED] += 1
+        elif kind in out:
+            out[kind] += 1
+        else:
+            out[HUNK_UNMEASURED] += 1
+    return out
+
+
+def hunk_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
+    """Приписка к приказу «поднять»: ПРИХОДИЛ ЛИ преемник в ТЕ ЖЕ УЧАСТКИ.
+
+    Третья ось того же вопроса, и единица у неё СВОЯ (ADR-1372):
+    :func:`continuation_clause` судит ПУТЬ, :func:`provenance_clause` — СТРОКУ,
+    эта — ОБЛАСТЬ ПРАВКИ. Единица названа и не сделана была два цикла подряд
+    (ADR-1371), а закрывает она обе ИЗМЕРЕННЫЕ ошибки оси строк сразу и в
+    РАЗНЫЕ стороны: ПЕРЕСТАНОВКА строк (ось строк звала `rewritten`) даёт
+    области, куда преемник не приходил, а ПЕРЕФОРМУЛИРОВКА преемником (ось
+    строк звала `novel`) падает ровно в тот участок, который он и переписал.
+
+    Находку приписка НЕ СНИМАЕТ ни одним родом: `covered` есть совпадение
+    АДРЕСА, а не смысла, а нетронутой областью бывает и правка пробелов. Она
+    меняет ПЕРВОЕ ДЕЙСТВИЕ: смотреть НАЗВАННЫЕ УЧАСТКИ, а не файл целиком.
+    """
+    c = hunk_counts(rows)
+    text = (f"{lead}области правки: преемник приходил во ВСЕ "
+            f"{c[HUNK_COVERED]} (подъём целиком ОТКАТИЛ БЫ его работу) · есть "
+            f"НЕТРОНУТАЯ область {c[HUNK_UNTOUCHED]} (смотреть ИХ) · правок "
+            f"против вершины нет вовсе {c[HUNK_NONE]}")
+    #: Хвост третьего исхода — ПОЧЛЕННО и только НЕНУЛЕВЫМИ членами, дословно
+    #: тот же порядок и та же причина, что у `provenance_clause` выше: страж
+    #: `test_unmeasured_is_never_zero_washed` судит ПОДСТРОКОЙ, и нулевой член
+    #: читался бы им как находка третьего исхода там, где её нет.
+    tail = [(f"НЕ ИЗМЕРЕНО {c[HUNK_UNMEASURED]}", c[HUNK_UNMEASURED]),
+            (f"оси нет в отчёте {c[HUNK_ABSENT]}", c[HUNK_ABSENT]),
+            (f"вне охвата {c[HUNK_OUT_OF_SCOPE]}", c[HUNK_OUT_OF_SCOPE])]
     named = [label for label, n in tail if n]
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
@@ -564,7 +637,8 @@ def prefix(rc: Any, doc_or_error: Any) -> str:
         parts.append(
             f"ШАГ 0a — НЕДОСТАВЛЕННАЯ РАБОТА, ПОДНЯТЬ {len(raise_rows)} путь(ей) мёртвых "
             f"сессий{aside}{continuation_clause(raise_rows)}"
-            f"{provenance_clause(raise_rows)}: {listed}{tail}. "
+            f"{provenance_clause(raise_rows)}{hunk_clause(raise_rows)}: "
+            f"{listed}{tail}. "
             f"Поднять ЕЁ до выбора своей задачи (протокол, "
             f"«Шаг 0a»): работа уже сделана и измерена, а на origin/main её нет — потерять "
             f"её дороже, чем сделать новую")

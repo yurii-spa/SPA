@@ -2384,6 +2384,97 @@ def _import_provenance():
     return provenance_verdict, PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED
 
 
+def _import_hunk():
+    """Дверь оси ОБЛАСТИ ПРАВКИ — ИЗ ДЕРЕВА ЭТОГО ФАЙЛА (ADR-1372).
+
+    Та же дисциплина и по той же причине, что у :func:`_import_provenance`:
+    своя копия правила «приходил ли преемник в ТОТ ЖЕ участок» разошлась бы с
+    прибором молча. Ввоз ЛЕНИВЫЙ, его отказ — ТРЕТИЙ исход, а не падение.
+    """
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from hunk_region_provenance_census import (                     # noqa: PLC0415
+        HUNK_COVERED, HUNK_UNMEASURED, HUNK_UNTOUCHED, hunk_verdict)
+    return hunk_verdict, HUNK_UNTOUCHED, HUNK_COVERED, HUNK_UNMEASURED
+
+
+def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
+            regions_cache=None):
+    """(род, причина) оси ОБЛАСТИ ПРАВКИ для НАБОРА деревьев находки (ADR-1372).
+
+    Ось отвечает на вопрос, которого не задавала ни одна из трёх соседних:
+    **приходил ли преемник в ТЕ ЖЕ УЧАСТКИ файла.** :func:`continuation_of`
+    (ADR-1370) судит ПУТЬ и сама говорит, что преемник мог править соседнюю
+    функцию; :func:`provenance_of` (ADR-1371) судит СТРОКУ, и обе её ошибки
+    ИЗМЕРЕНЫ — ``rewritten`` слеп к ПЕРЕСТАНОВКЕ, ``novel`` зовёт новой
+    переформулированную строку. Единица «область правки» закрывает обе сразу и
+    в РАЗНЫЕ стороны (таблица — в шапке прибора).
+
+    **Находку это НЕ СНИМАЕТ, и раздел по роду НЕ переключается** — ровно тот
+    же выбор и по тем же причинам, что у двух соседок: ``covered`` есть
+    совпадение АДРЕСА, а не смысла, а нетронутой областью бывает и правка
+    пробелов.
+
+    Агрегат по деревьям — ТОТ ЖЕ, что у :func:`provenance_of` и
+    :func:`trees_direction`, и по той же причине: мягкий род выносится, только
+    когда НИ ОДНО дерево не несёт нетронутой области и ни одно не осталось
+    неизмеренным (fail-CLOSED).
+    """
+    hist = (report or {}).get("blob_history") or {}
+    if hist.get("state") != "measured" or not hist.get("repo"):
+        return None, (f"ОБЛАСТИ НЕ ИЗМЕРЕНЫ: клон, способный ответить об истории "
+                      f"пути, не назван — {hist.get('reason') or 'ось не задана'}")
+    if door is None:
+        try:
+            door = _import_hunk()
+        except Exception as exc:                                    # noqa: BLE001
+            return None, (f"ОБЛАСТИ НЕ ИЗМЕРЕНЫ: дверь оси не ввезена "
+                          f"({type(exc).__name__}: {exc})")
+    verdict, untouched_kind, covered_kind, unmeasured_kind = door
+    repo, base_sha = hist["repo"], report.get("base_sha")
+
+    rows = []
+    for tree in trees or ():
+        kind, why, detail = verdict(tree, rel, repo, base_sha, announced_at,
+                                    git=git, blame_cache=cache,
+                                    regions_cache=regions_cache)
+        rows.append((tree, kind, why, detail))
+    if not rows:
+        return None, "ОБЛАСТИ НЕ ИЗМЕРЕНЫ: ни одного дерева не названо"
+    untouched = [r for r in rows if r[1] == untouched_kind]
+    unmeasured = [r for r in rows if r[1] == unmeasured_kind]
+    covered = [r for r in rows if r[1] == covered_kind]
+    # РОД — fail-CLOSED (одно дерево с нетронутой областью перебивает всё), но
+    # ОБЪЯСНЕНИЕ несёт ВСЕ ТРИ числа, как у `provenance_of`: деревьев у одного
+    # пути десяток, и «untouched» без разбивки звучал бы так же, как находка
+    # вовсе без оси.
+    tally = (f"деревьев {len(rows)}: преемник приходил во ВСЕ области у "
+             f"{len(covered)}, есть НЕТРОНУТАЯ область у {len(untouched)}, "
+             f"НЕ ИЗМЕРЕНО {len(unmeasured)}")
+    if untouched:
+        tree, _kind, why, _detail = untouched[0]
+        more = (f"; ещё {len(untouched) - 1} дерев(о/а/ьев) с нетронутыми областями"
+                if len(untouched) > 1 else "")
+        return untouched_kind, f"{tally}; у {tree} {why}{more}"
+    if unmeasured:
+        tree, _kind, why, _detail = unmeasured[0]
+        more = (f"; ещё {len(unmeasured) - 1} НЕ ИЗМЕРЕНО"
+                if len(unmeasured) > 1 else "")
+        return unmeasured_kind, f"{tally}; {tree}: {why}{more}"
+    if covered:
+        total = sum((r[3] or {}).get("regions") or 0 for r in covered)
+        return covered_kind, (
+            f"{tally}; во ВСЕ {total} област(ь/и/ей) правки всех "
+            f"{len(covered)} дерев(а/ьев) преемник приходил ПОСЛЕ объявления — "
+            f"подъём целиком ОТКАТИЛ БЫ его работу; «доставлена ли работа» ось "
+            f"не решает (совпадение участка есть совпадение АДРЕСА), но первое "
+            f"действие меняет: смотреть diff, а не поднимать файл")
+    return None, ("ОБЛАСТИ судить нечего: ни у одного названного дерева правок "
+                  "против вершины нет — это ЗАМЕР, а не неизмеримость")
+
+
 def provenance_of(trees, rel, report, git=_git, cache=None, door=None):
     """(род, причина) оси ПРОВЕНАНСА для НАБОРА деревьев находки (ADR-1371).
 
@@ -3791,6 +3882,22 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         provenance_door = _import_provenance()
     except Exception:                                               # noqa: BLE001
         provenance_door = None
+    # Кэш оси ОБЛАСТИ ПРАВКИ и её дверь — ОДИН раз за прогон (ADR-1372). Кэш
+    # хранит ответ `git blame` о ПУТИ, и он не зависит НИ от дерева, НИ от
+    # момента объявления: `blame` отвечает о вершине. Поэтому зов на путь ровно
+    # один, и это та половина, на которой ось дешевле соседней — замер 31.12:
+    # карточка приказа 6,76 с против 30,94 с у оси строк.
+    hunk_cache = {}
+    #: ВТОРОЙ кэш той же оси, и он НЕ тот же самый: `hunk_cache` хранит ответ
+    #: `git blame` о ПУТИ, а этот — ОБЛАСТИ ПАРЫ «дерево + путь». Разделены они
+    #: потому, что зависят от РАЗНОГО: blame — только от пути и вершины, области
+    #: — ещё и от содержимого конкретного дерева. РОД не кэшируется НИ ОДНИМ из
+    #: них: он зависит ещё и от момента объявления (дисциплина кэша ADR-1370).
+    hunk_region_cache = {}
+    try:
+        hunk_door = _import_hunk()
+    except Exception:                                               # noqa: BLE001
+        hunk_door = None
     reap_ledger, ledger_error = read_reap_ledger(root)
     report = {
         "base_ref": base_ref,
@@ -4008,6 +4115,7 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             direction, direction_why = None, None
             continuation, continuation_why = None, None
             provenance, provenance_why = None, None
+            hunk, hunk_why = None, None
             rel, err = resolve_rel(raw, root, git=git)
             if rel is None:
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
@@ -4360,6 +4468,23 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     if provenance_why:
                         detail = f"{detail}; провенанс строк: {provenance_why}"
 
+                    # ...и ПРИХОДИЛ ЛИ ПРЕЕМНИК В ТЕ ЖЕ ОБЛАСТИ (ADR-1372). Три
+                    # оси выше судят МНОЖЕСТВО строк, ПУТЬ и СТРОКУ; единица
+                    # «область правки» была НАЗВАНА и не сделана два цикла
+                    # подряд (ADR-1371, заказ G1323 п. 1.1), а закрывает она обе
+                    # измеренные ошибки оси строк сразу и в РАЗНЫЕ стороны:
+                    # ПЕРЕСТАНОВКА (ось строк звала `rewritten`) даёт области,
+                    # куда преемник не приходил, а ПЕРЕФОРМУЛИРОВКА преемником
+                    # (ось строк звала `novel`) падает ровно в тот участок,
+                    # который он и переписал. Раздел по роду НЕ переключается:
+                    # см. `hunk_of`.
+                    hunk, hunk_why = hunk_of(
+                        unseen, rel, entry.get("ts"), report, git=git,
+                        cache=hunk_cache, door=hunk_door,
+                        regions_cache=hunk_region_cache)
+                    if hunk_why:
+                        detail = f"{detail}; области правки: {hunk_why}"
+
                 # Прямой ответ в тех же данных: работу этого объявления уже довели, и
                 # закрытие УЖЕ на базе. Ветка стоит ПОСЛЕ разбора DIFFERS намеренно — сначала
                 # снимаются дешёвые и точные объяснения (устаревшая копия, чужие деревья), и
@@ -4422,6 +4547,12 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                              # слова подстрокой (ADR-333 / ADR-1371).
                              "provenance": provenance,
                              "provenance_detail": provenance_why,
+                             # Род оси ОБЛАСТИ ПРАВКИ — у находки, а не только
+                             # в тексте: сводка раздела считает ПО НЕМУ, и
+                             # машинный читатель спрашивает ключ, а не ищет
+                             # слова подстрокой (ADR-333 / ADR-1372).
+                             "hunk": hunk,
+                             "hunk_detail": hunk_why,
                              "summary": (entry.get("summary") or "")[:160],
                              # Строка, которую написала сессия. Нужна ровно для сверки с
                              # объявлением «намеренно не доставлено»: `rel` один на все
@@ -4694,7 +4825,8 @@ def genus_door():
             f"намеренно (ADR-1277) — разделы печатать нечем") from exc
     for name in ("genus_of", "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN",
                  "GENUS_BEHIND", "continuation_clause", "continuation_counts",
-                 "provenance_clause", "provenance_counts"):
+                 "provenance_clause", "provenance_counts",
+                 "hunk_clause", "hunk_counts"):
         if not hasattr(mod, name):
             raise RuntimeError(
                 f"РОД НАХОДКИ НЕ ИЗМЕРЕН: у двери {path} нет `{name}` — версия двери "
@@ -4790,6 +4922,7 @@ def render(report) -> str:
                    "(ждать больше некого — сверить руками и поднять):")
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(orphans, lead='')}")
         out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(orphans, lead='')}")
+        out.append(f"   сводка оси ОБЛАСТИ ПРАВКИ: {_g.hunk_clause(orphans, lead='')}")
         _findings_block(orphans)
 
     if expired:
@@ -4801,6 +4934,7 @@ def render(report) -> str:
         # сводкой промпта — родом назывались бы разные вещи, ровно дефект ADR-1277.
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(expired, lead='')}")
         out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(expired, lead='')}")
+        out.append(f"   сводка оси ОБЛАСТИ ПРАВКИ: {_g.hunk_clause(expired, lead='')}")
         _findings_block(expired)
 
     if foreign:

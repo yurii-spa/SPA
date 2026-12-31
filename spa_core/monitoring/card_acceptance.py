@@ -39193,6 +39193,197 @@ def _probe_step_0a_distinguishes_a_new_line_from_a_rewritten_one(
         f"без sha → третий исход ({str(why_unmeasured)[:60]}…); ключ `provenance` есть у "
         "находки, и ни один род кода возврата не обнуляет")
 
+def _probe_step_0a_distinguishes_the_edited_region(arg: str | None) -> tuple[str, str]:
+    """Критерий: ось шага 0a отличает участок, КУДА ПРЕЕМНИК ПРИХОДИЛ, от нетронутого.
+
+    Карточка-заказчик — `inbox-shag-0a-zovet-svoimi-stroki-kotorye-orig` (ADR-1372),
+    и предмет здесь — ПРЕДЕЛ соседней оси, названный ею самой. ADR-1371 судит
+    СТРОКУ и ошибается в ОБЕ стороны, обе ошибки ИЗМЕРЕНЫ: ПЕРЕСТАНОВКА уже
+    существовавших строк уходит в «базе каждая строка знакома» (работы на базе нет
+    вовсе), а строку, которую преемник ПЕРЕФОРМУЛИРОВАЛ, ось зовёт новой. Единица
+    «ОБЛАСТЬ ПРАВКИ» закрывает обе сразу и в РАЗНЫЕ стороны.
+
+    **Мерка — ИСХОД живой двери на ДВУХ сценах, различающихся РОВНО тем, КАКУЮ
+    СТРОКУ вершины правит рабочая копия** (настоящий одноразовый git-репозиторий,
+    живое дерево не трогается; даты коммитов ОБЪЯВЛЕНЫ входом, а не взяты у часов
+    хоста — `.claude/rules/deployment.md` § «ВРЕМЯ В ТЕСТАХ», приём №1):
+
+    | сцена | какую строку вершины правит дерево | род обязан быть |
+    |---|---|---|
+    | ПРИХОДИЛ | ту, что произвёл коммит ПОСЛЕ объявления | `covered` |
+    | НЕ ПРИХОДИЛ | ту, что лежит с коммита ДО объявления | `untouched` |
+
+    Третья сцена — третий исход: база не названа sha ⇒ `unmeasured`, а не «приходил»
+    и не «не приходил» (инв. #17).
+
+    Сверять ТЕКСТ отчёта подстрокой нельзя (ADR-333): печать собрана из того же рода и
+    подтверждала бы сама себя. Поэтому спрашиваются ПРИСУТСТВИЕ ключа `hunk` у находки,
+    его ЗНАЧЕНИЕ на двух сценах и то, что код возврата НЕ обнулён ни одним родом — ни
+    один род этой оси находку шага 0a не снимает.
+
+    Третий исход СВОЙ: прибор не ввозится, настоящего git нет или сцена не собралась ⇒
+    `unmeasured`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import os as _os
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path as _Path
+
+    if shutil.which("git") is None:
+        return UNMEASURED, "настоящего git нет в PATH — историю участка спросить нечем"
+
+    guard_path = _Path(REPO_ROOT) / "scripts" / "check_undelivered_work.py"
+    prober_path = _Path(REPO_ROOT) / "scripts" / "hunk_region_provenance_census.py"
+    if not prober_path.exists():
+        return NOT_SATISFIED, (f"прибора оси нет вовсе ({prober_path}) — участок правки "
+                               "по-прежнему не судится ничем, судится только строка")
+    try:
+        spec = _ilu.spec_from_file_location("_step_0a_hunk_for_probe", guard_path)
+        guard = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(guard)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"шаг 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — ось НЕ ИЗМЕРЕНА")
+    for name in ("hunk_of", "_import_hunk"):
+        if not hasattr(guard, name):
+            return NOT_SATISFIED, (f"у шага 0a нет двери области правки: отсутствует "
+                                   f"`{name}` — нетронутый участок и переписанный "
+                                   "преемником по-прежнему неотличимы")
+    try:
+        door = guard._import_hunk()
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"дверь оси не ввезена ({type(exc).__name__}: {exc}) — "
+                            "области НЕ ИЗМЕРЕНЫ")
+    _verdict, hunk_untouched, hunk_covered, hunk_unmeasured = door
+
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    announced = now - timedelta(hours=20)
+    rel = "scripts/thing.py"
+    OLD_TOP = "    СТРОКА, КОТОРУЮ ПЕРЕПИСАЛ ПРЕЕМНИК"
+    NEW_TOP = "    РЕДАКЦИЯ ПРЕЕМНИКА ТОЙ ЖЕ СТРОКИ"
+    QUIET = "    СТРОКА, К КОТОРОЙ НИКТО НЕ ПРИХОДИЛ"
+
+    def _git(cwd, *args, when=None):
+        env = dict(_os.environ)
+        if when is not None:
+            stamp = when.strftime("%Y-%m-%dT%H:%M:%S+0000")
+            env["GIT_AUTHOR_DATE"] = stamp
+            env["GIT_COMMITTER_DATE"] = stamp
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True,
+                           text=True, env=env)
+        if p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} → {p.returncode}: {p.stderr.strip()}")
+        return p.stdout.strip()
+
+    def _scene(edited):
+        """Одноразовый репозиторий → (род области, код возврата) либо строка-причина.
+
+        ``edited`` — какую строку вершины правит рабочая копия. Имя ветки ОБЪЯВЛЕНО
+        (`git init -b main`): умолчание `init.defaultBranch` — свойство ХОСТА.
+        """
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = _Path(tmp)
+                _git(root, "init", "-b", "main")
+                _git(root, "config", "user.email", "probe@example.invalid")
+                _git(root, "config", "user.name", "probe")
+                (root / "scripts").mkdir()
+                # Ревизия 1 — ДО объявления: обе строки рождены ею.
+                (root / rel).write_text(
+                    f"L1\n{OLD_TOP}\nL3\n{QUIET}\nL5\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "первая редакция",
+                     when=announced - timedelta(hours=20))
+                # Ревизия 2 (вершина) — ПОСЛЕ объявления: преемник переписал ТОЛЬКО
+                # верхнюю строку. Нижняя остаётся за первой ревизией, то есть
+                # участок внизу файла преемник не трогал.
+                (root / rel).write_text(
+                    f"L1\n{NEW_TOP}\nL3\n{QUIET}\nL5\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "преемник переписал верхнюю строку",
+                     when=announced + timedelta(hours=10))
+                # Рабочая копия правит ОДНУ названную строку, и БЛОБА такого в истории
+                # нет НИ ОДНОГО: иначе ветка `stale_copies` сняла бы находку целиком
+                # (дословно урок первой редакции соседней пробы, замер #1558).
+                lines = [f"L1", NEW_TOP, "L3", QUIET, "L5"]
+                idx = lines.index(edited)
+                lines[idx] = "    ПРАВКА РАБОЧЕЙ КОПИИ В ЭТОМ УЧАСТКЕ"
+                (root / rel).write_text("\n".join(lines) + "\n", encoding="utf-8")
+                stamp = announced.strftime("%Y-%m-%dT%H:%M:%SZ")
+                entry = {"ts": stamp, "session": "cycle-probe-scene", "summary": "сцена",
+                         "files": [str(root / rel)], "session_pid": 4242,
+                         "session_pid_start": stamp}
+                report = guard.build_report(
+                    entries=[entry], root=str(root), base_ref="main",
+                    self_session="cycle-probe", ps=lambda pid: (1, ""), now=now,
+                    memory_dir=str(root / "памяти-нет"))
+                rows = [f for f in report["findings"] if f["path"] == rel]
+                if len(rows) != 1:
+                    return f"сцена дала {len(rows)} находок по {rel} вместо одной"
+                if "hunk" not in rows[0]:
+                    return "у находки НЕТ ключа `hunk` — ось не публикуется"
+                return rows[0]["hunk"], int(report["exit_code"])
+        except Exception as exc:  # noqa: BLE001 — сцена могла не собраться как угодно
+            return f"{type(exc).__name__}: {exc}"
+
+    came = _scene(NEW_TOP)
+    if isinstance(came, str):
+        return UNMEASURED, f"сцена «преемник ПРИХОДИЛ в участок» не собралась: {came}"
+    quiet = _scene(QUIET)
+    if isinstance(quiet, str):
+        return UNMEASURED, f"сцена «участок НЕТРОНУТ» не собралась: {quiet}"
+    kind_came, rc_came = came
+    kind_quiet, rc_quiet = quiet
+
+    if kind_came == kind_quiet:
+        return NOT_SATISFIED, (
+            f"ось НЕ РАЗЛИЧАЕТ участок: обе сцены дали «{kind_came}» — переписанный "
+            "преемником и нетронутый по-прежнему неотличимы, то есть единица осталась "
+            "прежней")
+    if kind_came != hunk_covered:
+        return NOT_SATISFIED, (
+            f"участок, который преемник ПЕРЕПИСАЛ после объявления, назван "
+            f"«{kind_came}», ожидалось «{hunk_covered}» — подъём файла ОТКАТИЛ БЫ его "
+            "работу, а ось об этом молчит")
+    if kind_quiet != hunk_untouched:
+        return NOT_SATISFIED, (
+            f"участок, к которому после объявления НЕ ПРИХОДИЛ НИКТО, назван "
+            f"«{kind_quiet}», ожидалось «{hunk_untouched}» — ось прячет участок, "
+            "смотреть который ЕСТЬ ЗАЧЕМ, то есть хуже своего отсутствия")
+    if rc_came == 0 or rc_quiet == 0:
+        return NOT_SATISFIED, (
+            f"род области ОБНУЛИЛ код возврата (приходил → {rc_came}, нетронут → "
+            f"{rc_quiet}) — ни один род этой оси находку шага 0a не снимает: `covered` "
+            "есть совпадение АДРЕСА, а не смысла")
+
+    # Третья сцена — третий исход, и БЕЗ подставного `git`: база не названа sha, то есть
+    # читать историю по ИМЕНИ ссылки дверь отказывается (ADR-362 / 13-я дверь доставки).
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / "scripts").mkdir()
+            (root / rel).write_text("L1\n", encoding="utf-8")
+            kind_unmeasured, why_unmeasured = guard.hunk_of(
+                [str(root)], rel, announced.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                {"base_sha": None, "blob_history": {
+                    "state": "measured", "repo": str(root), "base_sha": None}},
+                door=door)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена «области не измерены» не собралась: {exc}"
+    if kind_unmeasured not in (hunk_unmeasured, None):
+        return NOT_SATISFIED, (
+            f"база не названа sha, а ось ответила «{kind_unmeasured}» вместо третьего "
+            "исхода — неизвестное выдано за вердикт (инв. #17)")
+
+    return SATISFIED, (
+        f"ось области правки работает: участок, переписанный преемником → "
+        f"«{kind_came}» (код {rc_came}), нетронутый участок → «{kind_quiet}» (код "
+        f"{rc_quiet}), база без sha → третий исход ({str(why_unmeasured)[:60]}…); ключ "
+        "`hunk` есть у находки, и ни один род кода возврата не обнуляет")
+
 def _probe_step_0a_drift_ownership_is_measured(arg: str | None) -> tuple[str, str]:
     """Критерий: шаг 0a НЕ приписывает сессии дрейф, чьё авторство НЕ ИЗМЕРЕНО.
 
@@ -50494,6 +50685,11 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
     #: (графовый, п. 2), ОПРОВЕРГНУТ замером #1557 и этой пробой НЕ мерится.
     "step_0a_distinguishes_a_new_line_from_a_rewritten_one":
         _probe_step_0a_distinguishes_a_new_line_from_a_rewritten_one,
+    #: Мера того же заказчика (ADR-1372): ось ОБЛАСТИ ПРАВКИ — приходил ли
+    #: преемник в ТОТ ЖЕ участок. Закрывает ОБЕ измеренные ошибки оси строк, и
+    #: ни один её род находку шага 0a не снимает.
+    "step_0a_distinguishes_the_edited_region":
+        _probe_step_0a_distinguishes_the_edited_region,
     #: Мера карточки «шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев»
     #: (ADR-1273): ось ПРИНАДЛЕЖНОСТИ дрейфа, третий исход отделён от находки.
     "step_0a_drift_ownership_is_measured":
