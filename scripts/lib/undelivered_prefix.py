@@ -422,10 +422,16 @@ def provenance_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
     #: ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — числа ВЫШЕ про ПУТИ, эти про ПАРЫ.
+    #: ЧЕТВЁРТЫЙ РОД (ADR-1374). `no_own` печатается ВСЕГДА — там же, где он
+    #: стоит у ПУТЕЙ строкой выше: это ИЗМЕРЕННЫЙ ноль своих строк, и «род
+    #: измерен и пуст» читатель обязан отличать от «рода нет» (инв. #17). Пока
+    #: ведра у него не было, замер #1562 читался как «род пары не назван 8».
     text += pair_clause(rows, PROV_PAIR_KEY,
                         always=((PROV_REWRITTEN, "ПЕРЕПИСАНО"),
-                                (PROV_NOVEL, "с НОВЫМИ строками")),
-                        tail_genera=((PROV_UNMEASURED, "НЕ ИЗМЕРЕНО"),))
+                                (PROV_NOVEL, "с НОВЫМИ строками"),
+                                (PROV_NO_OWN, "своих строк нет вовсе")),
+                        tail_genera=((PROV_UNMEASURED, "НЕ ИЗМЕРЕНО"),
+                                     (PROV_OUT_OF_SCOPE, "вне охвата")))
     return text
 
 
@@ -484,10 +490,15 @@ def hunk_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
     #: ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — числа ВЫШЕ про ПУТИ, эти про ПАРЫ.
+    #: ЧЕТВЁРТЫЙ РОД (ADR-1374) — то же и в том же положении, что у
+    #: `provenance_clause`: `none` есть ЗАМЕР («правок против вершины нет
+    #: вовсе»), а не неразобранность, и печатается ВСЕГДА, включая ноль.
     text += pair_clause(rows, HUNK_PAIR_KEY,
                         always=((HUNK_COVERED, "во ВСЕ области"),
-                                (HUNK_UNTOUCHED, "есть НЕТРОНУТАЯ")),
-                        tail_genera=((HUNK_UNMEASURED, "НЕ ИЗМЕРЕНО"),))
+                                (HUNK_UNTOUCHED, "есть НЕТРОНУТАЯ"),
+                                (HUNK_NONE, "правок против вершины нет вовсе")),
+                        tail_genera=((HUNK_UNMEASURED, "НЕ ИЗМЕРЕНО"),
+                                     (HUNK_OUT_OF_SCOPE, "вне охвата")))
     return text
 
 

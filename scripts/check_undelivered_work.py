@@ -2380,8 +2380,16 @@ def _import_provenance():
     if here not in sys.path:
         sys.path.insert(0, here)
     from own_line_provenance_census import (                        # noqa: PLC0415
-        PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED, provenance_verdict)
-    return provenance_verdict, PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED
+        PROV_NO_OWN, PROV_NOVEL, PROV_OUT_OF_SCOPE, PROV_REWRITTEN,
+        PROV_UNMEASURED, provenance_verdict)
+    # ПЯТЫЙ член — ПОЛНЫЙ вокабуляр рода (ADR-1374). Три позиционных рода выше
+    # нужны АГРЕГАТУ (он выносит вердикт fail-CLOSED и знает только их), а
+    # сводке по ПАРАМ нужны ВСЕ: пара рода `no_own` до ADR-1374 не попадала ни
+    # в одно ведро и читалась у сводки как «род пары НЕ НАЗВАН» — то есть
+    # ИЗМЕРЕННОЕ состояние выдавалось за неразобранное (инв. #17).
+    return (provenance_verdict, PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED,
+            (PROV_REWRITTEN, PROV_NOVEL, PROV_NO_OWN, PROV_OUT_OF_SCOPE,
+             PROV_UNMEASURED))
 
 
 def _import_hunk():
@@ -2396,8 +2404,69 @@ def _import_hunk():
     if here not in sys.path:
         sys.path.insert(0, here)
     from hunk_region_provenance_census import (                     # noqa: PLC0415
-        HUNK_COVERED, HUNK_UNMEASURED, HUNK_UNTOUCHED, hunk_verdict)
-    return hunk_verdict, HUNK_UNTOUCHED, HUNK_COVERED, HUNK_UNMEASURED
+        HUNK_COVERED, HUNK_NONE, HUNK_OUT_OF_SCOPE, HUNK_UNMEASURED,
+        HUNK_UNTOUCHED, hunk_verdict)
+    # ПЯТЫЙ член — ПОЛНЫЙ вокабуляр рода (ADR-1374), по той же причине и в том
+    # же положении, что у :func:`_import_provenance`: `HUNK_NONE` — ЗАМЕР
+    # («правок против вершины нет вовсе»), а не неразобранность.
+    return (hunk_verdict, HUNK_UNTOUCHED, HUNK_COVERED, HUNK_UNMEASURED,
+            (HUNK_COVERED, HUNK_UNTOUCHED, HUNK_NONE, HUNK_OUT_OF_SCOPE,
+             HUNK_UNMEASURED))
+
+
+#: Человеческий ЯРЛЫК рода пары. Это ПРЕДСТАВЛЕНИЕ, а не контракт: вокабуляр
+#: приходит ИЗ ДВЕРИ оси (`_import_provenance`/`_import_hunk` ввозят его из
+#: самого прибора), и род, которому ярлыка здесь не нашлось, печатается СВОИМ
+#: ИМЕНЕМ, а не пропадает — иначе новый род прибора снова стал бы невидимым,
+#: ровно тем способом, против которого написан ADR-1374.
+_PAIR_LABELS = {
+    "rewritten": "ПЕРЕПИСАНО",
+    "novel": "с НОВЫМИ строками",
+    "no_own": "своих строк нет вовсе",
+    "covered": "преемник приходил во ВСЕ области у",
+    "untouched": "есть НЕТРОНУТАЯ область у",
+    "none": "правок против вершины нет вовсе у",
+    "out_of_scope": "вне охвата",
+    "unmeasured": "НЕ ИЗМЕРЕНО",
+}
+
+
+def _door_genera(door, fallback):
+    """ВОКАБУЛЯР рода, объявленный дверью оси. ОДНА дверь на обе оси (ADR-1374).
+
+    Дверь, назвавшая вокабуляр (пятый член кортежа), получает его целиком;
+    дверь из ЧЕТЫРЁХ членов вокабуляра НЕ ОБЪЯВЛЯЕТ, и тогда считаются ровно
+    те роды, которые она назвала позиционно (``fallback``). Это ТРЕТИЙ исход, а
+    не умолчание: пары рода, не названного дверью, не теряются — знаменатель
+    ``trees`` их считает, и читатель сводки зовёт их «род пары не назван»
+    (`lib/undelivered_prefix.pair_counts`). Склеить «дверь рода не назвала» с
+    «род измерен и пуст» значило бы повторить предмет ADR-1374 на шаг выше.
+    """
+    if len(door) > 4 and door[4]:
+        return tuple(door[4])
+    return tuple(fallback)
+
+
+def _pair_tally(rows, genera, tally_out=None):
+    """(словарь, строка) ВТОРОГО ЗНАМЕНАТЕЛЯ: род ПО ПАРАМ «дерево × путь».
+
+    ЕДИНСТВЕННАЯ дверь на обе оси (ADR-1373 завёл приёмник, ADR-1374 свёл обе
+    копии в одну). Строка собирается ИЗ ТОГО ЖЕ словаря, который уходит в
+    ``tally_out``: разойдись они — у одного наблюдения стало бы две правды, и
+    пересчёт вида ``len(rows) - len(untouched)`` молча заменил бы род
+    (замер #1562, мутация M17).
+
+    Знаменатель ``trees`` считается ОТДЕЛЬНО от слагаемых и НЕ является их
+    суммой — именно поэтому разница «знаменатель минус названное» остаётся
+    видимой читателю как «род пары не назван» (инв. #17).
+    """
+    tally = {"trees": len(rows)}
+    for genus in genera:
+        tally[genus] = sum(1 for row in rows if row[1] == genus)
+    if tally_out is not None:
+        tally_out.update(tally)
+    body = ", ".join(f"{_PAIR_LABELS.get(g, g)} {tally[g]}" for g in genera)
+    return tally, f"деревьев {tally['trees']}: {body}"
 
 
 def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
@@ -2432,7 +2501,8 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
         except Exception as exc:                                    # noqa: BLE001
             return None, (f"ОБЛАСТИ НЕ ИЗМЕРЕНЫ: дверь оси не ввезена "
                           f"({type(exc).__name__}: {exc})")
-    verdict, untouched_kind, covered_kind, unmeasured_kind = door
+    verdict, untouched_kind, covered_kind, unmeasured_kind = door[:4]
+    genera = _door_genera(door, (covered_kind, untouched_kind, unmeasured_kind))
     repo, base_sha = hist["repo"], report.get("base_sha")
 
     rows = []
@@ -2460,14 +2530,11 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
     # #1561: по парам покрыто 30,8 %, по путям 25 % — РАЗНЫЕ числа об одном
     # дне). Структура у находки, а не подстрока в причине: машинный читатель
     # спрашивает ключ (ADR-333).
-    pair_tally = {"trees": len(rows), "covered": len(covered),
-                  "untouched": len(untouched), "unmeasured": len(unmeasured)}
-    if tally_out is not None:
-        tally_out.update(pair_tally)
-    tally = (f"деревьев {pair_tally['trees']}: преемник приходил во ВСЕ области у "
-             f"{pair_tally['covered']}, есть НЕТРОНУТАЯ область у "
-             f"{pair_tally['untouched']}, "
-             f"НЕ ИЗМЕРЕНО {pair_tally['unmeasured']}")
+    #
+    # ЧЕТВЁРТЫЙ РОД (ADR-1374). Ведра перечисляет ВОКАБУЛЯР ДВЕРИ, а не тройка
+    # имён: `HUNK_NONE` — ИЗМЕРЕННЫЙ ноль правок, и до ADR-1374 он не попадал
+    # ни в одно ведро, то есть сводка звала его «род пары НЕ НАЗВАН».
+    tally = _pair_tally(rows, genera, tally_out)[1]
     if untouched:
         tree, _kind, why, _detail = untouched[0]
         more = (f"; ещё {len(untouched) - 1} дерев(о/а/ьев) с нетронутыми областями"
@@ -2486,8 +2553,15 @@ def hunk_of(trees, rel, announced_at, report, git=_git, cache=None, door=None,
             f"подъём целиком ОТКАТИЛ БЫ его работу; «доставлена ли работа» ось "
             f"не решает (совпадение участка есть совпадение АДРЕСА), но первое "
             f"действие меняет: смотреть diff, а не поднимать файл")
-    return None, ("ОБЛАСТИ судить нечего: ни у одного названного дерева правок "
-                  "против вершины нет — это ЗАМЕР, а не неизмеримость")
+    # ЧИСЛА НЕСЁТ И ЭТА ВЕТКА (ADR-1374). Она сама говорит «это ЗАМЕР», а замер
+    # без своих чисел замером не выглядит: до ADR-1374 единственный исход, в
+    # который попадает ЧЕТВЁРТЫЙ род (`HUNK_NONE` у ВСЕХ деревьев), терял
+    # разбивку по парам целиком — словарь уходил в `tally_out`, а текст о нём
+    # молчал, то есть «дверь одна» держалась ровно до того рода, ради которого
+    # понадобилась.
+    return None, (f"ОБЛАСТИ судить нечего ({tally}): ни у одного названного "
+                  f"дерева правок против вершины нет — это ЗАМЕР, а не "
+                  f"неизмеримость")
 
 
 def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
@@ -2523,7 +2597,8 @@ def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
         except Exception as exc:                                    # noqa: BLE001
             return None, (f"ПРОВЕНАНС НЕ ИЗМЕРЕН: дверь оси не ввезена "
                           f"({type(exc).__name__}: {exc})")
-    verdict, novel_kind, rewritten_kind, unmeasured_kind = door
+    verdict, novel_kind, rewritten_kind, unmeasured_kind = door[:4]
+    genera = _door_genera(door, (rewritten_kind, novel_kind, unmeasured_kind))
     repo, base_sha = hist["repo"], report.get("base_sha")
     source = dict(hist)
     source["state"] = "measured"
@@ -2550,14 +2625,12 @@ def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
     #
     # ВТОРОЙ ЗНАМЕНАТЕЛЬ (ADR-1373) — дословно та же дисциплина, что у
     # `hunk_of`: числа уходят СТРУКТУРОЙ, а строка собирается ИЗ НЕЁ.
-    pair_tally = {"trees": len(rows), "rewritten": len(rewritten),
-                  "novel": len(novel), "unmeasured": len(unmeasured)}
-    if tally_out is not None:
-        tally_out.update(pair_tally)
-    tally = (f"деревьев {pair_tally['trees']}: ПЕРЕПИСАНО "
-             f"{pair_tally['rewritten']}, с НОВЫМИ "
-             f"строками {pair_tally['novel']}, НЕ ИЗМЕРЕНО "
-             f"{pair_tally['unmeasured']}")
+    #
+    # ЧЕТВЁРТЫЙ РОД (ADR-1374) — дословно то же, что у `hunk_of`: ведра
+    # перечисляет ВОКАБУЛЯР ДВЕРИ. Живой замер #1562 дал «род пары не назван 8»
+    # ровно на парах рода `no_own` («своих строк нет вовсе»), который у ПУТИ
+    # печатался, а ведра в агрегате не имел.
+    tally = _pair_tally(rows, genera, tally_out)[1]
     if novel:
         tree, _kind, why, detail = novel[0]
         more = (f"; ещё {len(novel) - 1} дерев(о/а/ьев) с новыми строками"
@@ -2576,8 +2649,12 @@ def provenance_of(trees, rel, report, git=_git, cache=None, door=None,
             f"когда-то несла — подъём целым файлом был бы РЕГРЕССИЕЙ; «потеряна "
             f"ли работа» ось не решает (к ПЕРЕСТАНОВКЕ строк она слепа), но "
             f"первое действие меняет: смотреть diff, а не поднимать файл")
-    return None, ("ПРОВЕНАНС судить нечего: ни у одного названного дерева своих "
-                  "строк сверх базы нет — это ЗАМЕР, а не неизмеримость")
+    # ЧИСЛА НЕСЁТ И ЭТА ВЕТКА (ADR-1374) — по той же причине и в том же
+    # положении, что у `hunk_of`: это единственный исход, в который попадает
+    # род `PROV_NO_OWN` у ВСЕХ деревьев сразу.
+    return None, (f"ПРОВЕНАНС судить нечего ({tally}): ни у одного названного "
+                  f"дерева своих строк сверх базы нет — это ЗАМЕР, а не "
+                  f"неизмеримость")
 
 
 def blob_history_source(root, base_sha, *, mirrors=(BLOB_HISTORY_MIRROR_DEFAULT,),
