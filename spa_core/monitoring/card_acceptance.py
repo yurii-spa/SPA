@@ -39014,6 +39014,185 @@ def _probe_step_0a_names_the_direction_of_difference(arg: str | None) -> tuple[s
         f"«{kind_unmeasured}» ({why_unmeasured[:60]}…); ключ `direction` есть у находки")
 
 
+def _probe_step_0a_distinguishes_a_new_line_from_a_rewritten_one(
+        arg: str | None) -> tuple[str, str]:
+    """Критерий: ось «своё несёт» ОТЛИЧАЕТ строку НОВУЮ от строки ПЕРЕПИСАННОЙ.
+
+    Карточка-заказчик — `inbox-shag-0a-zovet-svoimi-stroki-kotorye-orig` (ADR-1371),
+    её пункт 2 дословно: «Ось „своё несёт" обязана отличать строку НОВУЮ от строки
+    ПЕРЕПИСАННОЙ». До ADR-1371 «своё» считалось разностью МНОЖЕСТВ строк у ВЕРШИНЫ
+    базы, и в неё попадала строка, которую база ВИДЕЛА И ПЕРЕПИСАЛА: шаг 0a звал
+    такое дерево недоставленной работой и предлагал поднять файл, который на сотни
+    строк СТАРШЕ лежащего на `main`.
+
+    **Способ, предложенный самой карточкой (п. 2, `merge-base --is-ancestor`), эта
+    проба НЕ мерит — он ОПРОВЕРГНУТ замером #1557** (39 вершин из 40 суть предки
+    `origin/main`, то есть мера класс не различает). Мерится ось ПРОВЕНАНСА
+    СТРОКИ: встречалась ли «своя» строка в ИСТОРИИ ЭТОГО ПУТИ.
+
+    **Мерка — ИСХОД живой двери на ДВУХ сценах, различающихся РОВНО одной строкой
+    рабочей копии** (настоящий одноразовый git-репозиторий, живое дерево не
+    трогается):
+
+    | сцена | строка дерева | род обязан быть |
+    |---|---|---|
+    | ПЕРЕПИСАНО | та, что лежала в ПЕРВОЙ ревизии пути | `rewritten` |
+    | НОВАЯ | та, которой в истории пути не было НИ РАЗУ | `novel` |
+
+    Третья сцена — третий исход: база не названа sha ⇒ `unmeasured`, а не «переписано»
+    и не «новая» (инв. #17).
+
+    Сверять ТЕКСТ отчёта подстрокой нельзя (ADR-333): печать собрана из того же рода и
+    подтверждала бы сама себя. Поэтому спрашиваются ПРИСУТСТВИЕ ключа `provenance` у
+    находки, его ЗНАЧЕНИЕ на двух сценах и то, что код возврата НЕ обнулён ни одним
+    родом — ни один род находку шага 0a не снимает.
+
+    Третий исход СВОЙ: прибор не ввозится, настоящего git нет или сцена не собралась ⇒
+    `unmeasured`, а не «не выполнено».
+    """
+    import importlib.util as _ilu
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path as _Path
+
+    if shutil.which("git") is None:
+        return UNMEASURED, "настоящего git нет в PATH — историю пути спросить нечем"
+
+    guard_path = _Path(REPO_ROOT) / "scripts" / "check_undelivered_work.py"
+    prober_path = _Path(REPO_ROOT) / "scripts" / "own_line_provenance_census.py"
+    if not prober_path.exists():
+        return NOT_SATISFIED, (f"прибора оси нет вовсе ({prober_path}) — «своя» строка "
+                               "по-прежнему меряется разностью множеств у вершины")
+    try:
+        spec = _ilu.spec_from_file_location("_step_0a_provenance_for_probe", guard_path)
+        guard = _ilu.module_from_spec(spec)          # type: ignore[arg-type]
+        spec.loader.exec_module(guard)               # type: ignore[union-attr]
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"шаг 0a не поднимается ({guard_path}): "
+                            f"{type(exc).__name__}: {exc} — ось НЕ ИЗМЕРЕНА")
+    for name in ("provenance_of", "_import_provenance"):
+        if not hasattr(guard, name):
+            return NOT_SATISFIED, (f"у шага 0a нет двери провенанса: отсутствует `{name}` — "
+                                   "переписанная строка по-прежнему зовётся своей")
+    try:
+        door = guard._import_provenance()
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, (f"дверь оси не ввезена ({type(exc).__name__}: {exc}) — "
+                            "провенанс НЕ ИЗМЕРЕН")
+    _verdict, prov_novel, prov_rewritten, prov_unmeasured = door
+
+    now = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+    rel = "scripts/thing.py"
+    OLD = "    СТАРАЯ РЕДАКЦИЯ ВЫРАЖЕНИЯ"
+    NEW = "    НОВАЯ РЕДАКЦИЯ ВЫРАЖЕНИЯ"
+    NEVER = "    ТАКОЙ СТРОКИ НЕ БЫЛО НИКОГДА"
+    LATER = "    СТРОКА, ДОПИСАННАЯ ПРЕЕМНИКОМ"
+
+    def _git(cwd, *args):
+        p = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} → {p.returncode}: {p.stderr.strip()}")
+        return p.stdout.strip()
+
+    def _scene(own_line):
+        """Одноразовый репозиторий → (род провенанса, код возврата) либо строка-причина.
+
+        Имя ветки объявлено (`git init -b main`): умолчание `init.defaultBranch` —
+        свойство ХОСТА (`.claude/rules/deployment.md` § GIT-ОКРУЖЕНИЕ).
+        """
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = _Path(tmp)
+                _git(root, "init", "-b", "main")
+                _git(root, "config", "user.email", "probe@example.invalid")
+                _git(root, "config", "user.name", "probe")
+                (root / "scripts").mkdir()
+                # Ревизия 1: путь несёт СТАРУЮ редакцию.
+                (root / rel).write_text(f"L1\n{OLD}\nL3\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "первая редакция")
+                # Ревизия 2 (вершина): преемник ПЕРЕПИСАЛ ту же строку и дописал ещё одну.
+                (root / rel).write_text(f"L1\n{NEW}\nL3\n{LATER}\n", encoding="utf-8")
+                _git(root, "add", "-A")
+                _git(root, "commit", "-m", "преемник переписал строку")
+                # Рабочая копия несёт РОВНО одну «свою» строку, а БЛОБА такого в истории
+                # не было НИ ОДНОГО: иначе ветка `stale_copies` сняла бы находку целиком
+                # (замер #1558: первая редакция этой пробы дала 0 находок именно так, и
+                # ось мерить было НЕ НА ЧЕМ — сцена не различала предмет).
+                (root / rel).write_text(f"L1\n{own_line}\nL3\n{LATER}\n",
+                                        encoding="utf-8")
+                stamp = (now - timedelta(hours=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                entry = {"ts": stamp, "session": "cycle-probe-scene", "summary": "сцена",
+                         "files": [str(root / rel)], "session_pid": 4242,
+                         "session_pid_start": stamp}
+                report = guard.build_report(
+                    entries=[entry], root=str(root), base_ref="main",
+                    self_session="cycle-probe", ps=lambda pid: (1, ""), now=now,
+                    memory_dir=str(root / "памяти-нет"))
+                rows = [f for f in report["findings"] if f["path"] == rel]
+                if len(rows) != 1:
+                    return f"сцена дала {len(rows)} находок по {rel} вместо одной"
+                if "provenance" not in rows[0]:
+                    return "у находки НЕТ ключа `provenance` — провенанс не публикуется"
+                return rows[0]["provenance"], int(report["exit_code"])
+        except Exception as exc:  # noqa: BLE001 — сцена могла не собраться как угодно
+            return f"{type(exc).__name__}: {exc}"
+
+    rewritten = _scene(OLD)
+    if isinstance(rewritten, str):
+        return UNMEASURED, f"сцена «строка ПЕРЕПИСАНА» не собралась: {rewritten}"
+    novel = _scene(NEVER)
+    if isinstance(novel, str):
+        return UNMEASURED, f"сцена «строка НОВАЯ» не собралась: {novel}"
+    kind_rewritten, rc_rewritten = rewritten
+    kind_novel, rc_novel = novel
+
+    if kind_rewritten == kind_novel:
+        return NOT_SATISFIED, (
+            f"ось НЕ РАЗЛИЧАЕТ происхождение: обе сцены дали «{kind_rewritten}» — "
+            "переписанная строка и настоящая новая по-прежнему неотличимы")
+    if kind_rewritten != prov_rewritten:
+        return NOT_SATISFIED, (
+            f"строка, которую база НЕСЛА в первой ревизии, названа «{kind_rewritten}», "
+            f"ожидалось «{prov_rewritten}» — подъём такого файла был бы РЕГРЕССИЕЙ, "
+            "а ось об этом молчит")
+    if kind_novel != prov_novel:
+        return NOT_SATISFIED, (
+            f"строка, которой в истории пути НЕ БЫЛО, названа «{kind_novel}», ожидалось "
+            f"«{prov_novel}» — ось прячет работу, которую поднимать ЕСТЬ ЧТО, то есть "
+            "хуже своего отсутствия")
+    if rc_rewritten == 0 or rc_novel == 0:
+        return NOT_SATISFIED, (
+            f"род провенанса ОБНУЛИЛ код возврата (переписано → {rc_rewritten}, новая → "
+            f"{rc_novel}) — ни один род этой оси находку шага 0a не снимает: она ошибается "
+            "в ОБЕ стороны, и снятие повторило бы fail-OPEN графового способа")
+
+    # Третья сцена — третий исход, и БЕЗ подставного `git`: база не названа sha, то есть
+    # читать историю по ИМЕНИ ссылки дверь отказывается (ADR-362 / 13-я дверь доставки).
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = _Path(tmp)
+            (root / "scripts").mkdir()
+            (root / rel).write_text("L1\n", encoding="utf-8")
+            kind_unmeasured, why_unmeasured = guard.provenance_of(
+                [str(root)], rel, {"base_sha": None, "blob_history": {
+                    "state": "measured", "repo": str(root), "base_sha": None}},
+                door=door)
+    except Exception as exc:  # noqa: BLE001
+        return UNMEASURED, f"сцена «провенанс не измерен» не собралась: {exc}"
+    if kind_unmeasured not in (prov_unmeasured, None):
+        return NOT_SATISFIED, (
+            f"база не названа sha, а ось ответила «{kind_unmeasured}» вместо третьего "
+            "исхода — неизвестное выдано за вердикт (инв. #17)")
+
+    return SATISFIED, (
+        f"ось провенанса работает: сцена «переписано» → «{kind_rewritten}» (код "
+        f"{rc_rewritten}), сцена «новая строка» → «{kind_novel}» (код {rc_novel}), база "
+        f"без sha → третий исход ({str(why_unmeasured)[:60]}…); ключ `provenance` есть у "
+        "находки, и ни один род кода возврата не обнуляет")
+
 def _probe_step_0a_drift_ownership_is_measured(arg: str | None) -> tuple[str, str]:
     """Критерий: шаг 0a НЕ приписывает сессии дрейф, чьё авторство НЕ ИЗМЕРЕНО.
 
@@ -50310,6 +50489,11 @@ PROBES: dict[str, Callable[[str | None], "tuple[str, str]"]] = {
         _probe_cause_of_unmeasured_reach_comes_from_the_door,
     "step_0a_names_the_direction_of_difference":
         _probe_step_0a_names_the_direction_of_difference,
+    #: Мера карточки «шаг 0a зовёт „своими" строки, которые origin уже ПЕРЕПИСАЛ»
+    #: (ADR-1371): ось ПРОВЕНАНСА СТРОКИ. Способ, предложенный самой карточкой
+    #: (графовый, п. 2), ОПРОВЕРГНУТ замером #1557 и этой пробой НЕ мерится.
+    "step_0a_distinguishes_a_new_line_from_a_rewritten_one":
+        _probe_step_0a_distinguishes_a_new_line_from_a_rewritten_one,
     #: Мера карточки «шаг 0a приписывает мёртвой сессии дрейф ЧУЖИХ деревьев»
     #: (ADR-1273): ось ПРИНАДЛЕЖНОСТИ дрейфа, третий исход отделён от находки.
     "step_0a_drift_ownership_is_measured":

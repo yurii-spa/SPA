@@ -163,6 +163,22 @@ CONT_UNMEASURED = "unmeasured"
 #: именно сломано. Ключ назван `absent` и печатается НУЛЁМ наравне с прочими.
 CONT_ABSENT = "absent"
 
+#: Значения поля `provenance` — те же, что `own_line_provenance_census.PROV_*`
+#: (ADR-1371), и копия ЗНАЧЕНИЙ здесь — тот же названный выбор, что у `CONT_*`
+#: выше: классификатор промпта не ввозит ни одного модуля. Что копия не
+#: разошлась с дверью, держит ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ
+#: `test_prefix_provenance_values_match_the_census_door`.
+PROV_REWRITTEN = "rewritten"
+PROV_NOVEL = "novel"
+PROV_NO_OWN = "no_own"
+PROV_OUT_OF_SCOPE = "out_of_scope"
+PROV_UNMEASURED = "unmeasured"
+
+#: ШЕСТОЙ исход оси провенанса — ключа `provenance` у строки нет ВОВСЕ: версия
+#: шага 0a в дереве старше оси. Отдельно от «ось ответила „не измерено“» по той
+#: же причине, что у :data:`CONT_ABSENT` (инв. #17).
+PROV_ABSENT = "absent"
+
 
 def genus_of(row: Dict[str, Any]) -> str:
     """Род ОДНОЙ строки находок. Порядок проверок — ТОТ ЖЕ, что у тела отчёта.
@@ -241,6 +257,60 @@ def continuation_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> s
     tail = [(f"НЕ ИЗМЕРЕНО {c[CONT_UNMEASURED]}", c[CONT_UNMEASURED]),
             (f"оси нет в отчёте {c[CONT_ABSENT]}", c[CONT_ABSENT]),
             (f"вне охвата {c[CONT_OUT_OF_SCOPE]}", c[CONT_OUT_OF_SCOPE])]
+    named = [label for label, n in tail if n]
+    if named:
+        text += " · " + " · ".join(named) + " — нулём это не считается"
+    return text
+
+
+def provenance_counts(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """Сколько строк каждого рода оси ПРОВЕНАНСА. ВСЕ ШЕСТЬ ключей есть ВСЕГДА.
+
+    Пустой род печатается НУЛЁМ: «рода нет» и «род измерен и пуст» читатель
+    обязан различать (инв. #17). Неизвестное значение (версия шага 0a новее
+    этого классификатора) идёт в :data:`PROV_UNMEASURED`, а НЕ теряется и не
+    падает: ось обязана ошибаться в сторону «не измерено», а не в сторону тишины.
+    """
+    out = {PROV_REWRITTEN: 0, PROV_NOVEL: 0, PROV_NO_OWN: 0,
+           PROV_OUT_OF_SCOPE: 0, PROV_UNMEASURED: 0, PROV_ABSENT: 0}
+    for row in rows:
+        if "provenance" not in row:
+            out[PROV_ABSENT] += 1
+            continue
+        kind = row.get("provenance")
+        if kind is None:
+            out[PROV_UNMEASURED] += 1
+        elif kind in out:
+            out[kind] += 1
+        else:
+            out[PROV_UNMEASURED] += 1
+    return out
+
+
+def provenance_clause(rows: Sequence[Dict[str, Any]], lead: str = " · ") -> str:
+    """Приписка к приказу «поднять»: НОВАЯ ли «своя» строка дерева (ADR-1371).
+
+    Соседняя :func:`continuation_clause` отвечает про ПУТЬ («тронула ли база его
+    ПОСЛЕ объявления»), эта — про СТРОКУ: встречалась ли она в истории этого
+    пути хоть раз. Замер #1558 по шести путям дня (60 пар «дерево + путь»):
+    ПЕРЕПИСАНО 38 · своих строк нет вовсе 11 · с новыми строками 11 · НЕ
+    ИЗМЕРЕНО 0 — то есть 81,7 % пар несут текст, который база УЖЕ видела.
+
+    Находку приписка НЕ СНИМАЕТ ни одним родом: ось ошибается в ОБЕ стороны и
+    обе ИЗМЕРЕНЫ (шапка `own_line_provenance_census`). Она меняет ПЕРВОЕ
+    ДЕЙСТВИЕ: смотреть diff, зная, сколько своих строк база уже видела.
+    """
+    c = provenance_counts(rows)
+    text = (f"{lead}провенанс строк: ПЕРЕПИСАНО {c[PROV_REWRITTEN]} "
+            f"(подъём файла целиком был бы РЕГРЕССИЕЙ) · с НОВЫМИ строками "
+            f"{c[PROV_NOVEL]} · своих строк нет вовсе {c[PROV_NO_OWN]}")
+    #: Хвост третьего исхода — ПОЧЛЕННО и только НЕНУЛЕВЫМИ членами, дословно
+    #: тот же порядок и та же причина, что у `continuation_clause` выше: страж
+    #: `test_unmeasured_is_never_zero_washed` судит ПОДСТРОКОЙ, и нулевой член
+    #: читался бы им как находка третьего исхода там, где её нет.
+    tail = [(f"НЕ ИЗМЕРЕНО {c[PROV_UNMEASURED]}", c[PROV_UNMEASURED]),
+            (f"оси нет в отчёте {c[PROV_ABSENT]}", c[PROV_ABSENT]),
+            (f"вне охвата {c[PROV_OUT_OF_SCOPE]}", c[PROV_OUT_OF_SCOPE])]
     named = [label for label, n in tail if n]
     if named:
         text += " · " + " · ".join(named) + " — нулём это не считается"
@@ -493,7 +563,8 @@ def prefix(rc: Any, doc_or_error: Any) -> str:
                 if hidden else "")
         parts.append(
             f"ШАГ 0a — НЕДОСТАВЛЕННАЯ РАБОТА, ПОДНЯТЬ {len(raise_rows)} путь(ей) мёртвых "
-            f"сессий{aside}{continuation_clause(raise_rows)}: {listed}{tail}. "
+            f"сессий{aside}{continuation_clause(raise_rows)}"
+            f"{provenance_clause(raise_rows)}: {listed}{tail}. "
             f"Поднять ЕЁ до выбора своей задачи (протокол, "
             f"«Шаг 0a»): работа уже сделана и измерена, а на origin/main её нет — потерять "
             f"её дороже, чем сделать новую")

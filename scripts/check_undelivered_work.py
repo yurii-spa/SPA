@@ -259,22 +259,38 @@ _PID_RE = re.compile(r"^pid(\d+)$")
 
 # ── внешние команды (подменяются в тестах) ───────────────────────────────────
 
-def _git(cwd, *args: str, stdin=None):
+def _git(cwd, *args: str, stdin=None, binary=False):
     """(rc, stdout, stderr). Никогда не бросает — «git не отработал» это тоже измерение.
 
     ``stdin`` — для пакетных команд (`hash-object --stdin-paths`, `cat-file --batch-check`):
     пофайловый вызов на скорлупе с сотнями путей стоил бы сотен процессов. Параметр
     именованный и со значением по умолчанию, поэтому подставные `git` из тестов, объявленные
-    как ``(cwd, *args)``, его не получают и продолжают работать без правки."""
+    как ``(cwd, *args)``, его не получают и продолжают работать без правки.
+
+    ``binary`` — тот же зов, но stdout НЕ декодируется, и добавлен он по той же
+    причине и с той же оговоркой, что ``stdin`` строкой выше (ADR-1371). Нужен он
+    ровно одному читателю — `cat-file --batch` оси ПРОВЕНАНСА: заголовок пакетного
+    ответа объявляет размер тела в **БАЙТАХ**, и резать по нему декодированную
+    строку — ошибка, которая на кириллице уводит разбор уже со второго блоба
+    (замер #1558: прочитан 1 блоб из 25). Контракт двери от этого ОДИН на оба
+    модуля: разойдись он, прибор получал бы от шага 0a дверь, которой не умеет
+    задать свой вопрос, — и ось молча ехала бы «не измерено» (так и случилось в
+    первом живом прогоне #1558, `TypeError: unexpected keyword argument`).
+    """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
-        p = subprocess.run(["git", "-C", str(cwd), *args], input=stdin,
-                           capture_output=True, text=True, env=env)
+        p = subprocess.run(["git", "-C", str(cwd), *args],
+                           input=(stdin.encode("utf-8")
+                                  if (binary and isinstance(stdin, str)) else stdin),
+                           capture_output=True, text=not binary, env=env)
     except (OSError, subprocess.SubprocessError) as exc:      # нет git в PATH и т.п.
-        return 127, "", f"git недоступен: {exc}"
-    return p.returncode, p.stdout, p.stderr
+        return 127, (b"" if binary else ""), f"git недоступен: {exc}"
+    err = p.stderr
+    if binary and isinstance(err, bytes):
+        err = err.decode("utf-8", "replace")
+    return p.returncode, p.stdout, err
 
 
 def _ps_lstart(pid: int):
@@ -2352,6 +2368,102 @@ def continuation_of(rel, announced_at, report, git=_git, cache=None, door=None):
     return kind, why
 
 
+def _import_provenance():
+    """Дверь оси ПРОВЕНАНСА СТРОКИ — ИЗ ДЕРЕВА ЭТОГО ФАЙЛА (ADR-1371).
+
+    Та же дисциплина и по той же причине, что у :func:`_import_continuation`:
+    своя копия правила «встречалась ли эта строка в истории пути» разошлась бы с
+    прибором молча. Ввоз ЛЕНИВЫЙ, его отказ — ТРЕТИЙ исход, а не падение.
+    """
+    import sys
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from own_line_provenance_census import (                        # noqa: PLC0415
+        PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED, provenance_verdict)
+    return provenance_verdict, PROV_NOVEL, PROV_REWRITTEN, PROV_UNMEASURED
+
+
+def provenance_of(trees, rel, report, git=_git, cache=None, door=None):
+    """(род, причина) оси ПРОВЕНАНСА для НАБОРА деревьев находки (ADR-1371).
+
+    Ось отвечает на вопрос, которого у шага 0a не было: «своя» строка дерева —
+    она НОВАЯ или база её ВИДЕЛА И ПЕРЕПИСАЛА. :func:`difference_direction`
+    считает разность МНОЖЕСТВ у ВЕРШИНЫ и о переписи не знает ничего, а для
+    читателя разница несущая: у переписанной строки подъём есть РЕГРЕССИЯ.
+
+    **Находку это НЕ СНИМАЕТ, и раздел по роду НЕ переключается** — ровно тот
+    же выбор и по тем же причинам, что у :func:`continuation_of`. Ось ошибается
+    в ОБЕ стороны, и обе ИЗМЕРЕНЫ (см. шапку прибора): ``rewritten`` слеп к
+    ПЕРЕСТАНОВКЕ строк, ``novel`` зовёт новой строку, которую преемник просто
+    ПЕРЕФОРМУЛИРОВАЛ. Снять находку по любому из родов значило бы повторить
+    fail-OPEN графового способа, опровергнутого замером #1557 (39 вершин из 40 —
+    предки `origin/main`).
+
+    Агрегат по деревьям — ТОТ ЖЕ, что у :func:`trees_direction`, и по той же
+    причине: ``rewritten`` выносится, только когда НИ ОДНО дерево не несёт новой
+    строки и ни одно не осталось неизмеренным. Одно дерево с новым текстом
+    означает, что поднимать есть что, и прятать это за мягким родом было бы
+    ослаблением (fail-CLOSED).
+    """
+    hist = (report or {}).get("blob_history") or {}
+    if hist.get("state") != "measured" or not hist.get("repo"):
+        return None, (f"ПРОВЕНАНС НЕ ИЗМЕРЕН: клон, способный ответить об истории "
+                      f"пути, не назван — {hist.get('reason') or 'ось не задана'}")
+    if door is None:
+        try:
+            door = _import_provenance()
+        except Exception as exc:                                    # noqa: BLE001
+            return None, (f"ПРОВЕНАНС НЕ ИЗМЕРЕН: дверь оси не ввезена "
+                          f"({type(exc).__name__}: {exc})")
+    verdict, novel_kind, rewritten_kind, unmeasured_kind = door
+    repo, base_sha = hist["repo"], report.get("base_sha")
+    source = dict(hist)
+    source["state"] = "measured"
+
+    def history(path):
+        return origin_blob_history(repo, base_sha, path, git=git, source=source)
+
+    rows = []
+    for tree in trees or ():
+        kind, why, detail = verdict(tree, rel, repo, base_sha, git=git,
+                                    history=history, hist_cache=cache)
+        rows.append((tree, kind, why, detail))
+    if not rows:
+        return None, "ПРОВЕНАНС НЕ ИЗМЕРЕН: ни одного дерева не названо"
+    novel = [r for r in rows if r[1] == novel_kind]
+    unmeasured = [r for r in rows if r[1] == unmeasured_kind]
+    rewritten = [r for r in rows if r[1] == rewritten_kind]
+    # РОД — fail-CLOSED (одно дерево с новым текстом перебивает всё), но
+    # ОБЪЯСНЕНИЕ несёт ВСЕ ЧЕТЫРЕ числа, как у `trees_direction`. Иначе
+    # сужение теряется у читателя целиком: деревьев у одного пути десяток
+    # (замер #1558 — десять), и «novel» без разбивки звучит так же, как
+    # прежняя находка без оси, хотя девять деревьев из десяти несут текст,
+    # который база УЖЕ видела.
+    tally = (f"деревьев {len(rows)}: ПЕРЕПИСАНО {len(rewritten)}, с НОВЫМИ "
+             f"строками {len(novel)}, НЕ ИЗМЕРЕНО {len(unmeasured)}")
+    if novel:
+        tree, _kind, why, detail = novel[0]
+        more = (f"; ещё {len(novel) - 1} дерев(о/а/ьев) с новыми строками"
+                if len(novel) > 1 else "")
+        return novel_kind, f"{tally}; у {tree} {why}{more}"
+    if unmeasured:
+        tree, _kind, why, _detail = unmeasured[0]
+        more = (f"; ещё {len(unmeasured) - 1} НЕ ИЗМЕРЕНО"
+                if len(unmeasured) > 1 else "")
+        return unmeasured_kind, f"{tally}; {tree}: {why}{more}"
+    if rewritten:
+        total = sum((r[3] or {}).get("own") or 0 for r in rewritten)
+        return rewritten_kind, (
+            f"{tally}; ВСЕ {len(rewritten)} дерев(о/а/ьев) несут только ПЕРЕПИСАННЫЙ "
+            f"текст: {total} сво(ю/и/их) строк(и) суммарно, и КАЖДУЮ база "
+            f"когда-то несла — подъём целым файлом был бы РЕГРЕССИЕЙ; «потеряна "
+            f"ли работа» ось не решает (к ПЕРЕСТАНОВКЕ строк она слепа), но "
+            f"первое действие меняет: смотреть diff, а не поднимать файл")
+    return None, ("ПРОВЕНАНС судить нечего: ни у одного названного дерева своих "
+                  "строк сверх базы нет — это ЗАМЕР, а не неизмеримость")
+
+
 def blob_history_source(root, base_sha, *, mirrors=(BLOB_HISTORY_MIRROR_DEFAULT,),
                         git=_git, completeness=None):
     """КАКОЙ клон вправе отвечать об истории пути — ЗАМЕР, а не умолчание.
@@ -3670,6 +3782,15 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
         continuation_door = _import_continuation()
     except Exception:                                               # noqa: BLE001
         continuation_door = None
+    # Кэш оси ПРОВЕНАНСА и её дверь — ОДИН раз за прогон (ADR-1371). Кэш хранит
+    # ОБЪЕДИНЕНИЕ исторических строк ПУТИ (ответ git), а не готовый род: род
+    # зависит ещё и от содержимого КОНКРЕТНОГО дерева, и подставить его из
+    # чужой пары значило бы ответить о чужом дереве.
+    provenance_cache = {}
+    try:
+        provenance_door = _import_provenance()
+    except Exception:                                               # noqa: BLE001
+        provenance_door = None
     reap_ledger, ledger_error = read_reap_ledger(root)
     report = {
         "base_ref": base_ref,
@@ -3886,6 +4007,7 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
             # ветке DIFFERS: у ABSENT сравнивать не с чем, файла на базе нет вовсе.
             direction, direction_why = None, None
             continuation, continuation_why = None, None
+            provenance, provenance_why = None, None
             rel, err = resolve_rel(raw, root, git=git)
             if rel is None:
                 # Дерева нет — но, возможно, его СНИМАЛИ по правилу, и тогда измерение
@@ -4224,6 +4346,20 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                     if continuation_why:
                         detail = f"{detail}; преемник: {continuation_why}"
 
+                    # ...и НОВАЯ ли «своя» строка дерева, или база её ВИДЕЛА И
+                    # ПЕРЕПИСАЛА (ADR-1371). Ось направления выше считает
+                    # разность МНОЖЕСТВ у ВЕРШИНЫ и о переписи не знает ничего:
+                    # замер #1558 по шести путям дня (60 пар «дерево + путь») —
+                    # 38 ПЕРЕПИСАНО · 11 своих строк нет вовсе · 11 с новыми
+                    # строками · 0 НЕ ИЗМЕРЕНО, то есть 81,7 % пар несут текст,
+                    # который база УЖЕ видела. Раздел по роду НЕ переключается:
+                    # см. `provenance_of` — ось ошибается в ОБЕ стороны.
+                    provenance, provenance_why = provenance_of(
+                        unseen, rel, report, git=git, cache=provenance_cache,
+                        door=provenance_door)
+                    if provenance_why:
+                        detail = f"{detail}; провенанс строк: {provenance_why}"
+
                 # Прямой ответ в тех же данных: работу этого объявления уже довели, и
                 # закрытие УЖЕ на базе. Ветка стоит ПОСЛЕ разбора DIFFERS намеренно — сначала
                 # снимаются дешёвые и точные объяснения (устаревшая копия, чужие деревья), и
@@ -4280,6 +4416,12 @@ def build_report(entries, root, base_ref, self_session, ps=_ps_lstart, git=_git,
                              # подстрокой (ADR-333 / ADR-1370).
                              "continuation": continuation,
                              "continuation_detail": continuation_why,
+                             # Род оси ПРОВЕНАНСА СТРОКИ — у находки, а не
+                             # только в тексте: сводка раздела считает ПО НЕМУ,
+                             # и машинный читатель спрашивает ключ, а не ищет
+                             # слова подстрокой (ADR-333 / ADR-1371).
+                             "provenance": provenance,
+                             "provenance_detail": provenance_why,
                              "summary": (entry.get("summary") or "")[:160],
                              # Строка, которую написала сессия. Нужна ровно для сверки с
                              # объявлением «намеренно не доставлено»: `rel` один на все
@@ -4551,7 +4693,8 @@ def genus_door():
             f"({type(exc).__name__}: {exc}). Своей копии предикатов у тела нет "
             f"намеренно (ADR-1277) — разделы печатать нечем") from exc
     for name in ("genus_of", "GENUS_ORPHAN", "GENUS_EXPIRED", "GENUS_FOREIGN",
-                 "GENUS_BEHIND", "continuation_clause", "continuation_counts"):
+                 "GENUS_BEHIND", "continuation_clause", "continuation_counts",
+                 "provenance_clause", "provenance_counts"):
         if not hasattr(mod, name):
             raise RuntimeError(
                 f"РОД НАХОДКИ НЕ ИЗМЕРЕН: у двери {path} нет `{name}` — версия двери "
@@ -4646,6 +4789,7 @@ def render(report) -> str:
                    f"объявленный долгоживущий процесс сессии завершился, а на {base} этого нет "
                    "(ждать больше некого — сверить руками и поднять):")
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(orphans, lead='')}")
+        out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(orphans, lead='')}")
         _findings_block(orphans)
 
     if expired:
@@ -4656,6 +4800,7 @@ def render(report) -> str:
         # дверью классификатора промпта (ADR-1370): разойдись сводка раздела со
         # сводкой промпта — родом назывались бы разные вещи, ровно дефект ADR-1277.
         out.append(f"   сводка оси ПРОДОЛЖЕНИЯ: {_g.continuation_clause(expired, lead='')}")
+        out.append(f"   сводка оси ПРОВЕНАНСА: {_g.provenance_clause(expired, lead='')}")
         _findings_block(expired)
 
     if foreign:
