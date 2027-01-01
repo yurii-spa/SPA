@@ -673,5 +673,169 @@ class TheCliAnswers(unittest.TestCase):
             self.assertEqual(doc["rubric_pages"], M.DEFAULT_RUBRIC_PAGES)
 
 
+class TheMomentFormIsItsOwnIdentity(unittest.TestCase):
+    """ФОРМА ОТМЕТКИ ВРЕМЕНИ (ADR-1380). Каждая проба — утверждение О ПРЕДМЕТЕ:
+    почему момент лежал в `unclassified`, почему он НЕ день и почему единицей
+    его сравнения служит МОМЕНТ, а не строка заголовка."""
+
+    INSTANT = "2026-08-19T21:42:45.140022+00:00"
+
+    def test_an_iso_instant_is_an_identity_not_unclassified(self):
+        self.assertEqual(self._kind(self.INSTANT), M.FORM_MOMENT)
+
+    def test_the_moment_is_a_subject_form_the_axis_does_not_know(self):
+        """Ось знает РОВНО реестр: момент обязан попасть в ПРЕДМЕТ, иначе
+        находка о слепоте оси не попала бы в нижнюю границу вилки."""
+        self.assertIn(M.FORM_MOMENT, M.IDENTITY_FORMS)
+        self.assertIn(M.FORM_MOMENT, M.SUBJECT_FORMS)
+        names, _detail, why = AXIS.names_by_grammar(
+            AXIS.GRAMMAR_MARKUP, f"## {self.INSTANT}\n", where="x.md")
+        self.assertIsNone(why)
+        self.assertEqual(names, frozenset(),
+                         "ось объявила момент ИЗВЕСТНЫМ — тогда он не предмет")
+
+    def test_the_declared_date_pattern_cannot_see_an_instant(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ НАСТОЯЩЕЙ ПРИЧИНЫ, а не пересказ правки:
+        правый `\b` образца дня требует за днём НЕсловный символ, а в ISO-8601
+        там стои́т `T`. Сними эту пробу — и причина стала бы преданием."""
+        import re
+        for pat in M.DATE_PATTERNS:
+            self.assertIsNone(re.search(pat, self.INSTANT),
+                              f"образец дня {pat!r} момент ВИДИТ — тогда "
+                              f"причина 104 заголовков в `unclassified` другая")
+        self.assertIsNotNone(re.search(M.MOMENT_PATTERN, self.INSTANT))
+
+    def test_the_day_pattern_is_not_weakened_by_the_new_form(self):
+        """ОБРАТНАЯ ПОЛОВИНА: граница у дня ОСТАЛАСЬ. Сними её ради момента — и
+        `2026-08-1912` читалось бы датой, то есть починка вышла бы ослаблением
+        (инв. #16)."""
+        self.assertEqual(self._kind("2026-08-19"), M.FORM_DATE)
+        self.assertEqual(self._kind("Смета 2026-08-1912 рублей"), M.FORM_NONE)
+
+    def test_the_more_specific_form_is_asked_first(self):
+        """Момент спрашивается РАНЬШЕ дня: иначе его население утонуло бы в
+        более общей форме. Проверяется ОБЪЯВЛЕННЫЙ порядок, а не сегодняшняя
+        случайность образцов."""
+        order = list(M.FORM_ORDER)
+        self.assertLess(order.index(M.FORM_MOMENT), order.index(M.FORM_DATE))
+
+    def test_a_heading_carrying_both_a_day_and_an_instant_is_a_moment(self):
+        """Настоящая строка дерева (`ADR-364`), несущая И день, И момент: до
+        ADR-1380 она числилась днём, то есть мера называла предмет КРУПНЕЕ, чем
+        он есть."""
+        self.assertEqual(
+            self._kind("Замер (2026-09-13, снимок книги 2026-09-12T14:46:40Z)"),
+            M.FORM_MOMENT)
+
+    def test_an_approximate_time_is_named_not_swallowed(self):
+        """ЧЕГО ОБРАЗЕЦ НЕ ПОКРЫВАЕТ — ИЗМЕРЕНО, а не забыто: из 104 он
+        опознаёт 103, и один (`T~09:30Z`) остаётся НЕ РАЗОБРАН. Растяни образец
+        на один случай — и мера подгонялась бы под выборку."""
+        self.assertEqual(self._kind("Ответ владельца (2026-09-02T~09:30Z)"),
+                         M.FORM_NONE)
+
+    def test_two_instants_inside_one_minute_are_two_names(self):
+        """ЕДИНИЦА — ВЕСЬ отрезок, а не его минутная голова. Обрежь хвост — и
+        два РАЗНЫХ момента стали бы одним именем: ровно тот дефект, ради
+        которого форма отделена от дня."""
+        a = M.unit_names(M.FORM_MOMENT, "## 2026-08-19T21:42:45.140022+00:00",
+                         AXIS)
+        b = M.unit_names(M.FORM_MOMENT, "## 2026-08-19T21:42:59.999999+00:00",
+                         AXIS)
+        self.assertEqual(len(a), 1)
+        self.assertEqual(len(b), 1)
+        self.assertNotEqual(a, b)
+
+    def test_the_unit_of_a_moment_is_the_moment_not_the_heading_string(self):
+        """Несущая половина: у формы, которая ИМЯ объявляет, единицей обязано
+        быть ИМЯ. Оставь ей строку заголовка — и ШТАТНАЯ смена статуса читалась
+        бы новым субъектом."""
+        head = f"## {self.INSTANT} — В АРХИВЕ"
+        self.assertEqual(M.unit_names(M.FORM_MOMENT, head, AXIS),
+                         {self.INSTANT})
+
+    def test_a_form_without_its_own_name_still_compares_by_the_heading(self):
+        """ОБРАТНАЯ ПОЛОВИНА той же двери: форме, у которой своего имени нет,
+        другой единицы не бывает, и выдумать её значило бы судить о мерке,
+        которой нет."""
+        self.assertEqual(M.unit_names(M.FORM_RUBRIC, "Три правила", AXIS),
+                         {"Три правила"})
+
+    def test_a_status_only_rotation_of_a_moment_is_same_subject(self):
+        """ПОЛОЖИТЕЛЬНЫЙ КОНТРОЛЬ НЕ ВАКУУМНО, как требует заказ: форма обязана
+        ВИДЕТЬ имя и СМОЛЧАТЬ. «Ничего не увидел» контролем не является."""
+        with tempfile.TemporaryDirectory() as tmp:
+            before = f"## {self.INSTANT}\nтело\n"
+            after = f"## {self.INSTANT} — В АРХИВЕ\nтело\n"
+            path, shas = RotationControl._repo(tmp, before, after)
+            ctl = M.rotation_control(tmp, shas[0], shas[1], path)
+            self.assertEqual(ctl["unmeasured"], [])
+            row = ctl["forms"][M.FORM_MOMENT]
+            self.assertEqual(row["seen"], 1, "сцена ВАКУУМНА: форма не видела "
+                                             "ни одного имени")
+            self.assertEqual(row["subject_verdict"], "same_subject")
+
+    def test_a_real_new_moment_is_other_subject(self):
+        """Обратная половина: ПРИШЁЛ НОВЫЙ момент — это НАСТОЯЩИЙ новый
+        предмет, и молчать о нём мера не вправе."""
+        with tempfile.TemporaryDirectory() as tmp:
+            before = f"## {self.INSTANT}\nтело\n"
+            after = (f"## {self.INSTANT}\nтело\n"
+                     f"## 2026-08-19T23:26:31.171134+00:00\nтело\n")
+            path, shas = RotationControl._repo(tmp, before, after)
+            ctl = M.rotation_control(tmp, shas[0], shas[1], path)
+            row = ctl["forms"][M.FORM_MOMENT]
+            self.assertEqual(row["new_count"], 1)
+            self.assertEqual(row["subject_verdict"], "other_subject")
+
+    def test_the_population_left_the_unclassified_side(self):
+        """Проводка формы обязана СУЖАТЬ вилку со стороны НЕ РАЗОБРАНО, а не
+        просто заводить род: заголовок момента в `unclassified` больше не
+        числится."""
+        with tempfile.TemporaryDirectory() as tmp:
+            open(os.path.join(tmp, "a.md"), "w", encoding="utf-8").write(
+                f"## {self.INSTANT}\n")
+            rep = M.census(tmp, ["**/*.md"])
+            self.assertEqual(rep["tally"][M.FORM_MOMENT], 1)
+            self.assertEqual(rep["tally"][M.FORM_NONE], 0)
+            self.assertEqual(M.fork(rep), (1, 1))
+
+    def test_the_unit_door_is_the_only_one(self):
+        """Второй копии правила единицы быть не должно: разойдись она с дверью —
+        «до» и «после» сравнивали бы РАЗНЫЕ единицы, и вердикт был бы о мерке,
+        а не о ротации. Меряется AST, а не подстрокой."""
+        import ast
+        with open(os.path.join(_SCRIPTS, "heading_form_census.py"),
+                  encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
+        callers = [n for n in ast.walk(tree)
+                   if isinstance(n, ast.Call)
+                   and (getattr(n.func, "id", None) == "unit_names"
+                        or getattr(n.func, "attr", None) == "unit_names")]
+        self.assertTrue(callers,
+                        "дверь единицы не зовёт НИКТО — тогда она не дверь")
+        inside = [n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef) and n.name == "unit_names"]
+        self.assertEqual(len(inside), 1, "дверь единицы объявлена ДВАЖДЫ")
+        # `_registry_names` больше не зовётся из `rotation_control` напрямую:
+        # иначе у единицы реестра стало бы ДВА объявления.
+        rot = [n for n in ast.walk(tree)
+               if isinstance(n, ast.FunctionDef) and n.name == "rotation_control"]
+        self.assertEqual(len(rot), 1)
+        direct = [n for n in ast.walk(rot[0])
+                  if isinstance(n, ast.Call)
+                  and (getattr(n.func, "id", None) == "_registry_names")]
+        self.assertEqual(direct, [], "контроль ротации зовёт образцы реестра "
+                                     "МИМО двери единицы — правило в двух местах")
+
+    @staticmethod
+    def _kind(text):
+        kind, why = M.classify(text, axis=AXIS, heads=("spa_core", "docs"),
+                               rubric_pages=M.DEFAULT_RUBRIC_PAGES,
+                               pages_seen=1)
+        assert why is None, why
+        return kind
+
+
 if __name__ == "__main__":
     unittest.main()
