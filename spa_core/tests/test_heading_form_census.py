@@ -210,9 +210,18 @@ class FormsAreTold(unittest.TestCase):
                                if f != M.FORM_REGISTRY), M.SUBJECT_FORMS)
 
 
-class TheForeignRegistryForm(unittest.TestCase):
-    """НОМЕР ЧУЖОГО РЕЕСТРА (ADR-1378) — форма, которой сужена вилка ADR-1377
-    со стороны `unclassified`."""
+class TheForeignRegistryFormIsWiredIntoTheAxis(unittest.TestCase):
+    """НОМЕР ЧУЖОГО РЕЕСТРА — форма, ИЗМЕРЕННАЯ ADR-1378 и ПРОВЕДЁННАЯ в ось
+    ADR-1379. Собственного рода у переписи для неё больше НЕТ, и это не потеря
+    меры, а её исполнение.
+
+    ⚠️ Утверждения о САМОЙ ФОРМЕ (приставка заглавная, две цифры, имя несёт
+    приставку, единица — НОМЕР, а не строка) никуда не делись — они
+    ПЕРЕНАВЕДЕНЫ на новый дом образца и живут в батарее оси
+    (`test_edit_subject_provenance_census.TheForeignRegistryFormIsWired`). Тут
+    остаётся то, что есть вопрос ПЕРЕПИСИ: знает ли ось форму, и куда уехало
+    её население.
+    """
 
     def _kind(self, text, heads=("scripts", "spa_core", "docs"), pages=1):
         kind, why = M.classify(text, axis=AXIS, heads=heads, rubric_pages=2,
@@ -220,105 +229,85 @@ class TheForeignRegistryForm(unittest.TestCase):
         self.assertIsNone(why, why)
         return kind
 
-    def test_a_foreign_registry_number_is_an_identity(self):
-        """Каждая приставка — настоящий реестр дерева, и все пять взяты из
-        ЗАМЕРА охвата, а не придуманы."""
+    def test_a_wired_foreign_number_is_now_the_axis_registry(self):
+        """Те же пять заголовков ИЗ ЗАМЕРА охвата, что и у ADR-1378, — и род у
+        них теперь `registry`: ось форму ЗНАЕТ, и спрашивается она ПЕРВОЙ."""
         for head in ("❌ AP-001: Встраивать PAT в файлы",
                      "INT-04 · Broad indicator research",
                      "Spread over the floor (ADR-YL-008)",
                      "KI-004: Duplicate modules в spa_core/analytics/",
                      "RFC-054 — Implementation Plan (Kill-Switch Authority)"):
-            self.assertEqual(self._kind(head), M.FORM_FOREIGN, head)
-        self.assertIn(M.FORM_FOREIGN, M.IDENTITY_FORMS)
-        self.assertIn(M.FORM_FOREIGN, M.SUBJECT_FORMS)
+            self.assertEqual(self._kind(head), M.FORM_REGISTRY, head)
 
-    def test_the_axis_own_registry_still_wins_over_the_generic_shape(self):
-        """НЕСУЩАЯ половина порядка: обобщённая форма включает номера САМОЙ оси
-        (`ADR-1325` подходит под неё дословно). Спроси её первой — и 3981
-        заголовок уехал бы из `registry` в «ось этого не знает», то есть мера
-        соврала бы в ОПАСНУЮ сторону."""
+    def test_the_axis_own_registry_is_unchanged_by_the_wiring(self):
+        """Проводка ДОБАВЛЯЕТ имена и не переписывает ни одного прежнего."""
         self.assertEqual(self._kind("ADR-1325 · ярлык рода"), M.FORM_REGISTRY)
         self.assertEqual(self._kind("Заказ G1330 (следующему циклу)"),
                          M.FORM_REGISTRY)
-        self.assertEqual(M.FORM_ORDER.index(M.FORM_FOREIGN),
-                         M.FORM_ORDER.index(M.FORM_REGISTRY) + 1)
 
-    def test_an_invariant_reference_is_not_a_foreign_registry(self):
-        """ОТВЕРГНУТЫЙ ЗАМЕРОМ кандидат: внутри `unclassified` 287 заголовков
-        несут решётку и две цифры, и номером цикла не является НИ ОДИН — это
-        `инв. #14/#16/#17`, то есть ссылка на РОЛЬ правила. Выучи ось такой
-        форме — и каждая страница, сославшаяся на инвариант, объявила бы себя
-        одним субъектом с каждой другой."""
+    def test_no_rod_is_kept_for_a_wired_form(self):
+        """Ветка третьего исхода, которой нечего вернуть, мерой НЕ ЯВЛЯЕТСЯ:
+        `classify` спрашивает ось ПЕРВОЙ, поэтому собственная ветка чужого
+        реестра стала бы НЕДОСТИЖИМОЙ, и зеленела бы на нуле вечно."""
+        self.assertNotIn("foreign_registry", M.FORM_ORDER)
+        self.assertFalse(hasattr(M, "FORM_FOREIGN"))
+        self.assertFalse(hasattr(M, "foreign_registry_names"))
+
+    def test_an_invariant_reference_is_still_not_an_identity(self):
+        """ОТВЕРГНУТЫЙ ЗАМЕРОМ кандидат обязан оставаться отвергнутым и ПОСЛЕ
+        проводки: 287 заголовков с решёткой и двумя цифрами — это `инв.
+        #14/#16/#17`, ссылка на РОЛЬ правила, а не предмет страницы."""
         for head in ("Три исхода различимы (инв. #17)",
                      "НАМЕРЕННОЕ изменение проверок (инв. #16)",
                      "Почему это не ослабление инварианта #14"):
-            self.assertNotEqual(self._kind(head), M.FORM_FOREIGN, head)
-        self.assertEqual(M.foreign_registry_names("Три исхода (инв. #17)"),
-                         frozenset())
+            self.assertNotEqual(self._kind(head), M.FORM_REGISTRY, head)
 
-    def test_a_single_digit_tail_is_not_a_foreign_registry(self):
-        """ДВЕ цифры — ГРАНИЦА ФОРМЫ, а не круглое число: одна впустила бы
-        подписи шкал и диапазоны, у которых номера реестра нет вовсе."""
-        self.assertEqual(M.foreign_registry_names("инварианты B-5 и B-6"),
-                         frozenset())
-        self.assertEqual(M.foreign_registry_names("уровни L0–L6"), frozenset())
-        self.assertEqual(M.foreign_registry_names("AP-001"),
-                         frozenset({"AP:001"}))
+    def test_an_axis_that_lost_the_form_is_unmeasured_not_a_narrower_fork(self):
+        """НЕСУЩАЯ половина проводки со стороны переписи: потеряй ось образец —
+        304 заголовка молча вернулись бы в `unclassified`, и вилка
+        «разошлась» бы обратно без единого слова. Вопрос задаётся
+        ПРЕДПОСЫЛКОЙ замера, а не его результатом."""
+        class LostTheForm:
+            MARKUP_HEADING = AXIS.MARKUP_HEADING
+            MARKUP_FENCE = AXIS.MARKUP_FENCE
+            GRAMMAR_MARKUP = AXIS.GRAMMAR_MARKUP
+            names_by_grammar = staticmethod(AXIS.names_by_grammar)
+            # `FOREIGN_REGISTRY_PATTERN` НЕТ намеренно
 
-    def test_the_name_carries_the_prefix_because_numbers_collide(self):
-        """`AUDIT-002` и `MON-002` — РАЗНЫЕ предметы. Склей их — и субъект
-        читался бы известным вершине там, где вершина знает другое (дословно
-        правило `MARKUP_REGISTRIES` у оси)."""
-        self.assertEqual(
-            M.foreign_registry_names("AUDIT-002 закрыт, MON-002 открыт"),
-            frozenset({"AUDIT:002", "MON:002"}))
-        self.assertEqual(M.foreign_registry_names("INT-12 · RM-TRUTH-01"),
-                         frozenset({"INT:12", "RM-TRUTH:01"}))
+        saved = sys.modules["edit_subject_provenance_census"]
+        try:
+            sys.modules["edit_subject_provenance_census"] = LostTheForm
+            axis, why = M.axis_door()
+        finally:
+            sys.modules["edit_subject_provenance_census"] = saved
+        self.assertIsNone(axis)
+        self.assertIn("FOREIGN_REGISTRY_PATTERN", why)
 
-    def test_a_heading_declaring_two_numbers_yields_two_names(self):
-        """Единица — НОМЕР, а не СТРОКА: заголовок, объявивший два номера,
-        отдаёт ДВА имени. Строка схлопнула бы их в одно, и второй предмет
-        пропал бы молча (замер на живой книге намерений: `INT-16 ·
-        STUDIO-AUTONOMY-01`)."""
-        names = M.foreign_registry_names(
-            "INT-16 · STUDIO-AUTONOMY-01 — владелец управляет студией")
-        self.assertEqual(len(names), 2)
-
-    def test_the_foreign_number_beats_a_date_and_a_code_name(self):
-        """Порядок ИЗМЕРЕН, а не выбран: номер реестра есть идентичность
-        РАЗДЕЛА, а дата и символ в таком заголовке — его содержание."""
-        self.assertEqual(
-            self._kind("🛡️ Site Custodian — 2026-07-03 (ADR-YL-011)"),
-            M.FORM_FOREIGN)
-        self.assertEqual(
-            self._kind("AUDIT-001: 254 local `_atomic_write` implementations"),
-            M.FORM_FOREIGN)
-
-    def test_the_fork_narrows_from_the_unclassified_side(self):
-        """Сужение идёт ИМЕННО со стороны `unclassified`: заголовок, опознанный
-        новой формой, из неразобранного УХОДИТ, и верхний конец вилки на эту
-        страницу больше не опирается."""
+    def test_the_wired_population_left_the_unclassified_side(self):
+        """Сужение шло ИМЕННО со стороны `unclassified`, и после проводки
+        заголовок формы не опирается уже и на ПРЕДМЕТ: он ушёл в `registry`,
+        то есть нижний конец вилки упал на проведённое население."""
         with tempfile.TemporaryDirectory() as tmp:
             open(os.path.join(tmp, "a.md"), "w", encoding="utf-8").write(
                 "# AP-001: Встраивать PAT в файлы\n# Просто заголовок\n")
             rep = M.census(tmp, ["**/*.md"])
-            self.assertEqual(rep["tally"][M.FORM_FOREIGN], 1)
+            self.assertEqual(rep["tally"][M.FORM_REGISTRY], 1)
             self.assertEqual(rep["tally"][M.FORM_NONE], 1)
             lo, hi = M.fork(rep)
-            self.assertEqual((lo, hi), (1, 2))
+            self.assertEqual((lo, hi), (0, 1))
 
-    def test_the_control_unit_is_the_number_not_the_heading_string(self):
-        """НЕСУЩАЯ половина ADR-1378, и сцена воспроизводит НАСТОЯЩУЮ ротацию:
-        у раздела сменился СТАТУС, номер тот же. Единица-строка дала бы
-        «новое имя» (ложная находка), единица-номер молчит. На живой истории
-        носителей формы таких пар ИЗМЕРЕНО 4 из 422."""
+    def test_the_control_unit_is_still_the_number_not_the_heading_string(self):
+        """НЕСУЩАЯ половина ADR-1378, ПЕРЕЖИВШАЯ проводку: сцена
+        воспроизводит НАСТОЯЩУЮ ротацию — у раздела сменился СТАТУС, номер тот
+        же. Единица-строка дала бы «новое имя» (ложная находка), единица-номер
+        молчит; имя у рода `registry` спрашивается ДВЕРЬЮ ОСИ."""
         with tempfile.TemporaryDirectory() as tmp:
             before = "### INT-04 · Broad indicator research\nтело\n"
             after = "### INT-04 · Broad indicator research (закрыт)\nтело\n"
             path, shas = RotationControl._repo(tmp, before, after)
             ctl = M.rotation_control(tmp, shas[0], shas[1], path)
             self.assertEqual(ctl["unmeasured"], [])
-            row = ctl["forms"][M.FORM_FOREIGN]
+            row = ctl["forms"][M.FORM_REGISTRY]
             self.assertEqual(row["seen"], 1, "сцена ВАКУУМНА — форма не видна")
             self.assertEqual(row["subject_verdict"], "same_subject",
                              f"единицей сравнения взята СТРОКА: "
@@ -326,76 +315,16 @@ class TheForeignRegistryForm(unittest.TestCase):
 
     def test_a_real_new_foreign_number_is_other_subject(self):
         """Обратная половина: без неё проба выше зеленела бы на мере, которая
-        молчит ВСЕГДА. Имя НАЗЫВАЕТСЯ поимённо."""
+        молчит ВСЕГДА. Имя НАЗЫВАЕТСЯ поимённо, и приставку оно несёт."""
         with tempfile.TemporaryDirectory() as tmp:
             before = "### INT-04 · Broad indicator research\nтело\n"
             after = ("### INT-04 · Broad indicator research\nтело\n\n"
                      "### INT-05 · Forward-paper time\nновое\n")
             path, shas = RotationControl._repo(tmp, before, after)
             ctl = M.rotation_control(tmp, shas[0], shas[1], path)
-            row = ctl["forms"][M.FORM_FOREIGN]
+            row = ctl["forms"][M.FORM_REGISTRY]
             self.assertEqual(row["subject_verdict"], "other_subject")
             self.assertIn("INT:05", row["new_names"])
-
-    def test_a_lowercase_prefix_is_not_a_foreign_registry(self):
-        """ПРИСТАВКА ЗАГЛАВНАЯ — тоже ГРАНИЦА ФОРМЫ, и она ИЗМЕРЕНА: строчный
-        вариант образца добавил бы на охвате **26** заголовков, и номером
-        реестра там не является почти ничто — это ИМЕНА ФАЙЛОВ карточек
-        (`own-34-kill-switch-active-13h-unnoticed`,
-        `inbox-tier-c-171-iz-180-modulei-ne-otvechayut`), у которых своя форма
-        (`path`), и английские слова с числом (`Day-30`, `Oct-2025`,
-        `backlog-01`). Примеры взяты из ЗАМЕРА дерева, а не придуманы."""
-        for head in ("Day-30 Review — SPA go-live track",
-                     "§9 Exit-liquidity validation (Oct-2025 stress)",
-                     "ARB: приёмка поставки backlog-01, 27 октября 2026",
-                     "`own-34-kill-switch-active-13h-unnoticed` → вариант 1",
-                     "Задача цикла — `inbox-tier-c-171-iz-180-modulei`"):
-            self.assertEqual(M.foreign_registry_names(head), frozenset(), head)
-
-    def test_the_form_has_exactly_one_name_and_one_door(self):
-        """Образец формы живёт в ОДНОМ месте, и имя добывается ОДНОЙ дверью:
-        второе ИМЯ того же образца — это «одно имя — один объект» наизнанку
-        (дефект `ADAPTER_REGISTRY`, `.claude/rules/adapters.md`), и читатель
-        кода не смог бы сказать, КАКОЕ из двух судит перепись.
-
-        ⚠️ Меряется **AST, а не подстрока**: первая редакция пробы считала
-        вхождения `"FOREIGN_REGISTRY_PATTERN = "`, и мутация, заведшая
-        ПСЕВДОНИМ (`_FOREIGN2 = FOREIGN_REGISTRY_PATTERN`), ПЕРЕЖИЛА её —
-        подстроки с пробелом и равенством в псевдониме нет вовсе. Это была
-        настоящая ДЫРА ПОКРЫТИЯ, а не эквивалентный мутант."""
-        import ast as _ast
-        src = open(os.path.join(_SCRIPTS, "heading_form_census.py"),
-                   encoding="utf-8").read()
-        tree = _ast.parse(src)
-        bound, readers, doors = [], [], 0
-        for node in _ast.walk(tree):
-            if isinstance(node, _ast.Assign):
-                refs = {n.id for n in _ast.walk(node.value)
-                        if isinstance(n, _ast.Name)}
-                for tgt in node.targets:
-                    if isinstance(tgt, _ast.Name):
-                        if tgt.id == "FOREIGN_REGISTRY_PATTERN" or \
-                                "FOREIGN_REGISTRY_PATTERN" in refs:
-                            bound.append(tgt.id)
-            # ⚠️ Зов считается по ПРЯМОМУ аргументу, а не по `walk` узла:
-            # внешний `frozenset(...)` СОДЕРЖИТ внутренний `re.findall(...)`,
-            # и обход дал бы ДВА читателя там, где он ОДИН — дефект был у
-            # МОЕЙ ПРОБЫ, и записан он, а не замазан.
-            if isinstance(node, _ast.Call):
-                if any(isinstance(a, _ast.Name)
-                       and a.id == "FOREIGN_REGISTRY_PATTERN"
-                       for a in node.args):
-                    readers.append(getattr(node.func, "attr", None)
-                                   or getattr(node.func, "id", None))
-            if isinstance(node, _ast.FunctionDef) and \
-                    node.name == "foreign_registry_names":
-                doors += 1
-        self.assertEqual(bound, ["FOREIGN_REGISTRY_PATTERN"],
-                         f"у образца формы не одно ИМЯ, а {bound}")
-        self.assertEqual(len(readers), 1,
-                         f"образец читается {len(readers)} раз(а), а дверь "
-                         f"обязана быть ОДНА: {readers}")
-        self.assertEqual(doors, 1)
 
 
 class PathHeadsComeFromTheTree(unittest.TestCase):
@@ -616,7 +545,10 @@ class RotationControl(unittest.TestCase):
             path, shas = self._repo(tmp, "### Заказ G10 (следующему циклу)\n",
                                     "### Заказ G10 — В АРХИВЕ\n")
             ctl = M.rotation_control(tmp, shas[0], shas[1], path)
-            row = ctl["forms"][M.FORM_FOREIGN]
+            # Форма, которой в сцене нет ВОВСЕ: заголовок несёт номер заказа и
+            # ни одной календарной отметки. (До ADR-1379 эту роль играл род
+            # чужого реестра; он ПРОВЕДЁН в ось, и рода для него больше нет.)
+            row = ctl["forms"][M.FORM_DATE]
             self.assertEqual(row["seen"], 0)
             self.assertEqual(row["subject_verdict"], "vacuous")
             rep = M.census(tmp, ["**/*.md"])
@@ -660,6 +592,7 @@ class RotationControl(unittest.TestCase):
             MARKUP_FENCE = AXIS.MARKUP_FENCE
             GRAMMAR_MARKUP = AXIS.GRAMMAR_MARKUP
             names_by_grammar = staticmethod(AXIS.names_by_grammar)
+            FOREIGN_REGISTRY_PATTERN = AXIS.FOREIGN_REGISTRY_PATTERN
             # `_git` НЕТ намеренно
 
         saved = sys.modules["edit_subject_provenance_census"]
