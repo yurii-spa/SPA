@@ -315,6 +315,87 @@ def axis_door():
     return axis, None
 
 
+def ceiling_door():
+    """ЕДИНСТВЕННАЯ дверь к соседнему прибору ПОТОЛКА — ввозится, а не копируется.
+
+    Возвращает (модуль, причина-НЕ-ИЗМЕРЕНО). Исключение НЕ поднимается:
+    «прибор потолка не ввезён» обязано дойти до читателя третьим исходом.
+
+    ⚠️ ВВОЗ ЛЕНИВЫЙ, И ЭТО НЕ СТИЛЬ, А УСЛОВИЕ РАБОТЫ. Тот прибор ввозит ЭТУ
+    перепись своей дверью ``census_door()``; верхнеуровневый ввоз отсюда замкнул
+    бы кольцо и уронил ОБА прибора на импорте. Рекурсии при этом нет: сосед
+    зовёт у переписи только чистые двери (``axis_door``, ``tree_heads``,
+    ``headings_of``, ``classify``, ``_walk``), а проводку — никто.
+
+    ⚠️ СВОЕЙ ФОРМУЛЫ ПОТОЛКА У ПЕРЕПИСИ НЕТ НИ ОДНОЙ. Скопируй её сюда — и под
+    одним именем оказались бы ДВА ответа на один вопрос, расходящихся молча
+    (урок ADR-1326); читатель кода не смог бы сказать, КОТОРЫЙ из них он видит.
+    """
+    if _HERE not in sys.path:
+        sys.path.insert(0, _HERE)
+    try:
+        import unclassified_form_population_census as ceiling_mod
+    except Exception as exc:                                # noqa: BLE001
+        return None, (f"прибор потолка (ADR-1382) не ввезён ({exc}) — "
+                      f"ДОСТИЖИМЫЙ верх вилки спросить НЕЧЕМ, и своей копии "
+                      f"его формулы у переписи нет намеренно")
+    for name in ("measure", "ceiling"):
+        if not hasattr(ceiling_mod, name):
+            return None, (f"у прибора потолка нет двери {name!r} — перепись "
+                          f"считала бы СВОЙ потолок вместо его")
+    return ceiling_mod, None
+
+
+def reachable_top(report, root, patterns, *, rubric_pages=DEFAULT_RUBRIC_PAGES):
+    """ДОСТИЖИМЫЙ верх вилки — ответ СОСЕДНЕГО прибора, поставленный РЯДОМ.
+
+    ЗАЧЕМ ЭТО ЗДЕСЬ. :func:`fork` отдаёт ``(низ, низ + НЕ РАЗОБРАНО)``, и верх
+    у неё — ВЕРХНЯЯ ГРАНИЦА формы: «за неразобранным может стоять ещё одна
+    форма идентичности». Для ЕГО вопроса это верно и правки не требует. Но
+    замер ADR-1382 показал, что у большинства неразобранных за ними стоять НЕ
+    МОЖЕТ НИЧЕГО числового — цифры в них нет вовсе, — и у читателя вилки не было
+    НИ ОДНОЙ двери к этому числу: прочёл верх и о достижимом не узнал.
+
+    Печатаются ОБА, и каждое со СВОИМ вопросом. Вердикта переписи эта ось НЕ
+    меняет — как и :func:`rotation_control`, это отдельное наблюдение.
+
+    Возвращает dict; числа в нём либо есть все, либо нет ни одного (``unmeasured``
+    с названной причиной — инв. #17).
+    """
+    lo, hi = fork(report)
+    out = {"fork_lo": lo, "fork_hi": hi, "reachable": None,
+           "unreachable": None, "top": None, "unclassified_seen": None,
+           "unmeasured": []}
+    mod, why = ceiling_door()
+    if mod is None:
+        out["unmeasured"].append(why)
+        return out
+    neighbour = mod.measure(root, patterns, rubric_pages=rubric_pages)
+    if neighbour.get("unmeasured"):
+        # Сосед уже назвал СВОЮ причину — своей поверх неё не выдумываем.
+        out["unmeasured"] += list(neighbour["unmeasured"])[:5]
+        return out
+    seen = neighbour.get("unclassified")
+    out["unclassified_seen"] = seen
+    mine = report["tally"].get(FORM_NONE, 0)
+    if seen != mine:
+        # ⚠️ НЕСУЩИЙ ГЕЙТ ПРОВОДКИ. Сосед ходит по дереву СВОИМ проходом, и
+        # совпадение двух проходов есть УТВЕРЖДЕНИЕ, а не данность: разойдись
+        # они — потолок был бы посчитан от ДРУГОГО населения, а напечатан рядом
+        # с этой вилкой как её верх. Это ровно «два объявления одного тождества
+        # суть два правила», и молчать об этом нельзя.
+        out["unmeasured"].append(
+            f"сосед мерил ДРУГОЕ население НЕ РАЗОБРАНО: {seen} против "
+            f"{mine} у переписи — потолок от чужого знаменателя верхом ЭТОЙ "
+            f"вилки не является")
+        return out
+    reachable, unreachable = mod.ceiling(neighbour)
+    out["reachable"] = reachable
+    out["unreachable"] = unreachable
+    out["top"] = lo + reachable
+    return out
+
+
 def tree_heads(root):
     """ИЗМЕРЕННЫЙ перечень имён верхнего уровня дерева (головы путей).
 
@@ -811,7 +892,7 @@ def rotation_control(root, before, after, path, *, rubric_pages=DEFAULT_RUBRIC_P
     return out
 
 
-def render(report, control=None):
+def render(report, control=None, reach=None):
     lo, hi = fork(report)
     lines = [
         f"ПЕРЕПИСЬ ФОРМ ЗАГОЛОВКА (дерево {report['root']}):",
@@ -843,6 +924,28 @@ def render(report, control=None):
                          f"— {s['heading'][:84]}")
     lines.append(f"  ВИЛКА населения: {lo} … {hi} — НЕ РАЗОБРАНО есть ВЕРХНЯЯ "
                  f"граница формы, а не её замер")
+    # ⚠️ ДВА ЧИСЛА, ДВА РАЗНЫХ ВОПРОСА — и второе печатается ЗДЕСЬ, потому что
+    # до этой проводки у читателя вилки не было к нему НИ ОДНОЙ двери. Верх
+    # вилки отвечает «какой ВЕРХНЕЙ ГРАНИЦЕЙ ограничена форма», достижимый
+    # верх — «сколько из неразобранного числовая форма достаёт ВООБЩЕ».
+    if reach is not None:
+        if reach.get("top") is not None:
+            lines.append(
+                f"  ДОСТИЖИМЫЙ верх (соседний прибор ADR-1382): {lo} … "
+                f"{reach['top']} — из {report['tally'].get(FORM_NONE, 0)} "
+                f"НЕ РАЗОБРАНО числовая форма достаёт не более "
+                f"{reach['reachable']}, а {reach['unreachable']} НЕ НЕСУТ "
+                f"ЦИФРЫ ВОВСЕ и недостижимы ни одной из них")
+            lines.append(
+                f"  (верх вилки {hi} и достижимый верх {reach['top']} отвечают "
+                f"на РАЗНЫЕ вопросы и подменять друг друга не вправе: первый — "
+                f"граница формы, второй — её досягаемость)")
+        else:
+            for cause in reach["unmeasured"][:3]:
+                lines.append(f"  ❌ ДОСТИЖИМЫЙ верх НЕ ИЗМЕРЕН: {cause}")
+            lines.append("  (верх вилки напечатан выше и остаётся ВЕРНЫМ "
+                         "ответом на СВОЙ вопрос — НЕ ИЗМЕРЕНО здесь про "
+                         "достижимость, а не про вилку)")
     for cause in report["unmeasured"][:10]:
         lines.append(f"  ❌ НЕ ИЗМЕРЕНО: {cause}")
     if len(report["unmeasured"]) > 10:
@@ -903,13 +1006,20 @@ def main(argv=None):
         control = rotation_control(args.repo_root, *args.rotation_control,
                                    rubric_pages=args.rubric_pages)
         report["rotation_control"] = control
+    # ⚠️ ПОТОЛОК СПРАШИВАЕТСЯ ВСЕГДА, И ФЛАГА «НЕ СПРАШИВАТЬ» У НЕГО НЕТ
+    # НАМЕРЕННО: дефект, который закрывает проводка, и состоял в том, что верх
+    # вилки читался БЕЗ достижимого. Флаг был бы дверью обратно в него, а
+    # отсутствие соседа — самостоятельный третий исход, не повод для рычага.
+    reach = reachable_top(report, args.repo_root, patterns,
+                          rubric_pages=args.rubric_pages)
+    report["reachable_top"] = reach
     code, _why = verdict(report)
     report["exit_code"] = code
     report["fork"] = list(fork(report))
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print(render(report, control))
+        print(render(report, control, reach))
     return code
 
 
