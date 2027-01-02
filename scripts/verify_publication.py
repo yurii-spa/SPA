@@ -157,6 +157,19 @@ def card_status(text: str) -> Optional[str]:
 
 OWNER_CLOSED = ("owner-done", "owner-accepted")
 
+#: A7 — the words of the refusal for a cancelled request; a reader tells it from «no approval» by this.
+CANCELLED_MARKER = "request_state: cancelled"
+
+
+def request_cancelled(text: str) -> bool:
+    """True when the card's FRONTMATTER says the request was cancelled (A7). A reader that cannot
+    answer is treated as «not cancelled»: the ordinary approval checks below still apply in full."""
+    try:
+        from spa_core.owner_queue.request_cancel import is_cancelled
+        return bool(is_cancelled(text))
+    except Exception:  # noqa: BLE001
+        return False
+
 
 def find_approval(doc: dict, shelf_sha: str, tracker_dir: "Path | str | None" = None) -> Optional[str]:
     """The owner-closed card that names THIS shelf (exact `publication-approves:` line), or None.
@@ -175,7 +188,7 @@ def find_approval(doc: dict, shelf_sha: str, tracker_dir: "Path | str | None" = 
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if line in text and card_status(text) in OWNER_CLOSED:
+        if line in text and card_status(text) in OWNER_CLOSED and not request_cancelled(text):
             return str(p)
     return None
 
@@ -215,6 +228,12 @@ def check_approval(doc: dict, published: Optional[dict], approval: Optional[str]
         if not ap.is_file():
             return [f"owner approval record not found: {approval}"]
         text = ap.read_text(encoding="utf-8", errors="replace")
+        # A7: a cancelled request approves nothing, whatever its status says now — the candidate it
+        # asked about is gone, and a later hand-edit to owner-accepted must not resurrect the consent.
+        # Its own finding, NOT one of APPROVAL_ONLY_MARKERS: «cancelled» is not «not approved yet».
+        if request_cancelled(text):
+            return [f"owner approval {approval} is a CANCELLED request ({CANCELLED_MARKER}) — "
+                    "it approves nothing; a new candidate needs a new card"]
         if card_status(text) not in OWNER_CLOSED:
             return [f"owner approval {approval} is not closed by the owner (status owner-done/owner-accepted)"]
         if approval_line(doc, shelf_sha) not in text:

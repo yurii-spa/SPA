@@ -130,10 +130,58 @@ def _open_card_with_fingerprint(fingerprint: str):
 
         for card in list_cards(tracker_type="owner-decision", status="needs-owner"):
             if f"owner-gate-fingerprint: {fingerprint}" in (card.body or ""):
+                # A7: отменённый запрос открытым не считается, даже если переход статуса
+                # оборвался и карточка ещё стоит в `needs-owner`: новый кандидат обязан
+                # получить СВОЮ карточку, а не молчание из-за чужой отменённой.
+                if _request_cancelled(card.path):
+                    continue
                 return card.path
     except Exception:  # noqa: BLE001
         return None
     return None
+
+
+def _request_cancelled(card_path) -> bool:
+    """Запрос этой карточки отменён (A7)? Сбой чтения ⇒ «не отменён»: прежнее поведение дедупа."""
+    try:
+        from spa_core.owner_queue.request_cancel import is_cancelled  # type: ignore
+
+        return bool(is_cancelled(Path(card_path).read_text(encoding="utf-8", errors="replace")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _cancel_request_main(argv: list) -> int:
+    """`--cancel-request <карточка> --reason <код> --evidence <что измерено>` (A7).
+
+    Отдельная ветка ДО обычного разбора аргументов: отмена ничего не публикует, не зовёт
+    owner-гейт и никому не пишет. Коды: 0 — отменён или уже был отменён; 2 — отказ.
+    """
+    import datetime as _dt
+
+    ap = argparse.ArgumentParser(description="Cancel an owner request whose candidate is gone (A7).")
+    ap.add_argument("--cancel-request", required=True, metavar="CARD")
+    ap.add_argument("--reason", required=True)
+    ap.add_argument("--evidence", default="")
+    ap.add_argument("--by", default="orchestrator")
+    args = ap.parse_args(argv)
+    try:
+        from spa_core.owner_queue.request_cancel import CancelRefused, cancel_request  # type: ignore
+    except Exception as exc:  # noqa: BLE001
+        print(f"safe_site_push: cancel NOT done — {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        done = cancel_request(args.cancel_request, reason=args.reason, evidence=args.evidence,
+                              cancelled_by=args.by, now=_dt.datetime.now(_dt.timezone.utc))
+    except CancelRefused as exc:
+        print(f"safe_site_push: cancel REFUSED — {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 — отказ статуса и прочее: назвать, а не проглотить
+        print(f"safe_site_push: cancel NOT done — {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    print("safe_site_push: request cancelled" if done
+          else "safe_site_push: request was already cancelled — nothing changed")
+    return 0
 
 
 # ── Персистентный дедуп УВЕДОМЛЕНИЙ (спам владельцу, замер 21.08.2026) ─────────
@@ -730,6 +778,9 @@ def _publication_card_lines(shelf: Path, res: dict) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _argv = list(sys.argv[1:] if argv is None else argv)
+    if any(a == "--cancel-request" or a.startswith("--cancel-request=") for a in _argv):
+        return _cancel_request_main(_argv)
     ap = argparse.ArgumentParser(description="Guarded site push (owner-gate + card routing).")
     ap.add_argument("--files", nargs="+", required=True)
     ap.add_argument("--message", "-m", required=True)
