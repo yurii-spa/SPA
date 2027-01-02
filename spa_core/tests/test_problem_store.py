@@ -57,7 +57,9 @@ def test_repeated_failure_opens_exactly_one_problem_and_one_card(tmp_path):
 
     total_cards = 0
     for i in range(5):
-        report = ps.run_once(data_dir, now=T0 + timedelta(hours=i), tracker_dir=tracker_dir)
+        # Шаг 30 минут, а не час: файл примера собран в T0, срок agent_health.json — 3 часа.
+        # С часовым шагом пятый прогон читал бы файл старше срока, то есть не измерение.
+        report = ps.run_once(data_dir, now=T0 + timedelta(minutes=30 * i), tracker_dir=tracker_dir)
         assert "error" not in report
         total_cards += len(report["cards_created"])
 

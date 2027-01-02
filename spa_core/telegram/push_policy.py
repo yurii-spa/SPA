@@ -201,6 +201,12 @@ DEFAULT_DAILY_CEILING = 10
 _STATE_BAD = "bad"
 _STATE_OK = "ok"
 
+# Восстановление, которое не дошло из-за сбоя связи, повторяется на следующих
+# вызовах resolve — но не бесконечно и не позже этого срока: устаревшее «всё в
+# порядке» хуже молчания.
+RESOLVED_RETRY_MAX = 6
+RESOLVED_RETRY_HOURS = 24
+
 
 # ── IO helpers (atomic, fail-safe) ───────────────────────────────────────────
 def _tg_dir(data_dir: Optional[Path] = None) -> Path:
@@ -406,6 +412,65 @@ def _ceiling_for_today(state: dict, today: str) -> dict:
     return c
 
 
+def _digest_once(ceil: dict, event_key: str, fingerprint: Optional[str]) -> bool:
+    """Нужно ли класть это событие в очередь сводки — один раз на инцидент в сутки.
+
+    Пока потолок исчерпан, недоставленная тревога на каждом вызове монитора
+    снова доходит до ворот потолка; раньше каждый такой вызов клал в очередь
+    ещё одну копию того же события. Здесь запоминается пара «ключ события +
+    ключ инцидента», уже положенная сегодня: повтор той же пары — ``False``.
+
+    Разные инциденты не теряются: другой ключ инцидента под тем же ключом
+    события — другая пара и своя запись. Выздоровление снимает отметки ключа
+    события (см. ``_digest_forget``), поэтому новый эпизод после RESOLVED в те
+    же сутки попадёт в очередь заново. Отметки живут в записи потолка и
+    сбрасываются вместе с ней при смене даты UTC.
+    """
+    queued = ceil.get("digest_queued")
+    if not isinstance(queued, dict):
+        queued = {}
+        ceil["digest_queued"] = queued
+    seen = queued.get(event_key)
+    if not isinstance(seen, list):
+        seen = []
+        queued[event_key] = seen
+    mark = "" if fingerprint is None else str(fingerprint)
+    if mark in seen:
+        return False
+    seen.append(mark)
+    return True
+
+
+def _digest_forget(ceil: dict, event_key: str) -> None:
+    """Снять отметки «уже в сводке» для ключа события (вызывается при RESOLVED)."""
+    queued = ceil.get("digest_queued")
+    if isinstance(queued, dict):
+        queued.pop(event_key, None)
+
+
+def _send_overflow_notice(ceil: dict, text: str, *, send: bool, ts: str) -> bool:
+    """Отправить уведомление о переполнении и отметить его ТОЛЬКО при успехе.
+
+    Раньше флаг ``coalesced_sent`` ставился, не глядя на результат отправки: при
+    сбое связи владелец не получал ни тревоги, ни уведомления, а флаг до конца
+    суток запрещал повтор. Теперь при сбое флаг остаётся снятым, и следующий
+    вызов за потолком повторяет попытку — до первой удачной, после неё тишина
+    до смены даты UTC. Число неудачных попыток и время последней пишутся в ту же
+    запись потолка (сбрасываются вместе с ней).
+
+    ``send=False`` (прогон ворот без транспорта) считается отправленным, как и
+    на пути входа: поведение тестового режима не меняется.
+    """
+    ok = bool(_send(text)) if send else True
+    if ok:
+        ceil["coalesced_sent"] = True
+        ceil["coalesced_sent_at"] = ts
+    else:
+        ceil["coalesced_failed"] = int(ceil.get("coalesced_failed", 0)) + 1
+        ceil["coalesced_last_failure"] = ts
+    return ok
+
+
 # ── Public API ───────────────────────────────────────────────────────────────
 def push_critical(
     event_key: str,
@@ -539,15 +604,15 @@ def _push_critical_impl(
                     f"события копятся в очереди — открой /alerts, чтобы посмотреть."
                     f"\n\n<i>{ts}</i>"
                 )
-                if send:
-                    _send(coalesced)
-                ceil["coalesced_sent"] = True
-            else:
-                _enqueue_digest(
-                    tg_dir,
-                    {"ts": ts, "event_key": event_key, "severity": severity,
-                     "title": title, "body": body, "reason": "ceiling_exceeded"},
-                )
+                _send_overflow_notice(ceil, coalesced, send=send, ts=ts)
+            # Разовые события различны по определению: в очередь идёт каждое,
+            # в том числе то, на котором отправлялось уведомление о переполнении
+            # (раньше оно не попадало ни в сообщение, ни в очередь).
+            _enqueue_digest(
+                tg_dir,
+                {"ts": ts, "event_key": event_key, "severity": severity,
+                 "title": title, "body": body, "reason": "ceiling_exceeded"},
+            )
             _save_state(tg_dir, state)
             log.info("push_policy: one-shot %r over ceiling → coalesced/demoted", event_key)
             return False
@@ -564,14 +629,42 @@ def _push_critical_impl(
     # ── Gate 2: edge-trigger ─────────────────────────────────────────────────
     if resolved:
         # bad → ok: emit ONE "RESOLVED", only if we were actually in a bad state.
-        if prev_state != _STATE_BAD:
+        # Недоставленное восстановление: эпизод уже закрыт (state=ok), но владелец
+        # об этом не узнал. Раньше следующий вызов видел «плохого состояния не
+        # было» и молчал навсегда — тревога оставалась без отбоя.
+        pending = prev_state == _STATE_OK and bool(prev.get("resolved_pending"))
+        if prev_state != _STATE_BAD and not pending:
             log.info("push_policy: %r resolve with no prior bad state → silent", event_key)
-            # Normalize to ok without sending.
+            # Normalize to ok without sending. След отказа от повторов сохраняется:
+            # иначе по файлу состояния не узнать, что отбой так и не дошёл.
             events[event_key] = {"state": _STATE_OK, "last_ts": ts}
+            if prev_state == _STATE_OK and prev.get("resolved_gave_up"):
+                events[event_key].update({k: prev[k] for k in ("resolved_sent", "resolved_gave_up",
+                                          "resolved_attempts", "resolved_first_ts") if k in prev})
             _save_state(tg_dir, state)
             return False
+        first_ts = prev.get("resolved_first_ts") if pending else ts
+        attempts = int(prev.get("resolved_attempts") or 0) if pending else 0
+        if pending:
+            try:
+                age_h = (datetime.fromisoformat(ts) - datetime.fromisoformat(str(first_ts))).total_seconds() / 3600.0
+            except (TypeError, ValueError):
+                age_h = float(RESOLVED_RETRY_HOURS) + 1.0      # срок не прочитан — не повторяем
+            if attempts >= RESOLVED_RETRY_MAX or age_h > RESOLVED_RETRY_HOURS or age_h < 0:
+                events[event_key] = {"state": _STATE_OK, "last_ts": ts, "resolved_sent": False,
+                                     "resolved_gave_up": True, "resolved_attempts": attempts,
+                                     "resolved_first_ts": first_ts}
+                _save_state(tg_dir, state)
+                log.info("push_policy: %r RESOLVED retry given up (attempts=%d)", event_key, attempts)
+                return False
         sent = _send(_format_message(severity, title, body, resolved=True)) if send else True
         events[event_key] = {"state": _STATE_OK, "last_ts": ts, "resolved_sent": bool(sent)}
+        if not sent:
+            events[event_key].update(resolved_pending=True, resolved_attempts=attempts + 1,
+                                     resolved_first_ts=first_ts)
+        # Эпизод закончился: следующий вход под этим ключом — новый инцидент и в
+        # очередь сводки, если снова упрётся в потолок, попадёт заново.
+        _digest_forget(_ceiling_for_today(state, today), event_key)
         _save_state(tg_dir, state)
         log.info("push_policy: %r RESOLVED (sent=%s)", event_key, sent)
         return bool(sent)
@@ -620,10 +713,13 @@ def _push_critical_impl(
                 f"критические события копятся в очереди — открой /alerts, чтобы "
                 f"посмотреть.\n\n<i>{ts}</i>"
             )
-            if send:
-                _send(coalesced)
-            ceil["coalesced_sent"] = True
-        else:
+            _send_overflow_notice(ceil, coalesced, send=send, ts=ts)
+        # В очередь сводки — один раз на инцидент (ключ события + ключ инцидента)
+        # в сутки: повторные вызовы того же недоставленного события копий не
+        # плодят, а другой инцидент под тем же ключом события получает свою запись.
+        # Первое событие за потолком тоже кладётся (раньше оно терялось: уходило
+        # только общее уведомление).
+        if _digest_once(ceil, event_key, dedup_key):
             _enqueue_digest(
                 tg_dir,
                 {
@@ -633,6 +729,7 @@ def _push_critical_impl(
                     "title": title,
                     "body": body,
                     "reason": "ceiling_exceeded",
+                    "fingerprint": dedup_key,
                 },
             )
         _save_state(tg_dir, state)

@@ -108,6 +108,50 @@ SNAPSHOT_STALE_MIN = 90.0
 RESOURCE_GUARD_LABEL = "com.spa.resource_guard"
 RESOURCE_GUARD_EXIT_WARN = 1
 
+#: У сторожа правил код выхода — ВЕРДИКТ (`rules_watchdog.run_watchdog`: «1 == rule BREACH»),
+#: тот же класс, что у resource_guard выше. До этой правки строка была голым `last_exit=1`:
+#: карточка «Повторяющийся сбой com.spa.rules_watchdog: exit_nonzero:1» не называла НИ ОДНОГО
+#: правила, и причину записать было не из чего (замер 28.12: 463 наблюдения, причина не записана).
+RULES_WATCHDOG_LABEL = "com.spa.rules_watchdog"
+RULES_WATCHDOG_EXIT_BREACH = 1
+RULES_WATCHDOG_REPORT = "watchdog_report.json"
+#: Сторож ходит раз в 5 минут; отчёт старше этого — не про текущий код выхода.
+RULES_WATCHDOG_REPORT_MAX_AGE_MIN = 30.0
+
+
+def rules_breach_words(data_dir: Optional[Path], now: datetime) -> Optional[str]:
+    """Имена нарушенных правил из ПОСЛЕДНЕЙ записи отчёта сторожа правил, или None.
+
+    Fail-CLOSED: None — «не измерено», и вызывающий идёт прежней веткой голого кода. None
+    возвращается, если отчёта нет, он не читается, он старше 30 минут, его вердикт не
+    CRITICAL или в нём не названо ни одного правила со статусом CRITICAL.
+    """
+    if data_dir is None:
+        return None
+    try:
+        with open(Path(data_dir) / RULES_WATCHDOG_REPORT, "r", encoding="utf-8") as fh:
+            history = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    last = history[-1] if isinstance(history, list) and history else history
+    if not isinstance(last, dict) or last.get("overall") != "CRITICAL":
+        return None
+    try:
+        at = datetime.fromisoformat(str(last.get("checked_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    age_min = (now - at).total_seconds() / 60.0
+    if age_min < 0 or age_min > RULES_WATCHDOG_REPORT_MAX_AGE_MIN:
+        return None
+    checks = last.get("checks")
+    names = sorted({str(c.get("check")) for c in (checks if isinstance(checks, list) else [])
+                    if isinstance(c, dict) and c.get("status") == "CRITICAL" and c.get("check")})
+    if not names:
+        return None
+    return ("нарушено: " + ", ".join(names))[:160]
+
 # WAKE_STORM: N agents carrying a nonzero last exit at the same time = a mass
 # simultaneous failure (host wake / broken deploy / exec-bit strip), a distinct
 # CRITICAL signal even when each individual agent would only be WARNING.
@@ -1279,6 +1323,16 @@ def check_agent(label: str, plist: Optional[dict], parse_ok: bool,
         # видно), но причина названа своими словами, а не голым `last_exit=1` («агент упал»). Код 2 и прочие —
         # прежней веткой ниже. Словарь применяется только к этой метке (fail-CLOSED, как у дневного цикла).
         issues.append("ресурсы Мака: измерено WARN (память/своп) — код 1 по договору resource_guard, не сбой агента")
+        health.status = _worst(health.status, WARNING)
+    # literal label: the exit-code verdict census resolves the consumer's label by its literal value
+    elif (label == "com.spa.rules_watchdog" and health.last_exit == RULES_WATCHDOG_EXIT_BREACH
+          and not _clean_signal_restart
+          and (_rules_breach := rules_breach_words(data_dir, now)) is not None):
+        # Код 1 сторожа правил — вердикт «правило нарушено», а не сбой агента. Статус WARNING СОХРАНЁН,
+        # `last_exit=1` в строке оставлен намеренно: по нему реестр проблем строит тот же ключ
+        # (`exit_nonzero:1`), запись и карточка не раздваиваются. Новое — только имена правил.
+        # Отчёт не измерен ⇒ прежняя ветка ниже (fail-CLOSED).
+        issues.append(f"last_exit={health.last_exit} — вердикт сторожа правил, не сбой агента: {_rules_breach}")
         health.status = _worst(health.status, WARNING)
     elif health.last_exit not in (None, 0) and not _clean_signal_restart:
         _exit_text = (

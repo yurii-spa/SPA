@@ -220,6 +220,23 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _local_now() -> datetime:
+    """Местное время машины (без пояса) — то же, в котором launchd читает calendar-расписания
+    и в котором `date.today()` считает сутки. Отдельная функция, чтобы время было входом теста."""
+    return datetime.now()
+
+
+#: Агент дневного цикла в `architecture/manifest.json`; оттуда берётся час старта.
+CYCLE_AGENT_LABEL = "com.spa.daily_cycle"
+#: Час старта, если манифест не прочитался или расписание в нём не `calendar:ЧЧ:ММ`.
+CYCLE_DEFAULT_START = (8, 0)
+#: Сколько минут после старта цикл считается «ещё идёт», а не «пропущен». Длительность
+#: цикла не замерялась (SPA-HEALTH-HOUR-22, «Что не проверено»), поэтому это параметр,
+#: а не факт: утренний отчёт стоит на той же минуте, что и цикл, и снимается за секунды.
+CYCLE_START_GRACE_MIN = 60
+_CALENDAR_RE = re.compile(r"^calendar:(\d{1,2}):(\d{2})$")
+
+
 def _is_finite_number(x: Any) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
@@ -789,14 +806,63 @@ class SystemHealthMonitor:
         last_dt = _parse_ts((last_raw or "") + "T00:00:00") if last_raw else None
         if last_dt is None:
             return CheckResult("d3.cycle.ran_today", D, WARNING, "last bar date unparseable")
-        stale_days = (date.today() - last_dt.date()).days
+        now_local = _local_now()
+        stale_days = (now_local.date() - last_dt.date()).days
         if stale_days >= 2:
+            # Пропущен как минимум вчерашний цикл — настоящая тревога в любой час,
+            # в том числе в окне старта сегодняшнего.
             return CheckResult("d3.cycle.ran_today", D, CRITICAL,
                                f"cycle stale {stale_days}d (last {last_raw})", value=stale_days)
         if stale_days == 1:
+            # Вчерашний бар есть, сегодняшнего нет. Это пропуск ТОЛЬКО если срок
+            # сегодняшнего цикла уже вышел. Утренний отчёт стоит в расписании на той
+            # же минуте, что и цикл, и доходит сюда за секунды: до срока «бара за
+            # сегодня ещё нет» — ожидаемое состояние, а не предупреждение.
+            hh, mm, src = self._cycle_start()
+            start = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            deadline = start + timedelta(minutes=CYCLE_START_GRACE_MIN)
+            evidence = {"cycle_start": f"{hh:02d}:{mm:02d}", "cycle_start_source": src,
+                        "grace_min": CYCLE_START_GRACE_MIN,
+                        "deadline_local": deadline.strftime("%Y-%m-%dT%H:%M"),
+                        "now_local": now_local.strftime("%Y-%m-%dT%H:%M:%S")}
+            if now_local < start:
+                evidence["phase"] = "before_start"
+                return CheckResult("d3.cycle.ran_today", D, INFO,
+                                   f"cycle not due yet: starts {hh:02d}:{mm:02d} (last {last_raw})",
+                                   value=stale_days, evidence=evidence)
+            if now_local < deadline:
+                evidence["phase"] = "starting"
+                return CheckResult("d3.cycle.ran_today", D, INFO,
+                                   f"cycle starting: scheduled {hh:02d}:{mm:02d}, due by "
+                                   f"{deadline.strftime('%H:%M')} (last {last_raw})",
+                                   value=stale_days, evidence=evidence)
+            evidence["phase"] = "missed"
             return CheckResult("d3.cycle.ran_today", D, WARNING,
-                               f"cycle did not run today (last {last_raw})", value=stale_days)
+                               f"cycle did not run today (last {last_raw})", value=stale_days,
+                               evidence=evidence)
         return CheckResult("d3.cycle.ran_today", D, OK, f"cycle ran today ({last_raw})", value=0)
+
+    def _cycle_start(self) -> tuple[int, int, str]:
+        """(час, минута, откуда) старта дневного цикла. Никогда не бросает.
+
+        Читается расписание агента ``CYCLE_AGENT_LABEL`` из манифеста проекта. Любой
+        сбой — файла нет, не JSON, агента нет, расписание не ``calendar:ЧЧ:ММ`` —
+        даёт ``CYCLE_DEFAULT_START`` и называет причину в третьем поле: проверка
+        цикла не должна краснеть или молчать из-за нечитаемого манифеста.
+        """
+        hh, mm = CYCLE_DEFAULT_START
+        try:
+            doc = json.loads((self.project_root / "architecture" / "manifest.json")
+                             .read_text(encoding="utf-8"))
+            for agent in (doc.get("agents") or []):
+                if isinstance(agent, dict) and agent.get("label") == CYCLE_AGENT_LABEL:
+                    m = _CALENDAR_RE.match(str(agent.get("schedule") or ""))
+                    if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                        return int(m.group(1)), int(m.group(2)), "manifest"
+                    return hh, mm, f"default (schedule={agent.get('schedule')!r})"
+            return hh, mm, "default (agent not in manifest)"
+        except Exception as exc:  # noqa: BLE001
+            return hh, mm, f"default ({type(exc).__name__})"
 
     def _check_trend7(self, daily: list, D: str) -> CheckResult:
         closes = [b.get("close_equity") for b in daily if _is_finite_number(b.get("close_equity"))]
@@ -2466,6 +2532,51 @@ class SystemHealthMonitor:
         new_criticals = cur - prev_set
         return bool(new_criticals)
 
+    def _grouped_page(self, report: dict, prev: Optional[dict] = None) -> tuple:
+        """(page text, dedup_key, silent) — page grouped by Problem, key by escalation.
+
+        Fail-safe by construction: ANY failure here returns the plain page, ``None`` and
+        ``False`` — exactly the pre-grouping behaviour. Grouping may never silence the alert.
+        """
+        page = self._format_page(report)
+        try:
+            import html as _html
+            from spa_core.telegram import problem_grouping as _pg
+            from spa_core.telegram import push_policy as _pp
+            try:
+                store = json.loads((self.data_dir / "problems.json").read_text(encoding="utf-8"))
+            except Exception:              # noqa: BLE001 — no store ⇒ no block, key by ids only
+                store = {}
+            records = store.get("problems") if isinstance(store, dict) else None
+            known = _pg.open_problems(records, ("system_health",))
+            prev_key = _pp.current_record("system_critical").get("fingerprint")
+            crit_ids = self._critical_ids(report)
+            prev_ids = self._critical_ids(prev) if isinstance(prev, dict) else None
+            key, action = _pg.plan(crit_ids, known, prev_key, prev_ids)
+            if action == _pg.ACTION_REKEY:
+                # Молчаливое запоминание суженного набора (`send=False`) НЕ используется:
+                # в `push_policy` оно тратит единицу дневного потолка без сообщения, а при
+                # исчерпанном потолке ставит `coalesced_sent`, не отправив ни слова, — после
+                # чего настоящая критическая тревога того же дня ушла бы в сводку без
+                # уведомления. Ворота отправки эта правка не трогает, поэтому ключ остаётся
+                # прежним (тишина, как до правки). Цена названа: проверка, ушедшая и
+                # вернувшаяся внутри ОДНОГО плохого эпизода, второй раз не объявляется —
+                # ровно как сейчас. Ни одна тревога, которая уходила раньше, не теряется.
+                key, action = prev_key, _pg.ACTION_KEEP
+            added, gone = _pg.changes(crit_ids, known, prev_key)
+            if added:
+                page += ("\n\n<b>Добавилось с прошлой тревоги:</b> "
+                         + _html.escape(", ".join(added)))
+            if gone:
+                page += "\n<b>Ушло с прошлой тревоги:</b> " + _html.escape(", ".join(gone))
+            block = _pg.group_block(known)
+            if block:
+                page += "\n\n" + block
+            return page, key, False
+        except Exception as exc:           # noqa: BLE001
+            log.warning("system_health: problem grouping failed, sending ungrouped: %s", exc)
+            return self._format_page(report), None, False
+
     # -- formatting ---------------------------------------------------------
     def _format_page(self, report: dict) -> str:
         crit = [c for c in report["checks"] if c["status"] == CRITICAL]
@@ -2508,7 +2619,16 @@ class SystemHealthMonitor:
                 # twice-daily summary is informational → digest queue (folded
                 # into the one daily digest), never pushed.
                 if report["overall_status"] == CRITICAL:
-                    _push_system_critical(self._format_page(report))
+                    page, dedup_key, silent = self._grouped_page(report, prev)
+                    if dedup_key is None:
+                        # Группировка не дала ключа ⇒ вызов побайтно прежний (один аргумент).
+                        _push_system_critical(page)
+                    else:
+                        try:
+                            _push_system_critical(page, dedup_key=dedup_key, silent=silent)
+                        except Exception as exc:   # noqa: BLE001 — тревога важнее группировки
+                            log.warning("system_health: grouped push failed, sending plain: %s", exc)
+                            _push_system_critical(page)
                 else:
                     _resolve_system_critical()
                 _digest_summary(self._format_summary(report))
@@ -2537,16 +2657,30 @@ def strat_list(tdata: dict) -> list:
     return []
 
 
-def _push_system_critical(msg: str) -> bool:
-    """Route CRITICAL system health through the SINGLE push authority (Tier-1)."""
+def _push_system_critical(msg: str, dedup_key: Optional[str] = None,
+                          silent: bool = False) -> bool:
+    """Route CRITICAL system health through the SINGLE push authority (Tier-1).
+
+    ``dedup_key`` (``problem_grouping.plan``) makes a NEW critical check or a reopened
+    Problem audible inside a long CRITICAL episode; ``None`` keeps the old class-level
+    edge. ``silent`` records a SHRUNK incident key without sending (``send=False``), so a
+    check that left and later returns is announced again. The edge state stays where
+    ``_resolve_system_critical`` reads it — entry and RESOLVED share one record.
+    """
     try:
         from spa_core.telegram import push_policy
+        kwargs: dict = {}
+        if dedup_key is not None:
+            kwargs["dedup_key"] = dedup_key
+            if silent:
+                kwargs["send"] = False
         return bool(
             push_policy.push_critical(
                 "system_critical",
                 "CRITICAL",
                 "SPA System Health — CRITICAL",
                 msg,
+                **kwargs,
             )
         )
     except Exception as exc:               # noqa: BLE001
