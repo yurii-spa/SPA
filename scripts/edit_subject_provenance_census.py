@@ -129,6 +129,18 @@ SUBJ_NO_GRAMMAR = "no_grammar"    # у языка пути грамматики 
 SUBJ_OUT_OF_SCOPE = "out_of_scope"  # путь АБСОЛЮТНЫЙ либо дерева нет
 SUBJ_UNMEASURED = "unmeasured"    # ответа НЕТ, и причина НАЗВАНА
 
+#: ⚠️ РОДА ОТВЕТА ГЕЙТА ЗДЕСЬ НЕ ОБЪЯВЛЕНЫ НИ ОДНОГО: они ВВОЗЯТСЯ у соседа
+#: (`heading_form_census.ADOPTION_*`, ADR-1386). Вторая копия словаря разошлась
+#: бы с первой МОЛЧА, и два гейта одного прогона называли бы один ответ разными
+#: словами — ровно класс «одно имя — один объект».
+
+#: Код возврата гейта — ТОТ ЖЕ номер и тот же смысл, что у соседа
+#: (`heading_form_census.EXIT_ADOPTED_FORM_REJECTED`): коды 1 и 2 отвечают о
+#: ДЕРЕВЕ («предмет назван» / «не измерено»), а этот — о том, ЧЕМ дерево
+#: измерено. Принятая форма, которую решение отвергло, делает единицу сравнения
+#: негодной, и числа оси тогда стоят на мерке, признанной ложной.
+EXIT_ADOPTED_FORM_REJECTED = 3
+
 #: Рода, у которых ось находку шага 0a УСИЛИВАЕТ: у дерева есть имя, которого
 #: вершина не знает ни одним объявлением. Это и есть перечень, ради которого
 #: прибор зовут.
@@ -320,6 +332,30 @@ def declared_names(source, *, where="<дерево>"):
     return frozenset(names), None
 
 
+def markup_heads(source):
+    """ЕДИНСТВЕННАЯ дверь к ЗАГОЛОВКАМ разметки — перечень их ТЕКСТОВ по порядку.
+
+    Вынесена из :func:`declared_markup_names` ради ВТОРОГО читателя — гейта
+    :func:`markup_adoption_gate`. Своей копии у гейта нет НАМЕРЕННО: разойдись
+    она с этой — гейт судил бы не те строки, которые ось читает, и его «чисто»
+    было бы ответом о другом корпусе (дословно класс «одно имя — один объект»).
+
+    Ограждённый блок НЕ раскрывается: строка ``### …`` внутри лога есть байты
+    улики, а не раздел страницы.
+    """
+    heads, fenced = [], False
+    for line in source.splitlines():
+        if re.match(MARKUP_FENCE, line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        head = re.match(MARKUP_HEADING, line)
+        if head:
+            heads.append(head.group(1))
+    return heads
+
+
 def declared_markup_names(source, *, where="<дерево>"):
     """(имена, заголовков БЕЗ имени, причина). Причина непуста ⇒ НЕ РАЗОБРАНО.
 
@@ -345,17 +381,16 @@ def declared_markup_names(source, *, where="<дерево>"):
     if not isinstance(source, str):
         return frozenset(), 0, (f"ИМЕНА НЕ РАЗОБРАНЫ у {where}: байты разметки "
                                 f"пришли не строкой ({type(source).__name__})")
-    names, unnamed, fenced = set(), 0, False
-    for line in source.splitlines():
-        if re.match(MARKUP_FENCE, line):
-            fenced = not fenced
-            continue
-        if fenced:
-            continue
-        head = re.match(MARKUP_HEADING, line)
-        if not head:
-            continue
-        text = head.group(1)
+    names, unnamed = set(), 0
+    # ⚠️ ИМЯ ПЕРЕМЕННОЙ ЗДЕСЬ — ЧАСТЬ НАБЛЮДАЕМОСТИ, А НЕ ВКУС (замер #1579).
+    # Перепись точек принятия (ADR-1388) опознаёт читателя-оси по СЛОВУ
+    # ЗАГОЛОВКА в его теле и видит ОДИН хоп. Пока разбор заголовка стоял здесь
+    # дословно, слово приносила строка `head = re.match(...)`; вынос двери
+    # `markup_heads` унёс слово с собой, и перепись МОЛЧА перестала числить эту
+    # функцию читателем `MARKUP_REGISTRIES` — точка упала бы в род `weak`
+    # («форму несёт, читателя-оси нет»), то есть предмет был бы ЗАНИЖЕН.
+    for heading in markup_heads(source):
+        text = heading
         named = False
         for registry, rx, shape in MARKUP_REGISTRIES:
             for found in re.findall(rx, text):
@@ -385,6 +420,324 @@ def declared_markup_names(source, *, where="<дерево>"):
         if not named:
             unnamed += 1
     return frozenset(names), unnamed, None
+
+
+def _rejection_door():
+    """ЕДИНСТВЕННАЯ дверь к РЕЕСТРУ ОТВЕРГНУТЫХ ФОРМ — (модуль, причина).
+
+    Исключение НЕ поднимается: «реестр не ввезён» обязано дойти до читателя
+    третьим исходом, а не уронить ось, которая и без гейта отвечает верно.
+    """
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import rejected_form_registry as registry                   # noqa: PLC0415
+    except Exception as exc:                                        # noqa: BLE001
+        return None, (f"реестр отвергнутых форм не ввезён "
+                      f"({type(exc).__name__}: {exc}) — спросить, не отвергнута "
+                      f"ли принятая форма, НЕЧЕМ")
+    for name in ("entry_for", "entry_is_evidenced", "population_door"):
+        if not hasattr(registry, name):
+            return None, (f"у реестра отвергнутого нет двери {name!r} — своей "
+                          f"копии приговора у гейта нет намеренно")
+    return registry, None
+
+
+def _axis_walk_door():
+    """ЕДИНСТВЕННАЯ дверь к ОБХОДУ дерева — (обходчик, поверхность, причина).
+
+    Берётся у САМОЙ ОСИ (`heading_form_census`), а не пишется здесь: корпус
+    гейта обязан быть ТЕМ ЖЕ, который ось читает. Свой обход означал бы, что
+    гейт ручается за строки, которых ось не видела, — и наоборот.
+    """
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import heading_form_census as census                        # noqa: PLC0415
+    except Exception as exc:                                        # noqa: BLE001
+        return None, None, (f"перепись форм не ввезена ({type(exc).__name__}: "
+                            f"{exc}) — обход дерева и поверхность оси спросить "
+                            f"нечем")
+    walk = getattr(census, "_walk", None)
+    surface = getattr(census, "DEFAULT_SURFACE", None)
+    if walk is None or not surface:
+        return None, None, ("у переписи форм нет двери обхода `_walk` либо "
+                            "поверхности `DEFAULT_SURFACE` — корпус гейта "
+                            "пришлось бы выдумать")
+    return walk, tuple(surface), None
+
+
+def _adoption_kinds_door():
+    """ЕДИНСТВЕННАЯ дверь к РОДАМ ответа гейта — (словарь, причина).
+
+    Роды объявлены соседом (ADR-1386), и своей копии здесь нет: разойдись
+    словари — два гейта одного прогона называли бы один ответ разными словами.
+    """
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        import heading_form_census as census                        # noqa: PLC0415
+    except Exception as exc:                                        # noqa: BLE001
+        return None, (f"перепись форм не ввезена ({type(exc).__name__}: {exc}) "
+                      f"— перечня родов ответа гейта спросить нечем")
+    kinds = {}
+    for attr in ("ADOPTION_CLEAN", "ADOPTION_REJECTED", "ADOPTION_UNMEASURED"):
+        value = getattr(census, attr, None)
+        if not value:
+            return None, (f"у переписи форм нет рода {attr!r} — словарь ответа "
+                          f"гейта пришлось бы объявить второй копией")
+        kinds[attr] = value
+    return kinds, None
+
+
+def markup_adoption_gate(root, *, registries=None, heads=None, gate=None,
+                         walk=None):
+    """ГЕЙТ В ТОЧКЕ ПРИНЯТИЯ ФОРМЫ №2 — «а не отвергнута ли форма, которую
+    ЭТА таблица УЖЕ ПРИНЯЛА?»
+
+    ЗАЧЕМ ЗДЕСЬ ВТОРОЙ ГЕЙТ. ADR-1386 провёл вопрос реестра отвергнутого в
+    ОДНУ строку-акт (``heading_form_census.ADOPTED_UNIT_FORMS``), а перепись
+    точек принятия (ADR-1388/1389) насчитала таких строк **десять** на
+    умолчании охвата и назвала семь, у которых вопроса нет НИ ОДНОГО.
+    :data:`MARKUP_REGISTRIES` — вторая из них по счёту и ПЕРВАЯ по смыслу: это
+    ровно «ДРУГОЙ акт принятия», названный заказом G1339 п. 1 (2).
+
+    ⚠️ **ИМЕНЕМ ЭТОТ ГЕЙТ СПРОСИТЬ НЕЛЬЗЯ, И ЭТО ЗАМЕР, А НЕ ОСТОРОЖНОСТЬ.**
+    Сосед работает потому, что его словарь ЕСТЬ словарь оси
+    (``registry``/``moment``). Здесь словарь ДРУГОЙ — ярлыки реестров
+    по-русски, — и ``entry_for`` на собственных ярлыках таблицы отвечает
+    ``None`` **у ПЯТИ строк из ПЯТИ** (замер #1579: ``Заказ`` · ``Цикл`` ·
+    ``ADR`` · ``Сессия`` · строка с приставкой ИЗ ЗАГОЛОВКА), при том что
+    перечень кандидатских форм ту же самую форму НАЗЫВАЕТ — ``cycle``. Гейт,
+    задающий вопрос ИМЕНЕМ, не может сработать НИКОГДА: это украшение, а не
+    гейт, и зелёный его ответ есть ответ на СВОЙ вопрос.
+
+    ⚠️ **СОВПАДЕНИЕ НА ОДНОМ ЗАГОЛОВКЕ МЕРОЙ НЕ ЯВЛЯЕТСЯ.** Первая редакция
+    спрашивала «сработали ли обе формы на одном заголовке» и дала **23**
+    пересечения на 337 заголовках, где отвергнутая форма срабатывает, — и
+    ложными оказались ВСЕ: в ``Цикл #1237 … инв. #3 … (ADR-1092)`` принятая
+    строка срабатывает на НАСТОЯЩЕМ номере цикла, а не на ссылке на инвариант.
+    Мера, ошибающаяся находкой всегда, учит себя игнорировать.
+
+    **ЕДИНИЦА — ОТРЕЗОК.** Принятая строка судит идентичность ОТВЕРГНУТОЙ
+    формой тогда и только тогда, когда отрезок её совпадения ПЕРЕСЕКАЕТСЯ с
+    отрезком совпадения отвергнутой формы: именно тогда имя выдаётся за те же
+    байты, которые решение объявило ролью, а не предметом.
+
+    ⚠️ **КОРПУС БЕЗ НИ ОДНОГО СВИДЕТЕЛЯ ОТВЕТОМ НЕ ЯВЛЯЕТСЯ.** Дерево, в чьих
+    заголовках отвергнутая форма не срабатывает ВОВСЕ, оставляет гейт без
+    работы, и «чисто» тогда сказано ВАКУУМОМ. Число свидетелей едет в ответе, а
+    вакуум — отдельный род (``ADOPTION_UNMEASURED``), а не зелёный: обратная
+    половина, НИЧЕГО не увидевшая, половиной не является.
+
+    ``registries`` — ВХОД; None значит :data:`MARKUP_REGISTRIES`, и ВЫБОР
+    ПЕЧАТАЕТСЯ. ``heads`` — корпус-свидетель; None значит «обойти дерево
+    поверхностью САМОЙ ОСИ». ``gate``/``walk`` — двери, передаются ради сцен:
+    подменить реестр и обход в пробе иначе нечем.
+
+    ⚠️ **ОБЕ ПОЛОВИНЫ ЖИВУТ В ЭТОЙ ФУНКЦИИ НАМЕРЕННО** — и чтение таблицы, и
+    зов дверей реестра. Перепись точек принятия считает точку спрошенной по
+    ФУНКЦИИ, а не по файлу (ADR-1388): вынеси приговор в помощника — и точка
+    СНОВА станет «без гейта», молча и при зелёной батарее.
+    """
+    rows = MARKUP_REGISTRIES if registries is None else tuple(registries)
+    out = {
+        "registries_source": ("умолчание: MARKUP_REGISTRIES — та самая таблица, "
+                              "которой форма и принимается"
+                              if registries is None else "ВХОД"),
+        "rows": [
+            # ⚠️ КЛЮЧ — НОМЕР СТРОКИ, А НЕ ЯРЛЫК: ярлык бывает `None` (приставка
+            # приходит ИЗ ЗАГОЛОВКА) и бывает повторён, а ключ-ярлык тогда
+            # схлопнул бы две РАЗНЫЕ строки в одну — двойник под видом ответа.
+            {"row": i, "label": r[0], "pattern": r[1]}
+            for i, r in enumerate(rows)
+        ],
+        "asked": 0,
+        "by_row": {},
+        "rejected": [],
+        "unmeasured": [],
+        "rejected_shapes": [],
+        "witnesses": 0,
+        "heads": 0,
+        "heads_source": "ВХОД" if heads is not None else None,
+        "vacuous": False,
+    }
+    # ⚠️ ЗАПАСНЫХ ЛИТЕРАЛОВ ЗДЕСЬ НЕТ НИ ОДНОГО, И ЭТО НАХОДКА МУТАЦИИ M17
+    # (#1579). Первая редакция при отказе двери подставляла роды строками
+    # ("not_named" / "rejected_and_adopted" / "unmeasured") — то есть заводила
+    # ВТОРУЮ КОПИЮ чужого словаря под видом запасного пути, и мутация «объявить
+    # словарь второй копией» ПЕРЕЖИЛА объявленного убийцу: проба искала
+    # объявление на УРОВНЕ МОДУЛЯ, а копия лежала в теле. Дверь не ответила ⇒
+    # назвать роды НЕЧЕМ, и это ТРЕТИЙ ИСХОД с причиной, а не запасной словарь.
+    kinds, why_kinds = _adoption_kinds_door()
+    if kinds is None:
+        out["unmeasured"].append(why_kinds)
+        return out
+    clean = kinds["ADOPTION_CLEAN"]
+    found = kinds["ADOPTION_REJECTED"]
+    vague = kinds["ADOPTION_UNMEASURED"]
+
+    if gate is None:
+        gate, why = _rejection_door()
+        if gate is None:
+            out["unmeasured"].append(why)
+            return out
+
+    # --- ЧТО ОТВЕРГНУТО: перечень форм — у ЧУЖОЙ двери, приговор — двумя
+    # ЧИСТЫМИ дверями реестра (ADR-1386). Своей копии нет ни одной.
+    population, why_pop = gate.population_door()
+    if population is None:
+        out["unmeasured"].append(why_pop)
+        return out
+    for shape in getattr(population, "CANDIDATE_SHAPES", ()):
+        if not (isinstance(shape, tuple) and len(shape) >= 2):
+            out["unmeasured"].append(
+                f"строка перечня кандидатских форм пришла в форме "
+                f"{type(shape).__name__} — имени и образца в ней не названо")
+            continue
+        name, pattern = shape[0], shape[1]
+        entry = gate.entry_for(name)
+        if entry is None:
+            # «НЕ СПРАШИВАЛИ» — и это НЕ «принимать было можно»: реестр
+            # перечисляет ОТВЕРГНУТОЕ, и отсутствие строки наблюдением о
+            # правоте принятия не является.
+            continue
+        ok, why = gate.entry_is_evidenced(entry, root=root)
+        if not ok:
+            out["unmeasured"].append(
+                f"{name}: реестр называет форму отвергнутой, но претензию "
+                f"сверить с деревом НЕЧЕМ — {why}")
+            continue
+        out["rejected_shapes"].append({"form": name, "adr": entry.get("adr"),
+                                       "pattern": pattern})
+
+    # --- КОРПУС-СВИДЕТЕЛЬ
+    if heads is None:
+        if walk is None:
+            walk, surface, why_walk = _axis_walk_door()
+            if walk is None:
+                out["unmeasured"].append(why_walk)
+                return out
+        else:
+            _w, surface, _why = _axis_walk_door()
+            surface = surface or ("**/*.md",)
+        paths, unread = walk(str(root), surface)
+        out["heads_source"] = (f"обход дерева поверхностью САМОЙ ОСИ "
+                               f"{list(surface)}: страниц {len(paths)}")
+        for name in unread or ():
+            out["unmeasured"].append(f"страница не прочитана обходом: {name}")
+        corpus = []
+        for path in paths:
+            try:
+                corpus.extend(markup_heads(
+                    Path(path).read_text(encoding="utf-8")))
+            except Exception as exc:                                # noqa: BLE001
+                out["unmeasured"].append(
+                    f"{path}: байты страницы не прочитаны "
+                    f"({type(exc).__name__}: {exc})")
+        heads = corpus
+    out["heads"] = len(heads)
+
+    if not out["rejected_shapes"]:
+        # Реестр не называет НИ ОДНОЙ отвергнутой формы с проверяемой
+        # претензией: спрашивать нечего, и это ИЗМЕРЕННОЕ состояние, а не
+        # «чисто». Роды строк при этом НЕ объявляются — гейт их не спрашивал.
+        out["no_rejected_forms"] = True
+        return out
+
+    # --- ВОПРОС: ПЕРЕСЕКАЕТСЯ ЛИ ОТРЕЗОК ПРИНЯТОЙ СТРОКИ С ОТРЕЗКОМ
+    # ОТВЕРГНУТОЙ ФОРМЫ
+    witnesses = 0
+    hits = {}
+    for text in heads:
+        spans = []
+        for shape in out["rejected_shapes"]:
+            spans.extend((shape["form"], shape["adr"], m.span())
+                         for m in re.finditer(shape["pattern"], text))
+        if not spans:
+            continue
+        witnesses += 1
+        for i, row in enumerate(rows):
+            pattern = row[1]
+            for mm in re.finditer(pattern, text):
+                ms, me = mm.span()
+                for form, adr, (rs, re_) in spans:
+                    if ms < re_ and rs < me:
+                        hits.setdefault(i, []).append(
+                            {"form": form, "adr": adr, "heading": text[:160],
+                             "claimed": mm.group(0), "rejected": text[rs:re_]})
+    out["witnesses"] = witnesses
+
+    if not witnesses:
+        out["vacuous"] = True
+        why = (f"ВАКУУМ: ни в одном из {out['heads']} заголовков корпуса "
+               f"отвергнутая форма не срабатывает ВОВСЕ — гейт остался без "
+               f"работы, и «чисто» сказано не замером, а отсутствием "
+               f"свидетеля")
+        out["unmeasured"].append(why)
+        for i, row in enumerate(rows):
+            out["asked"] += 1
+            out["by_row"][str(i)] = {"kind": vague, "adr": None,
+                                     "label": row[0], "why": why}
+        return out
+
+    for i, row in enumerate(rows):
+        out["asked"] += 1
+        found_rows = hits.get(i)
+        if not found_rows:
+            out["by_row"][str(i)] = {
+                "kind": clean, "adr": None, "label": row[0],
+                "why": (f"отрезок этой строки НИ РАЗУ не пересёкся с отрезком "
+                        f"отвергнутой формы на {witnesses} свидетел(е/ях) "
+                        f"корпуса — ЗАМЕР, а не молчание")}
+            continue
+        first = found_rows[0]
+        out["rejected"].append(str(i))
+        out["by_row"][str(i)] = {
+            "kind": found, "adr": first["adr"], "label": row[0],
+            "hits": len(found_rows), "sample": first,
+            "why": (f"ПРИНЯТАЯ строка {row[0]!r} даёт имя {first['claimed']!r} "
+                    f"на тех же байтах, которые ОТВЕРГНУТАЯ ADR-{first['adr']} "
+                    f"форма {first['form']!r} числит РОЛЬЮ "
+                    f"({first['rejected']!r}) — идентичность судится меркой, "
+                    f"признанной ложной; совпадений {len(found_rows)}")}
+    return out
+
+
+def render_markup_adoption_gate(out):
+    """Строки отчёта гейта. Род КАЖДОЙ строки таблицы НАЗВАН — сводного да/нет
+    о таблице не печатается: «принять форму» есть действие над ОДНОЙ строкой.
+    """
+    lines = [f"— гейт точки принятия №2 (MARKUP_REGISTRIES): "
+             f"{out['registries_source']} —"]
+    if out.get("heads_source"):
+        lines.append(f"  корпус-свидетель: {out['heads_source']}; "
+                     f"заголовков {out['heads']}")
+    shapes = out.get("rejected_shapes") or []
+    lines.append(f"  реестр называет ОТВЕРГНУТЫМИ (претензия СВЕРЕНА): "
+                 f"{len(shapes)} — "
+                 + (", ".join(f"{s['form']} (ADR-{s['adr']})" for s in shapes)
+                    or "ни одной"))
+    if out.get("no_rejected_forms"):
+        lines.append("  ◻️ спрашивать НЕЧЕГО: реестр не называет ни одной "
+                     "отвергнутой формы со сверенной претензией — это "
+                     "ИЗМЕРЕННОЕ состояние, а не «чисто»")
+        return lines
+    lines.append(f"  свидетелей (заголовков, где отвергнутая форма "
+                 f"срабатывает): {out['witnesses']}")
+    for key in sorted(out.get("by_row", {}), key=int):
+        row = out["by_row"][key]
+        mark = {"rejected_and_adopted": "🚨", "not_named": "◻️",
+                "unmeasured": "❌"}.get(row["kind"], "◻️")
+        label = row.get("label")
+        shown = label if label is not None else "<приставка ИЗ ЗАГОЛОВКА>"
+        lines.append(f"  {mark} строка {key} {shown}: {row['why']}")
+    for why in out.get("unmeasured", ()):
+        lines.append(f"  ❌ НЕ ИЗМЕРЕНО: {why}")
+    return lines
 
 
 def grammar_for(path_text):
@@ -724,6 +1077,16 @@ def main(argv=None) -> int:
     # `coverage_choice` — дверь одна, представлений два.
     print(f"охват: {whence}", file=sys.stderr)
 
+    # ⚠️ ГЕЙТ ЗОВЁТСЯ ДО ДВЕРЕЙ ИСТОРИИ И ДО ЖУРНАЛА НАМЕРЕННО. Он отвечает не
+    # о дереве, а о МЕРКЕ, которой ось это дерево судит, и отказы ниже
+    # («вершина не получена», «журнал не прочитан») к мерке отношения не имеют.
+    # Спроси его последним — и на каждом таком отказе ответ о мерке пропадал бы
+    # молча, то есть ровно тогда, когда читателю важнее всего знать, ЧЕМ мерили.
+    gate_report = markup_adoption_gate(str(root))
+    if not args.json:
+        for line in render_markup_adoption_gate(gate_report):
+            print(line)
+
     try:
         step0a = _import_step_0a()
     except Exception as exc:                                        # noqa: BLE001
@@ -762,6 +1125,7 @@ def main(argv=None) -> int:
     report["log"] = str(log_path)
     report["log_broken_lines"] = bad
     report["coverage_choice"] = whence
+    report["markup_adoption_gate"] = gate_report
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -773,6 +1137,22 @@ def main(argv=None) -> int:
     #: кодом «не измерено» значило бы потерять его у читателя `$?`. Код 1 здесь
     #: НЕ значит «дефект»: он значит «есть дерево, объявляющее имя, которого
     #: вершина не знает» — ровно тот перечень, ради которого прибор и зовут.
+    # ⚠️ НАХОДКА О САМОЙ МЕРКЕ ИДЁТ ПЕРЕД НАХОДКОЙ О ДЕРЕВЕ. Коды 1 и 2
+    # отвечают о ДЕРЕВЕ, а этот — о том, ЧЕМ дерево измерено: принятая форма,
+    # которую решение отвергло, делает единицу сравнения негодной, и перечень
+    # выше есть тогда ответ НЕГОДНОЙ меркой. Сказать «предмет назван» и смолчать
+    # об этом значило бы выдать мерку за целую. НЕ ИЗМЕРЕНО гейта вердикта НЕ
+    # держит (тот же названный выбор, что у дверей доставки): отказ на сбое
+    # ввоза остановил бы ВЕРНЫЙ ответ оси, ничего не измерив, — причина при этом
+    # ПЕЧАТАЕТСЯ строкой.
+    if gate_report.get("rejected"):
+        named = ", ".join(
+            f"строка {k} {gate_report['by_row'][k].get('label')!r} "
+            f"(ADR-{gate_report['by_row'][k].get('adr')})"
+            for k in gate_report["rejected"])
+        print(f"🚨 НАХОДКА О САМОЙ МЕРКЕ: таблица принятых реестров судит "
+              f"идентичность формой, которую решение ОТВЕРГЛО — {named}")
+        return EXIT_ADOPTED_FORM_REJECTED
     if report.get("findings"):
         return 1
     if report.get("pairs_total", 0) == 0:
