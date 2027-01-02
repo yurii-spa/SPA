@@ -1944,6 +1944,26 @@ def check_system(data_dir: Path, now: datetime,
             "({}) — это не «отметок из будущего нет»".format(type(exc).__name__))
         status = _worst(status, WARNING)
 
+    # --- жив ли оркестратор: причина серии, а не код последнего запуска (A5) ---
+    # 22–27.12.2026 оркестратор 124 раза подряд завершился с причиной «вход истёк»,
+    # а этот монитор видел голый «exit 1»: поле `cause` журнала исходов не читал
+    # никто. Пропущенный запуск записи не оставляет вовсе. Здесь только чтение
+    # журнала и строка в отчёт: ни отправки, ни перезапуска, ни нового агента.
+    # Сбой самой проверки пульс не роняет и «в порядке» не означает.
+    try:
+        from spa_core.monitoring import orchestrator_liveness as _ol
+        _olr = _ol.check(Path(data_dir), now)
+        checks["orchestrator_liveness"] = _olr.get("verdict")
+        checks["orchestrator_streak_cause"] = _olr.get("streak_cause")
+        checks["orchestrator_streak_len"] = _olr.get("streak_len")
+        _ol_issue = _ol.issue_line(_olr)
+        if _ol_issue:
+            issues.append(_ol_issue)
+            status = _worst(status, WARNING)
+    except Exception as exc:  # noqa: BLE001 — «не смогли посмотреть» ≠ «жив»
+        log.warning("orchestrator liveness check failed: %s", exc)
+        checks["orchestrator_liveness"] = "NOT_MEASURED"
+
     # Стоп-кран — ФАКТ С ДИСКА, а не мнение других проверок. Файл-защёлка существует
     # ⇒ капитал не размещается, и это критично независимо от остального.
     # Считается последним, чтобы не зависеть от порядка предыдущих проверок.
