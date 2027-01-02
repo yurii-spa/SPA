@@ -44,6 +44,9 @@ def _body(ssp, monkeypatch) -> str:
     monkeypatch.setattr("spa_core.owner_queue.queue.create_card", fake_create_card)
     monkeypatch.setattr("spa_core.owner_queue.notify.notify_needs_owner",
                         lambda *a, **k: "")
+    # Уведомление уходит ПОДПРОЦЕССОМ (`orchestrator_queue.py notify`), патч функции
+    # выше до него не дотягивается — без этой строки процесс запускался по-настоящему.
+    monkeypatch.setattr(ssp.subprocess, "run", lambda *a, **k: None)
     ssp._route_to_owner_card(
         ["landing/src/pages/packages.astro"],
         {"violations": [{"klass": "E", "file": "landing/x.astro",

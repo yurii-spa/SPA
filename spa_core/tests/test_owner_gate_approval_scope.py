@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,6 +66,43 @@ def _report(files=(_FLAGGED,)):
             for f in files
         ]
     }
+
+
+_REAL_SUBPROCESS_RUN = subprocess.run
+
+
+def _is_owner_notify(cmd) -> bool:
+    """Команда запуска `scripts/orchestrator_queue.py notify <карточка>`."""
+    parts = [str(c) for c in cmd] if isinstance(cmd, (list, tuple)) else [str(cmd)]
+    return any("orchestrator_queue" in c for c in parts)
+
+
+@pytest.fixture(autouse=True)
+def notify_calls(monkeypatch):
+    """Ни один тест файла не запускает НАСТОЯЩИЙ процесс уведомления владельца.
+
+    Замер 2027-01-02: `_route_to_owner_card`, создав карточку, зовёт ПОДПРОЦЕССОМ
+    `scripts/orchestrator_queue.py notify <карточка>`. Сторож Telegram из conftest
+    перехватывает `urlopen` только ВНУТРИ процесса pytest — на дочерний процесс он не
+    действует. Этот файл запуск не перекрывал, и каждый прогон слал владельцу
+    настоящее «🧑‍⚖️ Нужно твоё решение… Сайт: packages.astro…» про карточку из
+    временного трекера, которой в очереди владельца нет.
+
+    Перекрытие — autouse и на уровне модуля `subprocess`: скрипт грузится заново в
+    каждом тесте (`_load_safe_site_push`), патч атрибута конкретного объекта модуля
+    до загрузки поставить нельзя. Команда уведомления записывается и НЕ исполняется;
+    всё прочее идёт в настоящий `subprocess.run`.
+    """
+    calls: list[list[str]] = []
+
+    def guarded_run(cmd, *args, **kwargs):
+        if _is_owner_notify(cmd):
+            calls.append([str(c) for c in cmd])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return _REAL_SUBPROCESS_RUN(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", guarded_run)
+    return calls
 
 
 @pytest.fixture()
@@ -296,3 +334,27 @@ def test_scope_covers_only_flagged_files(tracker):
     approves = [ln for ln in fm.splitlines() if ln.startswith("approves:")][0]
     assert _FLAGGED in approves
     assert clean not in approves, "одобрен файл, который гейт не блокировал"
+
+
+
+# ── регрессия: карточка создаётся, а процесс уведомления НЕ запускается ──────────
+
+
+def test_route_to_owner_card_does_not_spawn_real_notify(tracker, notify_calls):
+    """Карточка создана во ВРЕМЕННОМ трекере; уведомление перехвачено ровно один раз
+    и адресовано именно ей — полным путём, как требует `orchestrator_queue notify`."""
+    ssp = _load_safe_site_push()
+    assert ssp.subprocess.run is not _REAL_SUBPROCESS_RUN, (
+        "скрипт видит настоящий subprocess.run — перекрытие не действует")
+    assert ssp._route_to_owner_card([str(_REPO_ROOT / _FLAGGED)], _report(), "msg")
+    card = _created_card(tracker)
+    assert card.parent == tracker, "карточка создана вне временного трекера"
+    assert len(notify_calls) == 1, f"ожидался один перехваченный notify: {notify_calls}"
+    assert notify_calls[0][-2:] == ["notify", str(card)]
+
+
+def test_no_test_in_this_file_can_reach_real_notify():
+    """Сторож действует и без фикстуры `tracker`: он autouse, а не по запросу."""
+    done = subprocess.run([sys.executable, "scripts/orchestrator_queue.py", "notify", "x.md"])
+    assert done.returncode == 0 and done.args[-1] == "x.md"
+    assert subprocess.run is not _REAL_SUBPROCESS_RUN
