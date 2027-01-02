@@ -126,6 +126,30 @@ ARTIFACT_BY_SOURCE = {
     SOURCE_SELF_HEAL: "self_heal_status.json",
 }
 
+#: источник → поле с отметкой времени, которую производитель пишет В САМ файл.
+#: Время файла на диске сознательно не используется: его меняет любая копия и
+#: восстановление из резерва, и о моменте измерения оно ничего не говорит.
+SOURCE_TS_FIELD = {
+    SOURCE_AGENT_HEALTH: "timestamp",
+    SOURCE_SYSTEM_HEALTH: "generated_at",
+    SOURCE_SITE_FRESHNESS: "ts",
+    SOURCE_SELF_HEAL: "ts",
+}
+
+#: источник → предельный возраст в часах. Числа — `slo_hours` тех же файлов в
+#: `architecture/manifest.json` (сверяет тест `test_problem_store_source_freshness`):
+#: порог свежести не изобретается здесь, а повторяет уже принятый срок файла.
+SOURCE_MAX_AGE_HOURS = {
+    SOURCE_AGENT_HEALTH: 3.0,
+    SOURCE_SYSTEM_HEALTH: 26.0,
+    SOURCE_SITE_FRESHNESS: 13.0,
+    SOURCE_SELF_HEAL: 26.0,
+}
+
+FRESH = "fresh"
+FRESH_UNKNOWN = "unknown"
+FRESH_STALE = "stale"
+
 #: Charset пробы (`card_acceptance._ARG_RE`): буквы/цифры/`_.+-`, без `:`/`|`. Любой
 #: символ сверх этого в агенте/cause_code заменяется на `_`, а не отбрасывается —
 #: отбросить значило бы, что два разных агента могут схлопнуться в один problem_id.
@@ -167,6 +191,45 @@ def _read_json(path: Path) -> tuple[Optional[dict], Optional[str]]:
         return json.loads(text), None
     except ValueError as exc:
         return None, f"invalid JSON: {exc}"
+
+
+def source_freshness(source: str, doc: dict, now: datetime) -> dict:
+    """Свежесть источника по ЕГО СОБСТВЕННОЙ отметке времени. Чистая функция.
+
+    Возврат: ``{"freshness": fresh|unknown|stale, "source_ts", "age_hours",
+    "max_age_hours", "freshness_reason"}``.
+
+    * ``stale`` — отметка есть, читается, и файл старше своего срока. Такой файл
+      описывает прошлое: по нему нельзя ни подтвердить проблему «наблюдалась
+      сейчас», ни засчитать чистый прогон.
+    * ``unknown`` — отметки нет или она не читается. Устаревание НЕ доказано,
+      поэтому источник обрабатывается как прежде; причина названа в статусе, а
+      не проглочена (инвариант #17).
+    * Отметка из будущего (часы машин расходятся, снимок снят позже прогона) —
+      ``fresh``: отрицательный возраст устареванием не является.
+    """
+    field_name = SOURCE_TS_FIELD.get(source)
+    limit = SOURCE_MAX_AGE_HOURS.get(source)
+    out = {"freshness": FRESH_UNKNOWN, "source_ts": None, "age_hours": None,
+           "max_age_hours": limit, "freshness_reason": None}
+    raw = doc.get(field_name) if field_name else None
+    if raw is None or raw == "":
+        out["freshness_reason"] = f"в файле нет отметки времени ({field_name})"
+        return out
+    dt = _parse_iso(raw) if isinstance(raw, str) else None
+    if dt is None:
+        out["freshness_reason"] = f"отметка времени не читается ({field_name}={raw!r})"
+        return out
+    age_h = (now - dt).total_seconds() / 3600.0
+    out["source_ts"] = dt.isoformat()
+    out["age_hours"] = round(age_h, 3)
+    if limit is not None and age_h > limit:
+        out["freshness"] = FRESH_STALE
+        out["freshness_reason"] = (f"источник устарел: собран {dt.isoformat()}, "
+                                   f"возраст {age_h:.1f} ч, срок {limit:g} ч")
+    else:
+        out["freshness"] = FRESH
+    return out
 
 
 _STALE_LOG_RE = re.compile(r"log stale")
@@ -422,6 +485,61 @@ _EXTRACTORS = {
 }
 
 
+#: Обёртка сторожа сайта (`scripts/site_freshness_monitor.py::exit_code`) возвращает 1 в
+#: ДВУХ разных случаях: отчёт не `ok` (есть содержательные находки) ИЛИ что-то не доставлено.
+#: Первый случай — не сбой агента, а эхо находок, у каждой из которых уже есть СВОЯ Problem
+#: (`_conditions_from_site_freshness`). До этой правки эхо открывало вторую Problem
+#: `com.spa.site_freshness|exit_nonzero:1`, которая по построению не могла закрыться раньше
+#: содержательной (замер 28.12: 1640 наблюдений с 06.10 при записанном RCA). Тот же класс,
+#: что F10 (`retired_but_loaded`) и свёртка `domains_degraded`: один факт ⇒ одна запись.
+SITE_WRAPPER_LABEL = "com.spa.site_freshness"
+SITE_WRAPPER_CAUSE = "exit_nonzero:1"
+#: Насколько отчёт сайта может быть старше последней активности агента (минуты).
+SITE_WRAPPER_REPORT_SLACK_MIN = 30.0
+
+
+def _fold_site_wrapper_exit(conditions: list[dict], docs: dict, source_status: dict,
+                            now: datetime) -> list[dict]:
+    """Убрать условие «обёртка сторожа сайта вышла с кодом 1», когда оно — эхо находок сайта.
+
+    Fail-CLOSED: условие убирается ТОЛЬКО если всё измерено и объяснено —
+      * оба источника (`agent_health`, `site_freshness`) прочитаны в этом прогоне;
+      * отчёт сайта не `ok` и дал хотя бы одно содержательное условие;
+      * в отчёте нет ни одной недоставки (иначе код 1 может быть ИМЕННО о ней);
+      * отчёт написан тем же или более свежим прогоном, чем последняя активность агента
+        (упавший сторож оставляет на диске СТАРЫЙ отчёт — его находки аварию не объясняют).
+    Во всех прочих случаях условие остаётся как было: сбой обёртки молчать не должен.
+    """
+    wrapper = [c for c in conditions
+               if c.get("source") == SOURCE_AGENT_HEALTH and c.get("agent") == SITE_WRAPPER_LABEL
+               and c.get("cause_code") == SITE_WRAPPER_CAUSE]
+    if not wrapper:
+        return conditions
+    for source in (SOURCE_AGENT_HEALTH, SOURCE_SITE_FRESHNESS):
+        if (source_status.get(source) or {}).get("status") != "measured":
+            return conditions
+    site = docs.get(SOURCE_SITE_FRESHNESS)
+    health = docs.get(SOURCE_AGENT_HEALTH)
+    if not isinstance(site, dict) or not isinstance(health, dict) or site.get("ok") is not False:
+        return conditions
+    if not any(c.get("source") == SOURCE_SITE_FRESHNESS for c in conditions):
+        return conditions
+    delivery = site.get("delivery")
+    if delivery is not None and (not isinstance(delivery, list) or any(
+            not (isinstance(n, dict) and n.get("delivered")) for n in delivery)):
+        return conditions
+    agent = next((a for a in (observed(health, "agents", kind=list) or [])
+                  if isinstance(a, dict) and a.get("label") == SITE_WRAPPER_LABEL), None)
+    log_age = agent.get("log_age_min") if agent else None
+    report_at = _parse_iso(site.get("ts"))
+    if report_at is None or isinstance(log_age, bool) or not isinstance(log_age, (int, float)):
+        return conditions
+    report_age_min = (now - report_at).total_seconds() / 60.0
+    if report_age_min < 0 or report_age_min > float(log_age) + SITE_WRAPPER_REPORT_SLACK_MIN:
+        return conditions
+    return [c for c in conditions if not any(c is w for w in wrapper)]
+
+
 def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dict], dict]:
     """Прочитать ЧЕТЫРЕ источника. Возврат — (conditions, source_status).
 
@@ -434,6 +552,7 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
     now_iso = now.isoformat()
     conditions: list[dict] = []
     source_status: dict[str, dict] = {}
+    docs: dict[str, dict] = {}
     for source, filename in ARTIFACT_BY_SOURCE.items():
         doc, err = _read_json(Path(data_dir) / filename)
         if not isinstance(doc, dict):
@@ -443,7 +562,28 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
                 "checked_at": now_iso,
             }
             continue
-        source_status[source] = {"status": "measured", "reason": None, "checked_at": now_iso}
+        try:
+            fresh = source_freshness(source, doc, now)
+        except Exception as exc:  # noqa: BLE001 — сбой проверки свежести — НЕ ИЗМЕРЕНО
+            source_status[source] = {
+                "status": "not_measured",
+                "reason": f"свежесть не проверена: {type(exc).__name__}: {exc}",
+                "checked_at": now_iso,
+            }
+            continue
+        if fresh["freshness"] == FRESH_STALE:
+            # Старый, но читаемый файл — НЕ измерение текущего состояния. Раньше
+            # он отмечал запись «наблюдалась сейчас» временем прогона реестра и
+            # засчитывал чистые прогоны для закрытия. Теперь это «не измерено» с
+            # названной причиной: `update_store` такие записи не трогает вовсе.
+            source_status[source] = {
+                "status": "not_measured", "reason": fresh["freshness_reason"],
+                "checked_at": now_iso, **fresh,
+            }
+            continue
+        source_status[source] = {"status": "measured", "reason": None,
+                                 "checked_at": now_iso, **fresh}
+        docs[source] = doc
         try:
             conditions.extend(_EXTRACTORS[source](doc))
         except Exception as exc:  # noqa: BLE001 — сбой разбора — НЕ ИЗМЕРЕНО, не падение хука
@@ -452,7 +592,7 @@ def collect(data_dir: Path, *, now: Optional[datetime] = None) -> tuple[list[dic
                 "reason": f"{type(exc).__name__}: {exc}",
                 "checked_at": now_iso,
             }
-    return conditions, source_status
+    return _fold_site_wrapper_exit(conditions, docs, source_status, now), source_status
 
 
 # ── хранилище (data/problems.json), атомарное ─────────────────────────────────
@@ -533,6 +673,34 @@ class ProblemEvent:
     entry: dict
 
 
+def _rca_covers_episode(p: dict) -> bool:
+    """RCA относится к ТЕКУЩЕМУ эпизоду: записан не раньше повторного открытия.
+
+    Замер 27.12: `com.spa.orchestrator|exit_nonzero:1` открыта повторно 22.12 (124 прогона
+    подряд с истёкшим входом), а 27.12 закрыта двумя чистыми прогонами — по RCA октября,
+    в котором причина названа «НЕ УСТАНОВЛЕНА». Причину декабрьского эпизода никто не
+    записал, а запись уже CLOSED. RCA прошлого эпизода нынешний не закрывает: без своего
+    RCA очищенное условие — MITIGATED, никогда CLOSED (то же правило REVIEW_1).
+
+    Не открывалась повторно ⇒ любой записанный RCA годится (поведение прежнее). Момент
+    записи RCA не прочитан ⇒ RCA НЕ засчитывается (fail-closed: лишний MITIGATED дешевле
+    закрытой без причины записи).
+    """
+    rca = p.get("rca")
+    if not rca:
+        return False
+    reopened = p.get("reopened_at")
+    if not reopened:
+        return True
+    # `_parse_iso`, а не голый `fromisoformat`: метка с `Z` и метка без пояса читаются одинаково
+    # (иначе сравнение «с поясом / без пояса» бросало TypeError и RCA молча не засчитывался).
+    recorded = _parse_iso(rca.get("recorded_at")) if isinstance(rca, dict) else None
+    since = _parse_iso(reopened)
+    if recorded is None or since is None:
+        return False
+    return recorded >= since
+
+
 def update_store(
     store: dict,
     conditions: list[dict],
@@ -606,6 +774,13 @@ def update_store(
             p["consecutive_absences"] = 0
             p["recent_observations"] = _prune_window(
                 list(p.get("recent_observations") or []) + [now_iso], now, window_days)
+            # Сколько РАЗНЫХ версий источника подтвердили запись. `occurrences`
+            # считает прогоны реестра (правило повторяемости не меняется), а это
+            # поле — измерения: один файл, прочитанный двенадцать раз, даёт здесь 1.
+            src_ts = (src or {}).get("source_ts")
+            if src_ts is not None and src_ts != p.get("last_source_ts"):
+                p["distinct_measurements"] = int(p.get("distinct_measurements", 0)) + 1
+                p["last_source_ts"] = src_ts
             prev_status = p["status"]
             if prev_status == STATUS_INCIDENT:
                 if len(p["recent_observations"]) >= open_threshold:
@@ -622,7 +797,7 @@ def update_store(
             p["last_check"] = "absent"
             p["consecutive_absences"] = int(p.get("consecutive_absences", 0)) + 1
             if p["status"] in (STATUS_OPEN, STATUS_MITIGATED):
-                if p.get("rca"):
+                if _rca_covers_episode(p):
                     if p["consecutive_absences"] >= close_absent_streak:
                         p["status"] = STATUS_CLOSED
                     else:
@@ -631,6 +806,15 @@ def update_store(
                     # Амендмент REVIEW_1, буквально: без RCA очищенное условие —
                     # MITIGATED, НИКОГДА CLOSED.
                     p["status"] = STATUS_MITIGATED
+            elif (p["status"] == STATUS_CLOSED and p.get("reopened_at")
+                  and not _rca_covers_episode(p)):
+                # Запись закрыта ДО этого правила причиной ПРОШЛОГО эпизода (замер 30.12:
+                # 13 записей CLOSED с RCA от 27.10 при повторном открытии в ноябре–декабре).
+                # Закрытие отзывается: условие ушло, причины этого эпизода нет ⇒ MITIGATED.
+                # Проба `problem_absent` читает статус, поэтому карточку такой записью
+                # больше не закрыть. Прежний RCA не стирается.
+                p["status"] = STATUS_MITIGATED
+                p["closure_revoked_at"] = now_iso
             # INCIDENT (порог не набран) / CLOSED — отсутствие больше ничего не меняет.
 
     return store, newly_opened
@@ -675,6 +859,10 @@ def _record_rca_locked(data_dir: Path, *, problem_id, agent, cause_code, cause, 
             f"Problem не найдена (problem_id={problem_id!r}, agent={agent!r}, "
             f"cause_code={cause_code!r}) — RCA нельзя привязать к незаведённой записи")
     now = now or datetime.now(timezone.utc)
+    previous = problems[key].get("rca")
+    if previous:
+        # Причина прошлого эпизода остаётся в истории, а не затирается новой.
+        problems[key].setdefault("rca_history", []).append(previous)
     problems[key]["rca"] = {
         "cause": cause, "fix_ref": fix_ref, "regression_test": regression_test,
         "recorded_at": now.isoformat(),
@@ -771,6 +959,111 @@ def _create_problem_card(
     return str(path)
 
 
+# ── повторное открытие: карточка возвращается в работу, НИКОГДА не закрывается ──
+
+#: Исходы сверки карточки с повторно открытой Problem.
+CARD_RETURNED = "returned_to_backlog"
+CARD_ALREADY_OPEN = "already_open"
+CARD_MISSING = "card_missing"
+CARD_NOT_MEASURED = "not_measured"
+CARD_NOTED = "episode_noted"
+
+_EPISODE_MARK = "<!-- problem-episode:{episode} -->"
+
+
+def _note_episode(card: Path, entry: dict) -> bool:
+    """Дописать в карточку ОДНУ отметку о нынешнем эпизоде. True — дописано сейчас.
+
+    До этой правки повтор менял только `data/problems.json`: карточка в `backlog` не узнавала,
+    что условие вернулось и что прежняя причина этот эпизод не закрывает. Отметка —
+    добавление в КОНЕЦ тела; фронтматтер, статус и прежний текст не трогаются. Маркер делает
+    запись идемпотентной: один эпизод — одна отметка.
+    """
+    episode = str(entry.get("reopened_at") or "")
+    mark = _EPISODE_MARK.format(episode=episode)
+    text = card.read_text(encoding="utf-8", errors="replace")
+    if not episode or mark in text:
+        return False
+    key = problem_key(str(entry.get("agent")), str(entry.get("cause_code")))
+    note = (
+        f"\n\n## Повторное открытие {episode[:19]}\n"
+        f"Условие вернулось: запись `{key}` снова OPEN (наблюдений всего: "
+        f"{entry.get('occurrences')}). Причина прошлого эпизода этот эпизод НЕ закрывает — "
+        f"нужна новая запись причины (`record_rca`), иначе запись останется MITIGATED и проба "
+        f"`problem_absent:{entry.get('problem_id')}` не ответит `satisfied`.\n{mark}\n")
+    tmp = card.with_name(card.name + ".tmp-episode")
+    tmp.write_text(text.rstrip("\n") + note, encoding="utf-8")
+    tmp.replace(card)
+    return True
+
+
+def _card_file(entry: dict, tracker_dir: Optional[Path | str]) -> Optional[Path]:
+    """Файл карточки записи. ``tracker_dir`` назван ⇒ ищем по ИМЕНИ в нём (сцены и
+    вызывающий, у которого трекер не там, где его записал реестр)."""
+    raw = entry.get("card_path")
+    if not raw:
+        return None
+    path = Path(str(raw))
+    if tracker_dir is not None:
+        path = Path(tracker_dir) / path.name
+    if path.suffix != ".md":
+        path = path.with_name(path.name + ".md")
+    return path
+
+
+def _reconcile_reopened_card(entry: dict, *, tracker_dir: Optional[Path | str] = None) -> str:
+    """Problem открыта ПОВТОРНО, а её карточка стоит `done` ⇒ вернуть карточку в `backlog`.
+
+    Замер 24.12: `com.spa.orchestrator|exit_nonzero:1` закрыта пробой 24.11, сбой вернулся
+    22.12 — запись снова OPEN, а карточка осталась `done`: `update_store` заводит карточку
+    только при ``card_path is None``. Problem открыта, работы по ней нет ни у кого.
+
+    Движение ОДНО и только в сторону «в работу»: `done → backlog` (переход разрешён
+    таблицей очереди — «reopened card is visible, a vanished one is not»). Любой другой
+    статус не трогается: `backlog`/`in-progress`/`blocked`/`needs-owner` уже видимы. В
+    `done` эта функция не переводит НИКОГДА — закрывает только проба. Не бросает.
+    """
+    card = _card_file(entry, tracker_dir)
+    if card is None or not card.is_file():
+        return CARD_MISSING
+    try:
+        from spa_core.owner_queue.queue import (
+            _parse_frontmatter, _split_frontmatter, set_status)
+        fm_lines, _ = _split_frontmatter(card.read_text(encoding="utf-8", errors="replace"))
+        status = _parse_frontmatter(fm_lines).get("status") if fm_lines else None
+        if str(status).strip() != "done":
+            return CARD_NOTED if _note_episode(card, entry) else CARD_ALREADY_OPEN
+        set_status(card, "backlog")
+        _note_episode(card, entry)
+        return CARD_RETURNED
+    except Exception as exc:  # noqa: BLE001 — «не сверено» — не «упал хук»
+        log.warning("problem_store: карточка %s не сверена: %s: %s",
+                    card.name, type(exc).__name__, exc)
+        return CARD_NOT_MEASURED
+
+
+def _reconcile_reopened(store: dict, report: dict, *, tracker_dir) -> None:
+    """Сверить карточки ВСЕХ повторно открытых Problem, по разу на эпизод.
+
+    Эпизод — значение ``reopened_at``. Сверенный эпизод помечается в записи
+    (``card_reconciled_for``), поэтому карточка, которую после этого осознанно закрыли,
+    назад не дёргается до СЛЕДУЮЩЕГО повторного открытия. «Не измерено» и «карточки нет»
+    эпизод НЕ помечают — попытка повторится на следующем тике.
+    """
+    for p in store.get("problems", {}).values():
+        if not isinstance(p, dict) or p.get("status") != STATUS_OPEN:
+            continue
+        episode = p.get("reopened_at")
+        if not episode or not p.get("card_path") or p.get("card_reconciled_for") == episode:
+            continue
+        outcome = _reconcile_reopened_card(p, tracker_dir=tracker_dir)
+        if outcome in (CARD_RETURNED, CARD_ALREADY_OPEN, CARD_NOTED):
+            p["card_reconciled_for"] = episode
+        if outcome != CARD_ALREADY_OPEN:
+            report.setdefault("cards_reconciled", []).append(
+                {"problem_id": p.get("problem_id"), "outcome": outcome})
+
+
 # ── единственная точка входа хука ─────────────────────────────────────────────
 
 def run_once(
@@ -836,6 +1129,7 @@ def _run_once_locked(data_dir: Path, conditions, source_status, report: dict, *,
             if path:
                 ev.entry["card_path"] = path
                 report["cards_created"].append({"problem_id": ev.problem_id, "path": path})
+        _reconcile_reopened(store, report, tracker_dir=tracker_dir)
     save_store(data_dir, store)
     report["written"] = True
     report["newly_opened"] = [e.problem_id for e in events]
