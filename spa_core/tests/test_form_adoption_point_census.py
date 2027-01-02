@@ -266,12 +266,48 @@ class GateQuestion(unittest.TestCase):
 class PositiveControl(unittest.TestCase):
     """Потеря известного члена — ОТКАЗ кодом 2, а не «предмета стало меньше»."""
 
-    def test_losing_a_known_point_refuses(self):
+    def test_a_known_point_absent_from_the_tree_refuses(self):
+        """Сцена без известных файлов — ОТКАЗ кодом 2, род `absent`.
+
+        ⚠️ НАМЕРЕННАЯ ПРАВКА ПРОБЫ (ADR-1389, журнал 2026-W53, инв. #16). До
+        #1578 проба звалась `test_losing_a_known_point_refuses` и требовала
+        рода `lost`. Требование было НЕТОЧНЫМ: в этой сцене известных файлов
+        НЕТ В ДЕРЕВЕ вовсе, а «мера их потеряла» утверждает другое — что охват
+        их накрыл и байты разобраны. Код возврата НЕ ОСЛАБЛЕН (как был 2, так
+        и остался), уточнена НАЗВАННАЯ ПРИЧИНА; настоящий род `lost` меряет
+        проба-соседка ниже, и у неё своя сцена.
+        """
         root = _tree({"scripts/axis.py": _KIND_SCENE})
         self.addCleanup(shutil.rmtree, root, True)
         rep = M.measure(root)
-        self.assertEqual(len(rep["control"]["lost"]),
+        self.assertEqual(len(rep["control"][M.CONTROL_ABSENT]),
                          len(M.KNOWN_ADOPTION_POINTS))
+        self.assertEqual(rep["control"][M.CONTROL_LOST], [])
+        code, line = M.verdict(rep)
+        self.assertEqual(code, M.EXIT_UNMEASURED)
+        self.assertIn("НЕТ В ДЕРЕВЕ", line)
+
+    def test_a_known_point_the_surface_covers_but_the_measure_drops_is_lost(self):
+        """НАСТОЯЩИЙ род `lost`: файл НА МЕСТЕ, разобран, объявления НЕТ.
+
+        Это и есть дефект МЕРЫ, ради которого контроль написан: охват путь
+        накрыл, байты прочитаны и разобраны, а известного объявления мера не
+        назвала. Отличать это от «файла нет» обязательно — чинится оно разным.
+        """
+        # Объявление в файле ЕСТЬ и точкой принятия ЯВЛЯЕТСЯ — но зовётся
+        # ДРУГИМ ИМЕНЕМ. Сцена нарочно такая: контроль обязан спрашивать ИМЯ,
+        # а не «нашлась ли в этом файле хоть одна точка». Положи сюда
+        # безразличный `OTHER = (1, 2)` — и мутация «не сверять имя» выжила бы.
+        root = _tree({k["path"]: _KIND_SCENE.replace("ADOPTED", "OTHER_FORMS")
+                      for k in M.KNOWN_ADOPTION_POINTS})
+        self.addCleanup(shutil.rmtree, root, True)
+        rep = M.measure(root, surface=tuple(
+            k["path"] for k in M.KNOWN_ADOPTION_POINTS))
+        self.assertTrue(rep["points"], "сцена не дала НИ ОДНОЙ точки — тогда "
+                                       "она не различает «имя не сверяют»")
+        self.assertEqual(len(rep["control"][M.CONTROL_LOST]),
+                         len(M.KNOWN_ADOPTION_POINTS))
+        self.assertEqual(rep["control"][M.CONTROL_ABSENT], [])
         code, line = M.verdict(rep)
         self.assertEqual(code, M.EXIT_UNMEASURED)
         self.assertIn("ПОТЕРЯЛА", line)
@@ -299,6 +335,208 @@ class PositiveControl(unittest.TestCase):
         for known in M.KNOWN_ADOPTION_POINTS:
             self.assertTrue((known.get("why") or "").strip(),
                             f"известная точка {known} названа без ПРИЧИНЫ")
+
+
+class SurfaceBoundControl(unittest.TestCase):
+    """КОНТРОЛЬ СУДИТСЯ ПРОТИВ НАЗВАННОГО ОХВАТА (ADR-1389).
+
+    До #1578 он перебирал все известные точки независимо от охвата, и ЛЮБОЙ
+    охват, кроме умолчания, давал код 2: мера отвечала на вопрос «а включил ли
+    ты `scripts/`», а не на нужный. Заказ G1341 п. 2 был этим НЕИСПОЛНИМ.
+    """
+
+    #: Охват, заведомо НЕ накрывающий ни одной известной точки, и дешёвый.
+    OTHER_SURFACE = ("studio_shell/**/*.py",)
+
+    def test_a_known_point_outside_the_named_surface_is_not_a_loss(self):
+        rep = M.measure(_ROOT, surface=self.OTHER_SURFACE)
+        self.assertEqual(len(rep["control"][M.CONTROL_OUT_OF_SCOPE]),
+                         len(M.KNOWN_ADOPTION_POINTS))
+        self.assertEqual(rep["control"][M.CONTROL_LOST], [])
+        self.assertEqual(rep["control"][M.CONTROL_ABSENT], [])
+        self.assertNotEqual(M.verdict(rep)[0], M.EXIT_UNMEASURED)
+
+    def test_the_default_surface_still_confirms_both_known_points(self):
+        """ОБРАТНАЯ ПОЛОВИНА: охват накрывает ⇒ род `found`, а не `out_of_scope`."""
+        rep = M.measure(_ROOT)
+        self.assertEqual(len(rep["control"][M.CONTROL_FOUND]),
+                         len(M.KNOWN_ADOPTION_POINTS))
+        self.assertEqual(rep["control"][M.CONTROL_OUT_OF_SCOPE], [])
+
+    def test_an_expanded_surface_is_measured_and_not_refused(self):
+        """ПРЕДМЕТ ADR-1389: расширенный охват ОТВЕЧАЕТ, а не отказывает."""
+        code, line = M.verdict(M.measure(_ROOT, surface=self.OTHER_SURFACE))
+        self.assertIn(code, (M.EXIT_MEASURED, M.EXIT_UNGATED_NAMED))
+        self.assertNotIn("ПОТЕРЯЛА", line)
+
+    def test_the_mute_control_is_named_in_the_verdict_line_itself(self):
+        rep = M.measure(_ROOT, surface=self.OTHER_SURFACE)
+        self.assertTrue(rep["control"]["mute"])
+        self.assertIn("КОНТРОЛЬ НЕМ", M.verdict(rep)[1])
+
+    def test_the_report_has_a_mute_line_of_its_own_beside_the_numbers(self):
+        """ОТЧЁТ предупреждает РЯДОМ С ЧИСЛАМИ, а не только хвостом вердикта.
+
+        ⚠️ ДЫРА СЦЕНЫ, найденная мутацией M17 прогона #1578. Проверка
+        «в тексте отчёта есть „КОНТРОЛЬ НЕМ“» мутацию ПЕРЕЖИЛА: отчёт
+        ПЕЧАТАЕТ строку вердикта последней, а немота едет в ней же — то есть
+        проверка подтверждалась ЧУЖОЙ строкой. Читатель же видит числа и
+        предупреждение рядом с ними, а не только подпись внизу; это дословно
+        урок ADR-1239 («проверка „токен есть где-нибудь в тексте“ не различает
+        ПОЗИЦИЮ»). Меряется собственная строка отчёта, НЕ являющаяся вердиктом.
+        """
+        text = M.render(M.measure(_ROOT, surface=self.OTHER_SURFACE))
+        own = [ln for ln in text.splitlines()
+               if "КОНТРОЛЬ НЕМ" in ln and not ln.startswith("вердикт:")]
+        self.assertTrue(own, "у отчёта нет СВОЕЙ строки о немоте — немота "
+                             "доезжает только подписью вердикта")
+
+    def test_a_live_control_leaves_the_report_without_a_mute_line(self):
+        """ОБРАТНАЯ ПОЛОВИНА: контроль цел ⇒ своей строки о немоте НЕТ."""
+        text = M.render(M.measure(_ROOT))
+        own = [ln for ln in text.splitlines()
+               if "КОНТРОЛЬ НЕМ" in ln and not ln.startswith("вердикт:")]
+        self.assertEqual(own, [], "отчёт кричит о немоте при целом контроле")
+
+    def test_a_live_control_says_so_in_the_verdict_line_too(self):
+        """ОБРАТНАЯ ПОЛОВИНА немоты: подтверждённый контроль НАЗВАН, и не «НЕМ»."""
+        rep = M.measure(_ROOT)
+        self.assertFalse(rep["control"]["mute"])
+        line = M.verdict(rep)[1]
+        self.assertIn("контроль: подтверждено", line)
+        self.assertNotIn("КОНТРОЛЬ НЕМ", line)
+
+    def test_unread_bytes_of_a_known_point_are_not_called_lost(self):
+        """Байты известной точки НЕ РАЗОБРАНЫ — свой род и СВОЯ причина."""
+        known = M.KNOWN_ADOPTION_POINTS[0]["path"]
+        # Остальные известные пути КЛАДУТСЯ В ДЕРЕВО, но в охват не входят:
+        # иначе они станут `absent`, а он в вердикте СТАРШЕ `unread` — и
+        # проба мерила бы чужой род вместо своего.
+        scene = {k["path"]: "OTHER = (1, 2)\n" for k in M.KNOWN_ADOPTION_POINTS}
+        scene[known] = "FORMS = (\n"
+        root = _tree(scene)
+        self.addCleanup(shutil.rmtree, root, True)
+        rep = M.measure(root, surface=(known,))
+        self.assertEqual(rep["control"][M.CONTROL_UNREAD],
+                         [f"{known}::{M.KNOWN_ADOPTION_POINTS[0]['name']}"])
+        self.assertEqual(rep["control"][M.CONTROL_LOST], [])
+        code, line = M.verdict(rep)
+        self.assertEqual(code, M.EXIT_UNMEASURED)
+        self.assertIn("НЕ ПРОЧИТАНЫ", line)
+
+    def test_the_same_path_with_readable_bytes_is_found_not_unread(self):
+        """ОБРАТНАЯ ПОЛОВИНА: те же путь и охват, но байты разбираются."""
+        known = M.KNOWN_ADOPTION_POINTS[0]
+        scene = {k["path"]: "OTHER = (1, 2)\n"
+                 for k in M.KNOWN_ADOPTION_POINTS}
+        scene[known["path"]] = f'''
+            FORM_REGISTRY = "registry"
+            FORM_MOMENT = "moment"
+            {known["name"]} = (FORM_REGISTRY, FORM_MOMENT)
+
+
+            def classify(head, heads):
+                return {known["name"]} if head in heads else ()
+        '''
+        root = _tree(scene)
+        self.addCleanup(shutil.rmtree, root, True)
+        rep = M.measure(root, surface=(known["path"],))
+        self.assertEqual(rep["control"][M.CONTROL_FOUND],
+                         [f"{known['path']}::{known['name']}"])
+        self.assertEqual(rep["control"][M.CONTROL_UNREAD], [])
+
+    def test_every_known_point_lands_in_exactly_one_rod(self):
+        for surface in (M.DEFAULT_SURFACE, self.OTHER_SURFACE):
+            rep = M.measure(_ROOT, surface=surface)
+            control = rep["control"]
+            landed = [lbl for rod in M.CONTROL_RODS for lbl in control[rod]]
+            self.assertEqual(sorted(landed), sorted(control["expected"]),
+                             f"охват {surface}: роды не разбивают известные "
+                             f"точки ровно на один каждая")
+
+    def test_the_coverage_question_has_no_pattern_parser_of_its_own(self):
+        """Свой разбор образца разошёлся бы с поверхностью — ЗАМЕР, не вкус.
+
+        ⚠️ Первая редакция этой пробы утверждала «`fnmatch` не знает про `**`»
+        и ПОКРАСНЕЛА: у `fnmatch` `*` переходит через разделитель пути, поэтому
+        `spa_core/**/*.py` он сопоставляет как раз УСПЕШНО. Настоящее
+        расхождение — ОБРАТНОЕ и идёт в ОПАСНУЮ сторону: `fnmatch` слишком
+        ЩЕДР. Путь `scripts/tests/…` он объявляет накрытым образцом
+        `scripts/*.py`, а `glob` (перечень самого замера) его НЕ перечисляет —
+        значит своя копия разбора назвала бы путь накрытым, мера его не
+        назвала бы, и контроль выдал бы ЛОЖНЫЙ род `lost`, то есть отказ на
+        ВЕРНОМ состоянии. Замер выписан здесь, чтобы его перемеряли, а не
+        перепечатывали.
+        """
+        import fnmatch
+        deep = "scripts/tests/test_adr_number.py"
+        self.assertTrue(fnmatch.fnmatch(deep, "scripts/*.py"),
+                        "fnmatch перестал быть щедрым — замер перемерить")
+        self.assertNotIn(deep, set(M.surface_files(_ROOT, ("scripts/*.py",))),
+                         "поверхность замера вдруг накрыла подкаталог")
+        # ⚠️ МЕРЯЕТСЯ AST, А НЕ ПОДСТРОКОЙ: мерка подстрокой краснеет НА СЕБЕ —
+        # слово `fnmatch` стои́т в шапке прибора, где ОБЪЯСНЯЕТ этот самый
+        # замер (дословно урок ADR-1239 п. 5). Вопрос «ввезён ли разборщик и
+        # зовут ли его» разрешим, вопрос «встречается ли слово» — нет.
+        tree = ast.parse(open(_SRC, encoding="utf-8").read())
+        imported = {
+            alias.name.split(".")[0]
+            for node in ast.walk(tree) if isinstance(node, ast.Import)
+            for alias in node.names
+        } | {
+            (node.module or "").split(".")[0]
+            for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+        }
+        self.assertNotIn("fnmatch", imported,
+                         "в прибор ввезён свой разбор образца")
+        called = {
+            node.func.value.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+        }
+        self.assertNotIn("fnmatch", called,
+                         "прибор зовёт свой разбор образца")
+
+    def test_the_coverage_question_reads_the_measures_own_path_list(self):
+        """Дверь рода спрашивает ПЕРЕЧЕНЬ замера, а не диск напрямую."""
+        rod = M.control_rod("a/b.py", paths={"a/b.py"}, parsed=set(),
+                            emitted=set(), root="/nonexistent")
+        self.assertEqual(rod, M.CONTROL_UNREAD)
+        self.assertEqual(
+            M.control_rod("a/b.py", paths=set(), parsed=set(), emitted=set(),
+                          root="/nonexistent"),
+            M.CONTROL_ABSENT)
+
+    def test_the_control_rods_are_five_and_named(self):
+        self.assertEqual(len(M.CONTROL_RODS), 5)
+        self.assertEqual(len(set(M.CONTROL_RODS)), 5)
+
+    def test_the_report_names_a_non_empty_rod_by_its_members(self):
+        """Род, в котором кто-то есть, назван ПОИМЁННО, а не одним числом.
+
+        Число без имён не перемерить: читатель узна́ет, что вне охвата двое, и
+        не узна́ет, КТО. Обратная половина — ниже: пустой род имён не печатает.
+        """
+        text = M.render(M.measure(_ROOT, surface=self.OTHER_SURFACE))
+        self.assertIn(M.CONTROL_OUT_OF_SCOPE, text)
+        for known in M.KNOWN_ADOPTION_POINTS:
+            self.assertIn(known["name"], text,
+                          "род непуст, а члены его не названы поимённо")
+
+    def test_the_report_keeps_an_empty_rod_nameless(self):
+        """ОБРАТНАЯ ПОЛОВИНА: пустой род печатается числом, без имён."""
+        text = M.render(M.measure(_ROOT))
+        self.assertIn(f"{M.CONTROL_OUT_OF_SCOPE} 0", text)
+        self.assertNotIn(f"— {M.CONTROL_OUT_OF_SCOPE} [", text)
+
+    def test_the_prober_writes_nothing_to_answer_the_coverage_question(self):
+        """Вопрос об охвате НЕ ИМЕЕТ ПРАВА писать ни одного байта."""
+        src = open(_SRC, encoding="utf-8").read()
+        for forbidden in ("mkdtemp", "TemporaryDirectory", "makedirs"):
+            self.assertNotIn(forbidden, src,
+                             f"прибор только ЧИТАЕТ, а в нём {forbidden}")
 
 
 class ThirdOutcome(unittest.TestCase):
