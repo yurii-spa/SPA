@@ -179,6 +179,9 @@ class PegStabilityMonitor:
     SHARE_PRICED_ADAPTERS = frozenset({"yearn_v3"})
 
     #: Свежесть мультиисточниковой цены RTMR (сенсор пега, кворум ≥3 бирж, ADR-053).
+    # Активы, чья цена берётся ТОЛЬКО из их Chainlink-фида: биржевой кворум для них не
+    # используется (решение владельца 30.12.2026 по USDe). Нет ответа фида ⇒ UNMEASURED.
+    ORACLE_ONLY_ASSETS = frozenset({"USDE"})
     RTMR_PRICE_MAX_AGE_S = 1800
 
     def __init__(
@@ -358,7 +361,8 @@ class PegStabilityMonitor:
         return lower in self.ASSET_MAP or any(k in lower for k in self.ASSET_MAP)
 
     def check_adapter(self, adapter_id: str, data: dict,
-                      rtmr_prices: Optional[Dict[str, float]] = None) -> PegStatus:
+                      rtmr_prices: Optional[Dict[str, float]] = None,
+                      oracle_prices: Optional[Dict[str, float]] = None) -> PegStatus:
         """Создаёт PegStatus для одного адаптера.
 
         Цена — только НАБЛЮДЁННАЯ: поле самого адаптера и/или мультиисточниковая цена
@@ -381,7 +385,15 @@ class PegStabilityMonitor:
         chain = self._extract_chain(entry)
         own = self.get_peg_price(adapter_id, data)
         quorum = None
-        if asset_known and rtmr_prices:
+        quorum_source = "rtmr_quorum"
+        parts = [a.strip().upper() for a in str(asset).split("/")]
+        if asset_known and any(a in self.ORACLE_ONLY_ASSETS for a in parts):
+            # только фид Chainlink; кворум бирж для такого актива не читается вовсе
+            seen = [oracle_prices[a] for a in parts if oracle_prices and a in oracle_prices]
+            quorum_source = "chainlink"
+            if seen:
+                quorum = max(seen, key=lambda px: abs(px - 1.0))
+        elif asset_known and rtmr_prices:
             seen = [rtmr_prices[a.strip().upper()] for a in str(asset).split("/")
                     if a.strip().upper() in rtmr_prices]
             if seen:
@@ -390,11 +402,11 @@ class PegStabilityMonitor:
         if own is not None and quorum is not None:
             conflict = abs(own - quorum) * 100 >= self.CAUTION_PCT
             price = own if abs(own - 1.0) >= abs(quorum - 1.0) else quorum
-            source = "adapter+rtmr"
+            source = "adapter+rtmr" if quorum_source == "rtmr_quorum" else "adapter+chainlink"
         elif own is not None:
             price, source = own, "adapter"
         elif quorum is not None:
-            price, source = quorum, "rtmr_quorum"
+            price, source = quorum, quorum_source
         else:
             price, source = None, "none"
 
@@ -421,6 +433,23 @@ class PegStabilityMonitor:
             conflict=conflict,
             instrument_price=own,
         )
+
+    def load_oracle_prices(self) -> Dict[str, float]:
+        """asset → цена из Chainlink-фида для ``ORACLE_ONLY_ASSETS``. Сбой источника ⇒ актива
+        в словаре нет (UNMEASURED); 1.0 не подставляется, тревога не поднимается."""
+        out: Dict[str, float] = {}
+        try:
+            from spa_core.monitoring.sensors.oracle_providers import peg_only_price
+        except Exception as exc:  # noqa: BLE001
+            log.warning("peg_monitor: oracle provider unavailable (%s)", exc)
+            return out
+        for asset in sorted(self.ORACLE_ONLY_ASSETS):
+            px = peg_only_price(asset)
+            if px is not None:
+                out[asset] = px
+            else:
+                log.warning("peg_monitor: no fresh Chainlink price for %s — NOT MEASURED", asset)
+        return out
 
     def load_rtmr_prices(self, now_s: Optional[float] = None) -> Dict[str, float]:
         """asset → цена из сенсора пега RTMR (``data/monitoring/signals/latest.json``).
@@ -504,7 +533,8 @@ class PegStabilityMonitor:
             return rep
         data = self.load_adapter_status()
         rtmr = self.load_rtmr_prices()
-        statuses = [self.check_adapter(aid, data, rtmr) for aid in held]
+        oracle = self.load_oracle_prices()
+        statuses = [self.check_adapter(aid, data, rtmr, oracle) for aid in held]
         rep = self._build_report(generated_at, statuses)
         if rep.overall_status == "UNKNOWN":
             rep.reason = (f"{rep.unmeasured} of {rep.total_monitored} held asset(s) without an "
