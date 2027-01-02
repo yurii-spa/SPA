@@ -65,7 +65,7 @@ class PegStatus:
     deviation_pct: Optional[float]  # abs(price - 1.0) * 100; None, когда цены нет
     status: str           # "STABLE" / "CAUTION" / "WARNING" / "CRITICAL" / "UNMEASURED"
     last_checked: str     # ISO timestamp
-    price_source: str = "none"   # "adapter" / "rtmr_quorum" / "adapter+rtmr" / "none"
+    price_source: str = "none"   # "adapter" / "rtmr_quorum" / "adapter+rtmr" / "underlying_only" / "none"
     conflict: bool = False       # источники разошлись ≥ CAUTION — взята худшая цена
     instrument_price: Optional[float] = None   # цена САМОГО инструмента (поле адаптера) — для переоценки
 
@@ -171,6 +171,12 @@ class PegStabilityMonitor:
         "ethena":   "USDe",
         "cash":     "USDC",
     }
+
+    #: Адаптеры-хранилища: позиция — это ДОЛЯ хранилища, а не сам базовый актив. Цена базового
+    #: актива (кворум RTMR) ничего не говорит о цене доли, поэтому одна она не даёт «STABLE»:
+    #: без цены самого инструмента строка остаётся UNMEASURED (источник «underlying_only»).
+    #: Отклонение базового актива (CAUTION и выше) по-прежнему показывается и тревожит.
+    SHARE_PRICED_ADAPTERS = frozenset({"yearn_v3"})
 
     #: Свежесть мультиисточниковой цены RTMR (сенсор пега, кворум ≥3 бирж, ADR-053).
     RTMR_PRICE_MAX_AGE_S = 1800
@@ -397,6 +403,12 @@ class PegStabilityMonitor:
                              current_price=None, deviation_pct=None, status="UNMEASURED",
                              last_checked=now, price_source="none")
         deviation_pct = round(abs(price - 1.0) * 100, 6)
+        if (own is None and adapter_id.lower() in self.SHARE_PRICED_ADAPTERS
+                and self.classify_status(deviation_pct) == "STABLE"):
+            # Измерен только базовый актив, и он в норме: о цене доли хранилища это не говорит.
+            return PegStatus(adapter_id=adapter_id, asset=asset, chain=chain,
+                             current_price=None, deviation_pct=None, status="UNMEASURED",
+                             last_checked=now, price_source="underlying_only")
         return PegStatus(
             adapter_id=adapter_id,
             asset=asset,
