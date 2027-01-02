@@ -175,6 +175,66 @@ def entry_for(form, registry=REJECTED_FORMS):
     return None
 
 
+def entry_is_evidenced(entry, *, root):
+    """СВЕРКА ПРЕТЕНЗИИ ЗАПИСИ С ДЕРЕВОМ — (проверяема ли, причина-НЕ-ИЗМЕРЕНО).
+
+    Отвечает на ОДИН вопрос: несут ли байты названного записью решения ОБА её
+    якоря, то есть проверяема ли деревом претензия «этот ADR эту форму отверг»,
+    а не принята на слово. ``True`` значит «претензия СВЕРЕНА», и причина тогда
+    ``None``; иначе причина НАЗВАНА и она одна из пяти (нет причины · нет ADR ·
+    названного ADR в дереве НЕТ · байты не прочитаны · якоря нет либо он в
+    байтах отсутствует).
+
+    ⚠️ ВОПРОСА О ПРОВОДКЕ ФОРМЫ ЗДЕСЬ НЕТ НИ ОДНОГО, И ЭТО НАЗВАННЫЙ ВЫБОР.
+    Он задаётся ОТДЕЛЬНО и ЗОВУЩИМ, потому что у двух читателей реестра он
+    РАЗНЫЙ: прибору населения (тот, кто форму ПРЕДЛАГАЕТ) «форма ещё и
+    проведена» есть внутреннее противоречие записи, то есть ``unmeasured``, а
+    точке ПРИНЯТИЯ (``heading_form_census.ADOPTED_UNIT_FORMS``) — ровно та
+    НАХОДКА, ради которой гейт туда и проведён (ADR-1386). Склей два вопроса в
+    один — и второй читатель получил бы «НЕ ИЗМЕРЕНО» там, где у него находка,
+    то есть гейт молчал бы о предмете, ради которого поставлен.
+
+    Дверь ОДНА на обоих читателей: своя копия сверки якорей означала бы ДВА
+    правила принятия претензии, расходящихся молча (урок ADR-1326).
+    """
+    form = entry.get("form")
+    reason = (entry.get("reason") or "").strip()
+    if not reason:
+        return False, (
+            f"запись о форме {form!r} не назвала ПРИЧИНУ — «отвергнута» без "
+            f"причины нечем отличить от вкуса, и принять такой отказ значило "
+            f"бы поверить ему на слово")
+    number = entry.get("adr")
+    if not number:
+        return False, (
+            f"запись о форме {form!r} не назвала ADR — утверждение без "
+            f"адреса перемерить нечем")
+
+    path, why = adr_path(root, number)
+    if path is None:
+        return False, why
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            body = fh.read()
+    except Exception as exc:                                # noqa: BLE001
+        return False, (
+            f"байты ADR-{number} не прочитаны ({exc}) — претензию записи "
+            f"сверить с деревом нечем")
+    anchors = tuple(entry.get("anchors") or ())
+    if not anchors:
+        return False, (
+            f"запись о форме {form!r} не назвала ни одного ЯКОРЯ — претензия "
+            f"«этот ADR эту форму отверг» осталась бы непроверяемой")
+    missing = [a for a in anchors if a not in body]
+    if missing:
+        return False, (
+            f"байты ADR-{number} НЕ НЕСУТ якор(я/ей) {missing!r} — запись "
+            f"называет решение, текст которого этого отказа не содержит; "
+            f"«назван ADR» и «этот ADR форму отверг» суть РАЗНЫЕ утверждения")
+
+    return True, None
+
+
 def rejection_verdict(form, *, root, registry=REJECTED_FORMS, census=None):
     """ОТВЕТ О ОДНОЙ ФОРМЕ — (род, запись, причина).
 
@@ -189,39 +249,9 @@ def rejection_verdict(form, *, root, registry=REJECTED_FORMS, census=None):
             f"СПРАШИВАЛИ», а НЕ «принимать можно»: реестр перечисляет "
             f"ОТВЕРГНУТОЕ, и отсутствие строки в нём разрешением не является")
 
-    reason = (entry.get("reason") or "").strip()
-    if not reason:
-        return KIND_UNMEASURED, entry, (
-            f"запись о форме {form!r} не назвала ПРИЧИНУ — «отвергнута» без "
-            f"причины нечем отличить от вкуса, и принять такой отказ значило "
-            f"бы поверить ему на слово")
-    number = entry.get("adr")
-    if not number:
-        return KIND_UNMEASURED, entry, (
-            f"запись о форме {form!r} не назвала ADR — утверждение без "
-            f"адреса перемерить нечем")
-
-    path, why = adr_path(root, number)
-    if path is None:
+    ok, why = entry_is_evidenced(entry, root=root)
+    if not ok:
         return KIND_UNMEASURED, entry, why
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            body = fh.read()
-    except Exception as exc:                                # noqa: BLE001
-        return KIND_UNMEASURED, entry, (
-            f"байты ADR-{number} не прочитаны ({exc}) — претензию записи "
-            f"сверить с деревом нечем")
-    anchors = tuple(entry.get("anchors") or ())
-    if not anchors:
-        return KIND_UNMEASURED, entry, (
-            f"запись о форме {form!r} не назвала ни одного ЯКОРЯ — претензия "
-            f"«этот ADR эту форму отверг» осталась бы непроверяемой")
-    missing = [a for a in anchors if a not in body]
-    if missing:
-        return KIND_UNMEASURED, entry, (
-            f"байты ADR-{number} НЕ НЕСУТ якор(я/ей) {missing!r} — запись "
-            f"называет решение, текст которого этого отказа не содержит; "
-            f"«назван ADR» и «этот ADR форму отверг» суть РАЗНЫЕ утверждения")
 
     if census is None:
         census, why = wired_forms_door()
@@ -235,7 +265,8 @@ def rejection_verdict(form, *, root, registry=REJECTED_FORMS, census=None):
             f"ИЗМЕРЕНО, а не одно из двух")
 
     return KIND_REJECTED, entry, (
-        f"форма {form!r} ОТВЕРГНУТА ADR-{number}: {reason}")
+        f"форма {form!r} ОТВЕРГНУТА ADR-{entry.get('adr')}: "
+        f"{(entry.get('reason') or '').strip()}")
 
 
 def measure(root, forms=None, *, registry=REJECTED_FORMS, census=None,

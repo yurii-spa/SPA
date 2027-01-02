@@ -346,6 +346,52 @@ def ceiling_door():
     return ceiling_mod, None
 
 
+#: Род ответа ТОЧКИ ПРИНЯТИЯ о ОДНОЙ проведённой форме. ТРИ, и третий во
+#: второй НЕ схлопывается (инв. #17).
+ADOPTION_CLEAN = "not_named"          # реестр формы НЕ называет — НЕ СПРАШИВАЛИ
+ADOPTION_REJECTED = "rejected_and_adopted"   # назвал И претензия СВЕРЕНА — НАХОДКА
+ADOPTION_UNMEASURED = "unmeasured"    # назвал, а претензию сверить НЕЧЕМ
+ADOPTION_KINDS = (ADOPTION_REJECTED, ADOPTION_CLEAN, ADOPTION_UNMEASURED)
+
+#: Код возврата НАХОДКИ ТОЧКИ ПРИНЯТИЯ. Отдельный от 1 («предмет назван») и от
+#: 2 («не измерено») намеренно: те два суть ответы переписи о ДЕРЕВЕ, а этот —
+#: находка о САМОЙ МЕРКЕ, и слить их значило бы сказать читателю, что мерка
+#: цела, когда она не цела.
+EXIT_ADOPTED_FORM_REJECTED = 3
+
+
+def rejection_door():
+    """ЕДИНСТВЕННАЯ дверь к РЕЕСТРУ ОТВЕРГНУТОГО — ввозится, а не копируется.
+
+    Возвращает (модуль, причина-НЕ-ИЗМЕРЕНО). Исключение НЕ поднимается:
+    «гейт не ввезён» обязано дойти до читателя третьим исходом.
+
+    ⚠️ ВВОЗ ЛЕНИВЫЙ, И ЭТО УСЛОВИЕ РАБОТЫ, А НЕ СТИЛЬ: гейт ввозит ЭТУ перепись
+    своей дверью ``wired_forms_door()`` (перечень ПРОВЕДЁННЫХ родов живёт
+    здесь), и верхнеуровневый ввоз отсюда замкнул бы кольцо и уронил ОБА на
+    импорте — ровно та же пара, что у ``ceiling_door()`` выше.
+
+    ⚠️ СВОЕЙ КОПИИ РЕЕСТРА У ПЕРЕПИСИ НЕТ НИ ОДНОЙ, и сверку якорей она тоже не
+    повторяет: обе двери берутся у гейта (``entry_for`` ·
+    ``entry_is_evidenced``). Скопируй любую — и под одним именем оказались бы
+    ДВА правила принятия претензии, расходящихся молча (урок ADR-1326).
+    """
+    if _HERE not in sys.path:
+        sys.path.insert(0, _HERE)
+    try:
+        import rejected_form_registry as gate
+    except Exception as exc:                                # noqa: BLE001
+        return None, (f"реестр отвергнутого (ADR-1385) не ввезён ({exc}) — "
+                      f"спросить в ТОЧКЕ ПРИНЯТИЯ, не отвергнута ли "
+                      f"проведённая форма, НЕЧЕМ")
+    for name in ("entry_for", "entry_is_evidenced", "REJECTED_FORMS"):
+        if not hasattr(gate, name):
+            return None, (f"у реестра отвергнутого нет двери {name!r} — точка "
+                          f"принятия спрашивала бы СВОЙ перечень вместо того, "
+                          f"в котором отказы и живут")
+    return gate, None
+
+
 def reachable_top(report, root, patterns, *, rubric_pages=DEFAULT_RUBRIC_PAGES):
     """ДОСТИЖИМЫЙ верх вилки — ответ СОСЕДНЕГО прибора, поставленный РЯДОМ.
 
@@ -797,9 +843,102 @@ def fork(report):
     return lo, lo + report["tally"].get(FORM_NONE, 0)
 
 
+def adoption_gate(root, *, forms=None, gate=None):
+    """ТРЕТИЙ ГЕЙТ В ТОЧКЕ ПРИНЯТИЯ — «а не отвергнута ли форма, которую мы УЖЕ
+    ПРИНЯЛИ?»
+
+    ЗАЧЕМ ЭТО ЗДЕСЬ, И ПОЧЕМУ НЕ ХВАТИЛО СОСЕДА. Гейт ADR-1385 спрашивает
+    реестр отвергнутого из прибора НАСЕЛЕНИЯ — то есть из того, кто форму
+    ПРЕДЛАГАЕТ. А принятие формы происходит ЗДЕСЬ и ровно ОДНОЙ строкой:
+    ``ADOPTED_UNIT_FORMS`` (докстринг ``unit_names`` говорит это дословно —
+    «принять форму — это ОДНА строка: перенести её из ``CANDIDATE_UNIT_NAMES``
+    сюда»). Вопрос «не отвергнута ли она уже» у этой строки не задавался НИ
+    ОДНИМ прибором: предлагающего спрашивали, принимающего — нет.
+
+    ⚠️ РОД НАХОДКИ ЗДЕСЬ ДРУГОЙ, ЧЕМ У СОСЕДА, И В ЭТОМ ВЕСЬ СМЫСЛ ПРОВОДКИ.
+    Соседу «форма отвергнута И проведена» есть ``unmeasured`` — внутреннее
+    противоречие ЗАПИСИ реестра. Точке принятия ровно это сочетание есть
+    НАХОДКА: мы судим заголовки единицей, которую решение объявило ложной, и
+    числа переписи стоят на мерке, признанной негодной. Поэтому вопрос
+    задаётся двумя чистыми дверями гейта (``entry_for`` · ``entry_is_evidenced``),
+    а НЕ его ``rejection_verdict``: тот по построению вернул бы про ПРОВЕДЁННУЮ
+    форму «НЕ ИЗМЕРЕНО», и род ``rejected`` был бы здесь НЕДОСТИЖИМ — ветка,
+    которой нет, вердиктом не является.
+
+    ⚠️ ОПРАШИВАЮТСЯ ФОРМЫ ПО ОДНОЙ, и ответ хранится ПОИМЁННО: «принять форму»
+    есть действие над ОДНОЙ строкой, и сводный да/нет о наборе не сказал бы,
+    КОТОРАЯ из принятых форм отвергнута.
+
+    ``forms`` — ВХОД; None значит ``ADOPTED_UNIT_FORMS``, и ВЫБОР ПЕЧАТАЕТСЯ.
+    ``gate`` — модуль реестра; None значит «спросить дверью». Передаётся ради
+    сцен, а не ради удобства: подменить дверь в пробе иначе нечем.
+    """
+    chosen = ADOPTED_UNIT_FORMS if forms is None else tuple(forms)
+    out = {
+        "forms_source": ("умолчание: ADOPTED_UNIT_FORMS — та самая строка, "
+                         "которой форма и принимается"
+                         if forms is None else "ВХОД"),
+        "forms": list(chosen),
+        "asked": 0,
+        "by_form": {},
+        "rejected": [],
+        "unmeasured": [],
+    }
+    if gate is None:
+        gate, why = rejection_door()
+        if gate is None:
+            out["unmeasured"].append(why)
+            return out
+    for form in chosen:
+        out["asked"] += 1
+        entry = gate.entry_for(form)
+        if entry is None:
+            out["by_form"][form] = {
+                "kind": ADOPTION_CLEAN, "adr": None,
+                "why": (f"реестр отвергнутого принятую форму {form!r} НЕ "
+                        f"НАЗЫВАЕТ — это «НЕ СПРАШИВАЛИ», а НЕ «принимать "
+                        f"было можно»: реестр перечисляет ОТВЕРГНУТОЕ, и "
+                        f"отсутствие строки в нём наблюдением о правоте "
+                        f"принятия не является")}
+            continue
+        ok, why = gate.entry_is_evidenced(entry, root=root)
+        if not ok:
+            out["by_form"][form] = {
+                "kind": ADOPTION_UNMEASURED, "adr": entry.get("adr"),
+                "why": (f"реестр называет принятую форму {form!r}, но "
+                        f"претензию сверить с деревом НЕЧЕМ: {why}")}
+            out["unmeasured"].append(f"{form}: {why}")
+            continue
+        out["by_form"][form] = {
+            "kind": ADOPTION_REJECTED, "adr": entry.get("adr"),
+            "why": (f"ПРИНЯТАЯ форма {form!r} ОТВЕРГНУТА "
+                    f"ADR-{entry.get('adr')}: "
+                    f"{(entry.get('reason') or '').strip()}")}
+        out["rejected"].append(form)
+    return out
+
+
 def verdict(report):
     """Код возврата и одна строка о нём. Находки и НЕ ИЗМЕРЕНО не сливаются."""
     lo, hi = fork(report)
+    # ⚠️ НАХОДКА О САМОЙ МЕРКЕ СТАРШЕ ОТВЕТА О ДЕРЕВЕ, и это названный выбор.
+    # Коды 1 и 2 отвечают о ДЕРЕВЕ («предмет назван» / «не измерено»), а этот —
+    # о том, ЧЕМ дерево измерено: принятая форма, которую решение отвергло,
+    # делает единицу сравнения негодной, и тогда числа выше стоят на мерке,
+    # признанной ложной. Сказать «предмет назван» и смолчать об этом значило бы
+    # выдать мерку за целую. НЕ ИЗМЕРЕНО гейта вердикта НЕ держит (тот же
+    # названный выбор, что у дверей доставки): отказ на сбое ввоза остановил бы
+    # верный ответ переписи, ничего не измерив, — причина при этом ПЕЧАТАЕТСЯ.
+    gate = report.get("adoption_gate") or {}
+    if gate.get("rejected"):
+        named = ", ".join(
+            f"{f} (ADR-{gate['by_form'][f].get('adr')})"
+            for f in gate["rejected"])
+        return EXIT_ADOPTED_FORM_REJECTED, (
+            f"НАХОДКА О САМОЙ МЕРКЕ: ПРИНЯТАЯ форма(ы) {named} числится "
+            f"ОТВЕРГНУТОЙ решением — заголовки судятся единицей, которую уже "
+            f"признали ложной, и число выше есть ответ НЕГОДНОЙ меркой "
+            f"(вилка {lo} … {hi} при этом остаётся ответом о дереве)")
     if lo and report["unmeasured"]:
         return 1, (f"ПРЕДМЕТ НАЗВАН: {lo} заголовк(ов) объявляют предмет формой, "
                    f"которой ось не знает — и это НИЖНЯЯ граница: НЕ ИЗМЕРЕНО "
@@ -946,6 +1085,20 @@ def render(report, control=None, reach=None):
             lines.append("  (верх вилки напечатан выше и остаётся ВЕРНЫМ "
                          "ответом на СВОЙ вопрос — НЕ ИЗМЕРЕНО здесь про "
                          "достижимость, а не про вилку)")
+    gate = report.get("adoption_gate")
+    if gate is not None:
+        lines.append(f"  — ТРЕТИЙ ГЕЙТ В ТОЧКЕ ПРИНЯТИЯ (ADR-1386), формы "
+                     f"(ВЫБОР НАПЕЧАТАН): {gate['forms_source']} —")
+        for form in gate["forms"]:
+            row = gate["by_form"].get(form)
+            if row is None:
+                continue
+            mark = {ADOPTION_REJECTED: "🚨", ADOPTION_CLEAN: "◻️",
+                    ADOPTION_UNMEASURED: "❌"}[row["kind"]]
+            lines.append(f"  {mark} ПРИНЯТА {form:<16} {row['kind']:<18} "
+                         f"{row['why']}")
+        for cause in gate["unmeasured"][:3]:
+            lines.append(f"  ❌ ТОЧКА ПРИНЯТИЯ НЕ ИЗМЕРЕНА: {cause}")
     for cause in report["unmeasured"][:10]:
         lines.append(f"  ❌ НЕ ИЗМЕРЕНО: {cause}")
     if len(report["unmeasured"]) > 10:
@@ -1013,6 +1166,11 @@ def main(argv=None):
     reach = reachable_top(report, args.repo_root, patterns,
                           rubric_pages=args.rubric_pages)
     report["reachable_top"] = reach
+    # ⚠️ ЗОВ ЗДЕСЬ, А НЕ В `census()` — урок ADR-1384: `census()` зовут соседи
+    # (прибор потолка, перепись цены) ради ЧИСЕЛ, и гейт, поставленный туда,
+    # заставил бы их платить за чужой вопрос на каждом обходе и отвечал бы о
+    # дереве, которое они мерят, а не о том, чью мерку принимают.
+    report["adoption_gate"] = adoption_gate(args.repo_root)
     code, _why = verdict(report)
     report["exit_code"] = code
     report["fork"] = list(fork(report))
